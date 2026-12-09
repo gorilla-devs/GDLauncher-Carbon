@@ -89,9 +89,25 @@ pub(crate) async fn move_all_to_recycle_bin(paths: Vec<PathBuf>) -> Vec<anyhow::
     }
 }
 
+/// The system's Recycle Bin. On macOS the system moves items to the Trash
+/// itself: asking Finder to (the library's default) needs the player's
+/// permission to control Finder, which nothing asked for, and without it
+/// every delete waited 120 s and failed. Finder's "Put Back" is not offered
+/// for such items; they can be dragged out of the Trash.
+pub(crate) fn recycle_bin() -> trash::TrashContext {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut context = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        context.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    context
+}
+
 #[cfg(not(test))]
 fn send_to_bin(paths: &[PathBuf]) -> anyhow::Result<()> {
-    Ok(trash::delete_all(paths)?)
+    Ok(recycle_bin().delete_all(paths)?)
 }
 
 /// Where tests find what was deleted: a folder two levels above it (beside
@@ -120,6 +136,17 @@ fn send_to_bin(paths: &[PathBuf]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Not through Finder, which needs a permission nothing asks for.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_trash_needs_no_finder() {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        assert!(matches!(
+            recycle_bin().delete_method(),
+            DeleteMethod::NsFileManager
+        ));
+    }
 
     #[tokio::test]
     async fn moves_one_entry_and_is_fine_with_one_already_gone() {

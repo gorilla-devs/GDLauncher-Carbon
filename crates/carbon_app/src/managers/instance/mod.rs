@@ -3632,7 +3632,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                 return Ok(());
             }
             if should_go_to_trash {
-                trash::delete(&path)?;
+                crate::util::recycle_bin::recycle_bin().delete(&path)?;
             } else {
                 std::fs::remove_dir_all(&path)?;
             }
