@@ -168,6 +168,11 @@ pub struct BackupFailure {
 }
 
 impl BackupFailure {
+    /// Whether the disk was full.
+    pub fn is_disk_full(&self) -> bool {
+        matches!(self.kind.as_str(), "sqlite DiskFull" | "io StorageFull")
+    }
+
     fn of(error: &crate::db_error::DbError) -> Self {
         use crate::db_error::DbError;
         match error {
@@ -237,8 +242,20 @@ pub fn back_up_before(
             return BackupOutcome::KeptExisting(target);
         }
     }
+    // No start of this build ever opened the database, yet it is in a newer
+    // format than the backup already there: starts that failed (out of
+    // room, say) left it part updated. The backup from before them stays.
+    if last.is_none()
+        && is_backup(&target)
+        && let Some(backup) = format_of(&target)
+        && conn
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))
+            .is_ok_and(|now| now > backup)
+    {
+        return BackupOutcome::KeptExisting(target);
+    }
 
-    match slim_copy::write_slim_copy(conn, &target, now) {
+    match write_copy(conn, &target, now) {
         Ok(()) => BackupOutcome::Written(target),
         Err(error) => {
             // Logged here, so the failure is in the log whatever the rest of
@@ -261,6 +278,46 @@ fn last_opener_could_open(conn: &Connection, last: &Opener) -> DbResult<bool> {
         return Ok(true);
     }
     recorded_range_is_additive(conn, last.migrations, user_version)
+}
+
+/// The format (`user_version`) of the database file at `path`, read from its
+/// header: bytes 60 to 63.
+fn format_of(path: &Path) -> Option<i32> {
+    let mut header = [0u8; 64];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .ok()?;
+    Some(i32::from_be_bytes([
+        header[60], header[61], header[62], header[63],
+    ]))
+}
+
+/// [`slim_copy::write_slim_copy`]; in tests, refused as a full disk refuses it.
+fn write_copy(source: &Connection, target: &Path, taken_at: SystemTime) -> DbResult<()> {
+    #[cfg(test)]
+    if no_room::refused() {
+        return Err(io::Error::from(io::ErrorKind::StorageFull).into());
+    }
+    slim_copy::write_slim_copy(source, target, taken_at)
+}
+
+/// A full disk, which refuses every new copy, for the tests of what happens
+/// then.
+#[cfg(test)]
+pub(crate) mod no_room {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FULL: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn fill() {
+        FULL.with(|full| full.set(true));
+    }
+
+    pub(super) fn refused() -> bool {
+        FULL.with(Cell::get)
+    }
 }
 
 /// A copy this code wrote: a regular file that says when it was taken.
@@ -423,8 +480,33 @@ fn scrub(path: &Path, uuid: &str, largest: u64) -> DbResult<Scrubbed> {
     };
     delete_account_rows(&memory, uuid)?;
     // CENSUS-RULE: backup.removal-rewrites-holder
-    slim_copy::write_slim_copy(&memory, path, taken_at)?;
+    if let Err(error) = write_copy(&memory, path, taken_at) {
+        // A new copy needs room for one more beside it. Without it the
+        // backup, often the only way back to 2.0.40, is written over in
+        // place instead, which needs none.
+        tracing::warn!(
+            "could not write {} again ({error}); writing it over in place",
+            path.display()
+        );
+        overwrite(&memory, path)?;
+    }
     Ok(Scrubbed::Rewritten)
+}
+
+/// Writes the database `memory` over the file at `path`, whose header it
+/// keeps (and with it when the copy was taken). Compacted first, so no free
+/// page holds a removed row; it is then no larger than the file, and needs
+/// no room the file does not already have.
+fn overwrite(memory: &Connection, path: &Path) -> DbResult<()> {
+    use std::io::Write;
+    memory.pragma_update(None, "temp_store", "MEMORY")?;
+    memory.execute_batch("VACUUM")?;
+    let bytes = memory.serialize(MAIN_DB)?;
+    let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+    file.write_all(&bytes)?;
+    file.set_len(bytes.len() as u64)?;
+    file.sync_all()?;
+    Ok(())
 }
 
 /// Whether the database has an Account row `uuid`, or a settings column that
@@ -561,5 +643,106 @@ mod tests {
             vec![(stable.clone(), Scrubbed::Deleted)]
         );
         assert!(!stable.exists());
+    }
+
+    /// Removing an account rewrites each backup without it, which needs room
+    /// for one more copy. Without that room the backup, the only way back to
+    /// 2.0.40, used to be deleted. It is now written over in place: whole,
+    /// with its date, without the account or any byte of its sign-in.
+    #[test]
+    fn removing_an_account_on_a_full_disk_keeps_the_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("gdl_conf.db");
+        let source = Connection::open_in_memory().unwrap();
+        source
+            .execute_batch(
+                "CREATE TABLE Account (uuid TEXT PRIMARY KEY, accessToken TEXT);
+                 INSERT INTO Account VALUES ('kept', 'token-of-the-kept-account');
+                 INSERT INTO Account VALUES ('removed', 'token-of-the-removed-account');",
+            )
+            .unwrap();
+        let stable = backup_path(&db, Channel::Stable);
+        let taken = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        slim_copy::write_slim_copy(&source, &stable, taken).unwrap();
+        no_room::fill();
+
+        assert_eq!(
+            remove_account(&db, "removed"),
+            vec![(stable.clone(), Scrubbed::Rewritten)]
+        );
+
+        assert_eq!(slim_copy::taken_at(&stable).unwrap(), Some(taken));
+        let bytes = std::fs::read(&stable).unwrap();
+        let holds = |text: &[u8]| bytes.windows(text.len()).any(|window| window == text);
+        assert!(!holds(b"token-of-the-removed-account"));
+        assert!(holds(b"token-of-the-kept-account"));
+        let copy = load(&stable, LARGEST_BACKUP_READ).unwrap();
+        let integrity: String = copy
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        let accounts: Vec<String> = copy
+            .prepare("SELECT uuid FROM Account")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(accounts, ["kept"]);
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+    }
+
+    /// An update whose backup the full disk refused used to go ahead and run
+    /// out of room part way, leaving a database neither build opened (and
+    /// on macOS one called damaged). It now stops before changing anything,
+    /// as a full disk, so the start-up screen asks for room.
+    #[test]
+    fn an_update_without_room_for_its_backup_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("gdl_conf.db");
+        let mut set = crate::get_migrations().0;
+        set.migrations.truncate(25);
+        let mut conn = Connection::open(&db).unwrap();
+        set.to_latest(&mut conn).unwrap();
+        set.migrations.push(crate::compat::MigrationDef {
+            name: "26_add_widget",
+            up_sql: "CREATE TABLE Widget (id INTEGER PRIMARY KEY);",
+            down_sql: Some("DROP TABLE Widget;"),
+            kind: crate::compat::MigrationKind::Additive,
+            data_down: "full",
+        });
+        no_room::fill();
+
+        let error = set
+            .open_database(
+                &mut conn,
+                crate::database_open::OpenRequest {
+                    db_path: &db,
+                    this_build: Opener {
+                        version: "2.2.0".into(),
+                        migrations: 26,
+                    },
+                    now: SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+                    announce: &mut |_| {},
+                },
+            )
+            .unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                crate::db_error::DbError::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
+                    if failure.code == rusqlite::ErrorCode::DiskFull
+            ),
+            "{error:?}"
+        );
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 25);
     }
 }

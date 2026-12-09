@@ -627,3 +627,52 @@ fn a_2_0_40_database_is_backed_up_refused_by_a_newer_format_then_restored_and_op
     assert!(!has_table(&open_read_only(&path), "Sprocket"));
     assert_eq!(kept_rows(&path), original);
 }
+
+/// Starts that ran out of space part way through an update leave the
+/// database part updated, and no start of the new build ever succeeded.
+/// The first good start used to copy that half-updated database over the
+/// backup taken before the update, the only copy 2.0.40 could open.
+#[test]
+fn a_half_updated_database_never_replaces_the_backup_from_before_the_update() {
+    let (_d, path) = temp_db();
+    backup_of(&path, Channel::Stable, at(1), |p| migrated(p, &base()));
+    let stable = backup_path(&path, Channel::Stable);
+    let before = std::fs::read(&stable).unwrap();
+    // One step of the update went through, then the start failed.
+    drop(migrated(&path, &extend(&base(), &[ADD_WIDGET])));
+
+    let (report, _) = open_as(
+        &extend(&base(), &[ADD_WIDGET, DROP_WIDGET_LABEL]),
+        &opener("2.2.0", BASE + 2),
+        &path,
+        at(2),
+    );
+
+    assert_eq!(report.backup, BackupOutcome::KeptExisting(stable.clone()));
+    assert_eq!(std::fs::read(&stable).unwrap(), before);
+    assert_eq!(report.verdict, OpenVerdict::Proceed);
+    assert_eq!(user_version_of(&path), BASE + 2);
+}
+
+/// A database in the format its backup holds (2.0.40 used again after the
+/// backup was restored, say) still gets a fresh backup.
+#[test]
+fn a_backup_of_the_same_format_is_taken_again() {
+    let (_d, path) = temp_db();
+    backup_of(&path, Channel::Stable, at(1), |p| migrated(p, &base()));
+    drop(migrated(&path, &base()));
+
+    let (report, _) = open_as(
+        &extend(&base(), &[ADD_WIDGET]),
+        &opener("2.2.0", BASE + 1),
+        &path,
+        at(2),
+    );
+
+    let stable = backup_path(&path, Channel::Stable);
+    assert_eq!(report.backup, BackupOutcome::Written(stable.clone()));
+    assert_eq!(
+        carbon_repos::slim_copy::taken_at(&stable).unwrap(),
+        Some(at(2))
+    );
+}

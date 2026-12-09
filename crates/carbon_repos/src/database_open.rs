@@ -78,6 +78,17 @@ impl MigrationSet {
         }
         // 3. back up
         let backup = back_up_before(&plan, conn, db_path, &this_build, now);
+        // An update with no room for its backup does not begin: begun, it ran
+        // out of room part way and left a database neither build opens.
+        if plan.changes_format_forward()
+            && matches!(&backup, BackupOutcome::Failed(failure) if failure.is_disk_full())
+        {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+                Some("no room for the backup before the update".into()),
+            )
+            .into());
+        }
         // 4. convert
         if plan == OpenPlan::Legacy {
             self.convert_legacy_history(conn)?;
