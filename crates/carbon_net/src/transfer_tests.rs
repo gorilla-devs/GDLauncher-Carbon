@@ -1223,3 +1223,61 @@ async fn cancelling_ends_the_wait_before_the_next_try() {
     assert_eq!(*asked.lock().unwrap(), [None]);
     assert_eq!(leftovers_in(dir.path()), Vec::<String>::new());
 }
+
+/// Some virus scanners and backup agents open each new file for a moment
+/// without delete sharing, which refuses its rename on Windows. The last
+/// step of a download waits that out, letting other downloads publish
+/// meanwhile, and a refusal that lasts fails as before.
+#[tokio::test]
+async fn a_download_waits_out_a_scanner_holding_its_new_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("artifact.jar");
+    publish_refusals::refuse(&path, 32, 3);
+    let (url, arrived, release, fixture) = held_response(OK).await;
+    let file = verified(url, &path);
+    let owner =
+        tokio::spawn(
+            async move { download_multiple(&[file], options(CancellationToken::new())).await },
+        );
+    arrived.await.unwrap();
+    release.send(()).unwrap();
+    fixture.await.unwrap();
+    owner.await.unwrap().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"test");
+    assert!(!publish_refusals::pending(&path));
+
+    let held = dir.path().join("held.jar");
+    publish_refusals::refuse(&held, 32, PUBLISH_BUSY_DELAYS.len() + 1);
+    let (url, arrived, release, fixture) = held_response(OK).await;
+    let file = verified(url, &held);
+    let owner =
+        tokio::spawn(
+            async move { download_multiple(&[file], options(CancellationToken::new())).await },
+        );
+    arrived.await.unwrap();
+    release.send(()).unwrap();
+    fixture.await.unwrap();
+    let error = owner.await.unwrap().unwrap_err();
+    assert!(error.to_string().contains("os error 32"), "{error}");
+    assert!(!held.exists());
+    assert!(!publish_refusals::pending(&held));
+}
+
+/// Any other refusal is answered at once.
+#[tokio::test]
+async fn a_download_refused_for_another_reason_is_not_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("artifact.jar");
+    publish_refusals::refuse(&path, 2, 2);
+    let (url, arrived, release, fixture) = held_response(OK).await;
+    let file = verified(url, &path);
+    let owner =
+        tokio::spawn(
+            async move { download_multiple(&[file], options(CancellationToken::new())).await },
+        );
+    arrived.await.unwrap();
+    release.send(()).unwrap();
+    fixture.await.unwrap();
+    owner.await.unwrap().unwrap_err();
+    assert!(publish_refusals::pending(&path), "tried once only");
+}

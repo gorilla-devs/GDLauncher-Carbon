@@ -656,6 +656,33 @@ async fn owned_partial(
     Ok(owned)
 }
 
+/// How long the last step of a download waits before each new try while
+/// another program holds its new file, about five seconds in all.
+const PUBLISH_BUSY_DELAYS: [std::time::Duration; 10] = {
+    use std::time::Duration;
+    [
+        Duration::from_millis(20),
+        Duration::from_millis(40),
+        Duration::from_millis(80),
+        Duration::from_millis(160),
+        Duration::from_millis(320),
+        Duration::from_millis(500),
+        Duration::from_millis(800),
+        Duration::from_millis(1000),
+        Duration::from_millis(1000),
+        Duration::from_millis(1000),
+    ]
+};
+
+/// ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION on Windows: some virus
+/// scanners and backup agents open each new file for a moment without
+/// delete sharing, which refuses its rename. Test builds accept the same
+/// codes everywhere, so injected refusals exercise the wait on every
+/// platform.
+fn held_open(error: &std::io::Error) -> bool {
+    (cfg!(windows) || cfg!(test)) && matches!(error.raw_os_error(), Some(5 | 32))
+}
+
 async fn publish_owned(
     part: &Path,
     download: &Downloadable,
@@ -664,6 +691,41 @@ async fn publish_owned(
 ) -> Result<(), DownloadError> {
     #[cfg(test)]
     options.pause_partial(PartialStage::Publishing).await;
+    // A new file another program holds is published once it lets go. The
+    // wait sleeps outside the file boundary, so other downloads publish
+    // meanwhile; a refusal that lasts is reported as it was.
+    let mut delays = PUBLISH_BUSY_DELAYS.iter();
+    loop {
+        match publish_once(part, download, options).await {
+            Err(DownloadError::CannotMoveFile(error, from, to)) if held_open(&error) => {
+                let Some(delay) = delays.next() else {
+                    return Err(DownloadError::CannotMoveFile(error, from, to));
+                };
+                tracing::debug!(
+                    ?error,
+                    "{to} is held by another program, publishing it again shortly"
+                );
+                tokio::select! {
+                    biased;
+                    _ = options.cancel_token.cancelled() => return Err(DownloadError::Cancelled),
+                    _ = tokio::time::sleep(*delay) => {}
+                }
+            }
+            outcome => break outcome?,
+        }
+    }
+    // The destination now holds verified bytes, so every leftover of an earlier
+    // interrupted download of it is spent, as 2.0.40 consumed its partial here.
+    discard_leftovers(leftovers).await;
+    Ok(())
+}
+
+/// One try of [`publish_owned`].
+async fn publish_once(
+    part: &Path,
+    download: &Downloadable,
+    options: &DownloadOptions,
+) -> Result<(), DownloadError> {
     let _boundary = tokio::select! {
         biased;
         _ = options.cancel_token.cancelled() => return Err(DownloadError::Cancelled),
@@ -686,9 +748,6 @@ async fn publish_owned(
     } else {
         publish(part, &download.path, options)?;
     }
-    // The destination now holds verified bytes, so every leftover of an earlier
-    // interrupted download of it is spent, as 2.0.40 consumed its partial here.
-    discard_leftovers(leftovers).await;
     Ok(())
 }
 
@@ -721,11 +780,54 @@ fn publish(part: &Path, target: &Path, options: &DownloadOptions) -> Result<(), 
         return Err(DownloadError::Cancelled);
     }
     check_cancel(options)?;
+    #[cfg(test)]
+    if let Some(code) = publish_refusals::take(target) {
+        return Err(DownloadError::CannotMoveFile(
+            std::io::Error::from_raw_os_error(code),
+            part.display().to_string(),
+            target.display().to_string(),
+        ));
+    }
     // A synchronous metadata operation makes owner-drop closure atomic with commit.
     // Slow/network filesystems can block this runtime thread; this is not fsync durability.
     std::fs::rename(part, target).map_err(|e| {
         DownloadError::CannotMoveFile(e, part.display().to_string(), target.display().to_string())
     })
+}
+
+/// Refusals injected into the rename that publishes a download, keyed by
+/// its destination.
+#[cfg(test)]
+pub(crate) mod publish_refusals {
+    use std::collections::{HashMap, VecDeque};
+    use std::path::{Path, PathBuf};
+    use std::sync::{LazyLock, Mutex};
+
+    static REFUSALS: LazyLock<Mutex<HashMap<PathBuf, VecDeque<i32>>>> =
+        LazyLock::new(Default::default);
+
+    /// The next `times` publications at `target` fail with OS error `code`.
+    pub(crate) fn refuse(target: &Path, code: i32, times: usize) {
+        REFUSALS
+            .lock()
+            .unwrap()
+            .entry(target.to_owned())
+            .or_default()
+            .extend(std::iter::repeat_n(code, times));
+    }
+
+    pub(crate) fn pending(target: &Path) -> bool {
+        REFUSALS.lock().unwrap().contains_key(target)
+    }
+
+    pub(super) fn take(target: &Path) -> Option<i32> {
+        let mut refusals = REFUSALS.lock().unwrap();
+        let code = refusals.get_mut(target)?.pop_front();
+        if refusals.get(target).is_some_and(VecDeque::is_empty) {
+            refusals.remove(target);
+        }
+        code
+    }
 }
 
 #[derive(Clone)]

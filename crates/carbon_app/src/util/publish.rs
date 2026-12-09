@@ -34,6 +34,11 @@
 //!   open, and antivirus or the indexer opens freshly written files for a
 //!   moment, so [`rename_dir`] and [`rename_dir_noclobber`] retry that
 //!   refusal briefly.
+//! - Windows file moves: some virus scanners and backup agents open each
+//!   new or renamed file for a moment without delete sharing, which refuses
+//!   its move. [`move_new_file_noclobber`], [`rename_new_file_noclobber`]
+//!   and [`persist_new_file_noclobber`] wait that out for about five
+//!   seconds, sleeping between tries.
 //!
 //! Callers keep their original paths for records, comparisons and messages;
 //! only the paths handed to tempfile change form.
@@ -302,6 +307,83 @@ const BUSY_RETRY_DELAYS: [std::time::Duration; 7] = {
     ]
 };
 
+/// How long a move of a file that was just written or moved waits before
+/// each retry of a refusal on Windows, about five seconds in all: a scanner
+/// that holds new files was seen holding them for up to two.
+const FILE_BUSY_RETRY_DELAYS: [std::time::Duration; 10] = {
+    use std::time::Duration;
+    [
+        Duration::from_millis(20),
+        Duration::from_millis(40),
+        Duration::from_millis(80),
+        Duration::from_millis(160),
+        Duration::from_millis(320),
+        Duration::from_millis(500),
+        Duration::from_millis(800),
+        Duration::from_millis(1000),
+        Duration::from_millis(1000),
+        Duration::from_millis(1000),
+    ]
+};
+
+/// [`move_noclobber_async`] for a file that was just written or moved, such
+/// as a download to publish or an old copy to put back: a refusal because
+/// another program holds it open is tried again for about five seconds.
+/// Each try runs on the blocking pool and the wait between tries holds no
+/// thread. An occupied destination is never retried and never replaced.
+pub async fn move_new_file_noclobber(source: &Path, destination: &Path) -> io::Result<()> {
+    retry_while_busy(
+        || move_noclobber_async(source, destination),
+        held_open,
+        &FILE_BUSY_RETRY_DELAYS,
+    )
+    .await
+}
+
+/// [`rename_noclobber`] for a file that was just written or moved, waiting
+/// out a refusal as [`move_new_file_noclobber`] does. It sleeps the thread
+/// between tries, so it is for code on the blocking pool only.
+pub fn rename_new_file_noclobber(source: &Path, destination: &Path) -> io::Result<()> {
+    let mut delays = FILE_BUSY_RETRY_DELAYS.iter();
+    loop {
+        match rename_noclobber(source, destination) {
+            Err(error) if held_open(&error) => match delays.next() {
+                Some(delay) => {
+                    tracing::debug!(?error, "file busy, moving it again shortly");
+                    std::thread::sleep(*delay);
+                }
+                None => return Err(error),
+            },
+            outcome => return outcome,
+        }
+    }
+}
+
+/// [`persist_noclobber`] waiting out a refusal as
+/// [`rename_new_file_noclobber`] does, for code on the blocking pool only.
+/// The private file is deleted on any failure.
+pub fn persist_new_file_noclobber(file: NamedTempFile, destination: &Path) -> io::Result<()> {
+    let mut path = file.into_temp_path();
+    let mut delays = FILE_BUSY_RETRY_DELAYS.iter();
+    loop {
+        match no_replace(path, destination) {
+            Ok(()) => return Ok(()),
+            Err((error, back)) if held_open(&error) => match delays.next() {
+                Some(delay) => {
+                    tracing::debug!(?error, "file busy, publishing it again shortly");
+                    std::thread::sleep(*delay);
+                    path = back;
+                }
+                None => return Err(error),
+            },
+            Err((error, back)) if crosses_devices(&error) => {
+                return copy_noclobber(&back, destination, error);
+            }
+            Err((error, _)) => return Err(error),
+        }
+    }
+}
+
 /// Renames a folder the setup owns (`.setup`, its staging or a download in
 /// progress, a retired or replacement setup), as `tokio::fs::rename` does.
 ///
@@ -327,6 +409,7 @@ pub async fn rename_dir(from: &Path, to: &Path) -> io::Result<()> {
             }
         },
         held_open,
+        &BUSY_RETRY_DELAYS,
     )
     .await
 }
@@ -336,22 +419,30 @@ pub async fn rename_dir(from: &Path, to: &Path) -> io::Result<()> {
 /// for about two seconds, as [`rename_dir`] does. An occupied destination is
 /// never retried and never replaced.
 pub async fn rename_dir_noclobber(from: &Path, to: &Path) -> io::Result<()> {
-    retry_while_busy(move || async move { rename_noclobber(from, to) }, held_open).await
+    retry_while_busy(
+        move || async move { rename_noclobber(from, to) },
+        held_open,
+        &BUSY_RETRY_DELAYS,
+    )
+    .await
 }
 
-/// Runs `attempt` again after each of [`BUSY_RETRY_DELAYS`] while it fails
-/// with an error `busy` accepts, and returns the first other outcome or the
-/// last refusal.
-async fn retry_while_busy<F, Fut>(mut attempt: F, busy: fn(&io::Error) -> bool) -> io::Result<()>
+/// Runs `attempt` again after each of `delays` while it fails with an error
+/// `busy` accepts, and returns the first other outcome or the last refusal.
+async fn retry_while_busy<F, Fut>(
+    mut attempt: F,
+    busy: fn(&io::Error) -> bool,
+    delays: &[std::time::Duration],
+) -> io::Result<()>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = io::Result<()>>,
 {
-    for delay in BUSY_RETRY_DELAYS {
+    for delay in delays {
         match attempt().await {
             Err(error) if busy(&error) => {
-                tracing::debug!(?error, "folder busy, renaming it again shortly");
-                tokio::time::sleep(delay).await;
+                tracing::debug!(?error, "busy, moving it again shortly");
+                tokio::time::sleep(*delay).await;
             }
             outcome => return outcome,
         }
@@ -622,6 +713,20 @@ pub(crate) mod fault {
             .entry((step, destination.to_owned()))
             .or_default()
             .push_back(code);
+    }
+
+    /// Every try of `step` at `destination` fails with OS error `code`, the
+    /// tries a wait for a busy file makes included.
+    pub(crate) fn inject_lasting(step: Step, destination: &Path, code: i32) {
+        let error = std::io::Error::from_raw_os_error(code);
+        let tries = if super::held_open(&error) {
+            super::FILE_BUSY_RETRY_DELAYS.len() + 1
+        } else {
+            1
+        };
+        for _ in 0..tries {
+            inject(step, destination, code);
+        }
     }
 
     /// Whether an injected failure at `destination` is still waiting, i.e.
@@ -1222,6 +1327,7 @@ mod tests {
                         async move { next }
                     },
                     held_open,
+                    &BUSY_RETRY_DELAYS,
                 )
                 .await;
                 (result, *attempts.borrow())
@@ -1267,6 +1373,73 @@ mod tests {
         assert!(to.join("region").is_dir());
         assert!(!to.join("other").exists());
         assert!(from.join("other").is_dir());
+    }
+
+    /// A new file a scanner holds for a moment is moved once it lets go,
+    /// from async code and from the blocking pool; one held for longer than
+    /// about five seconds fails as before, and an occupied destination is
+    /// answered at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_file_held_for_a_moment_is_moved_once_let_go() {
+        use super::fault::SHARING_VIOLATION;
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("staged.jar");
+        let destination = tmp.path().join("mod.jar");
+        std::fs::write(&source, b"new").unwrap();
+
+        for _ in 0..3 {
+            inject(Step::NoReplace, &destination, SHARING_VIOLATION);
+        }
+        move_new_file_noclobber(&source, &destination)
+            .await
+            .unwrap();
+        assert!(!pending(Step::NoReplace, &destination));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+
+        let back = tmp.path().join("back.jar");
+        for _ in 0..=FILE_BUSY_RETRY_DELAYS.len() {
+            inject(Step::NoReplace, &back, 5);
+        }
+        let started = tokio::time::Instant::now();
+        let error = move_new_file_noclobber(&destination, &back)
+            .await
+            .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert_eq!(
+            started.elapsed(),
+            FILE_BUSY_RETRY_DELAYS.iter().sum::<std::time::Duration>()
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(6));
+        assert!(destination.exists());
+        assert!(!pending(Step::NoReplace, &back));
+
+        std::fs::write(&source, b"other").unwrap();
+        let started = tokio::time::Instant::now();
+        let error = move_new_file_noclobber(&source, &destination)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+    }
+
+    #[test]
+    fn a_new_private_file_held_for_a_moment_is_published_once_let_go() {
+        use super::fault::SHARING_VIOLATION;
+        let tmp = tempfile::tempdir().unwrap();
+        let destination = tmp.path().join("pack.zip");
+        inject(Step::NoReplace, &destination, SHARING_VIOLATION);
+        inject(Step::NoReplace, &destination, 5);
+        persist_new_file_noclobber(private(tmp.path(), b"new"), &destination).unwrap();
+        assert!(!pending(Step::NoReplace, &destination));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+        assert!(leftovers(tmp.path()).is_empty());
+
+        let aside = tmp.path().join("aside.zip");
+        inject(Step::NoReplace, &destination, SHARING_VIOLATION);
+        std::fs::rename(&destination, &aside).unwrap();
+        rename_new_file_noclobber(&aside, &destination).unwrap();
+        assert!(!pending(Step::NoReplace, &destination));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
     }
 
     /// A replacing persist refused with Access denied: Windows retries it

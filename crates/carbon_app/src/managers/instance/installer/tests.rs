@@ -4101,7 +4101,7 @@ async fn startup_sweep_keeps_only_replaced_addons() {
 /// the error says where the earlier one is: the instance never has neither.
 #[tokio::test]
 async fn rollback_that_cannot_put_the_old_version_back_keeps_the_new_one() {
-    use crate::util::publish::fault::{IN_USE, Step, inject, pending};
+    use crate::util::publish::fault::{IN_USE, Step, inject_lasting, pending};
     let app = crate::setup_managers_for_test().await;
     let (id, row, old) = super::super::mods::tests::addon_fixture(
         &app,
@@ -4130,7 +4130,7 @@ async fn rollback_that_cannot_put_the_old_version_back_keeps_the_new_one() {
     )
     .await
     .unwrap();
-    inject(Step::NoReplace, &old, IN_USE);
+    inject_lasting(Step::NoReplace, &old, IN_USE);
     let error = publication::rollback_receipt(&app, id, &receipt)
         .await
         .unwrap_err();
@@ -8405,4 +8405,55 @@ mod dependency_rule {
             b"other"
         );
     }
+}
+
+/// A scanner that holds every new or renamed file for a moment, without
+/// delete sharing: an update whose new version stays held fails, and the
+/// earlier version, held for a moment once moved aside, goes back. Before,
+/// one refused put-back left the instance with neither.
+#[tokio::test]
+async fn an_update_refused_by_a_scanner_puts_the_old_version_back() {
+    use crate::util::publish::fault::{SHARING_VIOLATION, Step, inject, inject_lasting, pending};
+    let app = crate::setup_managers_for_test().await;
+    let (id, row, old) = super::super::mods::tests::addon_fixture(
+        &app,
+        "scanner-put-back",
+        instance::AddonType::Mods,
+        "old.jar",
+        b"old",
+    )
+    .await;
+    let plan = publication::ReplacementPlan::capture(&app, id, &row.id, instance::AddonType::Mods)
+        .await
+        .unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let staged = stage.path().join("artifact");
+    std::fs::write(&staged, b"new").unwrap();
+    let new = old.with_file_name("new.jar");
+    inject_lasting(Step::NoReplace, &new, SHARING_VIOLATION);
+    inject(Step::NoReplace, &old, SHARING_VIOLATION);
+    inject(Step::NoReplace, &old, SHARING_VIOLATION);
+
+    let receipt = Arc::new(Mutex::new(None));
+    publication::publish_file_owned(
+        &cf("new.jar", b"new", curseforge::ClassId::Mods),
+        &app,
+        id,
+        &staged,
+        Some(&plan),
+        None,
+        &receipt,
+        None,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(!pending(Step::NoReplace, &new));
+    assert!(
+        !pending(Step::NoReplace, &old),
+        "the put-back was tried again"
+    );
+    assert_eq!(std::fs::read(&old).unwrap(), b"old");
+    assert!(!new.exists());
+    assert!(!stage.path().join("previous-addon").exists());
 }

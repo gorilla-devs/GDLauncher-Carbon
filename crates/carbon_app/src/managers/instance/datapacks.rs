@@ -1150,7 +1150,7 @@ mod tests {
         /// their names with their bytes, and nothing is left aside.
         #[tokio::test]
         async fn a_failed_publish_puts_every_old_copy_back() {
-            use crate::util::publish::fault::{IN_USE, Step, inject, pending};
+            use crate::util::publish::fault::{IN_USE, Step, inject_lasting, pending};
             let app = crate::setup_managers_for_test().await;
             let (id, mod_id, world, selected) =
                 staged(&app, "copy-put-back", &pack_zip("new")).await;
@@ -1158,7 +1158,7 @@ mod tests {
             older_build(&app, id, &world).await;
             let root = root_of(&app, id).await;
             let before = snapshot(&root, &world);
-            inject(Step::NoReplace, &same_name, IN_USE);
+            inject_lasting(Step::NoReplace, &same_name, IN_USE);
 
             copy(&app, id, &mod_id, &selected, true)
                 .await

@@ -487,8 +487,10 @@ impl ReplacementPlan {
 /// instance may be on another drive). Failure retains the source. The moved
 /// file may be a copy, so stamps are taken from where it ends up, and the
 /// move runs on the blocking pool so a large copy never stalls the runtime.
+/// Every file moved here was just written or moved, which some scanners
+/// hold for a moment on Windows, so a refusal of that kind is waited out.
 async fn move_noclobber(source: &Path, destination: &Path) -> std::io::Result<()> {
-    crate::util::publish::move_noclobber_async(source, destination).await
+    crate::util::publish::move_new_file_noclobber(source, destination).await
 }
 
 pub(super) async fn publish_file(
@@ -650,14 +652,18 @@ pub(super) async fn publish_file_owned(
     manager.test_hooks.pause("addon_before_publish", id).await;
     let publish = move_noclobber(staged, &destination).await;
     if let Err(error) = publish {
-        if let Some((physical, _)) = &old {
-            let _ = move_noclobber(&backup, physical).await;
-        }
-        return Err(error).with_context(|| {
-            format!(
-                "publication failed; recovery (if needed): {}",
-                backup.display()
-            )
+        let error = anyhow::Error::from(error);
+        return Err(match &old {
+            Some((physical, _)) => match move_noclobber(&backup, physical).await {
+                Ok(()) => error.context("publication failed; the earlier version is back"),
+                Err(back) => error.context(format!(
+                    "publication failed, and the earlier version could not go back to {} \
+                     ({back}); it is kept at {}",
+                    physical.display(),
+                    backup.display()
+                )),
+            },
+            None => error.context("publication failed"),
         });
     }
     // Stamped where it landed: a move across volumes publishes a copy.

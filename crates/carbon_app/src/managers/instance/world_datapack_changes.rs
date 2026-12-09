@@ -267,7 +267,9 @@ impl TakenAway {
     ) -> anyhow::Result<()> {
         let destination = destination.to_owned();
         self.settle(move |settlement| {
-            crate::util::publish::persist_noclobber(file, &destination)?;
+            // A scanner may hold the new file for a moment: waited out on
+            // this blocking-pool thread.
+            crate::util::publish::persist_new_file_noclobber(file, &destination)?;
             settlement.published = Some(destination);
             Ok(())
         })
@@ -414,7 +416,7 @@ fn settle_back(settlement: &mut Settlement, keep: &AtomicBool) -> Returned {
     let stuck: Vec<_> = waiting
         .iter()
         .filter_map(|entry| {
-            rename_noclobber(&entry.aside, &entry.original)
+            crate::util::publish::rename_new_file_noclobber(&entry.aside, &entry.original)
                 .err()
                 .map(|error| (entry.clone(), error))
         })
@@ -3042,7 +3044,7 @@ pub(crate) mod tests {
     /// name with its bytes and time, and keeps its row.
     #[tokio::test]
     async fn a_failed_publish_puts_the_old_pack_back() {
-        use crate::util::publish::fault::{IN_USE, Step, inject};
+        use crate::util::publish::fault::{IN_USE, Step, inject_lasting};
         let app = crate::setup_managers_for_test().await;
         let (id, identity, world) = world_instance(&app, "replace-put-back").await;
         let old = pack_zip("old");
@@ -3053,7 +3055,7 @@ pub(crate) mod tests {
         serving(&mut api, "pack.zip", &pack_zip("new")).await;
         let root = instance_root(&app, id).await;
         let before = snapshot(&root, &world);
-        inject(Step::NoReplace, &path, IN_USE);
+        inject_lasting(Step::NoReplace, &path, IN_USE);
 
         install(&app, &api, replacing(id, &identity, "World", &rows[0].id))
             .await
@@ -3170,11 +3172,41 @@ pub(crate) mod tests {
         assert_eq!(snapshot(&root, &world), before);
     }
 
+    /// A scanner holds the new pack for as long as the update waits, and
+    /// the old one for a moment once it moved aside: the old pack goes back.
+    #[tokio::test]
+    async fn a_pack_a_scanner_holds_for_a_moment_goes_back() {
+        use crate::util::publish::fault::{
+            SHARING_VIOLATION, Step, inject, inject_lasting, pending,
+        };
+        let app = crate::setup_managers_for_test().await;
+        let (id, identity, world) = world_instance(&app, "replace-scanner").await;
+        let old = pack_zip("old");
+        let path = put_pack(&world, "pack.zip", &old);
+        let rows = scanned_rows(&app, id).await;
+        let mut api = api().await;
+        serving(&mut api, "pack.zip", &pack_zip("new")).await;
+        let root = instance_root(&app, id).await;
+        let before = snapshot(&root, &world);
+        inject_lasting(Step::NoReplace, &path, SHARING_VIOLATION);
+        inject(Step::NoReplace, &path, SHARING_VIOLATION);
+
+        install(&app, &api, replacing(id, &identity, "World", &rows[0].id))
+            .await
+            .expect_err("the publication fails");
+
+        assert!(
+            !pending(Step::NoReplace, &path),
+            "the put-back was tried again"
+        );
+        assert_eq!(snapshot(&root, &world), before);
+    }
+
     /// When the old pack cannot go back either, the error says where it
     /// is, and it is still there.
     #[tokio::test]
     async fn a_pack_that_cannot_be_put_back_is_named_where_it_waits() {
-        use crate::util::publish::fault::{IN_USE, Step, inject};
+        use crate::util::publish::fault::{IN_USE, Step, inject_lasting};
         let app = crate::setup_managers_for_test().await;
         let (id, identity, world) = world_instance(&app, "replace-stuck").await;
         let old = pack_zip("old");
@@ -3183,8 +3215,8 @@ pub(crate) mod tests {
         let mut api = api().await;
         serving(&mut api, "pack.zip", &pack_zip("new")).await;
         let root = instance_root(&app, id).await;
-        inject(Step::NoReplace, &path, IN_USE);
-        inject(Step::NoReplace, &path, IN_USE);
+        inject_lasting(Step::NoReplace, &path, IN_USE);
+        inject_lasting(Step::NoReplace, &path, IN_USE);
 
         let error = install(&app, &api, replacing(id, &identity, "World", &rows[0].id))
             .await
