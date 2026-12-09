@@ -4780,6 +4780,17 @@ async fn reconcile_running_instances_under_observed(
             orphan_pid::IdentityStatus::Unknown => {
                 warn!("Instance {shortpath} process ownership unconfirmed; marker retained");
             }
+            orphan_pid::IdentityStatus::Same
+                if orphan_pid::runs_in(
+                    record.pid,
+                    &carbon_rt_path::InstancePath::new(root.clone()).get_data_path(),
+                ) == Some(false) =>
+            {
+                // Copied by hand with the folder while the game ran: the game
+                // is the original's.
+                info!("Instance {shortpath} holds a copied game marker; removed");
+                orphan_pid::remove_process_file_if_matches(&root, PID_FILE_NAME, record).await;
+            }
             orphan_pid::IdentityStatus::Same => {
                 let verified_process = orphan_pid::verified_record(record, observed, true)
                     .expect("Same verified process");
@@ -5748,8 +5759,12 @@ mod test {
     /// Unix-only, like the `sleep` it borrows. The branch it covers is
     /// platform-independent.
     #[cfg(unix)]
-    async fn spawn_fake_jvm(dir: &std::path::Path) -> tokio::process::Child {
-        super::orphan_pid::spawn_fake_java(dir).await
+    /// It runs in the game folder of the instance at `root`, as a game does.
+    async fn spawn_fake_jvm(
+        dir: &std::path::Path,
+        root: &std::path::Path,
+    ) -> tokio::process::Child {
+        super::orphan_pid::spawn_fake_java(dir, &root.join("instance")).await
     }
 
     #[cfg(unix)]
@@ -5760,7 +5775,7 @@ mod test {
         tokio::fs::create_dir_all(&instance_root).await.unwrap();
 
         let bin_dir = tempfile::tempdir().unwrap();
-        let mut fake_jvm = spawn_fake_jvm(bin_dir.path()).await;
+        let mut fake_jvm = spawn_fake_jvm(bin_dir.path(), &instance_root).await;
         let pid = fake_jvm.id().expect("fake jvm must have a pid");
         let start_time = live_start_time(pid);
 
@@ -5808,6 +5823,47 @@ mod test {
         fake_jvm.kill().await.unwrap();
     }
 
+    /// An instance folder copied by hand while its game runs carries the
+    /// game's marker. The copy was shown running too, and Stop on it ended
+    /// the original's game. The game runs in the original's folder, so only
+    /// the original is adopted, and the copy loses the marker.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_game_marker_copied_with_its_folder_is_left_to_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original");
+        let copy = dir.path().join("original copy");
+        tokio::fs::create_dir_all(copy.join("instance"))
+            .await
+            .unwrap();
+
+        let bin_dir = tempfile::tempdir().unwrap();
+        let mut fake_jvm = spawn_fake_jvm(bin_dir.path(), &original).await;
+        let pid = fake_jvm.id().expect("fake jvm must have a pid");
+        let start_time = live_start_time(pid);
+        for root in [&original, &copy] {
+            super::orphan_pid::write_pid_file(root, super::PID_FILE_NAME, pid, start_time).await;
+        }
+
+        let adopted = super::reconcile_running_instances_under(dir.path()).await;
+
+        assert_eq!(
+            adopted.keys().collect::<Vec<_>>(),
+            vec!["original"],
+            "only the folder the game runs in is adopted"
+        );
+        assert!(!copy.join(super::PID_FILE_NAME).exists());
+        assert!(original.join(super::PID_FILE_NAME).exists());
+        assert!(
+            sysinfo::System::new_all()
+                .process(sysinfo::Pid::from_u32(pid))
+                .is_some(),
+            "the original's game keeps running"
+        );
+
+        fake_jvm.kill().await.unwrap();
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn reconcile_running_instances_retains_a_legacy_pidfile_for_a_live_game_without_adopting_it()
@@ -5817,7 +5873,7 @@ mod test {
         tokio::fs::create_dir_all(&instance_root).await.unwrap();
 
         let bin_dir = tempfile::tempdir().unwrap();
-        let mut fake_jvm = spawn_fake_jvm(bin_dir.path()).await;
+        let mut fake_jvm = spawn_fake_jvm(bin_dir.path(), &instance_root).await;
         let pid = fake_jvm.id().expect("fake jvm must have a pid");
 
         // A pre-fix single-line pidfile: pid only, no start time to verify.
@@ -5854,7 +5910,7 @@ mod test {
         tokio::fs::create_dir_all(&instance_root).await.unwrap();
 
         let bin_dir = tempfile::tempdir().unwrap();
-        let mut fake_jvm = spawn_fake_jvm(bin_dir.path()).await;
+        let mut fake_jvm = spawn_fake_jvm(bin_dir.path(), &instance_root).await;
         let pid = fake_jvm.id().expect("fake jvm must have a pid");
         let real_start_time = live_start_time(pid);
 
@@ -6340,7 +6396,7 @@ mod test {
         // As if a game were still running from a previous session: gives the
         // already-cached "instance-a" something to adopt on the next scan.
         let bin_dir = tempfile::tempdir().unwrap();
-        let mut fake_jvm = spawn_fake_jvm(bin_dir.path()).await;
+        let mut fake_jvm = spawn_fake_jvm(bin_dir.path(), &good_root).await;
         let pid = fake_jvm.id().expect("fake jvm must have a pid");
         let start_time = live_start_time(pid);
         super::orphan_pid::write_pid_file(&good_root, super::PID_FILE_NAME, pid, start_time).await;

@@ -367,6 +367,28 @@ pub async fn remove_process_file_if_matches(root: &Path, file_name: &str, expect
     }
 }
 
+/// Whether process `pid` runs in `folder`, the folder a game or server is
+/// started in. A folder copied by hand while its game or server runs
+/// carries the marker along, and the copy's folder is not the one that
+/// process runs in: `Some(false)`. `None` when the system does not say
+/// which folder the process runs in (another user's process, say).
+/// Folders are compared as the system sees them, so letter case, links and
+/// path forms do not matter.
+pub fn runs_in(pid: u32, folder: &Path) -> Option<bool> {
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        sysinfo::ProcessRefreshKind::new().with_cwd(sysinfo::UpdateKind::Always),
+    );
+    let working = system.process(pid)?.cwd()?.to_owned();
+    match std::fs::metadata(folder) {
+        Ok(_) => same_file::is_same_file(working, folder).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
 /// Path to a pidfile given its root directory and file name. Both the
 /// writer (right after spawning the java process) and the reader (on core
 /// startup) must compute this the same way so they always agree on the
@@ -621,8 +643,12 @@ pub(crate) fn wait_until_named_java(pid: u32) {
 /// launcher takes for a game or server JVM, and returns once it is seen
 /// under that name. Dropping the child ends it.
 #[cfg(all(test, unix))]
-pub(crate) async fn spawn_fake_java(dir: &std::path::Path) -> tokio::process::Child {
+pub(crate) async fn spawn_fake_java(
+    dir: &std::path::Path,
+    folder: &std::path::Path,
+) -> tokio::process::Child {
     let fake = dir.join("java");
+    std::fs::create_dir_all(folder).unwrap();
     tokio::fs::copy("/bin/sleep", &fake).await.unwrap();
     // Another test forking while the copy was open for writing can hold it
     // open in its child until that child execs: ETXTBSY.
@@ -630,6 +656,7 @@ pub(crate) async fn spawn_fake_java(dir: &std::path::Path) -> tokio::process::Ch
     let child = loop {
         match tokio::process::Command::new(&fake)
             .arg("60")
+            .current_dir(folder)
             // Never outlive the test, however it ends.
             .kill_on_drop(true)
             .spawn()

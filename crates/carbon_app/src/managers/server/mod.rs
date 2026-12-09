@@ -773,6 +773,25 @@ async fn classify_marker(
         }
     };
     match lifecycle.marker_status(record) {
+        orphan_pid::IdentityStatus::Same
+            if orphan_pid::runs_in(
+                record.pid,
+                &carbon_rt_path::ServerPath::new(root.to_owned()).get_data_path(),
+            ) == Some(false) =>
+        {
+            // Copied by hand with the folder while the server ran: the
+            // server is the original's, which keeps its own marker.
+            provider::retire_recovered_marker(root, record)
+                .await
+                .with_context(|| {
+                    format!(
+                        "This server's folder was copied from another while that one ran, and its record {} could not be removed. Delete that file, then try again",
+                        marker.display()
+                    )
+                })?;
+            lifecycle.release_marker(&marker, None);
+            Ok(MarkerCheck::Clear)
+        }
         orphan_pid::IdentityStatus::Same => Ok(MarkerCheck::Running(record)),
         orphan_pid::IdentityStatus::Unknown => Ok(MarkerCheck::Unverified(Some(record))),
         orphan_pid::IdentityStatus::GoneOrReused => {
@@ -6004,8 +6023,12 @@ mod stale_marker_tests {
         _dir: tempfile::TempDir,
     }
     impl FakeJvm {
-        fn spawn() -> Self {
+        /// Running in the data folder of the server at `root`, as a server
+        /// does.
+        fn spawn(root: &std::path::Path) -> Self {
             let dir = tempfile::tempdir().unwrap();
+            let folder = root.join("server");
+            std::fs::create_dir_all(&folder).unwrap();
             #[cfg(unix)]
             let command = {
                 let java = dir.path().join("java");
@@ -6027,6 +6050,8 @@ mod stale_marker_tests {
                 command.args(["-n", "600", "127.0.0.1"]);
                 command
             };
+            let mut command = command;
+            command.current_dir(folder);
             Self::start(dir, command)
         }
         /// Like [`FakeJvm::spawn`], but SIGTERM is ignored, as by a server
@@ -6218,7 +6243,7 @@ mod stale_marker_tests {
         let app = env.app.clone();
         hold_watcher(&app);
         let (id, root) = server_fixture(&app, "orphaned").await;
-        let jvm = FakeJvm::spawn();
+        let jvm = FakeJvm::spawn(&root);
         provider::write_process_file(&root, jvm.record()).await;
         let marker = provider::pid_file_path(&root);
 
@@ -6290,6 +6315,42 @@ mod stale_marker_tests {
         ));
     }
 
+    /// A server folder copied by hand while its server runs carries the
+    /// server's marker. The copy was shown running too, and Stop on it
+    /// stopped the original's server (on Windows killed it). The server runs
+    /// in the original's folder, so only the original is recovered, and the
+    /// copy loses the marker.
+    #[tokio::test]
+    async fn a_server_marker_copied_with_its_folder_is_left_to_the_original() {
+        let env = crate::setup_managers_for_test().await;
+        let app = env.app.clone();
+        hold_watcher(&app);
+        let (original, root) = server_fixture(&app, "original").await;
+        let (copy, copy_root) = server_fixture(&app, "original copy").await;
+        tokio::fs::create_dir_all(copy_root.join("server"))
+            .await
+            .unwrap();
+        let jvm = FakeJvm::spawn(&root);
+        provider::write_process_file(&root, jvm.record()).await;
+        provider::write_process_file(&copy_root, jvm.record()).await;
+
+        app.server_manager().load_servers().await.unwrap();
+
+        assert_eq!(
+            state(&app, original).await,
+            ServerState::RecoveredRunning {
+                process_id: jvm.pid
+            }
+        );
+        assert_eq!(
+            state(&app, copy).await,
+            ServerState::Stopped { failed_task: None }
+        );
+        assert!(!provider::pid_file_path(&copy_root).exists());
+        assert!(provider::pid_file_path(&root).exists());
+        assert!(!jvm.exited());
+    }
+
     /// The JVM an earlier session left running exited after the launcher
     /// loaded it as running from that session, and before the user clicked
     /// Stop another process took its PID (here the test itself, with its
@@ -6302,7 +6363,7 @@ mod stale_marker_tests {
         let app = env.app.clone();
         hold_watcher(&app);
         let (id, root) = server_fixture(&app, "taken-over").await;
-        let mut jvm = FakeJvm::spawn();
+        let mut jvm = FakeJvm::spawn(&root);
         provider::write_process_file(&root, jvm.record()).await;
         let marker = provider::pid_file_path(&root);
         app.server_manager().load_servers().await.unwrap();
@@ -6395,7 +6456,7 @@ mod stale_marker_tests {
             .recovered_poll_ms
             .store(50, Ordering::Relaxed);
         let (id, root) = server_fixture(&app, "exits").await;
-        let mut jvm = FakeJvm::spawn();
+        let mut jvm = FakeJvm::spawn(&root);
         provider::write_process_file(&root, jvm.record()).await;
         let marker = provider::pid_file_path(&root);
         app.server_manager().load_servers().await.unwrap();
@@ -6565,7 +6626,7 @@ mod stale_marker_tests {
         let app = env.app.clone();
         hold_watcher(&app);
         let (id, root) = server_fixture(&app, "players").await;
-        let mut jvm = FakeJvm::spawn();
+        let mut jvm = FakeJvm::spawn(&root);
         provider::write_process_file(&root, jvm.record()).await;
         app.server_manager().load_servers().await.unwrap();
         assert_eq!(
@@ -6624,7 +6685,7 @@ mod stale_marker_tests {
         let app = env.app.clone();
         hold_watcher(&app);
         let (id, root) = server_fixture(&app, "ended").await;
-        let mut jvm = FakeJvm::spawn();
+        let mut jvm = FakeJvm::spawn(&root);
         provider::write_process_file(&root, jvm.record()).await;
         let marker = provider::pid_file_path(&root);
         app.server_manager().load_servers().await.unwrap();

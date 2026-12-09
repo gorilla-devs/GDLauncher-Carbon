@@ -1143,7 +1143,7 @@ async fn corrupt_marker_keeps_adoption_and_quit_working() -> anyhow::Result<()> 
 
     // A live process whose name says java, recorded like a launch does.
     let bin = tempfile::tempdir()?;
-    let mut game = orphan_pid::spawn_fake_java(bin.path()).await;
+    let mut game = orphan_pid::spawn_fake_java(bin.path(), &running_root.join("instance")).await;
     let pid = game.id().context("fake game has no pid")?;
     let start = {
         let mut system = sysinfo::System::new();
