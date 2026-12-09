@@ -686,9 +686,18 @@ mod override_destination_tests {
             "overrides/C:\\Users\\Public\\x.txt",
             "overrides/C:x.txt",
             "overrides/\\\\?\\C:\\x.txt",
-            "overrides/\\x.txt",
         ] {
             assert_eq!(dest(entry), None, "{entry}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_doubled_separator_stays_in_the_instance_on_windows() {
+        // A backslash is a separator on Windows, so this is `overrides//x.txt`.
+        assert_eq!(
+            dest("overrides/\\x.txt"),
+            Some(Path::new("instance").join("x.txt"))
+        );
     }
 }

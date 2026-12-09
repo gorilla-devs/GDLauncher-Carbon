@@ -45,6 +45,18 @@ const W95_FONT = path.resolve(
   "../../../packages/ui/themes/win95/assets/w95fa.woff2"
 )
 
+// The app shows the release bar of the channel it was built for; a stable
+// build shows none.
+const RELEASE_CHANNEL: string = JSON.parse(
+  fs.readFileSync(
+    path.resolve(import.meta.dirname, "../../../packages/config/version.json"),
+    "utf8"
+  )
+).channel
+const RELEASE_BAR_HOOKS = RELEASE_CHANNEL
+  ? ["release-bar", `release-bar.${RELEASE_CHANNEL}`, "release-bar.icon"]
+  : []
+
 test.describe("Themes", () => {
   test("a built-in theme loads its bundled font", async ({
     authenticatedApp
@@ -281,8 +293,19 @@ test.describe("Themes", () => {
     ["state" | "runtime" | "season", string]
   > = {
     "nav.update": ["state", "an update waiting to be installed"],
-    "release-bar.beta": ["state", "a beta build (e2e builds are snapshots)"],
-    "release-bar.alpha": ["state", "an alpha build"],
+    ...Object.fromEntries(
+      ["release-bar", "release-bar.icon"]
+        .filter((hook) => !RELEASE_BAR_HOOKS.includes(hook))
+        .map((hook) => [hook, ["state", "a build of a release channel"]])
+    ),
+    ...Object.fromEntries(
+      ["snapshot", "beta", "alpha"]
+        .filter((channel) => channel !== RELEASE_CHANNEL)
+        .map((channel) => [
+          `release-bar.${channel}`,
+          ["state", `a ${channel} build`]
+        ])
+    ),
     "feature-badge.new": ["state", "no NEW label is shown today"],
     "feature-badge.soon": ["state", "no SOON label is shown today"],
     "library.empty": [
@@ -439,9 +462,7 @@ test.describe("Themes", () => {
         "content",
         "ad-column-background",
         "ad-column-background.pattern",
-        "release-bar",
-        "release-bar.snapshot",
-        "release-bar.icon",
+        ...RELEASE_BAR_HOOKS,
         "feature-badge",
         "feature-badge.beta",
         "panel-frame",

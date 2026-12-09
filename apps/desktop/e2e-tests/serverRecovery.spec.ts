@@ -143,15 +143,22 @@ function linuxMarker(pid: number): string {
   return `${pid}\n${epoch}\nlinux-boot-ticks-v1 ${bootId} ${startTicks}`
 }
 
-/** A process the core takes for a server JVM: `sleep` copied as `java`. */
-function spawnFakeJvm(): { child: ChildProcess; dir: string } {
+/**
+ * A process the core takes for a server JVM: `sleep` copied as `java`, run in
+ * the server's folder as a real server is (the core leaves a marker whose
+ * process runs in another folder to that folder's server).
+ */
+function spawnFakeJvm(root: string): { child: ChildProcess; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gdl-e2e-fake-jvm-"))
   const sleep = ["/bin/sleep", "/usr/bin/sleep"].find((p) => fs.existsSync(p))
   if (!sleep) throw new Error("no sleep binary to stand in for a server JVM")
   const java = path.join(dir, "java")
   fs.copyFileSync(sleep, java)
   fs.chmodSync(java, 0o755)
-  const child = spawn(java, ["600"], { stdio: "ignore" })
+  const child = spawn(java, ["600"], {
+    cwd: path.join(root, "server"),
+    stdio: "ignore"
+  })
   return { child, dir }
 }
 
@@ -225,7 +232,7 @@ test.describe("server markers left by an earlier session", () => {
       await firstLaunch(harness, launchOpts)
 
       const { id, root } = seedServer(harness.runtimePath, "e2e-ends-alone")
-      jvm = spawnFakeJvm()
+      jvm = spawnFakeJvm(root)
       const pid = jvm.child.pid!
       const marker = path.join(root, SERVER_PID_FILE)
       fs.writeFileSync(marker, linuxMarker(pid))
@@ -284,7 +291,7 @@ test.describe("server markers left by an earlier session", () => {
       await firstLaunch(harness, launchOpts)
 
       const { id, root } = seedServer(harness.runtimePath, "e2e-left-running")
-      jvm = spawnFakeJvm()
+      jvm = spawnFakeJvm(root)
       const pid = jvm.child.pid!
       const marker = path.join(root, SERVER_PID_FILE)
       fs.writeFileSync(marker, linuxMarker(pid))
