@@ -363,7 +363,9 @@ it.each(["before click", "during install"])(
     expect(f.getState().readyUpdate).toBeNull()
     expect(f.getState().restartRequired).toBeUndefined()
     expect(f.native.listenerCount("update-downloaded")).toBe(1)
-    const failed = timing === "during install" ? f.presentation() : f.checking()
+    // The failure takes the ready notice's place and is said once.
+    const failed = f.presentation()
+    expect(f.checking()).toBeUndefined()
     expect(failed).toMatchObject({
       type: "error",
       duration: 8000,

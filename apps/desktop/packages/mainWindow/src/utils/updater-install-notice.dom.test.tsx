@@ -53,8 +53,20 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   document.body.textContent = ""
 })
-/** `shutdown` is the core being stopped for the install. */
-async function fixture(shutdown: () => Promise<void>) {
+const UPDATE = {
+  version: "2.0.0",
+  files: [{ url: "fixture.zip", sha512: "2.0.0" }],
+  releaseDate: "2026-10-01"
+}
+/**
+ * `shutdown` is the core being stopped for the install. `io` replaces parts
+ * of what the controller is given, and `check` is what a later check finds.
+ */
+async function fixture(
+  shutdown: () => Promise<void>,
+  io: Record<string, unknown> = {},
+  check: () => void = () => {}
+) {
   vi.useFakeTimers()
   const events: Record<string, (...args: any[]) => void> = {}
   const controller = createUpdaterController({
@@ -72,9 +84,13 @@ async function fixture(shutdown: () => Promise<void>) {
       on: (event: string, callback: any) => {
         events[event] = callback
       },
-      checkForUpdates: async () => ({}),
+      checkForUpdates: async () => {
+        check()
+        return {}
+      },
       quitAndInstall: () => {}
-    }
+    },
+    ...io
   } as any)
   Object.assign(window, {
     getCurrentOS: async () => ({ supportsAutoUpdate: true }),
@@ -93,11 +109,7 @@ async function fixture(shutdown: () => Promise<void>) {
   document.body.append(container)
   disposers.push(render(() => <Toaster />, container))
   await flush()
-  events["update-available"]({
-    version: "2.0.0",
-    files: [{ url: "fixture.zip", sha512: "2.0.0" }],
-    releaseDate: "2026-10-01"
-  })
+  events["update-available"](UPDATE)
   events["update-downloaded"]()
   await flush()
   /** Long past the time a pressed notice takes to close. */
@@ -105,13 +117,18 @@ async function fixture(shutdown: () => Promise<void>) {
     await vi.advanceTimersByTimeAsync(1000)
     await flush()
   }
+  /** The notices on screen, without one that is closing. */
+  const notices = () =>
+    [...container.querySelectorAll("[data-somoto-toast]")]
+      .filter((node) => node.getAttribute("data-removed") !== "true")
+      .map((node) => node.textContent ?? "")
   return {
-    /** The notices on screen, without one that is closing. */
-    visible: () =>
-      [...container.querySelectorAll("[data-somoto-toast]")]
-        .filter((node) => node.getAttribute("data-removed") !== "true")
-        .map((node) => node.textContent)
-        .join("\n"),
+    events,
+    controller,
+    visible: () => notices().join("\n"),
+    /** Each "Update failed" notice on screen. */
+    failures: () =>
+      notices().filter((text) => text.includes("app:_trn_update_failed")),
     settle,
     press: async (label: string, wait = true) => {
       const button = [...container.querySelectorAll("button")].find(
@@ -154,4 +171,63 @@ it("the ready notice asked for again right after Later stays on screen", async (
   await renderer!.manualCheckForUpdates("stable")
   await f.settle()
   expect(f.visible()).toContain("app:_trn_update_ready")
+})
+// A failure is said once. Two notices with the same words stack, and the one
+// behind is the one whose button installs again.
+it("a refused install whose update stays ready is said once, with Install Now", async () => {
+  // A deb or rpm install whose administrator password was refused.
+  const f = await fixture(neverStops, {
+    restart: () => {},
+    installInPlace: () => {
+      f.events.error(new Error("Command pkexec exited with code 127"))
+      return false
+    }
+  })
+  await f.press("app:_trn_update_install_button")
+  expect(f.failures()).toHaveLength(1)
+  expect(f.failures()[0]).toContain("app:_trn_update_install_button")
+})
+it("an install refused because the downloaded file is gone is said once, with Retry", async () => {
+  let downloaded = true
+  const f = await fixture(neverStops, { isDownloaded: () => downloaded })
+  downloaded = false
+  await f.press("app:_trn_update_install_button")
+  expect(f.failures()).toHaveLength(1)
+  expect(f.failures()[0]).toContain(
+    "app:_trn_update_download_unavailable_description"
+  )
+  expect(f.failures()[0]).toContain("general:_trn_retry")
+})
+it("a ready update lost to a later check that failed is said once, with Retry", async () => {
+  let downloaded = true
+  const f = await fixture(
+    neverStops,
+    { isDownloaded: () => downloaded },
+    () => {
+      // The check downloads the same update again, which replaces its file,
+      // and fails.
+      f.events["update-available"](UPDATE)
+      downloaded = false
+      f.events.error(new Error("Download failed"))
+    }
+  )
+  await f.controller.check("stable")
+  await f.settle()
+  expect(f.visible()).not.toContain("app:_trn_update_ready")
+  expect(f.failures()).toHaveLength(1)
+  expect(f.failures()[0]).toContain("general:_trn_retry")
+})
+it("an update that is gone once the core has stopped leaves the restart notice alone", async () => {
+  let downloaded = true
+  const f = await fixture(
+    async () => {
+      downloaded = false
+    },
+    { isDownloaded: () => downloaded }
+  )
+  await f.press("app:_trn_update_install_button")
+  expect(f.failures()).toHaveLength(1)
+  expect(f.failures()[0]).toContain(
+    "app:_trn_update_restart_required_description"
+  )
 })

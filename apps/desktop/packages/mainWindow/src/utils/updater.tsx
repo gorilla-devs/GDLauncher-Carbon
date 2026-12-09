@@ -161,13 +161,16 @@ interface InstallPresentation {
   reported?: boolean
 }
 let installingPresentation: InstallPresentation | undefined
+/** Shows the failure of an install or of a ready update. False when it is not
+ *  this one's to show: a newer update or another attempt has the notice. */
 function installationFailure(message: string, captured: InstallPresentation) {
   if (
     (pendingReady && pendingReady.id !== captured.id) ||
     ["downloading", "manual-update"].includes(lastUpdatePhase)
   )
-    return
-  if (installingPresentation && installingPresentation !== captured) return
+    return false
+  if (installingPresentation && installingPresentation !== captured)
+    return false
   if (installingPresentation === captured) installingPresentation = undefined
   captured.reported = true
   toast.error(t("app:_trn_update_failed"), {
@@ -187,6 +190,7 @@ function installationFailure(message: string, captured: InstallPresentation) {
             }
           }
   })
+  return true
 }
 export function showPendingUpdateToast() {
   const captured = pendingReady
@@ -337,7 +341,9 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
     setPendingUpdateVersion(null)
     setDownloadingVersion("...")
     setDownloadProgress(0)
-    toast.dismiss(updateNoticeId())
+    // A failure may take the notice's place instead: a notice closed and
+    // shown again under its id at once is removed a moment later.
+    if (stateData.state !== "error") toast.dismiss(updateNoticeId())
     // A check in progress leaves the manual download notice up; its result
     // decides whether the offer still stands.
     if (stateData.state !== "checking") toast.dismiss(TOAST_ID_MANUAL_UPDATE)
@@ -502,8 +508,9 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
       // disk, so the player is not sent to check their connection.
       const installerFailed =
         !!installingPresentation && stateData.error?.code === "update-failed"
+      let said = false
       if (installingPresentation)
-        installationFailure(
+        said = installationFailure(
           installerFailed
             ? t("app:_trn_update_install_failed_description")
             : updateErrorText(
@@ -513,7 +520,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
           installingPresentation
         )
       else if (previousReadyId !== undefined && !keepReady)
-        installationFailure(
+        said = installationFailure(
           updateErrorText(
             stateData.error,
             "app:_trn_update_prepare_failed_description"
@@ -524,8 +531,18 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
           }
         )
 
+      // An update that is gone leaves its notice only to a failure whose
+      // button checks again, which a stopped core makes pointless.
+      if (!keepReady && (!said || stateData.restartRequired))
+        toast.dismiss(updateNoticeId())
       if (stateData.restartRequired) {
         showRestartRequired()
+        break
+      }
+      // Said once: the notice above carries the reason, and the button that
+      // installs or checks again.
+      if (said) {
+        toast.dismiss(TOAST_ID_CHECKING)
         break
       }
       toast.error(i18n.t("app:_trn_update_failed"), {

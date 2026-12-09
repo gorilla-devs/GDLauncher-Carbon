@@ -215,9 +215,8 @@ it("a refused install shows the translated reason main published, not its Englis
   expect(f.ready().description).toBe(
     "app:_trn_update_download_unavailable_description"
   )
-  expect(f.shown("updater-checking")?.description).toBe(
-    "app:_trn_update_download_unavailable_description"
-  )
+  // Said once: no second notice repeats it.
+  expect(f.shown("updater-checking")).toBeUndefined()
 })
 it("an install failure main did not publish shows the general translated reason", async () => {
   const f = await fixture(
@@ -289,10 +288,9 @@ it("an install refused before anything stopped does not ask for a restart", asyn
   await f.ready().action!.onClick()
   await flush()
   expect(f.controller.getState().restartRequired).toBeUndefined()
-  expect(f.shown("updater-checking")).toMatchObject({
-    type: "error",
-    duration: 8000
-  })
+  expect(f.ready()).toMatchObject({ type: "error", duration: 8000 })
+  expect(f.ready().action.label).toBe("general:_trn_retry")
+  expect(f.shown("updater-checking")).toBeUndefined()
 })
 it("an AppImage in a folder GDLauncher cannot write to is refused with its reason before the core stops, and Install Now stays", async () => {
   let blocked = true
