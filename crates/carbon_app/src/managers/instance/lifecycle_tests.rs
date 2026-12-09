@@ -11235,8 +11235,10 @@ async fn play_on_an_installed_instance_does_not_wait_for_another_install() -> an
         .prepare_game(pending, Some(account()), None, false)
         .await?;
     // The launch moves on (here, as far as a test without the game's files
-    // gets), while the install stays where it was.
-    tokio::time::timeout(Duration::from_secs(10), async {
+    // gets), while the install stays where it was. The turn is held for the
+    // whole test, so the wait proves the same thing however long it is; a
+    // busy Windows runner has needed more than ten seconds to get here.
+    tokio::time::timeout(Duration::from_secs(60), async {
         while queue_state(&app, installed).await? == "queued" {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
