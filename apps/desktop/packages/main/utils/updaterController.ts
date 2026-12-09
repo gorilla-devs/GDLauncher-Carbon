@@ -39,6 +39,11 @@ function sameUpdate(a: UpdateInfo, b: UpdateInfo) {
 
 /** English reasons, for logs and the untranslated loading screen, why an
  *  install was refused before anything was stopped. */
+const FAILED_CHECK = {
+  message: "Failed to check for updates. Please retry.",
+  details: "",
+  code: "check-failed"
+} as const
 const BLOCKED_INSTALL: Partial<Record<UpdateErrorCode, string>> = {
   "install-folder-read-only":
     "GDLauncher cannot replace its AppImage because it cannot write to the folder the AppImage is in. Move the AppImage to a folder you own and open it from there, or download the new version from gdlauncher.com."
@@ -343,11 +348,15 @@ export function createUpdaterController(io: {
       state: "error",
       updateInfo: null,
       progress: 0,
-      error: {
-        message: "Update failed. Check your connection and retry.",
-        details: "",
-        code: "update-failed"
-      }
+      // With nothing downloading or installing, it was the check that failed.
+      error:
+        attempt || failed
+          ? {
+              message: "Update failed. Check your connection and retry.",
+              details: "",
+              code: "update-failed"
+            }
+          : FAILED_CHECK
     })
     // Keep synchronous failure ownership until quitAndInstall returns. A later
     // error releases admission only after known native download callbacks end.
@@ -439,11 +448,7 @@ export function createUpdaterController(io: {
             state: "error",
             updateInfo: null,
             progress: 0,
-            error: {
-              message: "Failed to check for updates. Please retry.",
-              details: "",
-              code: "check-failed"
-            }
+            error: FAILED_CHECK
           })
         }
         return {

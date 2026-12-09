@@ -502,6 +502,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
     case "error": {
       setIsCheckingForUpdates(false)
       isShowingDownloadToast = false
+      const wasManualCheck = isManualCheck()
       setIsManualCheck(false)
       // The core is stopped, so only a restart helps: its notice is the one
       // notice. After the restart a check offers the update again.
@@ -547,23 +548,36 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
         toast.dismiss(TOAST_ID_CHECKING)
         break
       }
-      toast.error(i18n.t("app:_trn_update_failed"), {
-        id: TOAST_ID_CHECKING,
-        description: installerFailed
-          ? t("app:_trn_update_install_failed_description")
-          : updateErrorText(
-              stateData.error,
-              "app:_trn_update_failed_description"
-            ),
-        duration: 8000,
-        closeButton: true,
-        action: !keepReady
-          ? {
-              label: i18n.t("general:_trn_retry"),
-              onClick: () => manualCheckForUpdates(lastReleaseChannel)
-            }
-          : undefined
-      })
+      // Nothing was downloading or installing: the release server could not
+      // be reached. The checks GDLauncher makes by itself, at launch and
+      // every 30 minutes, stay quiet and try again; a check the player asked
+      // for is answered.
+      const checkFailed = stateData.error?.code === "check-failed"
+      if (checkFailed && !wasManualCheck) break
+      toast.error(
+        i18n.t(
+          checkFailed
+            ? "app:_trn_update_check_failed"
+            : "app:_trn_update_failed"
+        ),
+        {
+          id: TOAST_ID_CHECKING,
+          description: installerFailed
+            ? t("app:_trn_update_install_failed_description")
+            : updateErrorText(
+                stateData.error,
+                "app:_trn_update_failed_description"
+              ),
+          duration: 8000,
+          closeButton: true,
+          action: !keepReady
+            ? {
+                label: i18n.t("general:_trn_retry"),
+                onClick: () => manualCheckForUpdates(lastReleaseChannel)
+              }
+            : undefined
+        }
+      )
       break
     }
   }

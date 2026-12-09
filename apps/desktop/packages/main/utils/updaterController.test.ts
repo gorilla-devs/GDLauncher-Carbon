@@ -509,8 +509,16 @@ describe("updater failures carry a translatable code", () => {
     await value.wrapper.check("stable")
     expect(value.wrapper.getState().error?.code).toBe("check-failed")
   })
-  it("an updater error event publishes update-failed", () => {
+  // electron-updater reports a release server it cannot reach as an error
+  // event too. Nothing was being downloaded or installed then.
+  it("an updater error before any update was found is a failed check", () => {
     const value = controller()
+    value.events.error(Error("synthetic unreachable release server"))
+    expect(value.wrapper.getState().error?.code).toBe("check-failed")
+  })
+  it("an updater error while an update downloads publishes update-failed", () => {
+    const value = controller()
+    value.events["update-available"](info)
     value.events.error(Error("synthetic download failure"))
     expect(value.wrapper.getState().error?.code).toBe("update-failed")
   })
