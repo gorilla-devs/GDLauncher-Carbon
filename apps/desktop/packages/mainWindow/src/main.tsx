@@ -39,6 +39,7 @@ import GDAnimation from "./gd_logo_animation.riv"
 import { GlobalStoreProvider } from "./components/GlobalStoreContext"
 import AuthLoadingOverlay from "./pages/Login/AuthLoadingOverlay"
 import { createLoadingStep } from "./utils/loadingStep"
+import { noticePosition } from "./utils/noticePosition"
 import { OnboardingProvider, SpotlightOverlay } from "./components/Onboarding"
 
 const BackendReadyContext = createContext<boolean>(false)
@@ -175,7 +176,7 @@ render(() => {
                 }
                 isBackendReady={true}
               />
-              <Toaster />
+              <Toaster position={noticePosition()} />
               <BackgroundLayer />
             </Match>
             <Match when={!isReady()}>

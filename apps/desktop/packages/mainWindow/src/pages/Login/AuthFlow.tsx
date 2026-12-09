@@ -23,6 +23,7 @@ import { useGDNavigate } from "@/managers/NavigationManager"
 import { rspc } from "@/utils/rspcClient"
 import { getCurrentOccasion } from "@/utils/occasions"
 import { wideLogoUrl } from "@/utils/logos"
+import { moveNoticesAside } from "@/utils/noticePosition"
 import BackgroundVideo from "/assets/images/login_background.webm"
 
 import "./styles/viewTransitions.css"
@@ -632,6 +633,9 @@ function AuthFlowContent() {
       handleExit(state.destination, state.showSeasonal)
     }
   })
+
+  // The panel's buttons are at the bottom left, where notices appear.
+  moveNoticesAside(() => sidebarShown() && flow.state().phase !== "exiting")
 
   // Handle back button visibility changes (step-based)
   createEffect(
