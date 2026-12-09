@@ -73,6 +73,11 @@ module.exports = {
   generateUpdatesFilesForAllChannels: true,
   copyright: `Copyright © ${new Date().getFullYear()} GorillaDevs Inc.`,
   publish,
+  // Builds without Overwolf's keys (local builds, pull requests from forks)
+  // finish unsigned instead of stopping. A release still must be signed:
+  // OW_REQUIRE_SIGNING, set where releases are built, makes a missing key
+  // stop the build.
+  overwolf: { requireSigning: false },
   asar: true,
   directories: {
     output: "release",
