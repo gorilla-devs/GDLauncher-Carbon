@@ -289,10 +289,11 @@ pub async fn prepare_modpack_from_zip_cancellable(
                 class_id
                     .clone()
                     .into_path(&instance_path, mc_version.clone(), &mc_manifest);
+            let file_name = plain_file_name(&mod_file.file_name, file_id);
 
             let existing_path = packinfo
                 .map(|packinfo| 'a: {
-                    let packinfo_path = format!("/mods/{}", mod_file.file_name);
+                    let packinfo_path = format!("/mods/{file_name}");
 
                     if let Some(pihashes) = packinfo.files.get(&packinfo_path) {
                         tracing::warn!(?pihashes, ?mod_file.hashes);
@@ -342,7 +343,7 @@ pub async fn prepare_modpack_from_zip_cancellable(
                     .download_url
                     .as_ref()
                     .ok_or(anyhow::anyhow!("Failed to get download url for mod"))?,
-                instance_path.join(&mod_file.file_name),
+                instance_path.join(&file_name),
             )
             .with_size(mod_file.file_length as u64)
             .with_checksum(checksum);
@@ -378,15 +379,16 @@ pub async fn prepare_modpack_from_zip_cancellable(
                         continue;
                     }
 
-                    let outpath = match file.enclosed_name() {
-                        Some(path) => match path.strip_prefix(&override_folder_name) {
-                            Ok(stripped) => Path::new(&override_full_path).join(stripped),
-                            // The name begins with the prefix string but is not inside the
-                            // overrides directory (e.g. "overrides-extra/..."); skip it instead
-                            // of panicking on the non-matching path component.
-                            Err(_) => continue,
-                        },
-                        None => continue,
+                    let Some(outpath) = override_destination(
+                        &override_full_path,
+                        &override_folder_name,
+                        file.enclosed_name(),
+                    ) else {
+                        tracing::warn!(
+                            "Skipping curseforge override entry `{}`: not inside the instance",
+                            file.name()
+                        );
+                        continue;
                     };
 
                     if (*file.name()).ends_with('/') {
@@ -572,5 +574,121 @@ mod stalled_lookup_tests {
             !target.get_data_path().exists(),
             "nothing was extracted for a cancelled setup"
         );
+    }
+}
+
+/// Where a pack's override entry goes in the instance, or `None` when it is
+/// not under the overrides folder or would land outside the instance: on
+/// Windows a drive (`C:\\…`, `C:x`) or a device path joined to a folder
+/// replaces that folder.
+fn override_destination(
+    instance_data: &Path,
+    overrides: &str,
+    entry: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    // The name may begin with the prefix string without being inside the
+    // overrides folder ("overrides-extra/..."): skipped.
+    let stripped = entry?.strip_prefix(overrides).ok()?.to_path_buf();
+    super::modrinth::secure_path_join(instance_data, &stripped).ok()
+}
+
+/// The name a pack's file is saved under, from the name the site sends: only
+/// its last part, so a name with folders in it stays in the pack's folder,
+/// and on Windows without what Windows refuses in a name. A name with nothing
+/// left is the file's id.
+fn plain_file_name(name: &str, file_id: i32) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let last = if cfg!(windows) {
+        last.replace(':', "_")
+            .trim_end_matches(['.', ' '])
+            .to_string()
+    } else {
+        last.to_string()
+    };
+    if last.is_empty() || last == "." || last == ".." || last.contains('\0') {
+        file_id.to_string()
+    } else {
+        last
+    }
+}
+
+#[cfg(test)]
+mod plain_file_name_tests {
+    use super::plain_file_name;
+
+    #[test]
+    fn an_ordinary_name_is_kept() {
+        assert_eq!(plain_file_name("sodium-0.5.13.jar", 7), "sodium-0.5.13.jar");
+        assert_eq!(
+            plain_file_name("Better Mod [1.20].jar", 7),
+            "Better Mod [1.20].jar"
+        );
+    }
+
+    #[test]
+    fn a_name_with_folders_keeps_only_its_last_part() {
+        assert_eq!(plain_file_name("../../evil.jar", 7), "evil.jar");
+        assert_eq!(plain_file_name("/etc/evil.jar", 7), "evil.jar");
+        assert_eq!(plain_file_name("C:\\Users\\me\\evil.jar", 7), "evil.jar");
+        assert_eq!(plain_file_name("..\\..\\evil.jar", 7), "evil.jar");
+    }
+
+    #[test]
+    fn a_name_with_nothing_left_is_the_file_id() {
+        for name in ["", ".", "..", "../", "mods/..", "a/.", "\\"] {
+            assert_eq!(plain_file_name(name, 4821337), "4821337", "{name:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_never_gets_a_drive_a_stream_or_a_dropped_ending() {
+        assert_eq!(plain_file_name("C:evil.jar", 7), "C_evil.jar");
+        assert_eq!(plain_file_name("mod.jar:stream", 7), "mod.jar_stream");
+        assert_eq!(plain_file_name("mod.jar. ", 7), "mod.jar");
+    }
+}
+
+#[cfg(test)]
+mod override_destination_tests {
+    use super::override_destination;
+    use std::path::{Path, PathBuf};
+
+    fn dest(entry: &str) -> Option<PathBuf> {
+        override_destination(
+            Path::new("instance"),
+            "overrides",
+            Some(PathBuf::from(entry)),
+        )
+    }
+
+    #[test]
+    fn an_override_lands_in_the_instance() {
+        assert_eq!(
+            dest("overrides/config/a.toml"),
+            Some(Path::new("instance").join("config/a.toml"))
+        );
+    }
+
+    #[test]
+    fn an_entry_outside_the_overrides_folder_is_skipped() {
+        assert_eq!(dest("overrides-extra/a.toml"), None);
+        assert_eq!(
+            override_destination(Path::new("instance"), "overrides", None),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_or_device_path_is_skipped_on_windows() {
+        for entry in [
+            "overrides/C:\\Users\\Public\\x.txt",
+            "overrides/C:x.txt",
+            "overrides/\\\\?\\C:\\x.txt",
+            "overrides/\\x.txt",
+        ] {
+            assert_eq!(dest(entry), None, "{entry}");
+        }
     }
 }

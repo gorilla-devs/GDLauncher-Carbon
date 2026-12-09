@@ -136,7 +136,9 @@ pub async fn process_curseforge_server_pack(
     let temp_dir = tempfile::Builder::new()
         .prefix("gdl-server-pack-")
         .tempdir()?;
-    let zip_path = temp_dir.path().join(&file_info.data.file_name);
+    // Its own name, never the one CurseForge sends: that is not checked and
+    // could point out of this download's own folder.
+    let zip_path = temp_dir.path().join("server-pack.zip");
 
     let mut request = app.reqwest_client.get(download_url);
     // CurseForge rejects unauthenticated CDN downloads; this fetch streams directly
@@ -291,7 +293,9 @@ pub async fn process_modrinth_server_pack(
 
     anyhow::ensure!(!cancel.is_cancelled(), "Server archive download cancelled");
     let temp_dir = tempfile::Builder::new().prefix("gdl-mrpack-").tempdir()?;
-    let mrpack_path = temp_dir.path().join(&mrpack_file.filename);
+    // Its own name, never the one Modrinth sends: that is not checked and
+    // could point out of this download's own folder.
+    let mrpack_path = temp_dir.path().join("server-pack.mrpack");
 
     let response = crate::managers::runtime_lifecycle::wait_or_cancel(cancel, async {
         app.reqwest_client
