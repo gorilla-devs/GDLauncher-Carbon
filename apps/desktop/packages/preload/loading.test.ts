@@ -2,6 +2,7 @@
 import { it, expect, vi, beforeEach } from "vitest"
 import path from "node:path"
 import { RESET_CONFIRM_GUARD_MS } from "./resetButton"
+import { backupDateLine } from "./restoreButton"
 const bridge = vi.hoisted(() => ({
   api: {} as Record<string, any>,
   invoke: vi.fn(),
@@ -98,7 +99,7 @@ it.each([
   ["storage", "free space"],
   ["corruption", "corrupt"],
   ["version", "compatible"],
-  ["downgrade", "downgrade"],
+  ["downgrade", "could not change it back"],
   ["unknown", "known cause"],
   [undefined, "last resort"]
 ])(
@@ -126,13 +127,107 @@ it("Restart, Open Folder and supplied Restore keep their actual IPC controls", a
     "openFolder",
     `/synthetic/runtime${path.sep}gdl_conf.db`
   )
-  await bridge.api.fatalError(
-    "failure",
-    "CoreModule",
-    "/synthetic/runtime/gdl_conf.pre-downgrade.db",
-    "downgrade"
-  )
+  await bridge.api.fatalError("failure", "CoreModule", BACKUP, "downgrade")
   expect(document.querySelector("#restore-snapshot-btn")).not.toBeNull()
+})
+const BACKUP = {
+  path: "/synthetic/runtime/gdl_conf.backup-stable.db",
+  takenAt: 1763985600000
+}
+it("dates the backup as day, short month and year in English, in the viewer's time zone", () => {
+  // The day in this machine's time zone, written out by hand.
+  const local = new Date(BACKUP.takenAt)
+  const month = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec"
+  ][local.getMonth()]
+  expect(backupDateLine(BACKUP.takenAt)).toBe(
+    `Copy from ${local.getDate()} ${month} ${local.getFullYear()}. Sign-ins and settings changed since then are not included.`
+  )
+})
+it("dates the backup in English whatever the system language", () => {
+  const original = Date.prototype.toLocaleDateString
+  // What a Russian system gives when no language is asked for.
+  const spy = vi
+    .spyOn(Date.prototype, "toLocaleDateString")
+    .mockImplementation(function (this: Date, locales, options) {
+      return original.call(this, locales ?? "ru-RU", options)
+    })
+  try {
+    expect(backupDateLine(BACKUP.takenAt)).toMatch(
+      /^Copy from \d{1,2} [A-Z][a-z]{2} \d{4}\. /
+    )
+  } finally {
+    spy.mockRestore()
+  }
+})
+it.each([
+  [
+    BACKUP,
+    "A newer GDLauncher changed the database and this version could not change it back. Restore the previous database, or go back to the newer version."
+  ],
+  [
+    undefined,
+    "A newer GDLauncher changed the database and this version could not change it back. Go back to the newer version."
+  ]
+])(
+  "a failed downgrade advises only what is offered (backup %#)",
+  async (backup, advice) => {
+    await bridge.api.fatalError("failure", "CoreModule", backup, "downgrade")
+    expect(document.querySelector("#db-recovery-advice")!.textContent).toBe(
+      advice
+    )
+  }
+)
+it.each(["version", "downgrade"])(
+  "a %s refusal with a backup leads with Restore Previous Database and its date",
+  async (category) => {
+    await bridge.api.fatalError("failure", "CoreModule", BACKUP, category)
+    const restore = document.querySelector("#restore-snapshot-btn")!
+    const step = restore.closest("[data-recovery-step]")!
+    expect(step.textContent).toContain("Restore Previous Database")
+    expect(step.textContent).toContain(backupDateLine(BACKUP.takenAt))
+    // Every other step of the screen comes after it.
+    const steps = document.querySelectorAll("[data-recovery-step]")
+    expect(steps[0]).toBe(step)
+    for (const other of ["#restart-btn", "#check-updates-btn", "#reset-db-btn"])
+      expect(
+        restore.compareDocumentPosition(document.querySelector(other)!) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+  }
+)
+it("nothing is restored until Restore is pressed, and then once with the backup's path", async () => {
+  await bridge.api.fatalError("failure", "CoreModule", BACKUP, "version")
+  const restores = () =>
+    bridge.invoke.mock.calls.filter(
+      (call) => call[0] === "restoreDbSnapshotAndRestart"
+    )
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(restores()).toEqual([])
+  bridge.invoke.mockImplementation(() => new Promise(() => {}))
+  const button = document.querySelector<HTMLButtonElement>(
+    "#restore-snapshot-btn"
+  )!
+  button.click()
+  button.click()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(restores()).toEqual([["restoreDbSnapshotAndRestart", BACKUP.path]])
+})
+it("a refusal without a backup has no restore step", async () => {
+  await bridge.api.fatalError("failure", "CoreModule", undefined, "version")
+  expect(document.querySelector("#restore-snapshot-btn")).toBeNull()
+  expect(document.body.textContent).not.toContain("Restore Previous Database")
 })
 it.each(["fatal"])(
   "%s rejected reset IPC is safe and retryable; success remains busy",

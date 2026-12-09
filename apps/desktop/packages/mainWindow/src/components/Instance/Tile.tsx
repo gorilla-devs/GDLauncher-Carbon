@@ -115,6 +115,18 @@ const Tile = (props: Props) => {
       ? props.instance.status.value
       : undefined
 
+  // The file is fine, only written by a newer launcher: the tile says so
+  // instead of calling the instance broken.
+  const needsNewerVersion = () => {
+    const status = props.instance.status
+    return (
+      status.status === "invalid" &&
+      typeof status.value === "object" &&
+      "JsonError" in status.value &&
+      status.value.JsonError.type_ === "NewerFormat"
+    )
+  }
+
   // An instance whose instance.json is missing or broken can't run or be
   // edited: its menu keeps Open folder, Favorite and Delete.
   const unavailable = () =>
@@ -410,6 +422,7 @@ const Tile = (props: Props) => {
           isBusy={false}
           isDeleting={!!props.isDeleting}
           isInvalid={props.isInvalid}
+          needsNewerVersion={needsNewerVersion()}
           failError={props.failError}
           onDismissError={props.onDismissError}
           percentage={props.percentage}

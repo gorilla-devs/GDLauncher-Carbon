@@ -9,12 +9,22 @@ import {
   syncDirectory,
   type RestoreOutcome
 } from "./databaseRestore"
+import {
+  BACKUPS,
+  DATABASE,
+  DATABASE_SIDECARS,
+  PRE_UNDO_SNAPSHOT,
+  RESTORED_MARKER
+} from "./databaseFiles"
 
-const NAMES = [
-  "gdl_conf.db",
-  "gdl_conf.db-wal",
-  "gdl_conf.db-shm",
-  "gdl_conf.pre-downgrade.db"
+// The update backups and the restored marker move with the database: a backup
+// of a database that was reset away must not be offered later or keep its tokens.
+const NAMES: string[] = [
+  DATABASE,
+  ...DATABASE_SIDECARS,
+  PRE_UNDO_SNAPSHOT,
+  ...BACKUPS,
+  RESTORED_MARKER
 ]
 interface Identity {
   dev: number

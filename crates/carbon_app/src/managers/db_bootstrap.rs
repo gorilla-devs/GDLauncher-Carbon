@@ -1,6 +1,10 @@
 use super::{java::JavaManager, settings::terms_and_privacy::TermsAndPrivacy};
 use crate::app_version::APP_VERSION;
+use carbon_repos::backup::{
+    BackupFailure, BackupOutcome, Channel, Opener, RESTORED_MARKER, UsableBackup, snapshot_path_for,
+};
 use carbon_repos::compat::{MigrationSet, OpenVerdict, RefusalKind};
+use carbon_repos::database_open::{OpenReport, OpenRequest, OpenStep};
 use carbon_repos::db_error::{DbError, DbResult};
 use carbon_repos::repos::app_configuration::{self as app_config_repo, AppConfigurationPatch};
 use carbon_repos::repos::frontend_preference as frontend_pref_repo;
@@ -19,7 +23,7 @@ pub enum DatabaseError {
     BackwardsMigration,
     #[error("database history diverged from this build at migration {0}")]
     Diverged(i32),
-    #[error("database downgrade failed and was rolled back{}", .0.as_ref().map(|p| format!("; a snapshot was preserved at {p}")).unwrap_or_default())]
+    #[error("database downgrade failed and was rolled back{}", .0.as_ref().map(|p| format!("; a copy from before the update can be restored from {p}")).unwrap_or_default())]
     DowngradeFailed(Option<String>),
     #[error("database file is corrupt or not a database")]
     Corrupt,
@@ -52,14 +56,34 @@ impl DatabaseError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DbStatus {
     Downgraded,
-    BackwardsMigration,
-    Diverged(i32),
-    /// Carries the pre-downgrade snapshot only when restoring it would change
-    /// the database; the recovery screen hides its restore rung without one.
-    DowngradeFailed(Option<String>),
+    /// The three refusals a backup can answer carry the one this build can
+    /// open, if any; the recovery screen hides its restore step without one.
+    BackwardsMigration(Option<Offer>),
+    Diverged(i32, Option<Offer>),
+    DowngradeFailed(Option<Offer>),
     Corrupt,
     MigrationFailed,
     OpenFailed(DbRecoveryCause),
+}
+
+/// A backup the startup screen can offer: its path, and when it was taken in
+/// milliseconds since the Unix epoch.
+type Offer = (String, i64);
+
+fn offer_of(backup: UsableBackup) -> Offer {
+    let taken_at = backup
+        .taken_at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    (backup.path.display().to_string(), taken_at)
+}
+
+/// `event`, followed by the offer when there is one: `|<path>|<taken at>`.
+fn refusal_line(event: &str, offer: &Option<Offer>) -> String {
+    match offer {
+        Some((path, taken_at)) => format!("_STATUS_:{event}|{path}|{taken_at}"),
+        None => format!("_STATUS_:{event}"),
+    }
 }
 
 /// Recovery guidance uses SQLite primary codes and typed refusals, never
@@ -110,12 +134,9 @@ impl DbStatus {
     fn status_line(&self) -> String {
         match self {
             DbStatus::Downgraded => "_STATUS_:DB_DOWNGRADED".to_string(),
-            DbStatus::BackwardsMigration => "_STATUS_:BACKWARDS_MIGRATION".to_string(),
-            DbStatus::Diverged(_) => "_STATUS_:DB_DIVERGED".to_string(),
-            DbStatus::DowngradeFailed(Some(path)) => {
-                format!("_STATUS_:DB_DOWNGRADE_FAILED|{path}")
-            }
-            DbStatus::DowngradeFailed(None) => "_STATUS_:DB_DOWNGRADE_FAILED".to_string(),
+            DbStatus::BackwardsMigration(offer) => refusal_line("BACKWARDS_MIGRATION", offer),
+            DbStatus::Diverged(_, offer) => refusal_line("DB_DIVERGED", offer),
+            DbStatus::DowngradeFailed(offer) => refusal_line("DB_DOWNGRADE_FAILED", offer),
             DbStatus::Corrupt => "_STATUS_:DB_CORRUPT".to_string(),
             DbStatus::MigrationFailed => "_STATUS_:DB_MIGRATION_FAILED".to_string(),
             DbStatus::OpenFailed(cause) => format!("_STATUS_:DB_MIGRATION_FAILED|{}", cause.wire()),
@@ -127,9 +148,11 @@ impl DbStatus {
     /// never reaches this path.
     fn into_error(self) -> anyhow::Error {
         match self {
-            DbStatus::BackwardsMigration => DatabaseError::BackwardsMigration.into(),
-            DbStatus::Diverged(v) => DatabaseError::Diverged(v).into(),
-            DbStatus::DowngradeFailed(p) => DatabaseError::DowngradeFailed(p).into(),
+            DbStatus::BackwardsMigration(_) => DatabaseError::BackwardsMigration.into(),
+            DbStatus::Diverged(v, _) => DatabaseError::Diverged(v).into(),
+            DbStatus::DowngradeFailed(offer) => {
+                DatabaseError::DowngradeFailed(offer.map(|(path, _)| path)).into()
+            }
             DbStatus::Corrupt => DatabaseError::Corrupt.into(),
             DbStatus::MigrationFailed | DbStatus::OpenFailed(_) | DbStatus::Downgraded => {
                 DatabaseError::MigrationFailed.into()
@@ -144,27 +167,75 @@ fn emit_status(status: &DbStatus) {
     crate::launcher::tell(status.status_line());
 }
 
-/// Maps the runner outcome to the funnel. `Ok(None)` proceeds silently;
+/// Maps the open's report to the funnel. `Ok(None)` proceeds silently;
 /// `Ok(Some(_))` is a non-fatal info line to emit; `Err(_)` is a fatal status to
 /// emit before aborting. Pure over its input, so the mapping is unit-tested per
 /// class — the "emission per class" assertion.
-fn classify_open(result: DbResult<OpenVerdict>) -> Result<Option<DbStatus>, DbStatus> {
-    match result {
-        Ok(OpenVerdict::Proceed) => Ok(None),
-        Ok(OpenVerdict::Downgraded) => Ok(Some(DbStatus::Downgraded)),
-        Ok(OpenVerdict::Refuse(RefusalKind::BackwardsMigration)) => {
-            Err(DbStatus::BackwardsMigration)
+fn classify_open(result: DbResult<OpenReport>) -> Result<Option<DbStatus>, DbStatus> {
+    let report = match result {
+        Ok(report) => report,
+        Err(e) if is_corruption(&e) => return Err(DbStatus::Corrupt),
+        Err(e) => {
+            return Err(recovery_cause(&e)
+                .map(DbStatus::OpenFailed)
+                .unwrap_or(DbStatus::MigrationFailed));
         }
-        Ok(OpenVerdict::Refuse(RefusalKind::Diverged { version })) => {
-            Err(DbStatus::Diverged(version))
+    };
+    let offer = report.offer.map(offer_of);
+    match report.verdict {
+        OpenVerdict::Proceed => Ok(None),
+        OpenVerdict::Downgraded => Ok(Some(DbStatus::Downgraded)),
+        OpenVerdict::Refuse(RefusalKind::BackwardsMigration) => {
+            Err(DbStatus::BackwardsMigration(offer))
         }
-        Ok(OpenVerdict::Refuse(RefusalKind::DowngradeFailed { snapshot_path })) => Err(
-            DbStatus::DowngradeFailed(snapshot_path.map(|p| p.display().to_string())),
+        OpenVerdict::Refuse(RefusalKind::Diverged { version }) => {
+            Err(DbStatus::Diverged(version, offer))
+        }
+        OpenVerdict::Refuse(RefusalKind::DowngradeFailed) => Err(DbStatus::DowngradeFailed(offer)),
+    }
+}
+
+/// Logs what became of the backup this open called for. One that could not
+/// be written was logged where it failed, with its path; here it is sent to
+/// Sentry. The start goes on either way.
+fn report_backup(backup: &BackupOutcome) {
+    match backup {
+        BackupOutcome::Written(path) => debug!("Backed up the database to {}", path.display()),
+        BackupOutcome::KeptExisting(path) => debug!(
+            "Kept the existing backup {}: the build that last opened the database could not open a newer copy",
+            path.display()
         ),
-        Err(e) if is_corruption(&e) => Err(DbStatus::Corrupt),
-        Err(e) => Err(recovery_cause(&e)
-            .map(DbStatus::OpenFailed)
-            .unwrap_or(DbStatus::MigrationFailed)),
+        BackupOutcome::NotNeeded => {}
+        BackupOutcome::Failed(failure) => {
+            sentry::capture_event(backup_failure_event(failure));
+        }
+    }
+}
+
+/// The Sentry message of every backup that could not be written. It names no
+/// path, which holds the user's name, so one issue gathers them all.
+const BACKUP_FAILED: &str = "The backup before the update could not be written";
+
+/// The Sentry event for a backup that could not be written: the fixed
+/// message, with what failed as extra data.
+fn backup_failure_event(failure: &BackupFailure) -> sentry::protocol::Event<'static> {
+    let mut extra = sentry::protocol::Map::new();
+    extra.insert("kind".to_string(), failure.kind.clone().into());
+    if let Some(code) = failure.code {
+        extra.insert("code".to_string(), code.into());
+    }
+    sentry::protocol::Event {
+        message: Some(BACKUP_FAILED.to_string()),
+        level: sentry::Level::Warning,
+        extra,
+        ..Default::default()
+    }
+}
+
+/// The status line that tells the launcher a step of the open is under way.
+fn step_line(step: OpenStep) -> &'static str {
+    match step {
+        OpenStep::UpdatingData => "_STATUS_:UpdatingData",
     }
 }
 
@@ -182,22 +253,13 @@ fn is_corruption(err: &DbError) -> bool {
     )
 }
 
-/// The pre-downgrade snapshot path beside the database file (matching
-/// `carbon_repos::compat`): `<stem>.pre-downgrade.db`.
-fn snapshot_path_for(db_path: &Path) -> PathBuf {
-    let stem = db_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("gdl_conf");
-    db_path.with_file_name(format!("{stem}.pre-downgrade.db"))
-}
-
 /// Snapshot retention: keep the single most recent pre-downgrade
 /// snapshot, delete it after the next fully-successful launch. Called once this
 /// build has opened the database cleanly; a snapshot older than `session_start`
 /// is from an earlier session and is now safe to drop, while one created during
-/// this session's own down-run is newer and kept so the user can still roll back
-/// to it.
+/// this session's own down-run is newer and kept. Nothing restores it: it stays
+/// beside the database for manual recovery until the next start that opens the
+/// database cleanly removes it here.
 fn cleanup_stale_snapshot(db_path: &Path, session_start: SystemTime) {
     let snapshot = snapshot_path_for(db_path);
     let Ok(modified) = std::fs::metadata(&snapshot).and_then(|m| m.modified()) else {
@@ -241,13 +303,18 @@ pub(super) async fn load_and_migrate(
 ) -> Result<LoadedDb, anyhow::Error> {
     // Captured before the runner can take a pre-downgrade snapshot, so
     // `cleanup_stale_snapshot` can tell a snapshot made during THIS session
-    // (keep — the user may still roll back to it) from one left by an earlier
-    // session (delete now that the database opens cleanly).
+    // (kept for manual recovery until the next clean start) from one left by
+    // an earlier session (deleted now that the database opens cleanly).
     let session_start = SystemTime::now();
 
     let runtime_path = dunce::simplified(&runtime_path);
 
     let db_path = runtime_path.join("gdl_conf.db");
+
+    // The main process leaves this marker when it restored a backup over the
+    // database. Its existence is the signal; what it says is not read.
+    let restored_marker = db_path.with_file_name(RESTORED_MARKER);
+    let restored = restored_marker.exists();
 
     let (migration_set, _migration_count) = carbon_repos::get_migrations();
 
@@ -255,14 +322,21 @@ pub(super) async fn load_and_migrate(
 
     debug!("Starting migration procedure");
 
-    // The runner applies pending migrations forward, overlays a newer
-    // additive schema, or steps a newer breaking schema back down under a
-    // verified snapshot. Every outcome funnels through `classify_open` into a
-    // single `_STATUS_:` line: a fatal outcome emits and aborts; a
-    // successful down-run emits the non-fatal `DB_DOWNGRADED` info line and
-    // continues. `BACKWARDS_MIGRATION` keeps its exact meaning — a database
-    // ahead of this build with no downgrade metadata (a pre-floor database).
-    match classify_open(migrate_db(&db_path, &migration_set)) {
+    // `open_database` backs up, applies pending migrations forward, overlays
+    // a newer additive schema, or steps a newer breaking schema back down,
+    // and on a refusal names a backup this build can open. Every outcome
+    // funnels through `classify_open` into a single `_STATUS_:` line: a fatal
+    // outcome emits and aborts; a successful down-run emits the non-fatal
+    // `DB_DOWNGRADED` info line and continues. `BACKWARDS_MIGRATION` keeps its
+    // exact meaning — a database ahead of this build with no downgrade
+    // metadata (a pre-floor database).
+    let opened = migrate_db(&db_path, &migration_set, &mut |line| {
+        crate::launcher::tell(line)
+    });
+    if let Ok(report) = &opened {
+        report_backup(&report.backup);
+    }
+    match classify_open(opened) {
         Ok(info) => {
             if let Some(status) = info {
                 emit_status(&status);
@@ -287,7 +361,17 @@ pub(super) async fn load_and_migrate(
             .map_err(|e| anyhow::anyhow!("failed to open sqlite executor: {e}"))?,
     );
 
-    seed_init_db(&db, latest_consent_sha).await?;
+    let restored_channel = if restored {
+        restored_release_channel(APP_VERSION)
+    } else {
+        None
+    };
+    seed_init_db(&db, latest_consent_sha, restored_channel).await?;
+
+    // Kept until here, so a refused or failed open still offers no backup.
+    if restored {
+        remove_restored_marker(&restored_marker);
+    }
 
     // Reached the successful-open point: drop a snapshot
     // left by an earlier session now that this build has opened the database
@@ -298,13 +382,17 @@ pub(super) async fn load_and_migrate(
     Ok(LoadedDb { db })
 }
 
-/// Runs the migration runner behind the status funnel: opens the migration
-/// connection, hardens sidecar permissions, applies the legacy
-/// `_prisma_migrations` shim, then hands off to the bidirectional runner (spec
-/// §9). Every step returns through `DbResult` so corruption or a runner refusal
-/// is classified into a single `_STATUS_:` line by the caller — no fatal step
+/// Opens the migration connection, hardens sidecar permissions, and hands the
+/// database to [`MigrationSet::open_database`], which runs the whole open
+/// sequence. A step worth showing is passed to `tell` as its status line.
+/// Every step returns through `DbResult` so corruption or a refusal is
+/// classified into a single `_STATUS_:` line by the caller — no fatal step
 /// bypasses the funnel.
-fn migrate_db(db_path: &Path, migration_set: &MigrationSet) -> DbResult<OpenVerdict> {
+fn migrate_db(
+    db_path: &Path,
+    migration_set: &MigrationSet,
+    tell: &mut dyn FnMut(&str),
+) -> DbResult<OpenReport> {
     let mut conn = rusqlite::Connection::open(db_path)?;
     // Ride out a transient lock (an AV scan, a backup tool, or a just-exiting
     // previous instance) rather than failing the migration instantly.
@@ -331,16 +419,32 @@ fn migrate_db(db_path: &Path, migration_set: &MigrationSet) -> DbResult<OpenVerd
 
     // Journal-mode changes cannot run inside the atomic history conversion.
     conn.pragma_update(None, "journal_mode", &"WAL")?;
-    migration_set.convert_legacy_history(&mut conn)?;
 
-    debug!("Running bidirectional migration runner");
+    debug!("Opening the database");
 
-    let verdict = migration_set.open(&mut conn, db_path)?;
+    let report = migration_set.open_database(
+        &mut conn,
+        OpenRequest {
+            db_path,
+            this_build: Opener {
+                version: APP_VERSION.to_string(),
+                migrations: migration_set.count(),
+            },
+            now: SystemTime::now(),
+            announce: &mut |step| tell(step_line(step)),
+        },
+    )?;
 
     debug!("Closing migration connection");
     conn.close().map_err(|(_, e)| DbError::Sqlite(e))?;
 
-    Ok(verdict)
+    Ok(report)
+}
+
+/// The verdict of opening the database at `db_path`, telling nothing.
+#[cfg(test)]
+fn open_verdict(db_path: &Path, migration_set: &MigrationSet) -> DbResult<OpenVerdict> {
+    migrate_db(db_path, migration_set, &mut |_| {}).map(|report| report.verdict)
 }
 
 /// Runs the FK sweep and returns whether the runtime pools should
@@ -435,9 +539,36 @@ pub fn is_in_beta_prompt_cohort(installation_id: &str, percentage: f64) -> bool 
     normalized < percentage
 }
 
+/// The release channel a just-restored database takes: the channel of the
+/// build running it, so a restored stable copy does not update straight back
+/// to the beta it was taken under. `None` for a snapshot build, which has no
+/// release channel of its own to set.
+fn restored_release_channel(app_version: &str) -> Option<&'static str> {
+    match Channel::of_version(app_version) {
+        Channel::Snapshot => None,
+        channel => Some(channel.as_str()),
+    }
+}
+
+/// Removes the marker the main process left when it restored a backup, once
+/// this build has opened the restored database cleanly. One that cannot be
+/// removed is only logged.
+fn remove_restored_marker(marker: &Path) {
+    match std::fs::remove_file(marker) {
+        Ok(()) => debug!("Removed the restore marker {}", marker.display()),
+        Err(e) => tracing::warn!(
+            "Failed to remove the restore marker {}: {e}",
+            marker.display()
+        ),
+    }
+}
+
+/// Fills in the app configuration this build needs. `restored_channel`, when
+/// set, is the release channel a database just restored from a backup takes.
 async fn seed_init_db(
     db: &carbon_repos::db_exec::Db,
     latest_consent_sha: Option<String>,
+    restored_channel: Option<&str>,
 ) -> Result<(), anyhow::Error> {
     let release_channel = match APP_VERSION {
         v if v.contains("alpha") => "alpha",
@@ -504,6 +635,12 @@ async fn seed_init_db(
         patch.release_channel = Some(String::from(release_channel));
     }
 
+    // A database just restored from a backup takes the running build's
+    // channel, over whatever the backup or the forcing above would leave.
+    if let Some(channel) = restored_channel {
+        patch.release_channel = Some(channel.to_string());
+    }
+
     // Emit status for frontend progress tracking
     crate::launcher::tell("_STATUS_:VerifyingTermsAndPrivacy");
 
@@ -541,6 +678,7 @@ async fn seed_init_db(
 #[cfg(test)]
 mod test {
     use super::*;
+    use carbon_repos::compat::OpenPlan;
 
     // --- Status funnel: every fatal DB class maps to
     // exactly one `_STATUS_:` line. `emit_status` is a single `println!` of
@@ -591,8 +729,12 @@ mod test {
         std::fs::create_dir(&path).unwrap();
         let snapshot = snapshot_path_for(&path);
         std::fs::write(&snapshot, b"synthetic previous snapshot").unwrap();
-        let status =
-            classify_open(migrate_db(&path, &carbon_repos::get_migrations().0)).unwrap_err();
+        let status = classify_open(migrate_db(
+            &path,
+            &carbon_repos::get_migrations().0,
+            &mut |_| {},
+        ))
+        .unwrap_err();
         assert_eq!(status.status_line(), "_STATUS_:DB_MIGRATION_FAILED|access");
         assert_eq!(
             std::fs::read(snapshot).unwrap(),
@@ -609,8 +751,12 @@ mod test {
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE kept(value TEXT); INSERT INTO kept VALUES('synthetic'); BEGIN IMMEDIATE").unwrap();
         let snapshot = snapshot_path_for(&path);
         std::fs::write(&snapshot, b"prior snapshot").unwrap();
-        let status =
-            classify_open(migrate_db(&path, &carbon_repos::get_migrations().0)).unwrap_err();
+        let status = classify_open(migrate_db(
+            &path,
+            &carbon_repos::get_migrations().0,
+            &mut |_| {},
+        ))
+        .unwrap_err();
         assert_eq!(status.status_line(), "_STATUS_:DB_MIGRATION_FAILED|locked");
         assert_eq!(
             conn.query_row("SELECT value FROM kept", [], |r| r.get::<_, String>(0))
@@ -633,7 +779,11 @@ mod test {
             conn.execute_batch("ROLLBACK").unwrap();
         });
         assert_eq!(
-            classify_open(migrate_db(&path, &carbon_repos::get_migrations().0)),
+            classify_open(migrate_db(
+                &path,
+                &carbon_repos::get_migrations().0,
+                &mut |_| {}
+            )),
             Ok(None)
         );
         unlock.join().unwrap();
@@ -646,18 +796,28 @@ mod test {
         );
     }
 
+    /// The offer the status line tests carry: 2025-11-24 00:00 UTC.
+    fn offer() -> Option<(String, i64)> {
+        Some((
+            "/tmp/gdl_conf.backup-stable.db".to_string(),
+            1_763_942_400_000,
+        ))
+    }
+
     #[test]
     fn status_lines_are_format_locked_per_class() {
         assert_eq!(DbStatus::Downgraded.status_line(), "_STATUS_:DB_DOWNGRADED");
         assert_eq!(
-            DbStatus::BackwardsMigration.status_line(),
+            DbStatus::BackwardsMigration(None).status_line(),
             "_STATUS_:BACKWARDS_MIGRATION"
         );
-        assert_eq!(DbStatus::Diverged(7).status_line(), "_STATUS_:DB_DIVERGED");
         assert_eq!(
-            DbStatus::DowngradeFailed(Some("/tmp/gdl_conf.pre-downgrade.db".to_string()))
-                .status_line(),
-            "_STATUS_:DB_DOWNGRADE_FAILED|/tmp/gdl_conf.pre-downgrade.db"
+            DbStatus::Diverged(7, None).status_line(),
+            "_STATUS_:DB_DIVERGED"
+        );
+        assert_eq!(
+            DbStatus::DowngradeFailed(None).status_line(),
+            "_STATUS_:DB_DOWNGRADE_FAILED"
         );
         assert_eq!(DbStatus::Corrupt.status_line(), "_STATUS_:DB_CORRUPT");
         assert_eq!(
@@ -667,49 +827,76 @@ mod test {
     }
 
     #[test]
-    fn downgrade_failed_line_omits_the_payload_when_there_is_no_snapshot() {
-        // The recovery screen keys its restore rung off the payload's presence,
-        // so a rolled-back down-run must emit the bare event: restoring a
-        // snapshot identical to the database loops on the recommended action.
+    fn a_refusal_with_an_offer_names_the_backup_and_when_it_was_taken() {
         assert_eq!(
-            DbStatus::DowngradeFailed(None).status_line(),
-            "_STATUS_:DB_DOWNGRADE_FAILED"
+            DbStatus::BackwardsMigration(offer()).status_line(),
+            "_STATUS_:BACKWARDS_MIGRATION|/tmp/gdl_conf.backup-stable.db|1763942400000"
+        );
+        assert_eq!(
+            DbStatus::Diverged(7, offer()).status_line(),
+            "_STATUS_:DB_DIVERGED|/tmp/gdl_conf.backup-stable.db|1763942400000"
+        );
+        assert_eq!(
+            DbStatus::DowngradeFailed(offer()).status_line(),
+            "_STATUS_:DB_DOWNGRADE_FAILED|/tmp/gdl_conf.backup-stable.db|1763942400000"
         );
     }
 
     #[test]
-    fn downgrade_failed_line_carries_a_windows_path_verbatim() {
-        // The snapshot payload can contain a drive-letter colon; Electron parses
-        // it by stripping the `_STATUS_:` prefix, so the path travels intact.
-        let path = "C:\\Users\\gd\\gdl_conf.pre-downgrade.db";
+    fn an_offer_carries_a_windows_path_verbatim() {
+        // The path can contain a drive-letter colon; Electron parses it by
+        // stripping the `_STATUS_:` prefix, so the path travels intact.
+        let path = "C:\\Users\\gd\\gdl_conf.backup-beta.db";
         assert_eq!(
-            DbStatus::DowngradeFailed(Some(path.to_string())).status_line(),
-            format!("_STATUS_:DB_DOWNGRADE_FAILED|{path}")
+            DbStatus::DowngradeFailed(Some((path.to_string(), 1_763_942_400_000))).status_line(),
+            format!("_STATUS_:DB_DOWNGRADE_FAILED|{path}|1763942400000")
         );
+    }
+
+    /// The report of an open that ended in `verdict` with `offer`.
+    fn report(verdict: OpenVerdict, offer: Option<UsableBackup>) -> OpenReport {
+        OpenReport {
+            plan: OpenPlan::Current,
+            verdict,
+            backup: BackupOutcome::NotNeeded,
+            offer,
+        }
     }
 
     #[test]
     fn classify_open_maps_each_class() {
-        assert_eq!(classify_open(Ok(OpenVerdict::Proceed)), Ok(None));
         assert_eq!(
-            classify_open(Ok(OpenVerdict::Downgraded)),
+            classify_open(Ok(report(OpenVerdict::Proceed, None))),
+            Ok(None)
+        );
+        assert_eq!(
+            classify_open(Ok(report(OpenVerdict::Downgraded, None))),
             Ok(Some(DbStatus::Downgraded))
         );
         assert_eq!(
-            classify_open(Ok(OpenVerdict::Refuse(RefusalKind::BackwardsMigration))),
-            Err(DbStatus::BackwardsMigration)
+            classify_open(Ok(report(
+                OpenVerdict::Refuse(RefusalKind::BackwardsMigration),
+                None
+            ))),
+            Err(DbStatus::BackwardsMigration(None))
         );
         assert_eq!(
-            classify_open(Ok(OpenVerdict::Refuse(RefusalKind::Diverged {
-                version: 3
-            }))),
-            Err(DbStatus::Diverged(3))
+            classify_open(Ok(report(
+                OpenVerdict::Refuse(RefusalKind::Diverged { version: 3 }),
+                None
+            ))),
+            Err(DbStatus::Diverged(3, None))
         );
+        let backup = UsableBackup {
+            path: PathBuf::from("/tmp/gdl_conf.backup-stable.db"),
+            taken_at: SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_763_942_400_000),
+        };
         assert_eq!(
-            classify_open(Ok(OpenVerdict::Refuse(RefusalKind::DowngradeFailed {
-                snapshot_path: Some(PathBuf::from("/tmp/snap.db")),
-            }))),
-            Err(DbStatus::DowngradeFailed(Some("/tmp/snap.db".to_string())))
+            classify_open(Ok(report(
+                OpenVerdict::Refuse(RefusalKind::DowngradeFailed),
+                Some(backup)
+            ))),
+            Err(DbStatus::DowngradeFailed(offer()))
         );
         assert_eq!(
             classify_open(Err(corrupt_sqlite_error(
@@ -758,9 +945,10 @@ mod test {
     #[test]
     fn fatal_statuses_round_trip_to_a_downcastable_database_error() {
         for status in [
-            DbStatus::BackwardsMigration,
-            DbStatus::Diverged(2),
-            DbStatus::DowngradeFailed(Some("/tmp/s.db".to_string())),
+            DbStatus::BackwardsMigration(offer()),
+            DbStatus::Diverged(2, None),
+            DbStatus::DowngradeFailed(offer()),
+            DbStatus::DowngradeFailed(None),
             DbStatus::Corrupt,
             DbStatus::MigrationFailed,
         ] {
@@ -801,6 +989,91 @@ mod test {
         );
     }
 
+    /// A data folder whose `gdl_conf.db` an older build left: every migration
+    /// but the last ones applied.
+    fn behind_by_some() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dunce::canonicalize(dir.path()).unwrap();
+        let mut older = carbon_repos::get_migrations().0;
+        older.migrations.truncate(25);
+        let mut conn = rusqlite::Connection::open(runtime.join("gdl_conf.db")).unwrap();
+        older.to_latest(&mut conn).unwrap();
+        (dir, runtime)
+    }
+
+    fn user_version_at(path: &Path) -> i32 {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_update_leaves_a_backup_and_the_database_opens() {
+        let (_dir, runtime) = behind_by_some();
+
+        load_and_migrate(runtime.clone(), None).await.unwrap();
+
+        let backup = runtime.join("gdl_conf.backup-stable.db");
+        assert_eq!(user_version_at(&backup), 25);
+        assert_eq!(
+            user_version_at(&runtime.join("gdl_conf.db")),
+            carbon_repos::get_migrations().0.count()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_backup_that_cannot_be_written_does_not_stop_the_start() {
+        let (_dir, runtime) = behind_by_some();
+        // A folder that is not empty cannot be renamed over, on any system.
+        let in_the_way = runtime.join("gdl_conf.backup-stable.db");
+        std::fs::create_dir(&in_the_way).unwrap();
+        std::fs::write(in_the_way.join("keep"), b"not a backup").unwrap();
+
+        load_and_migrate(runtime.clone(), None).await.unwrap();
+
+        assert_eq!(
+            user_version_at(&runtime.join("gdl_conf.db")),
+            carbon_repos::get_migrations().0.count()
+        );
+        assert!(in_the_way.join("keep").is_file());
+    }
+
+    #[tokio::test]
+    async fn the_updating_step_is_told_to_the_launcher_before_a_migration_only() {
+        let (_dir, runtime) = behind_by_some();
+        let db_path = runtime.join("gdl_conf.db");
+        let backup = runtime.join("gdl_conf.backup-stable.db");
+        let set = carbon_repos::get_migrations().0;
+
+        let mut told = Vec::new();
+        let report = migrate_db(&db_path, &set, &mut |line| {
+            told.push((line.to_string(), backup.exists(), user_version_at(&db_path)));
+        })
+        .unwrap();
+        assert_eq!(report.verdict, OpenVerdict::Proceed);
+        assert_eq!(
+            told,
+            vec![("_STATUS_:UpdatingData".to_string(), false, 25)],
+            "told once, before the backup and the migration"
+        );
+
+        let mut told = Vec::new();
+        migrate_db(&db_path, &set, &mut |line| told.push(line.to_string())).unwrap();
+        assert!(told.is_empty(), "nothing to migrate, told {told:?}");
+
+        let fresh = tempfile::tempdir().unwrap();
+        let mut told = Vec::new();
+        migrate_db(&fresh.path().join("gdl_conf.db"), &set, &mut |line| {
+            told.push(line.to_string())
+        })
+        .unwrap();
+        assert!(
+            told.is_empty(),
+            "a fresh install migrates nothing, told {told:?}"
+        );
+    }
+
     #[test]
     fn cleanup_removes_a_previous_sessions_snapshot() {
         let dir = tempfile::tempdir().unwrap();
@@ -827,7 +1100,8 @@ mod test {
         std::fs::write(&snapshot, b"fresh snapshot").unwrap();
 
         // The session started before this snapshot was written (as a down-run
-        // during startup would): it is the user's rollback point and must stay.
+        // during startup would): it is kept for manual recovery until the
+        // next clean start.
         let session_start = SystemTime::now() - std::time::Duration::from_secs(3600);
         cleanup_stale_snapshot(&db_path, session_start);
 
@@ -843,6 +1117,112 @@ mod test {
         let db_path = dir.path().join("gdl_conf.db");
         // No snapshot file present; must not panic or error.
         cleanup_stale_snapshot(&db_path, SystemTime::now());
+    }
+
+    /// Every log line `run` writes on this thread, as plain text.
+    fn logged(run: impl FnOnce()) -> String {
+        #[derive(Clone, Default)]
+        struct Lines(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .finish();
+        tracing::subscriber::with_default(subscriber, run);
+        let bytes = lines.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// A database whose stable backup cannot be written on this thread: a
+    /// folder stands at the name its copy is written to.
+    fn backup_blocked(db_path: &Path) {
+        let stable = carbon_repos::backup::backup_path(db_path, Channel::Stable);
+        std::fs::create_dir(carbon_repos::slim_copy::temp_path(&stable)).unwrap();
+    }
+
+    #[test]
+    fn a_backup_that_failed_is_logged_once_when_the_open_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("gdl_conf.db");
+        let mut first = carbon_repos::get_migrations().0;
+        first.migrations.truncate(25);
+        {
+            let mut conn = rusqlite::Connection::open(&db_path).unwrap();
+            first.to_latest(&mut conn).unwrap();
+        }
+        backup_blocked(&db_path);
+
+        let log = logged(|| {
+            let report = migrate_db(&db_path, &carbon_repos::get_migrations().0, &mut |_| {})
+                .expect("the open goes on");
+            assert!(matches!(report.backup, BackupOutcome::Failed(_)));
+            report_backup(&report.backup);
+        });
+
+        assert_eq!(
+            log.matches("Could not write the backup").count(),
+            1,
+            "{log}"
+        );
+        assert!(log.contains("gdl_conf.backup-stable.db"), "{log}");
+    }
+
+    #[test]
+    fn a_backup_that_failed_is_logged_when_the_open_then_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("gdl_conf.db");
+        {
+            // A 2024 history this build refuses to convert: the open fails
+            // after the backup was attempted.
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch("CREATE TABLE _prisma_migrations (id TEXT PRIMARY KEY);")
+                .unwrap();
+        }
+        backup_blocked(&db_path);
+
+        let log = logged(|| {
+            let opened = migrate_db(&db_path, &carbon_repos::get_migrations().0, &mut |_| {});
+            assert!(opened.is_err());
+        });
+
+        assert_eq!(
+            log.matches("Could not write the backup").count(),
+            1,
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn a_failed_backup_goes_to_sentry_without_its_path() {
+        let failure = BackupFailure {
+            kind: "io PermissionDenied".to_string(),
+            code: Some(13),
+        };
+        let event = backup_failure_event(&failure);
+        assert_eq!(
+            event.message.as_deref(),
+            Some("The backup before the update could not be written")
+        );
+        assert_eq!(event.level, sentry::Level::Warning);
+        assert_eq!(event.extra["kind"], "io PermissionDenied");
+        assert_eq!(event.extra["code"], 13);
+        let without_code = backup_failure_event(&BackupFailure {
+            kind: "sqlite DiskFull".to_string(),
+            code: None,
+        });
+        assert_eq!(without_code.message, event.message);
+        assert!(!without_code.extra.contains_key("code"));
     }
 
     #[tokio::test]
@@ -906,6 +1286,107 @@ mod test {
                 .terms_and_privacy_accepted_checksum,
             initial_checksum
         );
+    }
+
+    async fn release_channel_of(db: &carbon_repos::db_exec::Db) -> String {
+        app_config_repo::get_app_configuration(db)
+            .await
+            .unwrap()
+            .unwrap()
+            .release_channel
+    }
+
+    async fn set_release_channel(db: &carbon_repos::db_exec::Db, channel: &str) {
+        let channel = channel.to_string();
+        db.write(move |conn| {
+            let patch = AppConfigurationPatch {
+                release_channel: Some(channel),
+                ..Default::default()
+            };
+            Ok(patch.build().map(|q| q.execute(&conn)).transpose()?)
+        })
+        .await
+        .unwrap();
+    }
+
+    /// A data folder with a database this build opened, its release channel
+    /// set to `channel`.
+    async fn opened_with_channel(channel: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dunce::canonicalize(dir.path()).unwrap();
+        let loaded = load_and_migrate(runtime.clone(), None).await.unwrap();
+        set_release_channel(&loaded.db, channel).await;
+        (dir, runtime)
+    }
+
+    #[test]
+    fn a_restored_database_takes_the_channel_of_a_stable_beta_or_alpha_build() {
+        assert_eq!(restored_release_channel("2.0.40"), Some("stable"));
+        assert_eq!(restored_release_channel("2.0.41-beta.2"), Some("beta"));
+        assert_eq!(restored_release_channel("2.0.41-alpha.1"), Some("alpha"));
+        assert_eq!(restored_release_channel("2.0.38-snapshot"), None);
+    }
+
+    #[tokio::test]
+    async fn a_restored_database_takes_the_builds_release_channel() {
+        let (_dir, runtime) = opened_with_channel("beta").await;
+        let loaded = load_and_migrate(runtime, None).await.unwrap();
+
+        seed_init_db(&loaded.db, None, Some("stable"))
+            .await
+            .unwrap();
+
+        assert_eq!(release_channel_of(&loaded.db).await, "stable");
+    }
+
+    #[tokio::test]
+    async fn the_marker_is_removed_after_a_clean_open() {
+        let (_dir, runtime) = opened_with_channel("beta").await;
+        let marker = runtime.join(carbon_repos::backup::RESTORED_MARKER);
+        // Its contents are not read: an empty marker still counts.
+        std::fs::write(&marker, b"").unwrap();
+
+        load_and_migrate(runtime, None).await.unwrap();
+
+        assert!(!marker.exists(), "the marker must go after a clean open");
+    }
+
+    #[tokio::test]
+    async fn without_a_marker_the_release_channel_is_left_alone() {
+        let (_dir, runtime) = opened_with_channel("beta").await;
+
+        let loaded = load_and_migrate(runtime, None).await.unwrap();
+
+        assert_eq!(release_channel_of(&loaded.db).await, "beta");
+    }
+
+    #[tokio::test]
+    async fn a_refused_open_keeps_the_marker() {
+        let (_dir, runtime) = opened_with_channel("beta").await;
+        let db_path = runtime.join("gdl_conf.db");
+        // A database ahead of this build with no record of the newer
+        // migration: this build refuses it.
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .pragma_update(
+                None,
+                "user_version",
+                carbon_repos::get_migrations().0.count() + 1,
+            )
+            .unwrap();
+        let marker = runtime.join(carbon_repos::backup::RESTORED_MARKER);
+        std::fs::write(&marker, br#"{"backup":"gdl_conf.backup-stable.db"}"#).unwrap();
+
+        let err = load_and_migrate(runtime, None)
+            .await
+            .err()
+            .expect("a database ahead of this build must be refused");
+
+        assert!(matches!(
+            err.downcast_ref::<DatabaseError>(),
+            Some(DatabaseError::BackwardsMigration)
+        ));
+        assert!(marker.exists(), "a refused open must keep the marker");
     }
 
     mod beta_prompt_cohort {
@@ -1049,8 +1530,8 @@ mod bootstrap_tests {
                     }
                 }
             }
-            assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
-            assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
+            assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
+            assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
             let c = rusqlite::Connection::open(&path).unwrap();
             assert_eq!(
                 c.query_row(
@@ -1146,7 +1627,7 @@ mod legacy_tests {
             .unwrap();
             c.execute("INSERT INTO _prisma_migrations VALUES('finished-rolled-back',?1,'completed','rolled-back')",[current.migrations[24].name]).unwrap();
             drop(c);
-            assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
+            assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
             let c = rusqlite::Connection::open(&path).unwrap();
             assert!(
                 c.prepare("SELECT modpackPlatform FROM Server").is_ok(),
@@ -1161,7 +1642,7 @@ mod legacy_tests {
                 .unwrap(),
                 "kept"
             );
-            assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
+            assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
         }
     }
     #[test]
@@ -1177,7 +1658,7 @@ mod legacy_tests {
                 |r| r.get(0),
             )
             .unwrap();
-        let error = migrate_db(&path, &current).unwrap_err().to_string();
+        let error = open_verdict(&path, &current).unwrap_err().to_string();
         assert!(
             error.contains("required attempt columns")
                 && error.contains("Original history retained")
@@ -1250,7 +1731,7 @@ mod legacy_tests {
             }
             let before = carbon_repos::schema_dump::dump_schema(&c).unwrap();
             let rows = history(&path);
-            assert!(migrate_db(&path, &current).is_err(), "{case}");
+            assert!(open_verdict(&path, &current).is_err(), "{case}");
             assert_eq!(history(&path), rows);
             assert_eq!(version(&path), 0);
             assert_eq!(carbon_repos::schema_dump::dump_schema(&c).unwrap(), before);
@@ -1288,7 +1769,7 @@ mod legacy_tests {
             .unwrap(),
             current.checksum(25)
         );
-        assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
+        assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
     }
     #[test]
     fn legacy_valid_checksum_and_contradictory_owned_metadata() {
@@ -1308,7 +1789,7 @@ mod legacy_tests {
                 c.execute_batch("UPDATE _prisma_migrations SET checksum='changed' WHERE id='24'")
                     .unwrap();
             }
-            let result = migrate_db(&path, &current);
+            let result = open_verdict(&path, &current);
             if bad {
                 assert!(result.is_err());
                 assert_eq!(history(&path), 25);
@@ -1320,7 +1801,7 @@ mod legacy_tests {
         let (_dir, path, current) = fixture(25);
         let c = rusqlite::Connection::open(&path).unwrap();
         c.execute_batch("PRAGMA user_version=24").unwrap();
-        assert!(migrate_db(&path, &current).is_err());
+        assert!(open_verdict(&path, &current).is_err());
         assert_eq!(history(&path), 25);
         assert_eq!(version(&path), 24);
     }
@@ -1334,7 +1815,7 @@ mod legacy_tests {
             kind: carbon_repos::compat::MigrationKind::Additive,
             data_down: "full",
         });
-        assert!(migrate_db(&path, &current).is_err());
+        assert!(open_verdict(&path, &current).is_err());
         assert_eq!(version(&path), 31);
         let c = rusqlite::Connection::open(&path).unwrap();
         assert_eq!(
@@ -1347,18 +1828,21 @@ mod legacy_tests {
             0
         );
         current.migrations.pop();
-        assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
+        assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
     }
     #[test]
     fn legacy_absent_history_fresh_and_clean_prefix_controls() {
         let dir = tempfile::tempdir().unwrap();
         let fresh = dir.path().join("fresh.db");
         let current = carbon_repos::get_migrations().0;
-        assert_eq!(migrate_db(&fresh, &current).unwrap(), OpenVerdict::Proceed);
+        assert_eq!(
+            open_verdict(&fresh, &current).unwrap(),
+            OpenVerdict::Proceed
+        );
         assert_eq!(version(&fresh), 31);
         for prefix in [24, 25] {
             let (_dir, path, current) = fixture(prefix);
-            assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
+            assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
             let c = rusqlite::Connection::open(&path).unwrap();
             assert!(
                 c.prepare("PRAGMA foreign_key_check")
@@ -1611,7 +2095,7 @@ mod prisma_era_history_tests {
         let (_dir, path, current) = prisma_era_db_from(prefix, init);
         extra(&Connection::open(&path).unwrap(), &current);
         assert_integer_millis(&path);
-        assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
+        assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
         assert_eq!(version(&path), current.count());
         assert!(!has_history(&path));
         assert_eq!(recorded(&path), expected_rows(&current, current.count()));
@@ -1657,7 +2141,7 @@ mod prisma_era_history_tests {
                 .is_none()
         );
         drop(conn);
-        assert_eq!(migrate_db(&path, &current).unwrap(), OpenVerdict::Proceed);
+        assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
         assert_eq!(version(&path), current.count());
     }
 
@@ -1743,7 +2227,7 @@ mod prisma_era_history_tests {
         conn.execute_batch(r#"ALTER TABLE "AppConfiguration" DROP COLUMN "lastAppVersion""#)
             .unwrap();
         let rows = history_rows(&path);
-        let error = migrate_db(&path, &current).unwrap_err();
+        let error = open_verdict(&path, &current).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -1762,7 +2246,7 @@ mod prisma_era_history_tests {
                 [sha256_hex(PRE_EDIT_INIT.as_bytes())],
             )
             .unwrap();
-        let error = migrate_db(&path, &current).unwrap_err().to_string();
+        let error = open_verdict(&path, &current).unwrap_err().to_string();
         assert!(error.contains("checksum mismatch for"), "{error}");
         assert_eq!(version(&path), 0);
     }
@@ -1818,7 +2302,7 @@ mod prisma_era_history_tests {
             let schema = carbon_repos::schema_dump::dump_schema(&conn).unwrap();
             let rows = history_rows(&path);
 
-            let error = migrate_db(&path, &current).unwrap_err();
+            let error = open_verdict(&path, &current).unwrap_err();
             let message = error.to_string();
             assert!(
                 message.contains(reason) && message.contains("Original history retained"),

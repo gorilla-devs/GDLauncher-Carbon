@@ -79,11 +79,16 @@ describe("complete core records", () => {
     expect(value.results).toHaveLength(1)
     const fatal = output()
     fatal.core.push(
-      Buffer.from("_STATUS_:DB_DOWNGRADE_FAILED|C:\\fixture\\snapshot.db\n")
+      Buffer.from(
+        "_STATUS_:DB_DOWNGRADE_FAILED|C:\\fixture\\gdl_conf.backup-stable.db|1763942400000\n"
+      )
     )
     expect(fatal.results[0]).toMatchObject({
       type: "error",
-      snapshotPath: "C:\\fixture\\snapshot.db"
+      backup: {
+        path: "C:\\fixture\\gdl_conf.backup-stable.db",
+        takenAt: 1763942400000
+      }
     })
   })
   it("EOF and overflowing records never dispatch sensitive fragments or readiness", () => {
@@ -1058,12 +1063,14 @@ async function fixture() {
     ["gdl_conf.db-shm", "shm"]
   ])
     await fs.writeFile(path.join(root, name), bytes)
-  const snapshot = path.join(root, "gdl_conf.pre-downgrade.db")
+  const snapshot = path.join(root, "gdl_conf.backup-stable.db")
   let stopped = 0,
     restarted = 0
   return {
     root,
     snapshot,
+    // What the core named in this start.
+    offer: { path: snapshot, takenAt: 1763942400000 },
     stopCore: async () => {
       stopped++
     },
@@ -1646,7 +1653,7 @@ describe("restore refusals say why", () => {
     const gone = path.join(value.root, "unplugged")
     const result = await restoreDatabaseSnapshot(
       gone,
-      path.join(gone, "gdl_conf.pre-downgrade.db"),
+      path.join(gone, "gdl_conf.backup-stable.db"),
       value
     )
     expect(result.ok ? "" : result.message).toContain(gone)
@@ -1694,7 +1701,7 @@ describe("restore refusals say why", () => {
         "gdl_conf.db",
         "gdl_conf.db-shm",
         "gdl_conf.db-wal",
-        "gdl_conf.pre-downgrade.db"
+        "gdl_conf.backup-stable.db"
       ].sort()
     )
   })
@@ -1741,7 +1748,7 @@ describe("restore on a linked data folder", () => {
       const result = await restoreDatabaseSnapshot(
         link,
         named === "the link"
-          ? path.join(link, "gdl_conf.pre-downgrade.db")
+          ? path.join(link, "gdl_conf.backup-stable.db")
           : value.snapshot,
         value
       )
@@ -1756,10 +1763,10 @@ describe("restore on a linked data folder", () => {
   it("still refuses a snapshot from another folder", async () => {
     const value = await fixture()
     const other = await fs.mkdtemp(path.join(os.tmpdir(), "gdl-other-"))
-    await fs.writeFile(path.join(other, "gdl_conf.pre-downgrade.db"), "foreign")
+    await fs.writeFile(path.join(other, "gdl_conf.backup-stable.db"), "foreign")
     const result = await restoreDatabaseSnapshot(
       value.root,
-      path.join(other, "gdl_conf.pre-downgrade.db"),
+      path.join(other, "gdl_conf.backup-stable.db"),
       value
     )
     expect(result.ok).toBe(false)

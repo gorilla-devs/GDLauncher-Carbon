@@ -6,6 +6,7 @@ import type {
 } from "../../main/utils/runtimeRelocation"
 import type { ShutdownPromptMessage } from "../../main/utils/shutdownPrompt"
 import type { DbRecoveryCategory } from "../../main/utils/dbRecovery"
+import type { DatabaseBackup } from "../../main/utils/coreOutput"
 import type { FEReleaseChannel } from "@gd/core_module/bindings"
 import { BoundsSize } from "./utils/adhelper"
 import type { Log } from "../../main/coreModule"
@@ -20,7 +21,7 @@ declare global {
     fatalError: (
       error: string | Log[],
       moduleName?: string,
-      snapshotPath?: string,
+      backup?: DatabaseBackup,
       dbRecovery?: DbRecoveryCategory
     ) => void
     backwardsMigrationError: () => void
@@ -64,7 +65,7 @@ declare global {
       | {
           type: "error"
           logs: Log[]
-          snapshotPath?: string
+          backup?: DatabaseBackup
           dbRecovery?: DbRecoveryCategory
         }
       | {
@@ -143,6 +144,13 @@ declare global {
       cb: (event: Electron.IpcRendererEvent, progress: number) => void
     ) => void
     getCurrentProgress: () => Promise<number | null>
+    listenToCoreModuleStep: (
+      cb: (
+        event: Electron.IpcRendererEvent,
+        step: { step: string; since: number }
+      ) => void
+    ) => void
+    getCoreModuleStep: () => Promise<{ step: string; since: number } | null>
     onProtocolUrl: (cb: (url: string) => void) => () => void
     adView: {
       setLabels: (whyAds: string) => void

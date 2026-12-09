@@ -38,6 +38,7 @@ import RiveAppWapper from "./utils/RiveAppWrapper"
 import GDAnimation from "./gd_logo_animation.riv"
 import { GlobalStoreProvider } from "./components/GlobalStoreContext"
 import AuthLoadingOverlay from "./pages/Login/AuthLoadingOverlay"
+import { createLoadingStep } from "./utils/loadingStep"
 import { OnboardingProvider, SpotlightOverlay } from "./components/Onboarding"
 
 const BackendReadyContext = createContext<boolean>(false)
@@ -94,7 +95,7 @@ render(() => {
           window.fatalError(
             coreModule.logs,
             "CoreModule",
-            coreModule.snapshotPath,
+            coreModule.backup,
             coreModule.dbRecovery
           )
         } else {
@@ -126,6 +127,13 @@ render(() => {
     if (progress !== null && progress > (coreModuleProgress() ?? 0)) {
       setCoreModuleProgress(progress)
     }
+  })
+
+  // Names a long database update on the loading screen.
+  const loadingStep = createLoadingStep()
+  window.listenToCoreModuleStep((_, step) => loadingStep.accept(step))
+  window.getCoreModuleStep().then((step) => {
+    if (step) loadingStep.accept(step)
   })
 
   const startTime = Date.now()
@@ -173,7 +181,7 @@ render(() => {
             <Match when={!isReady()}>
               <AuthLoadingOverlay
                 progress={coreModuleProgress() ?? 0}
-                status={null}
+                status={loadingStep.status()}
                 visible={true}
               />
             </Match>

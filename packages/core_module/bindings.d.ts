@@ -1182,7 +1182,7 @@ export type AnnouncementType = "info" | "warning" | "error"
 
 export type FEModsResponse = { data: CFFEMod[]; pagination: CFFEPagination | null }
 
-export type ConfigurationParseErrorType = "Syntax" | "Data" | "Eof" | "Unknown"
+export type ConfigurationParseErrorType = "Syntax" | "Data" | "Eof" | "Unknown" | "NewerFormat"
 
 export type ServerModSource = { Curseforge: ServerCurseforgeMod } | { Modrinth: ServerModrinthMod }
 

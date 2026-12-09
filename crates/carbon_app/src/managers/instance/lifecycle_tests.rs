@@ -10115,6 +10115,44 @@ async fn a_failed_playtime_write_is_saved_by_the_next_one() -> anyhow::Result<()
     Ok(())
 }
 
+/// Custom memory turned off and on again in the settings comes back without
+/// the keys a newer build had put in it, while the keys of the rest of
+/// instance.json stay.
+#[tokio::test]
+async fn memory_turned_off_and_on_again_does_not_bring_back_its_unknown_keys() -> anyhow::Result<()>
+{
+    let app = crate::setup_managers_for_test().await;
+    let (id, root) = fixture(&app, "kept-keys").await?;
+    let manager = app.instance_manager();
+    let mut file: serde_json::Value =
+        serde_json::from_str(&tokio::fs::read_to_string(root.join("instance.json")).await?)?;
+    file["future_top"] = 1.into();
+    file["game_configuration"]["memory"] =
+        serde_json::json!({ "min_mb": 1024, "max_mb": 2048, "future_memory": true });
+    let config = schema::parse_instance_config(&file.to_string())?;
+    manager
+        .persist_config(id, root.file_name().unwrap().to_str().unwrap(), config)
+        .await?;
+
+    let mut edit = update(id);
+    edit.memory = Some(None);
+    manager.update_instance(edit).await?;
+    let mut edit = update(id);
+    edit.memory = Some(Some((2048, 4096)));
+    manager.update_instance(edit).await?;
+
+    let on_disk: serde_json::Value =
+        serde_json::from_str(&tokio::fs::read_to_string(root.join("instance.json")).await?)?;
+    assert_eq!(on_disk["game_configuration"]["memory"]["min_mb"], 2048);
+    assert!(
+        on_disk["game_configuration"]["memory"]
+            .get("future_memory")
+            .is_none()
+    );
+    assert_eq!(on_disk["future_top"], 1);
+    Ok(())
+}
+
 /// A data folder on a macOS network share refuses std's F_FULLFSYNC (the SMB
 /// client answers ENOTSUP), so instance.json was never saved there. Every
 /// save is flushed through `util::durable`, which falls back to the plain

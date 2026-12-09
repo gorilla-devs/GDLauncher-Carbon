@@ -7,10 +7,16 @@ import {
 } from "../main/utils/dbRecovery"
 import { confirmedResetClick, revealedResetClick } from "./resetButton"
 import { restartClick } from "./restartButton"
-import { recoverRestoreClick, restoreSnapshotClick } from "./restoreButton"
+import {
+  backupDateLine,
+  recoverRestoreClick,
+  restoreSnapshotClick
+} from "./restoreButton"
 import { recoveryUpdateCheck } from "./recoveryUpdate"
 import { domReady } from "./utils"
 import { AD_VIEW } from "../main/adView/channels"
+import type { DatabaseBackup } from "../main/utils/coreOutput"
+import { DATABASE } from "../main/utils/databaseFiles"
 
 export interface Log {
   type: "info" | "error"
@@ -32,7 +38,7 @@ function useLoading() {
     async fatalError(
       error: string | Log[],
       moduleName: string,
-      snapshotPath?: string,
+      backup?: DatabaseBackup,
       dbRecovery?: DbRecoveryCategory
     ) {
       ipcRenderer.send(AD_VIEW.suppress, { reason: "fatal", on: true })
@@ -48,21 +54,19 @@ function useLoading() {
       oDiv.classList.add("appFatalCrash")
 
       const _fontSize = isString ? "1.3rem" : "1rem"
-      const dbPath = pathJoin(runtimePath, "gdl_conf.db")
+      const dbPath = pathJoin(runtimePath, DATABASE)
 
-      // The "Restore snapshot" rung of the recovery ladder is only
-      // offered when the core preserved a pre-downgrade snapshot: it rolls the
-      // database back to just before the failed update, losing only changes
-      // made after it.
-      const restoreStepHtml = snapshotPath
+      // Offered only when the core names a backup it can open: the copy taken
+      // before an update, which this build reads as it is. It leads the screen.
+      const restoreStepHtml = backup
         ? `
           <!-- Step: Restore Previous Database -->
-          <div style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--green-600)); text-align: left;">
+          <div data-recovery-step style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--green-600)); text-align: left;">
             <div style="font-size: 0.7rem; font-weight: 700; color: rgb(var(--lightSlate-500)); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Recommended</div>
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
               <div style="text-align: left;">
                 <div style="font-size: 0.95rem; font-weight: 600; color: rgb(var(--lightSlate-50)); margin-bottom: 2px;">Restore Previous Database</div>
-                <div style="font-size: 0.8rem; color: rgb(var(--lightSlate-400));">Roll back to the database from just before the update. Only changes made after the update are lost; accounts and settings are kept.</div>
+                <div id="restore-snapshot-date" style="font-size: 0.8rem; color: rgb(var(--lightSlate-400));"></div>
               </div>
               <button id="restore-snapshot-btn" data-testid="recovery-restore-snapshot-button" style="padding: 8px 16px; background: rgb(var(--green-500)); color: white; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 0.8rem; transition: all 0.2s; white-space: nowrap; flex-shrink: 0;">
                 Restore
@@ -78,7 +82,7 @@ function useLoading() {
         dbRecovery === "interrupted_restore"
           ? `
           <!-- Step: Recover Database -->
-          <div style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--green-600)); text-align: left;">
+          <div data-recovery-step style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--green-600)); text-align: left;">
             <div style="font-size: 0.7rem; font-weight: 700; color: rgb(var(--lightSlate-500)); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Recommended</div>
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
               <div style="text-align: left;">
@@ -104,7 +108,7 @@ function useLoading() {
       const resetStepHtml = dbResetOffered(dbRecovery)
         ? `
           <!-- Step 3: Last-resort metadata reset -->
-          <div style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--amber-600)); text-align: left;">
+          <div data-recovery-step style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--amber-600)); text-align: left;">
             <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
               <span style="font-size: 0.7rem; font-weight: 700; color: rgb(var(--lightSlate-500)); text-transform: uppercase; letter-spacing: 0.5px;">Step 3</span>
               <span style="font-size: 0.65rem; font-weight: 600; color: rgb(var(--amber-400)); background: rgba(251, 191, 36, 0.15); padding: 2px 8px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.3px;">Last resort</span>
@@ -126,7 +130,7 @@ function useLoading() {
           <div id="reset-db-error" role="alert" style="white-space: pre-wrap;"></div>`
         : `
           <!-- Database location -->
-          <div style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--darkSlate-600)); text-align: left;">
+          <div data-recovery-step style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--darkSlate-600)); text-align: left;">
             <div style="font-size: 0.95rem; font-weight: 600; color: rgb(var(--lightSlate-50)); margin-bottom: 8px;">Database File</div>
             <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
               ${databasePath}
@@ -160,8 +164,9 @@ function useLoading() {
           </div>
 
           <div id="db-recovery-advice" style="margin-bottom: 16px; text-align: left;"></div>
+          ${restoreStepHtml}
           <!-- Step 1: Restart -->
-          <div style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--darkSlate-600)); text-align: left;">
+          <div data-recovery-step style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--darkSlate-600)); text-align: left;">
             <div style="font-size: 0.7rem; font-weight: 700; color: rgb(var(--lightSlate-500)); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Step 1</div>
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
               <div style="text-align: left;">
@@ -176,7 +181,7 @@ function useLoading() {
           </div>
 
           <!-- Step 2: Check for Updates -->
-          <div style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--darkSlate-600)); text-align: left;">
+          <div data-recovery-step style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--darkSlate-600)); text-align: left;">
             <div style="font-size: 0.7rem; font-weight: 700; color: rgb(var(--lightSlate-500)); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">Step 2</div>
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
               <div style="flex: 1; min-width: 0; text-align: left;">
@@ -199,12 +204,11 @@ function useLoading() {
           <div id="update-status-subtext" style="display: none;"></div>
           <div id="update-progress-text" style="display: none;"></div>
           <button id="update-action-btn" style="display: none;"></button>
-          ${restoreStepHtml}
           ${recoverStepHtml}
 
           ${resetStepHtml}
           <!-- Discord Help -->
-          <div style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--brands-discord)); text-align: left;">
+          <div data-recovery-step style="background: rgb(var(--darkSlate-700)); border-radius: 10px; padding: 14px; border: 1px solid rgb(var(--brands-discord)); text-align: left;">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
               <div style="text-align: left;">
                 <div style="font-size: 0.95rem; font-weight: 600; color: rgb(var(--lightSlate-50)); margin-bottom: 2px;">Need Help?</div>
@@ -220,7 +224,7 @@ function useLoading() {
       </div>`
 
       document.querySelector<HTMLElement>("#db-recovery-advice")!.textContent =
-        dbRecoveryAdvice(dbRecovery)
+        dbRecoveryAdvice(dbRecovery, !!backup)
 
       // The core's log text is untrusted (it echoes external error strings), so
       // it is written as text, never interpolated into the screen's HTML.
@@ -321,7 +325,11 @@ function useLoading() {
         })
       }
 
-      if (snapshotPath) {
+      if (backup) {
+        // Text, not HTML: the date comes from the core's status line.
+        document.querySelector<HTMLElement>(
+          "#restore-snapshot-date"
+        )!.textContent = backupDateLine(backup.takenAt)
         const restoreSnapshotBtn: HTMLButtonElement | null =
           document.querySelector("#restore-snapshot-btn")
         if (restoreSnapshotBtn) {
@@ -332,7 +340,7 @@ function useLoading() {
           restoreSnapshotBtn.addEventListener(
             "click",
             restoreSnapshotClick(restoreSnapshotBtn, restoreError, () =>
-              ipcRenderer.invoke("restoreDbSnapshotAndRestart", snapshotPath)
+              ipcRenderer.invoke("restoreDbSnapshotAndRestart", backup.path)
             )
           )
         }
@@ -542,4 +550,18 @@ contextBridge.exposeInMainWorld(
 
 contextBridge.exposeInMainWorld("getCurrentProgress", () =>
   ipcRenderer.invoke("getCurrentProgress")
+)
+
+contextBridge.exposeInMainWorld(
+  "listenToCoreModuleStep",
+  (
+    cb: (
+      event: Electron.IpcRendererEvent,
+      step: { step: string; since: number }
+    ) => void
+  ) => ipcRenderer.on("coreModuleStep", cb)
+)
+
+contextBridge.exposeInMainWorld("getCoreModuleStep", () =>
+  ipcRenderer.invoke("getCoreModuleStep")
 )

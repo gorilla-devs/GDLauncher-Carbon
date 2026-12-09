@@ -1471,6 +1471,7 @@ pub(super) fn persisted_config(
         wrapper_command: None,
         mod_sources: None,
         notes: String::new(),
+        unknown_keys: Default::default(),
     };
     parse_instance_config(&make_instance_config(info).unwrap())
         .unwrap()

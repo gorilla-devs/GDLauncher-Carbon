@@ -230,9 +230,10 @@ export const TEST_IDS = Object.freeze({
   recoveryFatalScreen: "recovery-fatal-screen",
   recoveryBackwardsMigrationScreen: "recovery-backwards-migration-screen",
   recoveryRetryButton: "recovery-retry-button",
-  // Present only when the core's `_STATUS_:DB_DOWNGRADE_FAILED` line carried
-  // a snapshot path (`loading.ts`'s `restoreStepHtml`); absent, not merely
-  // hidden, otherwise. A DOM query for this id is a real presence check, not
+  // Present only when the core's refusal line (`BACKWARDS_MIGRATION`,
+  // `DB_DIVERGED` or `DB_DOWNGRADE_FAILED`) named a backup it can open, with
+  // its date (`loading.ts`'s `restoreStepHtml`); absent, not merely hidden,
+  // otherwise. A DOM query for this id is a real presence check, not
   // a visibility one.
   recoveryRestoreSnapshotButton: "recovery-restore-snapshot-button",
   recoveryResetDbButton: "recovery-reset-db-button",

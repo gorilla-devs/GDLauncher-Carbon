@@ -71,6 +71,7 @@ pub use mods::KeptAddonCopy;
 pub mod run;
 mod running_publication;
 mod schema;
+pub(crate) use schema::InstanceUnknownKeys;
 pub mod shader_loader;
 mod world_copy;
 pub(crate) mod world_datapack_changes;
@@ -1121,15 +1122,22 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             }
             Err(e) => {
                 let try_downcast = e.downcast_ref::<serde_json::Error>();
-                let error = InvalidConfiguration::Invalid(ConfigurationParseError {
-                    type_: try_downcast
+                // Only a file that failed to parse is looked at again, so a
+                // file that parses never pays for this.
+                let type_ = if schema::is_newer_format(&config_text) {
+                    ConfigurationParseErrorType::NewerFormat
+                } else {
+                    try_downcast
                         .map(|e| match e.classify() {
                             JsonErrorType::Data => ConfigurationParseErrorType::Data,
                             JsonErrorType::Syntax => ConfigurationParseErrorType::Syntax,
                             JsonErrorType::Eof => ConfigurationParseErrorType::Eof,
                             JsonErrorType::Io => unreachable!(),
                         })
-                        .unwrap_or(ConfigurationParseErrorType::Unknown),
+                        .unwrap_or(ConfigurationParseErrorType::Unknown)
+                };
+                let error = InvalidConfiguration::Invalid(ConfigurationParseError {
+                    type_,
                     line: try_downcast.map(|e| e.line()).unwrap_or_default() as u32, // will panic with more lines but that dosen't really seem like a problem
                     message: try_downcast
                         .map(|e| e.to_string())
@@ -2595,7 +2603,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             }
         };
 
-        let info = info::Instance {
+        let mut info = info::Instance {
             name: name.clone(),
             icon,
             date_created: Utc::now(),
@@ -2620,12 +2628,15 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             wrapper_command: None,
             mod_sources: None,
             notes,
+            // A new instance: nothing in it comes from another build.
+            unknown_keys: Default::default(),
         };
 
-        let json = schema::make_instance_config(info.clone())?;
-        tokio::fs::write(tmpdir.join("instance.json"), json)
+        let file = schema::make_instance_file(&info)?;
+        tokio::fs::write(tmpdir.join("instance.json"), &file.json)
             .await
             .context("writing instance json")?;
+        file.on_disk(&mut info);
 
         let setup_path = tmpdir.join(".setup");
         tokio::fs::create_dir(&setup_path)
@@ -3110,16 +3121,17 @@ impl<'s> ManagerRef<'s, InstanceManager> {
 
         info.date_updated = Utc::now();
 
-        let json = schema::make_instance_config(info.clone())?;
+        let file = schema::make_instance_file(&info)?;
 
         #[cfg(test)]
         self.test_hooks.fail("rename_config", update.instance_id)?;
         crate::util::durable::write_file_atomic(
             &self.app.settings_manager().runtime_path.get_temp(),
             path.join("instance.json"),
-            json,
+            &file.json,
         )
         .await?;
+        file.on_disk(&mut info);
 
         // A display-name edit always updates the library row, even when
         // its existing folder already has the requested name.
@@ -3401,14 +3413,19 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         self,
         instance_id: InstanceId,
         shortpath: &str,
-        config: info::Instance,
+        mut config: info::Instance,
     ) -> anyhow::Result<()> {
-        self.write_config(shortpath, &config).await?;
+        self.write_config(shortpath, &mut config).await?;
         self.publish_config(instance_id, config).await
     }
 
-    /// Writes `config` to the instance.json of the folder `shortpath`.
-    async fn write_config(self, shortpath: &str, config: &info::Instance) -> anyhow::Result<()> {
+    /// Writes `config` to the instance.json of the folder `shortpath`. Once it
+    /// is written, `config` keeps the unknown keys the file holds and no others.
+    async fn write_config(
+        self,
+        shortpath: &str,
+        config: &mut info::Instance,
+    ) -> anyhow::Result<()> {
         let path = self
             .app
             .settings_manager()
@@ -3416,13 +3433,14 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             .get_instances()
             .to_path()
             .join(shortpath);
-        let json = schema::make_instance_config(config.clone())?;
+        let file = schema::make_instance_file(config)?;
         crate::util::durable::write_file_atomic(
             &self.app.settings_manager().runtime_path.get_temp(),
             path.join("instance.json"),
-            json,
+            &file.json,
         )
         .await?;
+        file.on_disk(config);
         Ok(())
     }
 
@@ -3457,7 +3475,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             .saturating_add(added_seconds);
         config.last_played = Some(Utc::now());
         config.seconds_played = config.seconds_played.saturating_add(seconds);
-        if let Err(error) = self.write_config(&shortpath, &config).await {
+        if let Err(error) = self.write_config(&shortpath, &mut config).await {
             // The library keeps showing what instance.json holds; the seconds
             // wait for the next playtime write (a minute later while the game
             // runs, or the next session's) instead of being lost. 2.0.40
@@ -3799,7 +3817,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         })
         .await??;
 
-        let json = schema::make_instance_config(new_info.clone())?;
+        let file = schema::make_instance_file(&new_info)?;
 
         let icon_revision = match &new_info.icon {
             InstanceIcon::Default => None,
@@ -3809,7 +3827,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         // Write the new config inside the copied directory so the rename below carries it.
         // Writing to `tmpdir` would place it beside the directory, where it is discarded,
         // leaving the duplicate with the source's instance.json (its old name and metadata).
-        tokio::fs::write(&tmppath.join("instance.json"), json).await?;
+        tokio::fs::write(&tmppath.join("instance.json"), &file.json).await?;
+        file.on_disk(&mut new_info);
 
         // `fs_extra::dir::copy` above copied the whole source root, pidfile
         // included if the source instance happened to be running — a game's
@@ -4537,6 +4556,8 @@ pub enum ConfigurationParseErrorType {
     Data,
     Eof,
     Unknown,
+    /// The file is valid JSON written in a format newer than this build reads.
+    NewerFormat,
 }
 
 #[derive(Debug)]
@@ -6140,11 +6161,137 @@ mod test {
             wrapper_command: None,
             mod_sources: None,
             notes: String::new(),
+            unknown_keys: Default::default(),
         };
         let json = super::schema::make_instance_config(config).unwrap();
         tokio::fs::write(dir.join("instance.json"), json)
             .await
             .unwrap();
+    }
+
+    /// Registers an instance, replaces its `instance.json` with `text`, scans
+    /// again, and returns the parse error the scan gave it, with the file's
+    /// bytes after the scan.
+    async fn scan_one_invalid_config(text: &str) -> (super::ConfigurationParseError, Vec<u8>) {
+        use super::{InstanceType, InvalidConfiguration};
+
+        let app = crate::setup_managers_for_test().await;
+        // See `scan_instances_isolates_one_bad_entry_from_the_rest_of_the_scan`.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let root = app
+            .settings_manager()
+            .runtime_path
+            .get_instances()
+            .to_path()
+            .join("pack");
+        // Only an instance the launcher already knows becomes an invalid
+        // tile, so it is registered with a valid file first.
+        write_test_instance_json(&root, "pack").await;
+        app.instance_manager().scan_instances().await.unwrap();
+        tokio::fs::write(root.join("instance.json"), text)
+            .await
+            .unwrap();
+
+        app.instance_manager().scan_instances().await.unwrap();
+
+        let bytes = tokio::fs::read(root.join("instance.json")).await.unwrap();
+        let manager = app.instance_manager();
+        let instances = manager.instances.read().await;
+        let pack = instances
+            .values()
+            .find(|instance| instance.shortpath == "pack")
+            .expect("the instance is listed");
+        let InstanceType::Invalid(InvalidConfiguration::Invalid(error)) = &pack.type_ else {
+            panic!("the instance is not an invalid configuration");
+        };
+        (error.clone(), bytes)
+    }
+
+    #[tokio::test]
+    async fn a_newer_format_is_named_and_the_file_is_left_untouched() {
+        use super::ConfigurationParseErrorType::NewerFormat;
+
+        for version in [r#""2""#, "2", r#""02""#, r#""12""#] {
+            let text = format!(
+                "{{\n  \"_version\": {version},\n  \"name\": \"From the future\",\n  \"unknown\": [1, 2]\n}}"
+            );
+            let (error, bytes) = scan_one_invalid_config(&text).await;
+            assert_eq!(error.type_, NewerFormat, "{version}");
+            assert_eq!(error.config_text, text, "{version}");
+            assert_eq!(bytes, text.as_bytes(), "{version}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_version_is_still_a_plain_invalid_configuration() {
+        use super::ConfigurationParseErrorType::Data;
+
+        // Not a whole number above one: classified as before.
+        for version in [
+            r#""abc""#,
+            r#""1.5""#,
+            r#""2.0""#,
+            r#""-2""#,
+            r#""0""#,
+            "0",
+            "-2",
+            "1.5",
+            "18446744073709551616",
+            r#""18446744073709551616""#,
+            r#""""#,
+            "null",
+        ] {
+            let text = format!(r#"{{ "_version": {version}, "name": "x" }}"#);
+            let (error, bytes) = scan_one_invalid_config(&text).await;
+            assert_eq!(error.type_, Data, "{version}");
+            assert_eq!(bytes, text.as_bytes(), "{version}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_newer_format_file_that_is_damaged_keeps_the_class_it_has_today() {
+        use super::ConfigurationParseErrorType::{Data, Eof, Syntax};
+
+        // Text that is not valid JSON is never a newer format, whatever its
+        // `_version` says. Which class it gets depends on where the parser
+        // meets the damage: after an unknown `_version` it stops at the
+        // version itself.
+        let (error, _) = scan_one_invalid_config(r#"{ "name": "x" "_version": "2" }"#).await;
+        assert_eq!(error.type_, Syntax);
+
+        let (error, _) = scan_one_invalid_config(r#"{ "notes": "_version 2", "list": [1, 2"#).await;
+        assert_eq!(error.type_, Eof);
+
+        let (error, _) = scan_one_invalid_config(r#"{ "_version": "2" "name": "x" }"#).await;
+        assert_eq!(error.type_, Data);
+
+        let (error, _) = scan_one_invalid_config(r#"{ "_version": "2", "name": "x""#).await;
+        assert_eq!(error.type_, Data);
+    }
+
+    #[tokio::test]
+    async fn a_valid_first_format_instance_is_not_called_invalid() {
+        use super::InstanceType;
+
+        let app = crate::setup_managers_for_test().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let root = app
+            .settings_manager()
+            .runtime_path
+            .get_instances()
+            .to_path()
+            .join("pack");
+        write_test_instance_json(&root, "pack").await;
+
+        app.instance_manager().scan_instances().await.unwrap();
+
+        let manager = app.instance_manager();
+        let instances = manager.instances.read().await;
+        let pack = instances
+            .values()
+            .find(|instance| instance.shortpath == "pack")
+            .expect("the instance is listed");
+        assert!(matches!(pack.type_, InstanceType::Valid(_)));
     }
 
     #[cfg(unix)]
@@ -6377,6 +6524,7 @@ mod icon_tests {
                 wrapper_command: None,
                 mod_sources: None,
                 notes: String::new(),
+                unknown_keys: Default::default(),
             };
             let json = schema::make_instance_config(info).unwrap();
             std::fs::write(root.path().join("instance.json"), &json).unwrap();

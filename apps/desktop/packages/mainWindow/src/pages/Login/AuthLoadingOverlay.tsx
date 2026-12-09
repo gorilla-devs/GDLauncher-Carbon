@@ -8,7 +8,7 @@ import { CoreModuleStatus } from "@gd/core_module/bindings"
 
 interface AuthLoadingOverlayProps {
   progress: number
-  status: CoreModuleStatus | null
+  status: CoreModuleStatus | "UpdatingData" | null
   visible: boolean
 }
 
@@ -19,6 +19,8 @@ const AuthLoadingOverlay = (props: AuthLoadingOverlayProps) => {
     switch (props.status) {
       case "VerifyingTermsAndPrivacy":
         return "Verifying Terms & Privacy..."
+      case "UpdatingData":
+        return "Updating your data…"
       case "LoadAndMigrate":
         return "Initializing database..."
       case "RefreshMSAuth":

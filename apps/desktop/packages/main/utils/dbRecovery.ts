@@ -32,7 +32,14 @@ export function dbResetOffered(category?: DbRecoveryCategory): boolean {
     category !== "locked" && category !== "access" && category !== "storage"
   )
 }
-export function dbRecoveryAdvice(category?: DbRecoveryCategory): string {
+/**
+ * The advice at the top of the startup error screen. `backupOffered`: the
+ * screen offers Restore Previous Database.
+ */
+export function dbRecoveryAdvice(
+  category?: DbRecoveryCategory,
+  backupOffered = false
+): string {
   switch (category) {
     case "locked":
       return "Another operation may hold a database lock. Wait for it to finish, then Restart."
@@ -45,7 +52,9 @@ export function dbRecoveryAdvice(category?: DbRecoveryCategory): string {
     case "version":
       return "Database history differs from this build. Use a compatible launcher version or contact support before resetting metadata."
     case "downgrade":
-      return "The database downgrade failed. Use a compatible launcher version, or restore the supplied snapshot if available."
+      return backupOffered
+        ? "A newer GDLauncher changed the database and this version could not change it back. Restore the previous database, or go back to the newer version."
+        : "A newer GDLauncher changed the database and this version could not change it back. Go back to the newer version."
     case "interrupted_restore":
       return "A database restore did not finish, so GDLauncher will not open the database until its files are back together. Choose Recover Database below. It checks every file and changes nothing it cannot verify."
     case "unknown":

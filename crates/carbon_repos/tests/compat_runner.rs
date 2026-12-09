@@ -252,10 +252,9 @@ fn breaking_ahead_down_runs_and_restores_byte_identical_schema() {
 #[test]
 fn a_rolled_back_down_run_offers_no_snapshot() {
     // The down-run is atomic, so every failure path leaves the database exactly
-    // as it was. A snapshot of it is then byte-identical to it, and the recovery
-    // screen offers restoring one as the Recommended action — which changes
-    // nothing, fails identically, and funnels the user to Reset Database, the
-    // rung that deletes both the database and the snapshot.
+    // as it was. The snapshot taken before it is then of no use and is removed:
+    // what a refused build can be given back is a backup from before the
+    // update, never a copy of the database it just refused.
     let (_d, path) = temp_db();
     let bad_down = MigrationDef {
         name: "27_bad_down",
@@ -273,21 +272,19 @@ fn a_rolled_back_down_run_offers_no_snapshot() {
     }
 
     let mut conn = open_db(&path);
-    let verdict = l25.open(&mut conn, &path).unwrap();
-    match verdict {
-        OpenVerdict::Refuse(RefusalKind::DowngradeFailed { snapshot_path }) => {
-            assert!(
-                snapshot_path.is_none(),
-                "a rollback leaves nothing to restore, got {snapshot_path:?}"
-            );
-        }
-        other => panic!("expected DowngradeFailed, got {other:?}"),
-    }
+    assert_eq!(
+        l25.open(&mut conn, &path).unwrap(),
+        OpenVerdict::Refuse(RefusalKind::DowngradeFailed)
+    );
+    assert_no_snapshot(&path);
+}
 
-    let stray = path.with_extension("pre-downgrade.db");
+/// No pre-downgrade snapshot is left beside the database at `path`.
+fn assert_no_snapshot(path: &Path) {
+    let snapshot = path.with_file_name("gdl_conf.pre-downgrade.db");
     assert!(
-        !stray.exists(),
-        "a snapshot identical to the database must not be left behind"
+        !snapshot.exists(),
+        "a refused down-run must not leave its snapshot behind"
     );
 }
 
@@ -313,15 +310,11 @@ fn corrupt_down_rolls_back_and_leaves_the_database_intact() {
 
     {
         let mut conn = open_db(&path);
-        let verdict = l25.open(&mut conn, &path).unwrap();
-        match verdict {
-            OpenVerdict::Refuse(RefusalKind::DowngradeFailed { snapshot_path }) => {
-                // The rollback below leaves the database as it was, so there is
-                // nothing a restore could change.
-                assert!(snapshot_path.is_none());
-            }
-            other => panic!("expected DowngradeFailed, got {other:?}"),
-        }
+        assert_eq!(
+            l25.open(&mut conn, &path).unwrap(),
+            OpenVerdict::Refuse(RefusalKind::DowngradeFailed)
+        );
+        assert_no_snapshot(&path);
         // The database is untouched: still at 26 with the metadata and table.
         assert_eq!(user_version(&conn), 26);
         assert!(table_exists(&conn, "Gizmo"));
@@ -364,14 +357,12 @@ fn a_down_that_succeeds_into_the_wrong_schema_is_caught() {
 
     {
         let mut conn = open_db(&path);
-        let verdict = l25.open(&mut conn, &path).unwrap();
-        assert!(
-            matches!(
-                verdict,
-                OpenVerdict::Refuse(RefusalKind::DowngradeFailed { .. })
-            ),
-            "a mismatched post-down schema must be refused, got {verdict:?}"
+        assert_eq!(
+            l25.open(&mut conn, &path).unwrap(),
+            OpenVerdict::Refuse(RefusalKind::DowngradeFailed),
+            "a mismatched post-down schema must be refused"
         );
+        assert_no_snapshot(&path);
         // Rolled back: original schema intact, Bogus never committed.
         assert_eq!(user_version(&conn), 26);
         assert!(table_exists(&conn, "Gadget"));
@@ -428,11 +419,11 @@ fn missing_metadata_above_own_count_is_backwards_migration() {
 }
 
 #[test]
-fn breaking_ahead_without_a_stored_down_is_refused_and_snapshot_kept() {
+fn breaking_ahead_without_a_stored_down_is_refused_and_leaves_no_snapshot() {
     // CENSUS-SELFTEST: compat.downgrade-breaking-no-down
     // A breaking migration ahead that carries no stored down cannot be reversed:
-    // the down-run must refuse (never overlay a breaking change) with the
-    // pre-downgrade snapshot preserved and the database left intact.
+    // the down-run must refuse (never overlay a breaking change), leave the
+    // database intact and remove the snapshot it took.
     let (_d, path) = temp_db();
     let breaking_no_down = MigrationDef {
         name: "27_breaking_no_down",
@@ -455,17 +446,12 @@ fn breaking_ahead_without_a_stored_down_is_refused_and_snapshot_kept() {
 
     {
         let mut conn = open_db(&path);
-        let verdict = l25.open(&mut conn, &path).unwrap();
-        match verdict {
-            OpenVerdict::Refuse(RefusalKind::DowngradeFailed { snapshot_path }) => {
-                // Refused before any statement ran, so the database is
-                // untouched and a restore would be a no-op.
-                assert!(snapshot_path.is_none());
-            }
-            other => {
-                panic!("expected DowngradeFailed for a down-less breaking migration, got {other:?}")
-            }
-        }
+        assert_eq!(
+            l25.open(&mut conn, &path).unwrap(),
+            OpenVerdict::Refuse(RefusalKind::DowngradeFailed),
+            "a down-less breaking migration must be refused"
+        );
+        assert_no_snapshot(&path);
         // Untouched: still at 26 with the table and its metadata row.
         assert_eq!(user_version(&conn), 26);
         assert!(table_exists(&conn, "Sprocket"));
@@ -478,66 +464,6 @@ fn breaking_ahead_without_a_stored_down_is_refused_and_snapshot_kept() {
             .unwrap();
         assert_eq!(ahead, 1, "the ahead metadata row must remain after refusal");
     }
-}
-
-#[test]
-fn down_run_refuses_a_snapshot_when_the_wal_checkpoint_stays_busy() {
-    // CENSUS-SELFTEST: compat.downgrade-checkpoint-busy
-    // `wal_checkpoint(TRUNCATE)` only reports busy when a live reader's
-    // pinned snapshot sits BEHIND newly committed frames — a reader already
-    // caught up to the latest commit does not block it. So the write that
-    // produces the frames to protect must happen strictly after the reader's
-    // snapshot is pinned, not before. down_run must fail loud instead of
-    // copying a main file that may not yet hold those committed frames.
-    let (_d, path) = temp_db();
-    let l25 = base();
-    let l26 = extend(&base(), &[BREAKING_AT_26]);
-
-    let mut conn = open_db(&path);
-    // The production open path always runs in WAL mode (db_bootstrap.rs sets
-    // it before calling `open`); a checkpoint only has anything to contend
-    // over once the database actually is in WAL mode.
-    conn.pragma_update(None, "journal_mode", "WAL").unwrap();
-    l25.to_latest(&mut conn).unwrap();
-    assert_eq!(user_version(&conn), 25);
-
-    // Pin the reader's snapshot at version 25, before version 26 is written.
-    let reader = open_db(&path);
-    reader
-        .execute_batch("BEGIN; SELECT COUNT(*) FROM _migrations;")
-        .unwrap();
-
-    // Committed after the reader's snapshot was pinned: these frames are
-    // exactly what a checkpoint now cannot safely fold in and truncate past.
-    l26.to_latest(&mut conn).unwrap();
-    assert_eq!(user_version(&conn), 26);
-
-    // A fresh connection, as `down_run` itself uses to snapshot.
-    let mut down_conn = open_db(&path);
-    let result = l25.open(&mut down_conn, &path);
-    assert!(
-        result.is_err(),
-        "a busy checkpoint must refuse the down-run rather than snapshot silently, got {result:?}"
-    );
-
-    // The failure happens before the file copy step, so no snapshot — complete
-    // or partial — is left behind for this attempt.
-    let snapshot = path.with_file_name("gdl_conf.pre-downgrade.db");
-    assert!(
-        !snapshot.exists(),
-        "a refused checkpoint must not leave a snapshot behind"
-    );
-
-    reader.execute_batch("COMMIT;").unwrap();
-
-    // Once the reader releases its snapshot, the checkpoint can complete and
-    // the down-run proceeds normally.
-    let mut retry_conn = open_db(&path);
-    assert_eq!(
-        l25.open(&mut retry_conn, &path).unwrap(),
-        OpenVerdict::Downgraded
-    );
-    assert_eq!(user_version(&retry_conn), 25);
 }
 
 #[test]

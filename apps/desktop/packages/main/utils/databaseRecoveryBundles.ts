@@ -2,6 +2,13 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { RECOVERY_COPY_DAYS } from "./dbRecovery"
 import { assertDatabaseRestoreReady } from "./databaseRestore"
+import {
+  BACKUPS,
+  DATABASE,
+  DATABASE_SIDECARS,
+  PRE_UNDO_SNAPSHOT,
+  RESTORED_MARKER
+} from "./databaseFiles"
 
 // The names a reset (ISO date, mkdtemp suffix) and a restore (UUID) generate. A
 // folder the user renamed or duplicated to keep it is theirs.
@@ -10,12 +17,15 @@ const BUNDLE =
 // A copy whose removal has started: nobody may recover from it any more.
 const RETIRED = "gdl_conf.pruning-"
 // What a reset or restore puts in its folder. A folder holding anything else is the user's.
-const BUNDLE_FILES = new Set([
-  "gdl_conf.db",
-  "gdl_conf.db-wal",
-  "gdl_conf.db-shm",
-  "gdl_conf.pre-downgrade.db",
+const BUNDLE_FILES = new Set<string>([
+  DATABASE,
+  ...DATABASE_SIDECARS,
+  PRE_UNDO_SNAPSHOT,
+  ...BACKUPS,
+  RESTORED_MARKER,
   "captured-files.json",
+  // A restore removes its staged copy once done; an interrupted one, or one
+  // from an earlier version, leaves it.
   "snapshot-staged.db"
 ])
 const DAY = 24 * 60 * 60 * 1000

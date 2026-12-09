@@ -46,6 +46,8 @@ export interface BaseTileProps {
   glowTone?: "yellow" | "orange"
   isDeleting: boolean
   isInvalid?: boolean // Instance only
+  /** Instance only: the invalid file is in a format only a newer launcher reads. */
+  needsNewerVersion?: boolean
   isFavorite?: boolean
   isNew?: boolean // Shows the NEW badge (instance only)
 
@@ -335,7 +337,12 @@ const BaseTile = (props: BaseTileProps) => {
               {/* Invalid state overlay (instance only) */}
               <Show when={props.isInvalid}>
                 <h2 class="z-2 absolute left-0 top-0 text-center text-sm">
-                  <Trans key="instances:_trn_error_invalid" />
+                  <Show
+                    when={props.needsNewerVersion}
+                    fallback={<Trans key="instances:_trn_error_invalid" />}
+                  >
+                    <Trans key="instances:_trn_error_newer_format" />
+                  </Show>
                 </h2>
                 <div class="z-1 absolute bottom-0 left-0 right-0 top-0 h-full w-full rounded-[var(--gdl-tile-radius,calc(1rem*var(--radius-scale,1)))] bg-gradient-to-l from-black from-30% opacity-50" />
                 <div class="z-1 absolute bottom-0 left-0 right-0 top-0 h-full w-full rounded-[var(--gdl-tile-radius,calc(1rem*var(--radius-scale,1)))] bg-gradient-to-t from-black opacity-50" />

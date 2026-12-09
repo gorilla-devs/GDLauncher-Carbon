@@ -600,6 +600,7 @@ dependencies = [
  "carbon_macro",
  "chrono",
  "hex",
+ "libc",
  "paste",
  "rusqlite",
  "serde",

@@ -541,7 +541,7 @@ it("actual IPC serialization retains structured cause and complete Windows snaps
   })
   core.push(
     Buffer.from(
-      "_STATUS_:DB_DOWNGRADE_FAILED|C:\\synthetic\\gdl_conf.pre-downgrade.db\n"
+      "_STATUS_:DB_DOWNGRADE_FAILED|C:\\synthetic\\gdl_conf.backup-stable.db|1763942400000\n"
     )
   )
   const result = await actual("ipc", "getCoreModule", {
@@ -550,7 +550,10 @@ it("actual IPC serialization retains structured cause and complete Windows snaps
   expect(result).toMatchObject({
     type: "error",
     dbRecovery: "downgrade",
-    snapshotPath: "C:\\synthetic\\gdl_conf.pre-downgrade.db"
+    backup: {
+      path: "C:\\synthetic\\gdl_conf.backup-stable.db",
+      takenAt: 1763942400000
+    }
   })
 })
 it("actual ad IPC uses the matching display's DIP workArea", async () => {

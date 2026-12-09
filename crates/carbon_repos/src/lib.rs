@@ -11,8 +11,10 @@ pub use paste;
 
 use compat::{MigrationDef, MigrationKind, MigrationSet};
 
+pub mod backup;
 pub mod checker;
 pub mod compat;
+pub mod database_open;
 pub mod db_error;
 pub mod db_exec;
 pub mod dbtypes;
@@ -23,6 +25,7 @@ pub mod manifest;
 pub mod registry;
 pub mod repos;
 pub mod schema_dump;
+pub mod slim_copy;
 
 /// Expands to a [`MigrationDef`] for one historical migration directory. The
 /// 25 migrations that predate the compatibility floor carry no stored down and

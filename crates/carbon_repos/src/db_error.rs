@@ -12,6 +12,9 @@ pub enum DbError {
     /// safely. The database and that history are left as they were.
     #[error("{0}")]
     LegacyHistory(String),
+    /// A file the data layer writes beside the database could not be written.
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 impl DbError {

@@ -391,6 +391,22 @@ describe("seedDatabase", { timeout: 30_000 }, () => {
     expect(fsSync.existsSync(snapshotPath)).toBe(false)
   })
 
+  it("clears stale backups and the restore record before seeding", async () => {
+    const stale = [
+      "gdl_conf.backup-stable.db",
+      "gdl_conf.backup-beta.db",
+      "gdl_conf.backup-alpha.db",
+      "gdl_conf.backup-snapshot.db",
+      "gdl_conf.restored.json"
+    ].map((name) => path.join(runtimePath, name))
+    for (const file of stale)
+      await fs.writeFile(file, "from a previous session")
+
+    await seedDatabase(runtimePath, "DB_DIVERGED")
+
+    for (const file of stale) expect(fsSync.existsSync(file)).toBe(false)
+  })
+
   it("every SeedState is handled without throwing", async () => {
     const states: SeedState[] = [
       "DB_CORRUPT",

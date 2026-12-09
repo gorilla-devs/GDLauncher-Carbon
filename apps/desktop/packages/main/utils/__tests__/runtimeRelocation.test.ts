@@ -137,6 +137,7 @@ async function fixture() {
     overrideCLIDataPath: undefined,
     overrideEnvDataPath: undefined,
     coreModule: Promise.resolve({ type: "success", result: {} }),
+    coreLoaded: { type: "success", result: {} },
     coreProcessHandle: {},
     checkRelocation: check,
     stopCoreForRelocation: stop,
@@ -1270,7 +1271,7 @@ it.each(["relaunch", "deleteDbAndRestart", "restoreDbSnapshotAndRestart"])(
     )
     const recovery = callback(name, f.globals)
     await expect(
-      recovery(null, path.join(f.source, "gdl_conf.pre-downgrade.db"))
+      recovery(null, path.join(f.source, "gdl_conf.backup-stable.db"))
     ).rejects.toThrow(/still finishing another task/)
     expect(f.stop).not.toHaveBeenCalled()
     release()

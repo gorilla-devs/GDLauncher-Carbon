@@ -2,6 +2,20 @@ import type {
   RestoreOutcome,
   RestoreRecoveryOutcome
 } from "../main/utils/databaseRestore"
+/**
+ * The line under Restore Previous Database: the backup's date, and what a
+ * restore leaves out. The date is written in English, as the sentence around
+ * it is, whatever the system language ("25 Nov 2026"), in the viewer's time
+ * zone.
+ */
+export function backupDateLine(takenAt: number): string {
+  const date = new Date(takenAt).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  })
+  return `Copy from ${date}. Sign-ins and settings changed since then are not included.`
+}
 /** The same for Recover Database on the startup screen of an interrupted restore. */
 export function recoverRestoreClick(
   button: Pick<HTMLButtonElement, "disabled" | "textContent" | "style">,
@@ -48,7 +62,7 @@ export function restoreSnapshotClick(
           : "Restore did not complete. Please retry."
     } catch {
       error.textContent =
-        "Restore did not complete. Check the snapshot and retry."
+        "Restore did not complete. Check the backup and retry."
     }
     button.textContent = "Retry Restore"
     button.disabled = false

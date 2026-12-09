@@ -85,13 +85,25 @@ afterEach(() => {
   c.tile = undefined
 })
 
-const instance = (invalid: boolean): ListInstance =>
+const instance = (invalid: boolean, errorType?: string): ListInstance =>
   ({
     id: 7,
     name: "Broken pack",
     favorite: true,
     status: invalid
-      ? { status: "invalid", value: { type: "jsonMissing" } }
+      ? errorType
+        ? {
+            status: "invalid",
+            value: {
+              JsonError: {
+                type_: errorType,
+                message: "",
+                line: 1,
+                config_text: ""
+              }
+            }
+          }
+        : { status: "invalid", value: "JsonMissing" }
       : {
           status: "valid",
           value: {
@@ -104,13 +116,13 @@ const instance = (invalid: boolean): ListInstance =>
         }
   }) as unknown as ListInstance
 
-const menu = (invalid: boolean, queued = false) => {
+const menu = (invalid: boolean, queued = false, errorType?: string) => {
   const root = document.createElement("div")
   document.body.append(root)
   dispose = render(
     () => (
       <Tile
-        instance={instance(invalid)}
+        instance={instance(invalid, errorType)}
         modloader={null}
         version={undefined}
         img={undefined}
@@ -206,4 +218,40 @@ test("a tile that is not queued asks nothing about the queue", () => {
   expect(c.tile.isWaiting).toBe(false)
   expect(c.tile.waitingDetail).toBeFalsy()
   expect(c.turnAsked).toBe(false)
+})
+
+const offered = (errorType?: string) => {
+  menu(true, false, errorType)
+  const labels = [...document.querySelectorAll("button")].map(
+    (button) => `${button.textContent}:${button.disabled}`
+  )
+  expect(labels.length).toBeGreaterThan(0)
+  return labels
+}
+
+test("only a newer-format error asks the tile for the newer-launcher text", () => {
+  for (const type of ["Syntax", "Data", "Eof", "Unknown"]) {
+    menu(true, false, type)
+    expect(c.tile.needsNewerVersion, type).toBe(false)
+    dispose?.()
+    document.body.innerHTML = ""
+  }
+  menu(true, false, undefined)
+  expect(c.tile.needsNewerVersion).toBe(false)
+  dispose?.()
+  document.body.innerHTML = ""
+  menu(false)
+  expect(c.tile.needsNewerVersion).toBe(false)
+  dispose?.()
+  document.body.innerHTML = ""
+  menu(true, false, "NewerFormat")
+  expect(c.tile.needsNewerVersion).toBe(true)
+  expect(c.tile.isInvalid).toBe(true)
+})
+
+test("a newer-format tile offers exactly what any other invalid tile offers", () => {
+  const other = offered("Data")
+  dispose?.()
+  document.body.innerHTML = ""
+  expect(offered("NewerFormat")).toEqual(other)
 })

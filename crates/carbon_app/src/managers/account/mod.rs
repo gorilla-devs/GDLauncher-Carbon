@@ -1448,6 +1448,11 @@ impl<'s> ManagerRef<'s, AccountManager> {
 
         info!("Deleted account {uuid}");
 
+        // Awaited, so the backups are clean by the time the removal is
+        // reported, even for a user who quits straight after.
+        let db_path = self.app.settings_manager().runtime_path.join("gdl_conf.db");
+        remove_from_backups(db_path, uuid.clone()).await;
+
         // Clean up backoff state for deleted account
         self.manager
             .gdl_token_exchange_backoff
@@ -2283,6 +2288,33 @@ pub enum FullAccountLoadError {
     MissingExpiration(String),
 }
 
+/// Removes the account `uuid` from the backups beside the database at
+/// `db_path`, so restoring one never signs it back in. Never fails: the
+/// account is already gone from the database, and a failure here is logged.
+async fn remove_from_backups(db_path: std::path::PathBuf, uuid: String) {
+    use carbon_repos::backup::{Scrubbed, remove_account};
+
+    let removed = uuid.clone();
+    let files = tokio::task::spawn_blocking(move || remove_account(&db_path, &removed)).await;
+    match files {
+        Ok(files) => {
+            for (path, outcome) in files {
+                match outcome {
+                    Scrubbed::Unchanged => {}
+                    Scrubbed::Rewritten => {
+                        info!("Removed account {uuid} from the backup {}", path.display())
+                    }
+                    Scrubbed::Deleted => info!(
+                        "Deleted the backup {}, which could not be rewritten without account {uuid}",
+                        path.display()
+                    ),
+                }
+            }
+        }
+        Err(error) => error!("Could not remove account {uuid} from the backups: {error}"),
+    }
+}
+
 #[cfg(test)]
 mod gdl_token_tests {
     use super::*;
@@ -2581,5 +2613,85 @@ mod launch_sign_in_tests {
             refusal.error_data(),
             Some(serde_json::json!({ "instance_id": 7 }))
         );
+    }
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+    use carbon_repos::backup::{Channel, backup_path};
+
+    const REMOVED: &str = "removed-account";
+    const KEPT: &str = "kept-account";
+
+    fn token(kind: &str, uuid: &str) -> String {
+        format!("{kind}-token-of-{uuid}-marker")
+    }
+
+    async fn save(app: &crate::managers::App, uuid: &str) {
+        let account = FullAccount {
+            uuid: uuid.into(),
+            username: uuid.into(),
+            last_used: Utc::now().into(),
+            type_: FullAccountType::Microsoft {
+                access_token: token("access", uuid),
+                refresh_token: Some(token("refresh", uuid)),
+                id_token: Some(token("id", uuid)),
+                gdl_token: Some(token("gdl", uuid)),
+                email: None,
+                token_expires: Utc::now() + chrono::Duration::hours(13),
+                skin_id: None,
+            },
+        };
+        app.account_manager()
+            .publication
+            .save(&app.db, account, |_| {})
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn removing_an_account_removes_it_from_the_backups() {
+        let app = crate::setup_managers_for_test().await;
+        save(&app, REMOVED).await;
+        save(&app, KEPT).await;
+        let db_path = app.settings_manager().runtime_path.join("gdl_conf.db");
+        let backup = backup_path(&db_path, Channel::Stable);
+        {
+            let live = rusqlite::Connection::open(&db_path).unwrap();
+            carbon_repos::slim_copy::write_slim_copy(&live, &backup, std::time::SystemTime::now())
+                .unwrap();
+        }
+        let bytes = std::fs::read(&backup).unwrap();
+        let holds = |bytes: &[u8], value: &str| {
+            bytes
+                .windows(value.len())
+                .any(|window| window == value.as_bytes())
+        };
+        assert!(holds(&bytes, &token("refresh", REMOVED)));
+
+        app.account_manager()
+            .delete_account(REMOVED.into())
+            .await
+            .unwrap();
+
+        let copy = rusqlite::Connection::open_with_flags(
+            &backup,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let accounts: Vec<String> = copy
+            .prepare("SELECT uuid FROM Account ORDER BY uuid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(accounts, vec![KEPT.to_string()]);
+        let bytes = std::fs::read(&backup).unwrap();
+        for kind in ["access", "refresh", "id", "gdl"] {
+            assert!(!holds(&bytes, &token(kind, REMOVED)), "{kind}");
+            assert!(holds(&bytes, &token(kind, KEPT)), "{kind}");
+        }
     }
 }

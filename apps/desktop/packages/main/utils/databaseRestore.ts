@@ -3,6 +3,13 @@ import { constants, lstatSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { createHash, randomUUID } from "node:crypto"
+import {
+  DATABASE,
+  DATABASE_SIDECARS,
+  isBackupName,
+  RESTORED_MARKER
+} from "./databaseFiles"
+import type { DatabaseBackup } from "./coreOutput"
 
 export type RestoreOutcome =
   | { ok: true; recoveryPath: string }
@@ -14,8 +21,7 @@ export type RestoreRecoveryOutcome =
 /** A refusal already worded for the user: shown as it is, with no generic advice. */
 export class DatabaseRefusal extends Error {}
 const INTENT = ".gdl-db-restore.json"
-const NAMES = ["gdl_conf.db", "gdl_conf.db-wal", "gdl_conf.db-shm"]
-const SNAPSHOT = "gdl_conf.pre-downgrade.db"
+const NAMES: string[] = [DATABASE, ...DATABASE_SIDECARS]
 const STAGED = "snapshot-staged.db"
 const BUNDLE_NAME = /^gdl_conf\.restore-originals-[^\\/]+$/
 async function exists(io: typeof fs, file: string) {
@@ -203,6 +209,21 @@ async function putBack(io: typeof fs, from: string, to: string) {
     await publishNoClobber(io, from, to)
   }
 }
+/**
+ * Removes the staged copy of the backup from `bundle` once the restore is done
+ * and its intent is gone: until then it is what Recover Database finishes the
+ * restore from. After that it is only a second copy of the database, sign-ins
+ * included (where hard links work, a second name for the live file). A copy
+ * that cannot be removed is logged; the restore stands.
+ */
+async function removeStaged(io: typeof fs, bundle: string) {
+  try {
+    await io.unlink(path.join(bundle, STAGED))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      console.warn(`Could not remove the staged copy in ${bundle}:`, error)
+  }
+}
 /** Windows may hold a just-closed file for a moment (antivirus, indexing). */
 async function retireIntent(io: typeof fs, root: string) {
   for (let attempt = 1; ; attempt++) {
@@ -242,27 +263,70 @@ export function assertDatabaseRestoreReadySync(root: string): void {
 }
 
 /**
- * Whether `snapshot`, as the renderer got it from the core, names the snapshot
- * beside this runtime. The core reports the folder's real location, so a linked
- * data folder gives a different string for the same file. Only compared: the
- * restore always reads the snapshot from `root`.
+ * The backup name `snapshot`, as the renderer got it from the core, gives when
+ * it names a backup beside this runtime; null otherwise. The core reports the
+ * folder's real location, so a linked data folder gives a different string for
+ * the same file. Only compared: the restore always reads the backup from `root`.
  */
-async function isRuntimeSnapshot(
+async function runtimeBackupName(
   snapshot: unknown,
   givenRoot: string,
   root: string,
   io: typeof fs
 ) {
-  if (typeof snapshot !== "string" || path.basename(snapshot) !== SNAPSHOT)
-    return false
+  if (typeof snapshot !== "string") return null
+  const name = path.basename(snapshot)
+  if (!isBackupName(name)) return null
   const folder = path.dirname(path.resolve(snapshot))
-  return (
-    folder === path.resolve(givenRoot) ||
+  return folder === path.resolve(givenRoot) ||
     folder === path.resolve(root) ||
     (await io.realpath(folder).catch(() => null)) === root
-  )
+    ? name
+    : null
+}
+/**
+ * Records which backup is being restored: written to a scratch name, synced
+ * and renamed over any earlier record; the caller then syncs the folder.
+ * While it stands the core offers no backup, so a refusal that repeats after
+ * the restore cannot offer it again.
+ */
+async function writeRestoredMarker(
+  files: typeof fs,
+  root: string,
+  record: { backup: string; takenAt: number; at: number }
+) {
+  const scratch = path.join(root, `${RESTORED_MARKER}.${randomUUID()}.tmp`)
+  try {
+    const handle = await files.open(scratch, "wx", 0o600)
+    try {
+      await handle.writeFile(JSON.stringify(record))
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await files.rename(scratch, path.join(root, RESTORED_MARKER))
+  } catch (error) {
+    await files.unlink(scratch).catch(() => {})
+    throw error
+  }
+}
+/** Takes back the record of a restore that did not happen. */
+async function removeRestoredMarker(files: typeof fs, root: string) {
+  try {
+    await files.unlink(path.join(root, RESTORED_MARKER))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
 }
 
+/**
+ * Restores the backup beside the runtime named by `snapshot`, only when it is
+ * the one the core offered in this start (`offer`): the same file name in the
+ * same folder, compared as `runtimeBackupName` compares. The backup is copied,
+ * never moved or changed. The replaced files are kept in a bundle, and the
+ * restore is recorded in RESTORED_MARKER, with the offer's date, before any of
+ * them moves.
+ */
 export async function restoreDatabaseSnapshot(
   givenRoot: string,
   snapshot: string,
@@ -270,12 +334,14 @@ export async function restoreDatabaseSnapshot(
     stopCore(): Promise<void>
     restart(recoveryPath: string): void | Promise<void>
     files?: typeof fs
+    offer?: DatabaseBackup
   }
 ): Promise<RestoreOutcome> {
   const files = io.files ?? fs
   let root = givenRoot
   let bundle: string | undefined
   let ownsIntent = false,
+    ownsMarker = false,
     published = false
   const moved: string[] = []
   const captured = new Map<
@@ -284,20 +350,26 @@ export async function restoreDatabaseSnapshot(
   >()
   try {
     root = await resolveRuntimeRoot(givenRoot, files)
-    if (!(await isRuntimeSnapshot(snapshot, givenRoot, root, files)))
+    const backup = await runtimeBackupName(snapshot, givenRoot, root, files)
+    const offer = io.offer
+    if (
+      !backup ||
+      !offer ||
+      (await runtimeBackupName(offer.path, givenRoot, root, files)) !== backup
+    )
       return {
         ok: false,
         message:
-          "Choose the previous database snapshot beside this runtime and retry."
+          "This copy can't be restored. Restart GDLauncher and try again."
       }
-    const expected = path.join(root, SNAPSHOT)
+    const expected = path.join(root, backup)
     await assertDatabaseRestoreReady(root, files)
     const snapshotStat = await plain(files, expected)
     if (!snapshotStat)
       return {
         ok: false,
         message:
-          "The previous database snapshot is missing. Restore it beside this runtime and retry."
+          "The copy of the previous database is missing, so it can't be restored."
       }
     // Validate before stopping; recapture only after observed core exit.
     for (const name of NAMES) await plain(files, path.join(root, name))
@@ -343,6 +415,15 @@ export async function restoreDatabaseSnapshot(
     } finally {
       await intent.close()
     }
+    // After the intent, so whatever undoes an interrupted restore also finds
+    // this record to take back; before any original moves.
+    await writeRestoredMarker(files, root, {
+      backup,
+      takenAt: offer.takenAt,
+      at: Date.now()
+    })
+    ownsMarker = true
+    await syncDirectory(files, root)
     // Every original is retained, including WAL/SHM. Required failures stop publication.
     for (const [name, identity] of captured) {
       const original = path.join(root, name)
@@ -362,10 +443,11 @@ export async function restoreDatabaseSnapshot(
         throw new Error("Database path became occupied during restore")
     // The active namespace is now empty. Prefer atomic no-clobber linking;
     // link-unavailable fallback retains guarded intent through complete copy.
-    await publishNoClobber(files, staged, path.join(root, "gdl_conf.db"))
+    await publishNoClobber(files, staged, path.join(root, DATABASE))
     published = true
     await retireIntent(files, root)
     ownsIntent = false
+    await removeStaged(files, bundle)
     await io.restart(bundle)
     return { ok: true, recoveryPath: bundle }
   } catch (error) {
@@ -419,6 +501,12 @@ export async function restoreDatabaseSnapshot(
       }
       if (!recoveryNeeded) {
         try {
+          // Nothing was restored. The record goes before the intent: while
+          // the intent stands, Recover Database takes the record back.
+          if (ownsMarker) {
+            await removeRestoredMarker(files, root)
+            ownsMarker = false
+          }
           await syncDirectory(files, root)
           await retireIntent(files, root)
           ownsIntent = false
@@ -436,7 +524,7 @@ export async function restoreDatabaseSnapshot(
           ? `Database restore needs manual recovery; active paths may contain partial or foreign bytes. Preserve the active files and recovery bundle at ${bundle}. Restart GDLauncher and choose Recover Database; if it cannot recover them, contact support.`
           : error instanceof DatabaseRefusal
             ? error.message
-            : `The database could not be restored. Current database files were retained; check the snapshot and file permissions, then retry. ${detail}`
+            : `The database could not be restored. Current database files were retained; check file permissions, then retry. ${detail}`
     }
   }
 }
@@ -561,6 +649,8 @@ export async function recoverInterruptedRestore(
         (await anyOriginalMoved(files, root))
       )
         throw cannotRecover()
+      await removeRestoredMarker(files, root)
+      await syncDirectory(files, root)
       await retireIntent(files, root)
       await io.restart({ restored: false })
       return { ok: true, restored: false }
@@ -578,9 +668,13 @@ export async function recoverInterruptedRestore(
       return true
     }
     const finish = async (restored: boolean) => {
+      // An undone restore takes back its record, before the intent goes so a
+      // stop in between finds it again; a finished one keeps it for the core.
+      if (!restored) await removeRestoredMarker(files, root)
       await syncDirectory(files, root)
       await retireIntent(files, root)
       await syncDirectory(files, root)
+      if (restored && recoveryPath) await removeStaged(files, recoveryPath)
       await io.restart({ restored, recoveryPath })
       return { ok: true as const, restored, recoveryPath }
     }

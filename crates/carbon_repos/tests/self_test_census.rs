@@ -37,12 +37,13 @@ const RULE_MARKER: &str = "CENSUS-RULE:";
 const SELFTEST_MARKER: &str = "CENSUS-SELFTEST:";
 
 /// Source files whose enforcement rules the census governs: the checker + its
-/// lints, the bidirectional runner's verifier/refusals, and the migration
-/// generator's derivations. (The foreign-key sweep in `fk.rs` is verified by its
+/// lints, the bidirectional runner's verifier/refusals, the channel backups'
+/// guards, and the migration generator's derivations. (The foreign-key sweep in `fk.rs` is verified by its
 /// own behavioral + fallback tests and its bidirectional
 /// edge-list-completeness invariant; it is not part of this planted-failure
 /// census.)
 const RULE_SOURCE_FILES: &[&str] = &[
+    "src/backup.rs",
     "src/checker.rs",
     "src/compat.rs",
     "src/downgen.rs",
@@ -78,7 +79,17 @@ const EXPECTED_RULES: &[&str] = &[
     "compat.downgrade-corrupt-down",
     "compat.downgrade-schema-mismatch",
     "compat.downgrade-breaking-no-down",
-    "compat.downgrade-checkpoint-busy",
+    "compat.downgrade-snapshot-unwritable",
+    // Channel backups: when one is taken and which one is offered (backup.rs).
+    "backup.only-before-going-forward",
+    "backup.keep-better-existing",
+    "backup.usable-without-undo",
+    "backup.none-after-restore",
+    // Removing an account from the backups: which files are rewritten,
+    // left alone or deleted (backup.rs).
+    "backup.removal-rewrites-holder",
+    "backup.removal-leaves-others-alone",
+    "backup.removal-deletes-unrewritable",
     // Migration generator down derivation (downgen.rs).
     "downgen.round-trip",
     "downgen.rename-flag",

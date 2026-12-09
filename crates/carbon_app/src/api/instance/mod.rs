@@ -1491,6 +1491,7 @@ enum ConfigurationParseErrorType {
     Data,
     Eof,
     Unknown,
+    NewerFormat,
 }
 
 #[derive(Type, Debug, Deserialize)]
@@ -3074,6 +3075,7 @@ impl From<manager::ConfigurationParseErrorType> for ConfigurationParseErrorType 
             manager::Data => Self::Data,
             manager::Eof => Self::Eof,
             manager::Unknown => Self::Unknown,
+            manager::NewerFormat => Self::NewerFormat,
         }
     }
 }

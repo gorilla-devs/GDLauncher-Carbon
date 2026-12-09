@@ -1,5 +1,6 @@
 //! Schema for instance jsons
 
+use crate::managers::instance::InstanceUnknownKeys;
 use anyhow::bail;
 use carbon_platforms::{ModPlatform, ModSources};
 use chrono::{DateTime, Utc};
@@ -20,6 +21,10 @@ pub struct Instance {
     pub wrapper_command: Option<String>,
     pub mod_sources: Option<ModSources>,
     pub notes: String,
+    /// What `instance.json` held that this build does not know, written
+    /// back on every save. A copy of an instance copies it; an instance this
+    /// build makes starts without.
+    pub unknown_keys: InstanceUnknownKeys,
 }
 
 #[derive(Debug, Clone)]

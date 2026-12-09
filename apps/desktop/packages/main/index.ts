@@ -34,7 +34,8 @@ import {
   initializeMainUserData,
   publishE2EMainStart
 } from "./utils/e2eBootstrap"
-import { createCoreOutput } from "./utils/coreOutput"
+import { createCoreOutput, type DatabaseBackup } from "./utils/coreOutput"
+import { coreProgress } from "./utils/coreProgress"
 import { createCoreExitNotice } from "./utils/coreExitNotice"
 import {
   LauncherLifecycle,
@@ -167,6 +168,7 @@ ipcMain.on(THEME_HOST.setMenuLabels, (e, v) => {
   if (labels) installAppMenu(labels, requestThemeReset)
 })
 let lastCoreModuleProgress: number | null = null
+let lastCoreModuleStep: { step: string; since: number } | null = null
 
 const getWin = () => {
   return win
@@ -469,9 +471,9 @@ export type CoreModule = () => Promise<
   | {
       type: "error"
       logs: Log[]
-      // Present only for `DB_DOWNGRADE_FAILED`: the pre-downgrade snapshot the
-      // failure screen can offer to restore.
-      snapshotPath?: string
+      // A backup the core can open, named when it refuses the database: the
+      // failure screen offers to restore it.
+      backup?: DatabaseBackup
       dbRecovery?: DbRecoveryCategory
     }
   | {
@@ -625,21 +627,13 @@ const loadCoreModule: CoreModule = async () => {
         else resolve(result)
       },
       progress: (event) => {
-        const progress: Record<string, number> = {
-          VerifyingTermsAndPrivacy: 10,
-          LoadAndMigrate: 20,
-          RefreshMSAuth: 35,
-          XboxAuth: 50,
-          McLogin: 65,
-          MCEntitlements: 77,
-          McProfile: 88,
-          AccountRefreshComplete: 95,
-          LaunchBackgroundTasks: 100
-        }
-        lastCoreModuleProgress = progress[event] ?? 0
+        lastCoreModuleProgress = coreProgress(lastCoreModuleProgress, event)
+        lastCoreModuleStep = { step: event, since: Date.now() }
         const window = getWin()
-        if (window && !window.isDestroyed())
+        if (window && !window.isDestroyed()) {
           window.webContents.send("coreModuleProgress", lastCoreModuleProgress)
+          window.webContents.send("coreModuleStep", lastCoreModuleStep)
+        }
       },
       record: (row) => {
         if (row.startsWith("_INSTANCE_RUNNING_:"))
@@ -1115,24 +1109,26 @@ ipcMain.handle("deleteDbAndRestart", async () =>
 
 ipcMain.handle(
   "restoreDbSnapshotAndRestart",
-  async (_event, snapshotPath: string) =>
+  async (_event, backupPath: string) =>
     withRuntimeOperation(async () => {
-      console.log("Restoring the database snapshot and restarting...")
+      console.log("Restoring the database backup and restarting...")
       const outcome = await restoreDatabaseSnapshot(
         CURRENT_RUNTIME_PATH!,
-        snapshotPath,
+        backupPath,
         {
+          // Only the backup the core named in this start is restored.
+          offer: coreLoaded?.type === "error" ? coreLoaded.backup : undefined,
           stopCore: async () => {
             if ((await ownedShutdown("restore")) === "kept")
               throw keptBeforeDatabaseChange()
           },
           restart: async (recoveryPath) => {
             console.log(
-              `Database snapshot restored; original files kept in ${recoveryPath}`
+              `Database backup restored; original files kept in ${recoveryPath}`
             )
             await showRecoveryNotice({
               type: "info",
-              title: "Database snapshot restored",
+              title: "Previous database restored",
               message:
                 "The previous database is restored. Original database files have been retained.",
               detail: `Recovery files: ${recoveryPath}\nKeep these files until the restored launcher is working; GDLauncher removes them after ${RECOVERY_COPY_DAYS} days.`,
@@ -1147,7 +1143,7 @@ ipcMain.handle(
       )
       if (!outcome.ok)
         console.error(
-          "Database snapshot restore did not finish:",
+          "Database backup restore did not finish:",
           outcome.message
         )
       return outcome
@@ -1504,7 +1500,7 @@ ipcMain.handle("getCoreModule", async () => {
     // non-fatal status line (`DB_DOWNGRADED` chief among them) once startup
     // has moved on, since nothing else threads it anywhere observable.
     logs: cm.logs,
-    snapshotPath: cm.type === "error" ? cm.snapshotPath : undefined,
+    backup: cm.type === "error" ? cm.backup : undefined,
     dbRecovery: cm.type === "error" ? cm.dbRecovery : undefined,
     port: cm.type === "success" ? cm.result.port : undefined,
     apiToken: cm.type === "success" ? cm.result.apiToken : undefined
@@ -1518,6 +1514,8 @@ ipcMain.handle("coreExit", () => coreExitNotice.current)
 ipcMain.handle("getCurrentProgress", () => {
   return lastCoreModuleProgress
 })
+
+ipcMain.handle("getCoreModuleStep", () => lastCoreModuleStep)
 
 app.whenReady().then(async () => {
   console.log("App is ready")

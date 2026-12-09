@@ -59,12 +59,12 @@
  *
  * | Seed                  | `_STATUS_:` event      | UI                                     |
  * |------------------------|-------------------------|-----------------------------------------|
- * | `DB_CORRUPT`           | `DB_CORRUPT`             | fatal screen, no restore-snapshot step  |
- * | `BACKWARDS_MIGRATION`  | `BACKWARDS_MIGRATION`    | the *other*, simpler screen — no retry/update steps |
- * | `DB_DIVERGED`          | `DB_DIVERGED`            | fatal screen, no restore-snapshot step  |
- * | `DB_DOWNGRADE_FAILED`  | `DB_DOWNGRADE_FAILED`    | fatal screen, no restore-snapshot step (see below) |
+ * | `DB_CORRUPT`           | `DB_CORRUPT`             | fatal screen, no restore step  |
+ * | `BACKWARDS_MIGRATION`  | `BACKWARDS_MIGRATION`    | the *other*, simpler screen — no retry/update steps (no backup named) |
+ * | `DB_DIVERGED`          | `DB_DIVERGED`            | fatal screen, no restore step (see below) |
+ * | `DB_DOWNGRADE_FAILED`  | `DB_DOWNGRADE_FAILED`    | fatal screen, no restore step (see below) |
  * | `DB_DOWNGRADED`        | `DB_DOWNGRADED`          | *no* recovery screen — non-fatal, boots normally |
- * | `DB_MIGRATION_FAILED`  | `DB_MIGRATION_FAILED`    | fatal screen, no restore-snapshot step  |
+ * | `DB_MIGRATION_FAILED`  | `DB_MIGRATION_FAILED`    | fatal screen, no restore step  |
  *
  * A seventh test seeds nothing — a genuinely healthy, unseeded first launch
  * — and asserts every one of those same checks goes negative against it
@@ -75,20 +75,18 @@
  * this suite whose recovery assertions were unconditionally true would
  * still fail this one.
  *
- * **Why "Restore Previous Database" is asserted absent, never exercised.**
- * `loading.ts` only renders that step when `_STATUS_:DB_DOWNGRADE_FAILED`
- * carries a snapshot path, which `compat.rs`'s `snapshot_if_restorable`
- * grants only when the on-disk database differs from the pre-down-run
- * snapshot it just took. `down_run` (`crates/carbon_repos/src/compat.rs`)
- * runs every stored down under one transaction and rolls the *whole* thing
- * back on any failure — the no-stored-down branch our seed drives included —
- * so the database `down_run` failed against is, byte for byte, still the
- * snapshot it copied moments earlier; `snapshot_if_restorable` finds no
- * difference and reports no path, which is exactly what
- * `db_bootstrap.rs`'s own `downgrade_failed_line_omits_the_payload_when_there_is_no_snapshot`
- * test locks in. None of the six honest seeds `dbSeed.ts` can produce leaves
- * a differing snapshot behind, so this rung is asserted absent for the one
- * state it could ever apply to, not skipped.
+ * **Where "Restore Previous Database" is asserted absent, and where it is
+ * pressed.** `loading.ts` only renders that step when a refusal line
+ * (`BACKWARDS_MIGRATION`, `DB_DIVERGED` or `DB_DOWNGRADE_FAILED`) names a
+ * backup the core can open: `|<absolute path>|<taken at, ms>` after the
+ * event, from `backup.rs`'s `newest_usable`, which looks only at the
+ * per-channel `gdl_conf.backup-<channel>.db` files and only offers one that
+ * says when it was taken. The pre-downgrade snapshot is never offered. No seed
+ * `dbSeed.ts` produces writes such a backup (`seedDatabase` removes any left
+ * by an earlier run, and the restore record with them), so in the per-state
+ * tests the refusal lines carry no offer and the rung is asserted absent, not
+ * skipped. The last test in this file has the core write a real backup
+ * before an update, then refuses the database and presses Restore.
  *
  * **Destructive actions are not clicked blindly.** "Reset Database" is
  * asserted present and enabled on every screen that offers it, never
@@ -115,6 +113,7 @@
  */
 
 import fs from "node:fs"
+import { DatabaseSync } from "node:sqlite"
 import { execSync } from "node:child_process"
 import path from "node:path"
 import {
@@ -135,7 +134,21 @@ import {
   type LaunchOptions
 } from "./fixtures/electronApp.js"
 import { startHarness, stopHarness, type Harness } from "./fixtures/mockIdp.js"
-import { seedDatabase, type SeedState } from "./helpers/dbSeed.js"
+import { completeLogin, dismissStartupModals } from "./fixtures/login.js"
+import {
+  addNewerMigrationWithoutUndo,
+  LAST_OPENER_KEY,
+  migrationCount,
+  seedDatabase,
+  stepBackOneMigration,
+  type SeedState
+} from "./helpers/dbSeed.js"
+import {
+  BACKUPS,
+  DATABASE,
+  RESTORED_MARKER
+} from "../packages/main/utils/databaseFiles"
+import { backupDateLine } from "../packages/preload/restoreButton"
 import { byTestId, TEST_IDS } from "./helpers/selectors.js"
 import {
   describeLauncherProcesses,
@@ -158,7 +171,7 @@ interface CoreModuleLog {
 interface CoreModuleResult {
   type: "success" | "error" | "backwardsMigration"
   logs?: CoreModuleLog[]
-  snapshotPath?: string
+  backup?: { path: string; takenAt: number }
   port?: string
   apiToken?: string
 }
@@ -232,8 +245,17 @@ async function waitForStdout(
   }
 }
 
-async function launchAgainstHarness(harness: Harness): Promise<Launched> {
+async function launchAgainstHarness(
+  harness: Harness,
+  { signIn = false }: { signIn?: boolean } = {}
+): Promise<Launched> {
   const opts: LaunchOptions = {
+    // Only the test that signs in points the sign-in at the mock, as the
+    // `authenticatedApp` fixture does.
+    ...(signIn && {
+      e2eAuthBase: harness.mock.url,
+      e2eEntitlementKey: harness.entitlementKeyPath
+    }),
     runtimePath: harness.runtimePath,
     userDataPath: harness.userDataPath,
     runId: harness.runId,
@@ -257,7 +279,7 @@ async function launchAgainstHarness(harness: Harness): Promise<Launched> {
 /**
  * The fatal screen's four `_STATUS_:` events — the ones `loading.ts`'s
  * `fatalError` renders. All four are asserted the same shape: no
- * restore-snapshot step (see the module doc comment), a retry button, and a
+ * restore step (see the module doc comment), a retry button, and a
  * present-and-enabled (never clicked here) reset-database button.
  */
 const FATAL_STATES: { seed: SeedState; event: string }[] = [
@@ -313,9 +335,8 @@ for (const { seed, event } of FATAL_STATES) {
       await expect(retryButton).toBeEnabled()
 
       // See the module doc comment: none of the four seeds in this table
-      // can honestly leave a differing pre-downgrade snapshot behind, so
-      // the restore-snapshot rung must be genuinely absent, not merely
-      // hidden by CSS.
+      // leaves a backup the core could offer, so the restore rung must be
+      // genuinely absent, not merely hidden by CSS.
       await expect(
         page.locator(byTestId(TEST_IDS.recoveryRestoreSnapshotButton))
       ).toHaveCount(0)
@@ -375,7 +396,7 @@ test("seeding BACKWARDS_MIGRATION drives the dedicated version-mismatch screen, 
     await expect(backwardsScreen).toBeVisible({ timeout: 60_000 })
 
     // Proves the shell picked the *right* rung, not just *a* rung: the
-    // fatal screen's own controls — retry, restore-snapshot, the error
+    // fatal screen's own controls — retry, restore, the error
     // detail box — must be genuinely absent, since `backwardsMigrationError`
     // never renders them.
     await expect(
@@ -974,6 +995,268 @@ test('"Reset Database & Restart" deletes the database file for real, on its own 
     }
     await stopRelaunchedMainOnWindows(attempt)
     await cleanupRelaunchSiblings(beforePids, harness.runtimePath)
+    await stopHarness(harness)
+  }
+})
+
+/** What a test reads back from a database file, with the handle closed again
+ *  before it returns: Windows keeps an open file locked. */
+interface DatabaseFacts {
+  userVersion: number
+  lastOpener: string | undefined
+  accounts: string[]
+  appConfigurations: number
+}
+
+function readDatabase(file: string): DatabaseFacts {
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    const opener = db
+      .prepare("SELECT value FROM FrontendPreference WHERE key = ?")
+      .get(LAST_OPENER_KEY) as { value: string } | undefined
+    return {
+      userVersion: Number(
+        (db.prepare("PRAGMA user_version").get() as { user_version: number })
+          .user_version
+      ),
+      lastOpener: opener?.value,
+      accounts: (
+        db.prepare("SELECT uuid FROM Account ORDER BY uuid").all() as {
+          uuid: string
+        }[]
+      ).map((row) => row.uuid),
+      appConfigurations: Number(
+        (
+          db.prepare("SELECT COUNT(*) AS n FROM AppConfiguration").get() as {
+            n: number
+          }
+        ).n
+      )
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/** `backup.rs`'s `Channel::of_version`: the channel a version belongs to. */
+function channelOf(version: string): string {
+  if (version.includes("snapshot")) return "snapshot"
+  if (version.includes("alpha")) return "alpha"
+  if (version.includes("beta")) return "beta"
+  return "stable"
+}
+
+/** When a backup was taken, in ms, as `slim_copy.rs`'s `taken_at` reads it:
+ *  seconds since the start of 2020 (UTC) in the header's `application_id`. */
+function backupTakenAt(file: string): number {
+  const seconds = fs.readFileSync(file).readUInt32BE(68)
+  return seconds === 0 ? 0 : (1_577_836_800 + seconds) * 1000
+}
+
+function restoreOriginals(runtimePath: string): string[] {
+  return fs
+    .readdirSync(runtimePath)
+    .filter((name) => name.startsWith("gdl_conf.restore-originals-"))
+}
+
+// eslint-disable-next-line no-empty-pattern
+test("the copy the core takes before an update is offered once a newer build leaves the database unreadable, and Restore brings it back", async ({}, testInfo) => {
+  expect(isCoreModulePresent()).toBeTruthy()
+
+  const beforePids = new Set([
+    ...pidsForBinary(getBinaryPath()),
+    ...pidsForBinary(getCoreModulePath())
+  ])
+
+  const harness = await startHarness()
+  const { runtimePath } = harness
+  const dbPath = path.join(runtimePath, DATABASE)
+  const markerPath = path.join(runtimePath, RESTORED_MARKER)
+  const count = migrationCount()
+  let launched: Launched | undefined
+  let attempt: RelaunchAttempt | undefined
+  let bodyDone = false
+  let siblingsSwept = false
+  const close = async () => {
+    const current = launched
+    launched = undefined
+    if (current) await closeAppAndCore(current.app, { strict: true })
+  }
+  try {
+    // A first start creates the database in this build's format, signed in.
+    launched = await launchAgainstHarness(harness, { signIn: true })
+    await completeLogin(launched.page, harness)
+    await dismissStartupModals(launched.page)
+    await close()
+
+    const created = readDatabase(dbPath)
+    expect(created.userVersion).toBe(count)
+    expect(created.accounts).toHaveLength(1)
+    const thisBuild = created.lastOpener
+    expect(thisBuild, "the first start records this build").toMatch(
+      new RegExp(`^[^|]+\\|${count}$`)
+    )
+    const version = thisBuild!.split("|")[0]
+    const channel = channelOf(version)
+    const backupName = `gdl_conf.backup-${channel}.db`
+    expect(BACKUPS).toContain(backupName)
+    const backupPath = path.join(runtimePath, backupName)
+    expect(fs.existsSync(backupPath), "a new database needs no copy").toBe(
+      false
+    )
+
+    // As a build one migration older of the same channel would leave it, so
+    // the next start is a real update and the backup is named after it.
+    const olderBuild = `0.0.1${channel === "stable" ? "" : `-${channel}.1`}|${count - 1}`
+    stepBackOneMigration(runtimePath, olderBuild)
+    expect(readDatabase(dbPath).userVersion).toBe(count - 1)
+
+    // The update: the core copies the database, then migrates it.
+    launched = await launchAgainstHarness(harness, { signIn: true })
+    const updated = await getCoreModuleResult(launched.page)
+    expect(updated.type, "getCoreModule().type").toBe("success")
+    expect(coreModuleLogText(updated)).toContain("_STATUS_:UpdatingData")
+    await expect(
+      launched.page.locator(byTestId(TEST_IDS.libraryRoot))
+    ).toBeVisible({ timeout: 60_000 })
+    await close()
+
+    expect(fs.existsSync(backupPath), `${backupName} is written`).toBe(true)
+    const backup = readDatabase(backupPath)
+    expect(backup.userVersion, "the copy is of the older format").toBe(
+      count - 1
+    )
+    expect(backup.lastOpener).toBe(olderBuild)
+    expect(backup.accounts).toEqual(created.accounts)
+    expect(backup.appConfigurations).toBe(1)
+    const takenAt = backupTakenAt(backupPath)
+    expect(takenAt, "the copy says when it was taken").toBeGreaterThan(0)
+    const migrated = readDatabase(dbPath)
+    expect(migrated.userVersion).toBe(count)
+    expect(migrated.lastOpener).toBe(thisBuild)
+
+    // A newer build's breaking change, with no undo script for this build.
+    addNewerMigrationWithoutUndo(runtimePath)
+    const refused = fs.readFileSync(dbPath)
+    const backupBytes = fs.readFileSync(backupPath)
+
+    launched = await launchAgainstHarness(harness, { signIn: true })
+    const { page } = launched
+    const refusal = await getCoreModuleResult(page)
+    expect(refusal.type, "getCoreModule().type").toBe("error")
+    expect(coreModuleLogText(refusal)).toContain(
+      "_STATUS_:DB_DOWNGRADE_FAILED|"
+    )
+    expect(refusal.backup?.takenAt).toBe(takenAt)
+    expect(fs.realpathSync.native(refusal.backup!.path)).toBe(
+      fs.realpathSync.native(backupPath)
+    )
+
+    const fatalScreen = page.locator(byTestId(TEST_IDS.recoveryFatalScreen))
+    await expect(fatalScreen).toBeVisible({ timeout: 60_000 })
+    const restoreButton = page.locator(
+      byTestId(TEST_IDS.recoveryRestoreSnapshotButton)
+    )
+    await expect(restoreButton).toBeVisible()
+    await expect(restoreButton).toBeEnabled()
+    await expect(fatalScreen).toContainText(backupDateLine(takenAt))
+
+    // Nothing is restored before the button is pressed.
+    expect(fs.readFileSync(dbPath).equals(refused)).toBe(true)
+    expect(fs.readFileSync(backupPath).equals(backupBytes)).toBe(true)
+    expect(fs.existsSync(markerPath)).toBe(false)
+    expect(restoreOriginals(runtimePath)).toEqual([])
+
+    await stubResetDialog(launched.app)
+    await restoreButton.click()
+    await expect
+      .poll(async () => (await resetDialogs(launched!.app)).length, {
+        timeout: 30_000
+      })
+      .toBe(1)
+    const [shown] = await resetDialogs(launched.app)
+    expect(shown.title).toBe("Previous database restored")
+    expect(shown.buttons).toEqual(["Restart"])
+    const recoveryPath = /^Recovery files: (.+)$/m.exec(shown.detail)?.[1]
+    expect(recoveryPath, "the notice names the originals folder").toBeTruthy()
+
+    // While the notice waits: the backup is in place, the refused database is
+    // kept, and the restore is recorded.
+    expect(restoreOriginals(runtimePath)).toEqual([
+      path.basename(recoveryPath!)
+    ])
+    const originals = path.join(runtimePath, path.basename(recoveryPath!))
+    expect(
+      fs.readFileSync(path.join(originals, DATABASE)).equals(refused),
+      "the originals folder keeps the refused database as it was"
+    ).toBe(true)
+    expect(fs.readFileSync(dbPath).equals(backupBytes)).toBe(true)
+    expect(JSON.parse(fs.readFileSync(markerPath, "utf8"))).toMatchObject({
+      backup: backupName,
+      takenAt
+    })
+
+    const current = captureRelaunchAttempt(
+      launched.app.process(),
+      harness,
+      await launched.app.evaluate(() => process.pid)
+    )
+    attempt = current
+    try {
+      await pressResetDialogRestart(launched.app)
+      await waitForRelaunchMain(current)
+    } finally {
+      current.dispose()
+    }
+    await closeAppAndCore(launched.app)
+    launched = undefined
+
+    // The relaunched start opens the restored database and, once it has,
+    // removes the record. It runs outside Playwright, so it is stopped here
+    // and the app is started once more below to look at it.
+    await expect
+      .poll(() => fs.existsSync(markerPath), { timeout: 90_000 })
+      .toBe(false)
+    await stopRelaunchedMainOnWindows(attempt)
+    attempt = undefined
+    await cleanupRelaunchSiblings(beforePids, runtimePath)
+    siblingsSwept = true
+
+    const restored = readDatabase(dbPath)
+    expect(restored.userVersion).toBe(count)
+    expect(restored.lastOpener).toBe(thisBuild)
+    expect(restored.accounts).toEqual(created.accounts)
+    expect(fs.existsSync(backupPath), "the backup is kept").toBe(true)
+    expect(
+      fs.readFileSync(path.join(originals, DATABASE)).equals(refused)
+    ).toBe(true)
+
+    // An ordinary start, still signed in.
+    launched = await launchAgainstHarness(harness, { signIn: true })
+    const healthy = await getCoreModuleResult(launched.page)
+    expect(healthy.type, "getCoreModule().type").toBe("success")
+    const healthyLog = coreModuleLogText(healthy)
+    for (const event of ALL_SEEDABLE_STATUS_EVENTS) {
+      expect(healthyLog).not.toContain(`_STATUS_:${event}`)
+    }
+    await expect(
+      launched.page.locator(byTestId(TEST_IDS.libraryRoot))
+    ).toBeVisible({ timeout: 60_000 })
+    await expect(
+      launched.page.locator(byTestId(TEST_IDS.recoveryFatalScreen))
+    ).toHaveCount(0)
+    expect(launched.pageErrors).toEqual([])
+    await close()
+    bodyDone = true
+  } finally {
+    if (launched) {
+      await attachCoreLogOnFailure(testInfo, runtimePath, !bodyDone).catch(
+        () => {}
+      )
+      await closeAppAndCore(launched.app)
+    }
+    await stopRelaunchedMainOnWindows(attempt)
+    if (!siblingsSwept) await cleanupRelaunchSiblings(beforePids, runtimePath)
     await stopHarness(harness)
   }
 })

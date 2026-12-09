@@ -71,6 +71,32 @@ it("reset retains the complete DB sidecar and existing snapshot set before start
   expect(restart).toHaveBeenCalledOnce()
 })
 
+const backupNames = [
+  "gdl_conf.backup-stable.db",
+  "gdl_conf.backup-beta.db",
+  "gdl_conf.backup-alpha.db",
+  "gdl_conf.backup-snapshot.db",
+  "gdl_conf.restored.json"
+]
+it("reset moves the update backups and the restored marker into the reset folder", async () => {
+  const root = await fixture()
+  for (const name of backupNames)
+    await fs.writeFile(path.join(root, name), `tokens in ${name}`)
+  const result = await resetDatabaseAndRestart(root, {
+    stopCore: async () => {},
+    restart: vi.fn()
+  })
+  if (!result.ok) throw Error(result.message)
+  for (const name of backupNames) {
+    expect(
+      await fs.readFile(path.join(result.recoveryPath, name), "utf8")
+    ).toBe(`tokens in ${name}`)
+    await expect(fs.lstat(path.join(root, name))).rejects.toMatchObject({
+      code: "ENOENT"
+    })
+  }
+})
+
 async function liveBytes(root: string) {
   for (const [i, name] of names.entries())
     expect(await fs.readFile(path.join(root, name), "utf8")).toBe(
@@ -692,6 +718,15 @@ describe("old recovery copies", () => {
       await fs.readFile(path.join(root, "instances", "world"), "utf8")
     ).toBe("world-kept")
   })
+  it("are removed with the update backups and the restored marker in them", async () => {
+    const root = await fixture()
+    const folder = await bundle(root, RESET_A, 31)
+    for (const name of backupNames)
+      await fs.writeFile(path.join(folder, name), "old tokens")
+    await age(folder, 31)
+    expect(await pruneRecoveryCopies(root, now)).toEqual([RESET_A])
+    await expect(fs.lstat(folder)).rejects.toMatchObject({ code: "ENOENT" })
+  })
   it("stay when the folder holds something the launcher did not put there", async () => {
     const root = await fixture()
     const folder = await bundle(root, RESET_A, 90)
@@ -806,11 +841,18 @@ describe("old recovery copies", () => {
       restart: () => {}
     })
     if (!reset.ok) throw Error(reset.message)
-    await fs.writeFile(path.join(root, "gdl_conf.pre-downgrade.db"), "snapshot")
+    await fs.writeFile(path.join(root, "gdl_conf.backup-stable.db"), "backup")
     const restore = await restoreDatabaseSnapshot(
       root,
-      path.join(root, "gdl_conf.pre-downgrade.db"),
-      { stopCore: async () => {}, restart: () => {} }
+      path.join(root, "gdl_conf.backup-stable.db"),
+      {
+        stopCore: async () => {},
+        restart: () => {},
+        offer: {
+          path: path.join(root, "gdl_conf.backup-stable.db"),
+          takenAt: 1763942400000
+        }
+      }
     )
     if (!restore.ok) throw Error(restore.message)
     await age(reset.recoveryPath, 31)

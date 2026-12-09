@@ -34,6 +34,8 @@ mod metrics;
 mod minecraft;
 pub mod modplatforms;
 mod orphan_pid;
+#[cfg(test)]
+mod restored_copy_tests;
 pub mod rich_presence;
 pub mod server;
 mod settings;

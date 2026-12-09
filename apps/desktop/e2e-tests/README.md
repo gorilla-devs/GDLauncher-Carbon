@@ -1316,17 +1316,21 @@ process for the app/core binary actually appeared (not just that the
 handler's log line printed); the other drives "Reset Database & Restart" and
 confirms the seeded database file is genuinely gone from disk afterward.
 
-**The one deliberate omission.** `DB_DOWNGRADE_FAILED`'s "Restore Previous
-Database" rung is asserted **absent**, never exercised. `compat.rs`'s
-`down_run` runs every stored-down migration inside one transaction and rolls
-the _whole_ thing back on any failure, including the "no stored down" branch
-the seed for this state drives — so the on-disk database after a failed
-down-run is, byte for byte, identical to the pre-down-run snapshot `down_run`
-just took. `snapshot_if_restorable` finds no difference and reports no
-snapshot path, so the restore rung never renders. No seed that honestly
-reaches `DB_DOWNGRADE_FAILED` can leave a differing, restorable snapshot
-behind — under the current fully-transactional `down_run`, it isn't obvious
-any real-world condition can either. The test asserts this rung's absence
+**The one deliberate omission.** The "Restore Previous Database" rung is
+asserted **absent**, never exercised. It renders only when a refusal line
+(`BACKWARDS_MIGRATION`, `DB_DIVERGED` or `DB_DOWNGRADE_FAILED`) names a
+backup the core can open, as `|<absolute path>|<taken at, ms>` after the
+event: one of the per-channel `gdl_conf.backup-<channel>.db` files beside the
+database, dated, that this build opens without undo scripts (`backup.rs`'s
+`newest_usable`). The pre-downgrade snapshot is never offered. No seed in
+`dbSeed.ts` writes such a backup, and `seedDatabase` removes any backup and
+restore record (`gdl_conf.restored.json`) an earlier run left, so the
+refusal lines carry no offer. With an offer, `BACKWARDS_MIGRATION` shows the
+fatal screen with the restore step instead of its own screen. Exercising the
+step end to end needs a seed that writes a dated, usable backup beside a
+database the build refuses; until one exists, the screen and the restore are
+covered by the desktop unit tests (`loading.test.ts`,
+`databaseRestoreBackup.test.ts`). The test asserts this rung's absence
 explicitly rather than skipping the check.
 
 ### Correction: `DB_DOWNGRADED` needs a breaking tail, not an "additive" one

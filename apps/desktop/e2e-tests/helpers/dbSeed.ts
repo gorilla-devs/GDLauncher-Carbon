@@ -26,6 +26,12 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import {
+  BACKUPS,
+  DATABASE,
+  PRE_UNDO_SNAPSHOT,
+  RESTORED_MARKER
+} from "../../packages/main/utils/databaseFiles"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // helpers -> e2e-tests -> desktop -> apps -> repo root.
@@ -158,28 +164,34 @@ export function firstMigrationRealChecksum(): string {
 }
 
 function dbPaths(runtimePath: string) {
-  const main = path.join(runtimePath, "gdl_conf.db")
+  const main = path.join(runtimePath, DATABASE)
   return {
     main,
     wal: `${main}-wal`,
     shm: `${main}-shm`,
     // `snapshot_path_for` in both `compat.rs` and `db_bootstrap.rs`:
     // `<stem>.pre-downgrade.db` beside the main file.
-    snapshot: path.join(runtimePath, "gdl_conf.pre-downgrade.db")
+    snapshot: path.join(runtimePath, PRE_UNDO_SNAPSHOT),
+    // The per-channel copies the core takes before an update, and the record
+    // of a restore from one of them.
+    backups: BACKUPS.map((name) => path.join(runtimePath, name)),
+    marker: path.join(runtimePath, RESTORED_MARKER)
   }
 }
 
 /**
  * Clears every file a previous seed or a previous app run could have left at
- * `runtimePath` for `gdl_conf.db` — the main file, its WAL sidecars, and a
- * stray pre-downgrade snapshot — then ensures the directory exists. Every
- * `seed*` function starts from this so two seeds run back-to-back against the
- * same runtime dir (or a leftover app run) can never leak state between them.
+ * `runtimePath` for `gdl_conf.db` — the main file, its WAL sidecars, a stray
+ * pre-downgrade snapshot, the per-channel backups and the restore record —
+ * then ensures the directory exists. Every `seed*` function starts from this
+ * so two seeds run back-to-back against the same runtime dir (or a leftover
+ * app run) can never leak state between them: a backup left behind would put
+ * the restore step on a screen that is asserted without it.
  */
 function resetRuntimeDb(runtimePath: string): void {
   fs.mkdirSync(runtimePath, { recursive: true })
-  const { main, wal, shm, snapshot } = dbPaths(runtimePath)
-  for (const f of [main, wal, shm, snapshot]) {
+  const { main, wal, shm, snapshot, backups, marker } = dbPaths(runtimePath)
+  for (const f of [main, wal, shm, snapshot, ...backups, marker]) {
     fs.rmSync(f, { force: true })
   }
 }
@@ -322,23 +334,97 @@ const DOWNGRADE_FAILED_MIGRATION_NAME = "seed_synthetic_breaking_no_down"
  */
 function seedDbDowngradeFailed(runtimePath: string): void {
   const { main } = dbPaths(runtimePath)
-  const version = migrationCount() + 1
   const db = openWritable(main)
   try {
-    db.exec(CREATE_MIGRATIONS_TABLE)
-    insertMigrationRow(db, {
-      version,
-      name: DOWNGRADE_FAILED_MIGRATION_NAME,
-      // Excluded from the divergence check (version > count), so its exact
-      // value is unobserved by the runner — kept deterministic anyway so the
-      // unit test has something concrete to assert.
-      checksum: sha256Hex(`${DOWNGRADE_FAILED_MIGRATION_NAME}@${version}`),
-      kind: "breaking",
-      downSql: null,
-      dataDown: "full",
-      appliedAt: Date.now()
-    })
-    db.exec(`PRAGMA user_version = ${version};`)
+    addBreakingMigrationWithoutUndo(db)
+  } finally {
+    db.close()
+  }
+}
+
+/** Records one breaking migration past this build's count with no stored undo
+ *  script, and moves `user_version` to it: see `seedDbDowngradeFailed`. */
+function addBreakingMigrationWithoutUndo(db: DatabaseSync): void {
+  const version = migrationCount() + 1
+  db.exec(CREATE_MIGRATIONS_TABLE)
+  insertMigrationRow(db, {
+    version,
+    name: DOWNGRADE_FAILED_MIGRATION_NAME,
+    // Excluded from the divergence check (version > count), so its exact
+    // value is unobserved by the runner — kept deterministic anyway so the
+    // unit test has something concrete to assert.
+    checksum: sha256Hex(`${DOWNGRADE_FAILED_MIGRATION_NAME}@${version}`),
+    kind: "breaking",
+    downSql: null,
+    dataDown: "full",
+    appliedAt: Date.now()
+  })
+  db.exec(`PRAGMA user_version = ${version};`)
+}
+
+// ---------------------------------------------------------------------------
+// Changes to a database the app itself created
+// ---------------------------------------------------------------------------
+
+/** The `FrontendPreference` key the core records the build that last opened
+ *  the database under, as `<version>|<migration count>` (`backup.rs`). */
+export const LAST_OPENER_KEY = "core.last_opened_by"
+
+/**
+ * Takes the database the app left at `runtimePath` one migration back, as a
+ * build one migration older would hold it: the newest migration's stored undo
+ * script runs, its `_migrations` row goes and `user_version` drops by one, in
+ * one transaction — what `compat.rs`'s `run_downs` does — and `lastOpener`
+ * is recorded as the build that last opened it. Unlike the seeds above it
+ * keeps the journal mode and every file beside the database.
+ */
+export function stepBackOneMigration(
+  runtimePath: string,
+  lastOpener: string
+): void {
+  const db = new DatabaseSync(dbPaths(runtimePath).main)
+  try {
+    const version = Number(
+      (db.prepare("PRAGMA user_version").get() as { user_version: number })
+        .user_version
+    )
+    const row = db
+      .prepare("SELECT down_sql FROM _migrations WHERE version = ?")
+      .get(version) as { down_sql: string | null } | undefined
+    if (!row?.down_sql) {
+      throw new Error(
+        `stepBackOneMigration: migration ${version} has no stored undo script`
+      )
+    }
+    db.exec("BEGIN")
+    try {
+      db.exec(row.down_sql)
+      db.prepare("DELETE FROM _migrations WHERE version = ?").run(version)
+      db.exec(`PRAGMA user_version = ${version - 1};`)
+      db.prepare("UPDATE FrontendPreference SET value = ? WHERE key = ?").run(
+        lastOpener,
+        LAST_OPENER_KEY
+      )
+      db.exec("COMMIT")
+    } catch (error) {
+      db.exec("ROLLBACK")
+      throw error
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * Leaves the database at `runtimePath` as a newer build would after a breaking
+ * migration this build cannot undo (the `DB_DOWNGRADE_FAILED` seed's row), on
+ * top of what is there. Unlike `seedDatabase` it keeps the journal mode and
+ * every file beside the database, backups included.
+ */
+export function addNewerMigrationWithoutUndo(runtimePath: string): void {
+  const db = new DatabaseSync(dbPaths(runtimePath).main)
+  try {
+    addBreakingMigrationWithoutUndo(db)
   } finally {
     db.close()
   }
@@ -540,10 +626,10 @@ function seedDbMigrationFailed(runtimePath: string): void {
 }
 
 /**
- * Plants `<runtimePath>/gdl_conf.db` (and clears its WAL sidecars and any
- * stray pre-downgrade snapshot) in `state`, ready for a real app launch
- * against `runtimePath` to discover on its very first open and emit the
- * corresponding `_STATUS_:<EVENT>` line.
+ * Plants `<runtimePath>/gdl_conf.db` (and clears its WAL sidecars, any stray
+ * pre-downgrade snapshot, the backups and the restore record) in `state`,
+ * ready for a real app launch against `runtimePath` to discover on its very
+ * first open and emit the corresponding `_STATUS_:<EVENT>` line.
  */
 export async function seedDatabase(
   runtimePath: string,
