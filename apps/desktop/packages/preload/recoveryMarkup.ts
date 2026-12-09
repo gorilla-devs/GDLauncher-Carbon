@@ -1,7 +1,10 @@
 /*
  * The fixed parts of the startup error screen: its styles, its icons and the
  * logo. Every rule starts with the screen's root attribute, because the screen
- * is drawn into the app's own document.
+ * is drawn into the app's own document. That document sets a font on every
+ * element and makes every element unselectable with a plain cursor, from
+ * selectors that outweigh these; so the fonts are set on the elements that
+ * hold the text, and the cursor and selection rules are !important.
  */
 
 const S = "[data-recovery-screen]"
@@ -21,9 +24,13 @@ ${S} {
   color: rgb(var(--lightSlate-50));
   -webkit-font-smoothing: antialiased;
 }
+${S}:focus {
+  outline: none;
+}
 ${S} * {
   box-sizing: border-box;
   margin: 0;
+  font-family: "Ubuntu", system-ui, sans-serif;
 }
 ${S} button {
   font: inherit;
@@ -31,14 +38,18 @@ ${S} button {
   background: none;
   border: 0;
   padding: 0;
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   text-align: left;
 }
-${S} button:disabled {
-  cursor: default;
+${S} button:not(:disabled),
+${S} button:not(:disabled) * {
+  cursor: pointer !important;
+}
+${S} button:disabled,
+${S} button:disabled * {
+  cursor: default !important;
 }
 ${S} .rs-i {
   width: 16px;
@@ -76,7 +87,8 @@ ${S} .rs-mid {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: safe center;
+  overflow-y: auto;
   max-width: 480px;
 }
 ${S} .rs-case {
@@ -109,7 +121,7 @@ ${S} .rs-row {
 ${S} .rs-btn {
   font-weight: 500;
   font-size: 15px;
-  color: rgb(var(--lightSlate-50));
+  color: rgb(var(--gdl-on-primary, var(--lightSlate-50)));
   background: rgb(var(--primary-500));
   border-radius: 8px;
   padding: 13px 22px;
@@ -134,7 +146,7 @@ ${S} .rs-btn.rs-ghost:hover:not(:disabled) {
   box-shadow: inset 0 0 0 1px rgb(var(--darkSlate-300));
 }
 ${S} .rs-note {
-  color: rgb(var(--darkSlate-100));
+  color: rgb(var(--lightSlate-800));
   font-size: 13px;
   line-height: 1.5;
   margin-top: 12px;
@@ -167,12 +179,15 @@ ${S} .rs-error {
   font-size: 14px;
   line-height: 1.5;
   margin-top: 12px;
+  max-height: 9em;
+  overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Empty alerts stay in the tree, so a screen reader hears text added later. */
 ${S} .rs-status:empty,
 ${S} .rs-error:empty {
-  display: none;
+  margin-top: 0;
 }
 ${S} .rs-links {
   display: flex;
@@ -192,7 +207,7 @@ ${S} .rs-link[data-state="ready"] {
   color: rgb(var(--green-400));
 }
 ${S} .rs-ver {
-  color: rgb(var(--darkSlate-100));
+  color: rgb(var(--lightSlate-800));
   font-size: 12px;
 }
 ${S} .rs-right {
@@ -223,12 +238,21 @@ ${S} .rs-log {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  font-family: "Ubuntu Mono", monospace;
   font-size: 13px;
   line-height: 1.6;
   color: rgb(var(--lightSlate-900));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+${S} .rs-log,
+${S} .rs-log *,
+${S} .rs-path > span {
+  font-family: "Ubuntu Mono", monospace;
+  user-select: text !important;
+  cursor: text !important;
+}
+${S} .rs-log .rs-err {
+  color: rgb(var(--red-400));
 }
 ${S} .rs-path {
   display: flex;
@@ -238,8 +262,7 @@ ${S} .rs-path {
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid rgb(var(--darkSlate-700));
-  color: rgb(var(--darkSlate-100));
-  font-family: "Ubuntu Mono", monospace;
+  color: rgb(var(--lightSlate-800));
   font-size: 12.5px;
 }
 ${S} .rs-path > span {
@@ -247,9 +270,6 @@ ${S} .rs-path > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-${S} .rs-path .rs-iconbtn {
-  font-family: "Ubuntu", system-ui, sans-serif;
 }
 @media (max-width: 1000px) {
   ${S} .rs-left {

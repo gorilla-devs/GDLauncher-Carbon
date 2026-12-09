@@ -469,6 +469,9 @@
         stroke-dashoffset: 0;
       }
 
+      /* The startup error screen's frame; the screen styles itself
+         (preload/recoveryMarkup.ts). The colour is for the plain-text
+         fallback shown when the screen cannot be drawn. */
       .appFatalCrash {
         position: fixed;
         top: 0;
@@ -478,15 +481,8 @@
         background: rgb(var(--darkSlate-800));
         display: flex;
         flex-direction: column;
-        justify-content: space-between;
         z-index: 999999;
-        font-size: 1.7rem;
         color: #fff;
-        text-align: center;
-        font-weight: 600;
-      }
-      .appFatalCrash * {
-        user-select: text;
       }
 
       #news_article_content * {
