@@ -472,7 +472,7 @@ it.each([false, true])(
     await flush()
     expect(f.updater.checkForUpdates).toHaveBeenCalledTimes(2)
     expect(f.nativeCheck).toHaveBeenCalledTimes(2)
-    expect(button.textContent).toBe("Apply & Restart")
+    expect(button.textContent).toBe("Apply and restart")
     const installing = click()
     await flush()
     await f.finish(1)
