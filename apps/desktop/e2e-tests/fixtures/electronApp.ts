@@ -47,7 +47,7 @@ export function getBinaryPath(
   }
 
   if (platform === "linux") {
-    return path.join(rootPath, "@gddesktop")
+    return path.join(rootPath, "gdlauncher")
   }
 
   return path.join(rootPath, "Contents", "MacOS", "GDLauncher")

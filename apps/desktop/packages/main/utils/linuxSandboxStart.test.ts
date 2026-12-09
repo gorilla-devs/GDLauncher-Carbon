@@ -12,7 +12,33 @@ const { installLinuxSandboxStart, realBinaryName } = createRequire(
   realBinaryName: (executable: string) => string
 }
 
-const EXECUTABLE = "@gddesktop"
+const {
+  LINUX_EXECUTABLE: EXECUTABLE,
+  PREVIOUS_LINUX_EXECUTABLE,
+  linkPreviousExecutable
+} = createRequire(import.meta.url)("../../../scripts/linuxExecutable.cjs") as {
+  LINUX_EXECUTABLE: string
+  PREVIOUS_LINUX_EXECUTABLE: string
+  linkPreviousExecutable: (appOutDir: string) => void
+}
+
+describe("the Linux executable's name", () => {
+  it("is one electron-builder accepts in an AppImage", () => {
+    expect(EXECUTABLE).toBe("gdlauncher")
+    expect(EXECUTABLE).toMatch(/^[\p{L}\p{N}._\- ()]+$/u)
+  })
+
+  it("leaves the menu entry under the name builds up to 2.0.40 installed", () => {
+    expect(PREVIOUS_LINUX_EXECUTABLE).toBe("@gddesktop")
+    const pkg = JSON.parse(
+      fs.readFileSync(
+        path.join(import.meta.dirname, "../../../package.json"),
+        "utf8"
+      )
+    ) as { desktopName?: string }
+    expect(pkg.desktopName).toBe(`${PREVIOUS_LINUX_EXECUTABLE}.desktop`)
+  })
+})
 
 describe.skipIf(process.platform !== "linux")(
   "the Linux start script that keeps the app starting without a usable sandbox",
@@ -61,11 +87,9 @@ describe.skipIf(process.platform !== "linux")(
     afterEach(() => fs.rmSync(folder, { recursive: true, force: true }))
 
     it("keeps the binary next to a script under its name", () => {
-      expect(fs.readdirSync(app).sort()).toEqual([
-        EXECUTABLE,
-        realBinaryName(EXECUTABLE),
-        "chrome-sandbox"
-      ])
+      expect(fs.readdirSync(app).sort()).toEqual(
+        [EXECUTABLE, realBinaryName(EXECUTABLE), "chrome-sandbox"].sort()
+      )
       expect(
         fs.readFileSync(path.join(app, EXECUTABLE), "utf8").slice(0, 11)
       ).toBe("#!/bin/bash")
@@ -82,6 +106,21 @@ describe.skipIf(process.platform !== "linux")(
         fs.readFileSync(path.join(app, realBinaryName(EXECUTABLE)), "utf8")
       ).toBe(before)
       expect(start(["a"])).toEqual(["--no-sandbox", "a"])
+    })
+
+    it("starts the same way through the name builds up to 2.0.40 used", () => {
+      linkPreviousExecutable(app)
+      const previous = path.join(app, PREVIOUS_LINUX_EXECUTABLE)
+      expect(fs.readlinkSync(previous)).toBe(EXECUTABLE)
+      expect(start(["a"], previous)).toEqual(["--no-sandbox", "a"])
+    })
+
+    it("links once however often the folder is packed", () => {
+      linkPreviousExecutable(app)
+      linkPreviousExecutable(app)
+      expect(fs.readlinkSync(path.join(app, PREVIOUS_LINUX_EXECUTABLE))).toBe(
+        EXECUTABLE
+      )
     })
 
     it("starts without the sandbox where neither way of making one works", () => {

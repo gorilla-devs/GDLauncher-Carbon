@@ -7,6 +7,10 @@ const {
   MAC_MINIMUM_SYSTEM_VERSION,
   requireMacFloorInUpdateFiles
 } = require("./scripts/macUpdateFloor.cjs")
+const {
+  LINUX_EXECUTABLE,
+  linkPreviousExecutable
+} = require("./scripts/linuxExecutable.cjs")
 
 dotenv.config({
   path: "../../.env",
@@ -137,7 +141,17 @@ module.exports = {
   dmg: {
     sign: false
   },
+  // The builder's own script also runs on every update and then removes the
+  // command the new package has just set up.
+  deb: { afterRemove: "build/linux-after-remove.tpl" },
+  rpm: { afterRemove: "build/linux-after-remove.tpl" },
   linux: {
+    executableName: LINUX_EXECUTABLE,
+    // The menu entry keeps the name builds up to 2.0.40 installed
+    // (desktopName in package.json), so docks keep their pins and the
+    // system its link handler across the update. The window now names
+    // itself after that entry too.
+    syncDesktopName: true,
     icon: `build/${iconName}.png`,
     target:
       appChannel === "snapshot" ? ["zip"] : ["zip", "appImage", "deb", "rpm"],
@@ -170,6 +184,7 @@ module.exports = {
     // Every Linux target is built from this folder, so all of them start
     // through the script.
     installLinuxSandboxStart(context.appOutDir, context.packager.executableName)
+    linkPreviousExecutable(context.appOutDir)
   },
   afterSign: async (context) => {
     const { electronPlatformName, appOutDir } = context

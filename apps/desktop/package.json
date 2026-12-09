@@ -1,6 +1,7 @@
 {
   "name": "@gd/desktop",
   "productName": "GDLauncher",
+  "desktopName": "@gddesktop.desktop",
   "private": true,
   "description": "GDLauncher Carbon.",
   "author": "GorillaDevs Inc.",

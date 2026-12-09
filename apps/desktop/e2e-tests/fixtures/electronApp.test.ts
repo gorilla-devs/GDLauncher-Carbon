@@ -27,7 +27,7 @@ describe("getBinaryPath", () => {
   it("names the executable for each platform", () => {
     expect(path.basename(getBinaryPath("win32"))).toBe("GDLauncher.exe")
     // electron-builder emits the linux binary under the package name.
-    expect(path.basename(getBinaryPath("linux"))).toBe("@gddesktop")
+    expect(path.basename(getBinaryPath("linux"))).toBe("gdlauncher")
     expect(path.basename(getBinaryPath("darwin"))).toBe("GDLauncher")
   })
 })
