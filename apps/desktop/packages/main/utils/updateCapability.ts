@@ -26,6 +26,22 @@ export async function linuxPackageType(
 }
 
 /**
+ * Whether the Windows installer put this copy where it is: the installer
+ * leaves its uninstaller next to the program. A copy unpacked from the ZIP has
+ * none, and the installer run for it would install a second copy elsewhere
+ * and leave this one as it was.
+ */
+export async function installedOnWindows(execPath: string): Promise<boolean> {
+  const { dir, name } = path.parse(execPath)
+  try {
+    await fs.access(path.join(dir, `Uninstall ${name}.exe`))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Whether electron-updater installs updates for this installation, and
  * whether the system asks for an administrator password when it does: a deb
  * or rpm is installed through the system's package manager, which only root
@@ -34,12 +50,17 @@ export async function linuxPackageType(
 export function updateCapability(installation: {
   platform: NodeJS.Platform
   packaged: boolean
-  /** The portable Windows build, which is not installed anywhere. */
+  /** A Windows copy the installer did not install: unpacked from the ZIP. */
   portable: boolean
   appImage: boolean
   packageType: LinuxPackageType
   root: boolean
-}): { supportsAutoUpdate: boolean; updateAsksForPassword: boolean } {
+}): {
+  supportsAutoUpdate: boolean
+  updateAsksForPassword: boolean
+  /** A packaged Windows copy that nothing updates. */
+  portable: boolean
+} {
   const { platform, packaged, portable, appImage, packageType, root } =
     installation
   const systemPackage =
@@ -52,6 +73,7 @@ export function updateCapability(installation: {
         : platform === "darwin" && packaged
   return {
     supportsAutoUpdate,
-    updateAsksForPassword: systemPackage && !root
+    updateAsksForPassword: systemPackage && !root,
+    portable: platform === "win32" && packaged && portable
   }
 }

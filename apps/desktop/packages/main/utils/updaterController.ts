@@ -78,6 +78,10 @@ export function createUpdaterController(io: {
   manual(): Promise<
     (UpdateInfo & { downloadUrl: string | null }) | { noUpdate: true } | null
   >
+  /** False for a copy electron-updater would update and must not: a check
+   *  then reads the channel's metadata alone, like one the updater declines,
+   *  and nothing is downloaded. */
+  updatesItself?(): boolean
   /** Why the ready update cannot be installed here, found before the core is
    *  stopped for it, or null when nothing stands in the way. */
   installBlocker?(): Promise<UpdateErrorCode | null>
@@ -401,7 +405,10 @@ export function createUpdaterController(io: {
         set({ state: "checking", updateInfo: null, error: null, progress: 0 })
         point(channel, older)
         try {
-          const result = await io.updater.checkForUpdates()
+          const result =
+            io.updatesItself?.() === false
+              ? null
+              : await io.updater.checkForUpdates()
           retainDownloadSettlement(result)
           if (ownedRevision !== revision)
             return { status: "checking", currentState: state }

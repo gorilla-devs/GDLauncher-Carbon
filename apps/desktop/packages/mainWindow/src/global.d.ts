@@ -85,6 +85,8 @@ declare global {
       /** A deb or rpm install: the system asks for an administrator
        *  password when the update is installed. */
       updateAsksForPassword: boolean
+      /** A Windows copy unpacked from the ZIP, which nothing updates. */
+      portable: boolean
     }>
     getInitialRuntimePath: () => Promise<string>
     getRuntimePath: () => Promise<string>

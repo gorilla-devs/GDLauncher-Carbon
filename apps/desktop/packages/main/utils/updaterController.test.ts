@@ -21,6 +21,7 @@ function controller(
     rememberChannel?(channel: string): Promise<void>
     recalledChannel?(): Promise<any>
     latestVersion?(): Promise<string>
+    updatesItself?(): boolean
   } = {}
 ) {
   const events: Record<string, (...args: any[]) => void> = {},
@@ -565,6 +566,23 @@ describe("an installation that cannot update itself", () => {
       })
     }
   )
+  it("a copy the updater must not update is checked from the channel's metadata alone", async () => {
+    // A Windows copy unpacked from the ZIP: the updater would download the
+    // installer for it.
+    const value = controller(
+      async () => ({ updateInfo: { version: "2.0.41" } }),
+      async () => ({ version: "2.0.41", files: [], downloadUrl: null }),
+      "2.0.40",
+      { updatesItself: () => false }
+    )
+    expect((await value.wrapper.check("stable")).status).toBe("unsupported")
+    expect(value.checks).toBe(0)
+    expect(value.wrapper.getState()).toMatchObject({
+      state: "unsupported",
+      updateInfo: { version: "2.0.41" },
+      error: { code: "no-manual-download" }
+    })
+  })
   it("names the newer version when the channel has no download for it", async () => {
     const metadata = activeUpdateMetadata(
       channel({ ...latest, version: "2.0.41" }),

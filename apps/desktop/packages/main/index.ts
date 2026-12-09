@@ -109,7 +109,11 @@ import {
   whenRuntimeOperationIdle,
   withRuntimeOperation
 } from "./utils/runtimeOperation"
-import { linuxPackageType, updateCapability } from "./utils/updateCapability"
+import {
+  installedOnWindows,
+  linuxPackageType,
+  updateCapability
+} from "./utils/updateCapability"
 import {
   handleBeforeSendHeaders,
   handleHeadersReceived
@@ -1208,7 +1212,8 @@ ipcMain.handle("getCurrentOS", async () => {
     ...updateCapability({
       platform,
       packaged: app.isPackaged,
-      portable: !!process.env.PORTABLE_EXECUTABLE_DIR,
+      portable:
+        platform === "win32" && !(await installedOnWindows(process.execPath)),
       // AppImage sets the APPIMAGE environment variable
       appImage: !!process.env.APPIMAGE,
       packageType:

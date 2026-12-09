@@ -311,11 +311,16 @@ function DownloadProgress() {
   )
 }
 
+/** A Windows copy unpacked from the ZIP, which nothing updates. */
+let portable = false
+/** The newer version a portable copy was last told of. */
+let versionToldToPortable: string | undefined
 const updateCapability = (async () => {
   try {
     const os = await window.getCurrentOS()
     setSupportsAutoUpdate(os.supportsAutoUpdate)
     setUpdateAsksForPassword(!!os.updateAsksForPassword)
+    portable = !!os.portable
   } catch {
     setSupportsAutoUpdate(false)
   }
@@ -482,11 +487,18 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
       const wasManualCheck = isManualCheck()
       setIsManualCheck(false)
       // This copy cannot update itself (an unpacked build, or a package
-      // GDLauncher did not make). Automatic checks at launch and every 30
-      // minutes stay quiet; a check the player asked for says why and where
-      // to get the latest version.
-      if (!wasManualCheck) break
+      // GDLauncher did not make). A check the player asked for says why and
+      // where to get the latest version. Automatic checks at launch and every
+      // 30 minutes stay quiet where a package manager may do the updating; a
+      // portable copy has nothing else, so it is told of each newer version
+      // once.
       const version = stateData.updateInfo?.version
+      if (
+        !wasManualCheck &&
+        (!portable || !version || version === versionToldToPortable)
+      )
+        break
+      if (portable) versionToldToPortable = version
       toast.info(
         version
           ? i18n.t("app:_trn_update_version", { version })

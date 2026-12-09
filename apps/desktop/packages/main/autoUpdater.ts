@@ -9,7 +9,7 @@ import { createUpdaterController } from "./utils/updaterController"
 import { ownsDownloadedUpdate } from "./utils/downloadedUpdate"
 import { createOwnedInstallDispatch } from "./utils/ownedInstallDispatch"
 import { appImageInstallBlocker } from "./utils/appImageInstall"
-import { linuxPackageType } from "./utils/updateCapability"
+import { installedOnWindows, linuxPackageType } from "./utils/updateCapability"
 import {
   passwordDismissed,
   systemPackageInstall
@@ -27,7 +27,10 @@ async function installationIdentity(): Promise<Installation> {
       format = packageType === "none" ? "zip" : packageType
     }
   } else if (process.platform === "darwin") format = "zip"
-  else if (process.platform === "win32" && process.env.PORTABLE_EXECUTABLE_DIR)
+  else if (
+    process.platform === "win32" &&
+    !(await installedOnWindows(process.execPath))
+  )
     format = "zip"
   return { platform: process.platform, arch: process.arch, format }
 }
@@ -51,7 +54,11 @@ export default function initAutoUpdater(
   autoUpdater.disableWebInstaller = true
   let metadata: ReturnType<typeof activeUpdateMetadata> | undefined
   let packageInstall: ReturnType<typeof systemPackageInstall>
+  // A Windows copy unpacked from the ZIP. electron-updater takes it for an
+  // installed one and would run the installer for it.
+  let portable = false
   const metadataReady = installationIdentity().then((identity) => {
+    portable = identity.platform === "win32" && identity.format === "zip"
     metadata = activeUpdateMetadata(autoUpdater, identity, __APP_VERSION__)
     if (identity.format === "deb" || identity.format === "rpm")
       packageInstall = systemPackageInstall(autoUpdater)
@@ -75,6 +82,7 @@ export default function initAutoUpdater(
       await metadataReady
       return metadata!.latest()
     },
+    updatesItself: () => !portable,
     installBlocker: () => appImageInstallBlocker(process.env.APPIMAGE),
     installInPlace: () => packageInstall?.install(),
     dismissed: passwordDismissed,

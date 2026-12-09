@@ -339,6 +339,8 @@ it("actual main-window update consumer clears busy/manual state and Copy Link us
     setDownloadProgress() {},
     setDownloadingVersion() {},
     supportsAutoUpdate: () => false,
+    portable: false,
+    versionToldToPortable: undefined,
     toast,
     i18n: { t: (s: string) => s },
     updateErrorText: () => "description",
