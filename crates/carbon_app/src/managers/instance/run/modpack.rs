@@ -1562,9 +1562,26 @@ pub async fn process_modpack_staging(
         );
 
         // A player's choice about a mod follows it to the file this update
-        // ships it in next (see `same_mod`).
-        let carried = match &old_packinfo {
-            Some(old) => {
+        // ships it in next; a Repair puts the pack's file of a mod back in
+        // place of the player's (see `same_mod`).
+        let carried = match (&repair_options, &old_packinfo) {
+            (Some(options), _) => {
+                let ticked: HashSet<String> = options
+                    .cleanup_selections
+                    .iter()
+                    .map(|selection| selection.path.clone())
+                    .collect();
+                same_mod::repair(
+                    &entries,
+                    &target_packinfo,
+                    &instance_root.join("instance"),
+                    &staging_dir.join("instance"),
+                    fs_case_insensitive,
+                    &ticked,
+                )
+                .await
+            }
+            (None, Some(old)) => {
                 same_mod::carry(
                     &mut entries,
                     old,
@@ -1575,7 +1592,7 @@ pub async fn process_modpack_staging(
                 )
                 .await
             }
-            None => same_mod::Carried::default(),
+            (None, None) => same_mod::Carried::default(),
         };
 
         session.phase = Phase::Applying;
@@ -3670,6 +3687,24 @@ async fn execute_bound_plan(
             entry.action = PlanAction::Delete;
             entry.reason = PlanReason::PackDropped;
         }
+    }
+    // Repair: the player's own file of a mod the pack's file is back for
+    // goes off, kept, once the pack's is in place. One that can't be
+    // renamed stays on, and the audit does not claim it.
+    for (theirs, pack) in carried.displaced(&data_path) {
+        if let Some(ownership) = &mut ownership {
+            ownership.check().await?;
+        }
+        let file = data_path.join(theirs.trim_start_matches('/'));
+        let mut off = file.clone().into_os_string();
+        off.push(".disabled");
+        if let Err(error) = tokio::fs::rename(&file, &off).await {
+            tracing::warn!("Could not switch off {}: {error}", file.display());
+            continue;
+        }
+        notes.push(format!(
+            "{theirs} was switched off: {pack} is the same mod and was put back."
+        ));
     }
     Ok(outcomes)
 }

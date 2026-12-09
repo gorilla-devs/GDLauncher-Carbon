@@ -5918,3 +5918,139 @@ async fn another_failure_of_the_apply_names_the_file_and_what_the_system_said() 
     assert!(!text.contains("another program"), "{text}");
     assert!(live_path(&instance_root, PATH).is_dir());
 }
+
+/// Repairs the pack recorded in `staging` as the apply does: plans against
+/// what is on disk, then switches off the player's copies of the mods it
+/// puts back.
+async fn repair_putting_pack_back(
+    root: &std::path::Path,
+    staging: &std::path::Path,
+    re_enable_disabled: bool,
+) -> (Vec<PlanEntry>, String) {
+    let data = root.join("instance");
+    let target = super::packinfo::scan_dir(&staging.join("instance"), None)
+        .await
+        .unwrap();
+    let universe: BTreeSet<String> = target.files.keys().cloned().collect();
+    let scan = disk_scan::scan_disk_state(&data, &universe).await.unwrap();
+    let entries = apply_plan::plan(PlanInputs {
+        old: Some(&target),
+        target: &target,
+        staged: &target.files.keys().cloned().collect(),
+        disk: &scan.states,
+        mode: ApplyMode::Repair { re_enable_disabled },
+        fs_case_insensitive: false,
+        coexisting_disabled_twin_md5: &scan.coexisting_disabled_twin_md5,
+    })
+    .unwrap();
+    let options = crate::managers::instance::modpack::RepairMarkerFile {
+        re_enable_disabled,
+        ..Default::default()
+    };
+    let carried = super::same_mod::repair(
+        &entries,
+        &target,
+        &data,
+        &staging.join("instance"),
+        false,
+        &HashSet::new(),
+    )
+    .await;
+    let mut notes = Vec::new();
+    let outcomes = super::execute_bound_plan(
+        &entries,
+        root,
+        staging,
+        &target,
+        Some(&options),
+        &mut notes,
+        None,
+        &Default::default(),
+        &carried,
+    )
+    .await
+    .unwrap();
+    let report = super::CleanupReport {
+        removed: Vec::new(),
+        notes,
+    };
+    let audit = super::render_cleanup_audit(&outcomes, &report);
+    (outcomes, audit)
+}
+
+/// The player updated a pack's mod themselves (Update All does it for
+/// dozens). Repair puts the pack's file back; two files of one mod stop
+/// Forge from starting, so the player's goes off, kept.
+#[tokio::test]
+async fn repair_switches_off_the_players_copy_of_a_mod_it_puts_back() {
+    use super::same_mod::test_jar;
+    let (_tmp, root, staging) = scaffold();
+    let (pack_lithium, own_lithium) =
+        (test_jar("lithium", "0.11.2"), test_jar("lithium", "0.11.4"));
+    write_staged(&staging, "/mods/lithium-0.11.2.jar", &pack_lithium).await;
+    write_staged(&staging, "/mods/jei-1.0.jar", &test_jar("jei", "1.0")).await;
+    write_live(&root, "/mods/jei-1.0.jar", &test_jar("jei", "1.0")).await;
+    write_live(&root, "/mods/lithium-0.11.4.jar", &own_lithium).await;
+    write_live(&root, "/mods/sodium-own.jar", &test_jar("sodium", "1")).await;
+    write_live(&root, "/mods/no-id.jar", b"not a mod jar").await;
+
+    let (_, audit) = repair_putting_pack_back(&root, &staging, false).await;
+
+    assert_eq!(
+        names(root.join("instance/mods")),
+        [
+            "jei-1.0.jar",
+            "lithium-0.11.2.jar",
+            "lithium-0.11.4.jar.disabled",
+            "no-id.jar",
+            "sodium-own.jar"
+        ]
+    );
+    assert_eq!(
+        std::fs::read(disabled_path(&root, "/mods/lithium-0.11.4.jar")).unwrap(),
+        own_lithium
+    );
+    assert!(
+        audit.contains(
+            "\n/mods/lithium-0.11.4.jar was switched off: /mods/lithium-0.11.2.jar is the same \
+             mod and was put back.\n"
+        ),
+        "{audit}"
+    );
+}
+
+/// Repair with "switch back on" turns the pack's switched-off file on: the
+/// player's copy beside it goes off instead.
+#[tokio::test]
+async fn repair_that_switches_a_pack_mod_back_on_switches_off_the_players_copy() {
+    use super::same_mod::test_jar;
+    let (_tmp, root, staging) = scaffold();
+    let pack_map = test_jar("map", "1.0");
+    write_staged(&staging, "/mods/map-1.0.jar", &pack_map).await;
+    write_disabled(&root, "/mods/map-1.0.jar", &pack_map).await;
+    write_live(&root, "/mods/map-1.1.jar", &test_jar("map", "1.1")).await;
+
+    repair_putting_pack_back(&root, &staging, true).await;
+    assert_eq!(
+        names(root.join("instance/mods")),
+        ["map-1.0.jar", "map-1.1.jar.disabled"]
+    );
+}
+
+/// Without "switch back on", the pack's file stays off and the player's
+/// copy is the one that runs: nothing to switch off.
+#[tokio::test]
+async fn repair_that_leaves_a_pack_mod_off_keeps_the_players_copy_on() {
+    use super::same_mod::test_jar;
+    let (_tmp, root, staging) = scaffold();
+    let pack_map = test_jar("map", "1.0");
+    write_staged(&staging, "/mods/map-1.0.jar", &pack_map).await;
+    write_disabled(&root, "/mods/map-1.0.jar", &pack_map).await;
+    write_live(&root, "/mods/map-1.1.jar", &test_jar("map", "1.1")).await;
+
+    repair_putting_pack_back(&root, &staging, false).await;
+    assert_eq!(
+        names(root.join("instance/mods")),
+        ["map-1.0.jar.disabled", "map-1.1.jar"]
+    );
+}

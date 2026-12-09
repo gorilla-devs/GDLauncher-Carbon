@@ -9,10 +9,8 @@
 //! mod loaders refuse to start with.
 //!
 //! Here two files are the same mod when their jars declare the same mod id
-//! and sit in the same folder under `/mods`. That is used in two steps, and
-//! by a version change only: both go by plan entries that Repair never
-//! makes, as it restores the pack as it is (its preview lists duplicates
-//! itself).
+//! and sit in the same folder under `/mods`. A version change uses that in
+//! two steps:
 //!
 //! - [`carry`] runs between planning and applying. A file the update adds is
 //!   installed switched off when the player switched off the file of that mod
@@ -21,6 +19,13 @@
 //! - [`Carried::replaced`] is asked once everything is published. It names
 //!   the switched-off files the update dropped that can go: still the pack's
 //!   original, with a successor in place.
+//!
+//! Repair puts the pack back as it ships, so there the pack's file wins:
+//! [`repair`] pairs each pack file it puts back or switches back on with the
+//! player's own enabled file of that mod, and [`Carried::displaced`] names
+//! the player's files to switch off once the pack's are in place. Mod loaders
+//! refuse two files of one mod, and an Update All followed by a Repair left
+//! dozens.
 //!
 //! Nothing is remembered between attempts. Both steps go by what is on disk,
 //! so an interrupted apply decides the same way again. A jar that declares no
@@ -45,6 +50,9 @@ pub struct Carried {
     /// Switched-off files the update drops, to remove once a successor is in
     /// place.
     replaced: Vec<Replaced>,
+    /// Repair: the player's own enabled files, each with the file of the
+    /// same mod the Repair puts back, to switch off once that is in place.
+    displaced: BTreeMap<String, String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,6 +91,21 @@ impl Carried {
             }
         }
         ready
+    }
+
+    /// The player's files to switch off now, each with the pack's file of the
+    /// same mod: that one is in place and enabled, theirs is still enabled,
+    /// and its switched-off name is free. Asked after the apply has
+    /// published.
+    pub fn displaced(&self, data: &Path) -> Vec<(String, String)> {
+        self.displaced
+            .iter()
+            .filter(|(theirs, pack)| {
+                let theirs = live(data, theirs);
+                live(data, pack).is_file() && theirs.is_file() && !disabled_name(&theirs).exists()
+            })
+            .map(|(theirs, pack)| (theirs.clone(), pack.clone()))
+            .collect()
     }
 
     /// Lines for the audit: what the apply did because of a file of the same
@@ -148,6 +171,81 @@ pub async fn carry(
             Carried::default()
         }
     }
+}
+
+/// Pairs, for a Repair, each pack file it puts back or switches back on
+/// under `/mods` with the player's own enabled files of the same mod: see
+/// [`Carried::displaced`]. `ticked` are the files the player ticked for
+/// removal in the preview, which go anyway. `data` is the instance's data
+/// folder and `staged` the staged copy of it that the plan installs from.
+///
+/// Reads jars only in a folder under `/mods` that gets a pack file back and
+/// holds a jar of the player's. A jar that can't be read declares no id.
+pub async fn repair(
+    entries: &[PlanEntry],
+    target: &PackInfo,
+    data: &Path,
+    staged: &Path,
+    fs_case_insensitive: bool,
+    ticked: &HashSet<String>,
+) -> Carried {
+    let put_back: Vec<String> = entries
+        .iter()
+        .filter(|entry| {
+            mods_folder(&entry.path).is_some()
+                && matches!(
+                    (&entry.action, &entry.reason),
+                    (PlanAction::Create, PlanReason::RepairRestored) | (PlanAction::ReEnable, _)
+                )
+        })
+        .map(|entry| entry.path.clone())
+        .collect();
+    if put_back.is_empty() {
+        return Carried::default();
+    }
+    let tracked: HashSet<String> = target
+        .files
+        .keys()
+        .chain(ticked)
+        .map(|path| fold(path, fs_case_insensitive))
+        .collect();
+    let (data, staged) = (data.to_owned(), staged.to_owned());
+    let read = tokio::task::spawn_blocking(move || {
+        let roles = Roles {
+            added: put_back.clone(),
+            ..Roles::default()
+        };
+        let (own, mut ids) = read_jars(&roles, &tracked, &data, &staged, fs_case_insensitive);
+        // A file switched back on with nothing staged is read where it is.
+        for path in &put_back {
+            if !ids.contains_key(path)
+                && let Some(id) = mod_id(&disabled_name(&live(&data, path)))
+            {
+                ids.insert(path.clone(), id);
+            }
+        }
+        (put_back, own, ids)
+    })
+    .await;
+    let (put_back, own, ids) = match read {
+        Ok(read) => read,
+        Err(error) => {
+            tracing::warn!("Could not read the mods this Repair puts back: {error}");
+            return Carried::default();
+        }
+    };
+    let mut carried = Carried::default();
+    for theirs in &own {
+        let pack = put_back.iter().find(|pack| {
+            mods_folder(pack) == mods_folder(theirs)
+                && ids.get(*pack).is_some()
+                && ids.get(*pack) == ids.get(theirs)
+        });
+        if let Some(pack) = pack {
+            carried.displaced.insert(theirs.clone(), pack.clone());
+        }
+    }
+    carried
 }
 
 /// The jars of one apply that can be the same mod as another, by what the
@@ -927,5 +1025,92 @@ mod tests {
         // The player changed the old file: it is theirs to keep.
         std::fs::write(&old_file, test_jar("map", "edited")).unwrap();
         assert!(carried.replaced(&folders.data).await.is_empty());
+    }
+
+    /// The Repair plan of the pack in `staged` against the data folder.
+    async fn repair_plan(folders: &Folders, target: &PackInfo) -> Vec<PlanEntry> {
+        let universe = target.files.keys().cloned().collect();
+        let scan = disk_scan::scan_disk_state(&folders.data, &universe)
+            .await
+            .unwrap();
+        apply_plan::plan(PlanInputs {
+            old: Some(target),
+            target,
+            staged: &target.files.keys().cloned().collect(),
+            disk: &scan.states,
+            coexisting_disabled_twin_md5: &scan.coexisting_disabled_twin_md5,
+            mode: ApplyMode::Repair {
+                re_enable_disabled: false,
+            },
+            fs_case_insensitive: false,
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn repair_switches_off_the_players_copy_only_once_the_packs_is_in_place() {
+        let folders = Folders::new();
+        let pack_jar = test_jar("lithium", "0.11.2");
+        folders.write(&folders.staged, "/mods/lithium-0.11.2.jar", &pack_jar);
+        folders.write(
+            &folders.data,
+            "/mods/lithium-0.11.4.jar",
+            &test_jar("lithium", "0.11.4"),
+        );
+        let target = folders.pack(&folders.staged).await;
+        let entries = repair_plan(&folders, &target).await;
+
+        let carried = repair(
+            &entries,
+            &target,
+            &folders.data,
+            &folders.staged,
+            false,
+            &HashSet::new(),
+        )
+        .await;
+
+        assert!(
+            carried.displaced(&folders.data).is_empty(),
+            "the pack's copy is not in place yet"
+        );
+        folders.write(&folders.data, "/mods/lithium-0.11.2.jar", &pack_jar);
+        assert_eq!(
+            carried.displaced(&folders.data),
+            [(
+                "/mods/lithium-0.11.4.jar".to_string(),
+                "/mods/lithium-0.11.2.jar".to_string()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn repair_leaves_a_copy_the_player_ticked_for_removal_to_the_removal() {
+        let folders = Folders::new();
+        folders.write(
+            &folders.staged,
+            "/mods/lithium-0.11.2.jar",
+            &test_jar("lithium", "0.11.2"),
+        );
+        folders.write(
+            &folders.data,
+            "/mods/lithium-0.11.4.jar",
+            &test_jar("lithium", "0.11.4"),
+        );
+        let target = folders.pack(&folders.staged).await;
+        let entries = repair_plan(&folders, &target).await;
+        let ticked = HashSet::from(["/mods/lithium-0.11.4.jar".to_string()]);
+
+        let carried = repair(
+            &entries,
+            &target,
+            &folders.data,
+            &folders.staged,
+            false,
+            &ticked,
+        )
+        .await;
+
+        assert_eq!(carried, Carried::default());
     }
 }
