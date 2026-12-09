@@ -3,6 +3,10 @@ const path = require("path")
 const dotenv = require("dotenv")
 const { notarize } = require("@electron/notarize")
 const { installLinuxSandboxStart } = require("./scripts/linuxSandboxStart.cjs")
+const {
+  MAC_MINIMUM_SYSTEM_VERSION,
+  requireMacFloorInUpdateFiles
+} = require("./scripts/macUpdateFloor.cjs")
 
 dotenv.config({
   path: "../../.env",
@@ -120,7 +124,7 @@ module.exports = {
     artifactName: "${productName}__${version}__${os}__" + arch + ".${ext}",
     entitlements: "./entitlements.mac.plist",
     extendInfo: "./entitlements.mac.plist",
-    minimumSystemVersion: "11.0",
+    minimumSystemVersion: MAC_MINIMUM_SYSTEM_VERSION,
     hardenedRuntime: true,
     gatekeeperAssess: false,
     notarize: false,
@@ -160,6 +164,8 @@ module.exports = {
     )
   },
   afterPack: async (context) => {
+    if (context.electronPlatformName === "darwin")
+      requireMacFloorInUpdateFiles(context.packager)
     if (context.electronPlatformName !== "linux") return
     // Every Linux target is built from this folder, so all of them start
     // through the script.
