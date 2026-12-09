@@ -151,3 +151,53 @@ test("the switch makes the whitelist count and reads the setting again", async (
   })
   expect(control.refetch).toHaveBeenCalledOnce()
 })
+
+test("a second press on Remove just after a player went does not remove the player that moved up", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    const [lists, setLists] = createStore({
+      "server.getWhitelist": [
+        { name: "Alex", uuid: "alex-id" },
+        { name: "Steve", uuid: "steve-id" }
+      ],
+      "server.getOps": [],
+      "server.getBannedPlayers": [],
+      "server.getBannedIps": []
+    })
+    control.lists = lists
+    control.mutation.mockImplementation(async (_key: string, payload: any) => {
+      setLists("server.getWhitelist", (players) =>
+        players.filter((player) => player.uuid !== payload.uuid)
+      )
+    })
+    root = document.createElement("div")
+    document.body.append(root)
+    dispose = render(() => <PlayersTab />, root)
+    const remove = () =>
+      [...root.querySelectorAll("button")].find((button) =>
+        button.textContent?.includes("_trn_server_players_remove")
+      )!
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+    }
+
+    remove().click()
+    await flush()
+    expect(root.textContent).not.toContain("Alex")
+    expect(remove().disabled).toBe(true)
+    remove().click()
+    await flush()
+    expect(control.mutation).toHaveBeenCalledOnce()
+
+    vi.advanceTimersByTime(1000)
+    await flush()
+    remove().click()
+    await flush()
+    expect(control.mutation).toHaveBeenLastCalledWith(
+      "server.removeFromWhitelist",
+      { serverId: 7, uuid: "steve-id" }
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})

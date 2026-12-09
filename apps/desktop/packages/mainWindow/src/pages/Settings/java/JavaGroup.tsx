@@ -18,6 +18,7 @@ import { labelHints } from "@/utils/java/javaText"
 import { groupHeader } from "./javaOverviewView"
 import IconButton from "./IconButton"
 import JavaRow, { JavaInstallRow } from "./JavaRow"
+import type { createDeleteGuard } from "@/utils/deleteGuard"
 
 /** A rule above every group but the first: the groups share one box. */
 export const GROUP_CLASS = "border-darkSlate-600 [&:not(:first-child)]:border-t"
@@ -32,6 +33,8 @@ interface Props {
   /** Takes focus when the group goes away with focus inside it, as "Other
    *  Java versions" does when its last Java is deleted. */
   onFocusLost?: () => void
+  /** One Java deleted at a time across every group. */
+  deletes: ReturnType<typeof createDeleteGuard>
 }
 
 const JavaGroup = (props: Props) => {
@@ -127,6 +130,7 @@ const JavaGroup = (props: Props) => {
                 focusMarker={focusAfterRefresh() === entry.id}
                 onMarkerFocused={() => setFocusAfterRefresh(undefined)}
                 focusHeading={focusHeading}
+                deletes={props.deletes}
               />
             )}
           </For>

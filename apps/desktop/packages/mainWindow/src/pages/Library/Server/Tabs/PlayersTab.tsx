@@ -21,6 +21,7 @@ import {
 import { Trans, useTransContext, type NamespacedTranslationKey } from "@gd/i18n"
 import { rspc } from "@/utils/rspcClient"
 import useServerData from "../server.data"
+import { createDeleteGuard } from "@/utils/deleteGuard"
 
 const OP_LEVEL_KEYS: Record<string, string> = {
   "1": "instances:_trn_server_players_op_level_1",
@@ -450,6 +451,9 @@ interface PlayerListProps {
 }
 
 const PlayerList = (props: PlayerListProps) => {
+  // The player below moves up under the pointer once one is removed.
+  const removals = createDeleteGuard()
+  const remove = removals.press((id: string) => props.onRemove(id))
   return (
     <div class="border-darkSlate-600 bg-darkSlate-900 rounded-xl border">
       <Show
@@ -490,7 +494,8 @@ const PlayerList = (props: PlayerListProps) => {
               <Button
                 size="small"
                 type="transparent"
-                onClick={() => props.onRemove(entry.uuid)}
+                onClick={() => remove(entry.uuid)}
+                disabled={removals.busy()}
               >
                 <div class="i-hugeicons:delete-02 h-4 w-4 text-red-400" />
                 <Trans

@@ -22,6 +22,7 @@ import { TextLink } from "@/components/TextLink"
 import type { RemoveUnusedJavasConfirmData } from "@/managers/ModalsManager/modals/Java/RemoveUnusedJavasConfirm"
 import { useFormatSize } from "@/utils/java/useFormatSize"
 import { rspc, type RSPCError } from "@/utils/rspcClient"
+import { createDeleteGuard } from "@/utils/deleteGuard"
 import Title from "../components/Title"
 import { addJavaFromFile } from "./addJavaFromFile"
 import {
@@ -41,6 +42,9 @@ interface Props {
 }
 
 const YourJavas = (props: Props) => {
+  // The Java below, or the next group, moves up under the pointer once a
+  // Java is deleted.
+  const deletes = createDeleteGuard()
   const [t] = useTransContext()
   const modalsContext = useModal()
   const size = useFormatSize()
@@ -190,6 +194,7 @@ const YourJavas = (props: Props) => {
                     group={group}
                     usageComplete={overview().usageComplete}
                     javas={group.javas}
+                    deletes={deletes}
                     installs={installRowsFor(
                       group.major,
                       props.installs,
@@ -207,6 +212,7 @@ const YourJavas = (props: Props) => {
                 <JavaGroup
                   usageComplete={overview().usageComplete}
                   javas={overview().otherJavas}
+                  deletes={deletes}
                   installs={otherInstalls(overview())}
                   onFocusLost={() => addButton?.focus()}
                 />

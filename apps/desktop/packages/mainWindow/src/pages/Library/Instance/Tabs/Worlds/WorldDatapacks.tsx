@@ -59,6 +59,8 @@ export interface WorldDatapacksProps {
   beingCopied: boolean
   /** The instance is duplicating a world, this one or another. */
   copyRunning: boolean
+  /** A delete just pressed in this tab: the Deletes wait it out. */
+  deletesWaiting?: boolean
   copiesWithUpdate: (_pack: FEWorldDatapack) => number
   isPending: (_packId: string) => boolean
   actions: WorldDatapacksActions
@@ -308,7 +310,7 @@ const WorldDatapacks = (props: WorldDatapacksProps) => {
           label={<Trans key="content:_trn_delete_mod" />}
           onClick={props.actions.deleteWorld}
           // The game has the save open and writes it when it closes.
-          disabled={held()}
+          disabled={held() || !!props.deletesWaiting}
           blocked={props.blocked}
           reason={heldReason()}
           danger
@@ -551,7 +553,9 @@ const WorldDatapacks = (props: WorldDatapacksProps) => {
                             icon="i-hugeicons:delete-02"
                             label={<Trans key="content:_trn_delete_mod" />}
                             onClick={() => props.actions.remove(pack)}
-                            disabled={held() || pending()}
+                            disabled={
+                              held() || pending() || !!props.deletesWaiting
+                            }
                             blocked={props.blocked}
                             reason={heldReason()}
                             danger

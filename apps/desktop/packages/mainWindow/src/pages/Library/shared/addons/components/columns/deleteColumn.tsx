@@ -2,9 +2,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@gd/ui"
 import { Show, JSX } from "solid-js"
 import { Trans } from "@gd/i18n"
 import { createColumnHelper } from "@tanstack/solid-table"
+import { createDeleteGuard } from "@/utils/deleteGuard"
 
 interface DeleteColumnConfig {
-  onDelete: (row: any) => void
+  onDelete: (row: any) => unknown
   label?: (row: any) => string | undefined
   isDisabled?: () => boolean
   disabledTooltip?: JSX.Element
@@ -12,6 +13,9 @@ interface DeleteColumnConfig {
 
 export const createDeleteColumn = (config: DeleteColumnConfig) => {
   const columnHelper = createColumnHelper<any>()
+  // The row below moves up under the pointer once a row is deleted.
+  const deletes = createDeleteGuard()
+  const remove = deletes.press((row: any) => config.onDelete(row))
 
   return columnHelper.display({
     id: "delete",
@@ -46,8 +50,14 @@ export const createDeleteColumn = (config: DeleteColumnConfig) => {
               <TooltipTrigger>
                 <div
                   data-testid="mod-row-delete"
-                  class="i-hugeicons:delete-02 text-lightSlate-500 h-5 w-5 cursor-pointer transition-colors hover:text-red-400"
-                  onClick={() => config.onDelete(row)}
+                  data-disabled={deletes.busy()}
+                  class="i-hugeicons:delete-02 h-5 w-5 transition-colors"
+                  classList={{
+                    "text-lightSlate-700 cursor-not-allowed": deletes.busy(),
+                    "text-lightSlate-500 cursor-pointer hover:text-red-400":
+                      !deletes.busy()
+                  }}
+                  onClick={() => remove(row)}
                 />
               </TooltipTrigger>
               <TooltipContent>

@@ -36,6 +36,7 @@ import { isMapFilled, setMapFilled } from "./WorldsRouteWrapper"
 import { changesBlocked } from "@/pages/Library/shared/addons/components/ChangesBlocked"
 import { asksBeforeDeletingAddons } from "@/utils/addonDeletion"
 import { deletionTarget } from "@/utils/deletionTarget"
+import { createDeleteGuard } from "@/utils/deleteGuard"
 import { worldLabel } from "@/utils/worldLabel"
 
 const noop = () => {}
@@ -365,7 +366,7 @@ const Worlds = () => {
     }
   }
 
-  const remove = (pack: FEWorldDatapack) => {
+  const remove = (pack: FEWorldDatapack): Promise<void> | undefined => {
     // As for any addon: only a pack that would be gone for good asks first.
     // A folder is the user's own, and no platform holds an unknown zip.
     const question = [
@@ -382,7 +383,7 @@ const Worlds = () => {
       )
       return
     }
-    void performRemove(pack)
+    return performRemove(pack)
   }
 
   const performRemove = async (pack: FEWorldDatapack) => {
@@ -661,6 +662,10 @@ const Worlds = () => {
   const switchVersion = (world: FEWorld, pack: FEWorldDatapack) =>
     openVersions(pack.name ?? pack.filename, pack, world)
 
+  // A press on any Delete of the tab waits out the one before it: the
+  // world or pack shown next takes the place of the one that went.
+  const deletes = createDeleteGuard()
+
   const deleteWorld = (world: FEWorld) => {
     const row = worldRow(world)
     const target: Mod = row ?? {
@@ -675,7 +680,7 @@ const Worlds = () => {
       is_duplicate: false,
       file_size: 0
     }
-    void addonMutations.handleDeleteMod(target, worldLabel(world))
+    return addonMutations.handleDeleteMod(target, worldLabel(world))
   }
 
   const openOnPlatform = (
@@ -732,6 +737,7 @@ const Worlds = () => {
             world={world()}
             worldRow={worldRow(world())}
             blocked={blocked()}
+            deletesWaiting={deletes.busy()}
             beingCopied={copySource() === world().name}
             copyRunning={copyRunning()}
             isPending={isPending}
@@ -747,7 +753,7 @@ const Worlds = () => {
                 }),
               duplicate: () => void duplicate(world()),
               rename: (name) => rename(world(), name),
-              deleteWorld: () => deleteWorld(world()),
+              deleteWorld: deletes.press(() => deleteWorld(world())),
               copyName: () => {
                 void window.navigator.clipboard.writeText(worldLabel(world()))
                 toast.success(t("notifications:_trn_copied_to_clipboard"))
@@ -776,7 +782,7 @@ const Worlds = () => {
               updateHere: (pack) => void updateHere(pack),
               updateEverywhere: (pack) => void updateEverywhereFrom(pack),
               switchVersion: (pack) => switchVersion(world(), pack),
-              remove: (pack) => remove(pack)
+              remove: deletes.press((pack: FEWorldDatapack) => remove(pack))
             }}
             map={{
               get facts() {

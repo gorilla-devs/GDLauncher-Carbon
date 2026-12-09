@@ -27,7 +27,7 @@ export interface AddonColumnConfig {
   totalRows: () => number
   onSelectAll: () => void
   onToggleMod: (row: any) => void
-  onDeleteMod: (row: any) => void
+  onDeleteMod: (row: any) => unknown
   getDisplayName: (row: any) => string
   getSubtitle?: (row: any) => string | null
   getAddonType: (row: any) => string

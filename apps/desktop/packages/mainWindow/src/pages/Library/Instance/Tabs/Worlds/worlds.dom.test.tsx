@@ -2384,3 +2384,69 @@ it.each([
     (one(root, "world-map-dimension-select") as HTMLSelectElement).value
   ).toBe(shown)
 })
+
+it("a second press on Delete just after a world went does not delete the world shown next", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    const rows = [worldRow("Alpha"), worldRow("Bravo")]
+    const root = mount([world("Alpha", []), world("Bravo", [])], {
+      mods: rows
+    })
+    await flush()
+    io.deleteWorld.mockImplementation(async () => {
+      setState("worlds", (worlds: FEWorld[]) =>
+        worlds.filter((w) => w.name !== "Alpha")
+      )
+    })
+    one(root, "world-delete")!.click()
+    await flush()
+    expect(title(root)).toBe("Bravo")
+    expect(one(root, "world-delete")!.dataset.disabled).toBe("true")
+    one(root, "world-delete")!.click()
+    expect(io.deleteWorld).toHaveBeenCalledOnce()
+
+    vi.advanceTimersByTime(1000)
+    await flush()
+    expect(one(root, "world-delete")!.dataset.disabled).toBe("false")
+    one(root, "world-delete")!.click()
+    expect(io.deleteWorld).toHaveBeenLastCalledWith(rows[1], "Bravo")
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("a second press on a data pack's Delete just after one went does not delete the next pack", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    const root = mount([world("Alpha", [pack("first"), pack("second")])])
+    await flush()
+    io.refetchWorlds.mockImplementation(async () => {})
+    io.mutateAsync["instance.deleteWorldDatapack"].mockImplementation(
+      async ({ id }: { id: string }) => {
+        setState("worlds", 0, "datapacks", (packs: FEWorldDatapack[]) =>
+          packs.filter((p) => p.id !== id)
+        )
+        return null
+      }
+    )
+    one(root, "world-datapack-remove")!.click()
+    await flush()
+    expect(all(root, "world-datapack")).toHaveLength(1)
+    expect(one(root, "world-datapack-remove")!.dataset.disabled).toBe("true")
+    one(root, "world-datapack-remove")!.click()
+    await flush()
+    expect(
+      io.mutateAsync["instance.deleteWorldDatapack"]
+    ).toHaveBeenCalledExactlyOnceWith({ instance_id: 5, id: "first" })
+
+    vi.advanceTimersByTime(1000)
+    await flush()
+    one(root, "world-datapack-remove")!.click()
+    await flush()
+    expect(
+      io.mutateAsync["instance.deleteWorldDatapack"]
+    ).toHaveBeenLastCalledWith({ instance_id: 5, id: "second" })
+  } finally {
+    vi.useRealTimers()
+  }
+})

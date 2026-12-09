@@ -39,6 +39,7 @@ import { useAdvisoryReview } from "./advisoryReview"
 import IconButton, { PATH_TEXT_CLASS, PATH_TOOLTIP_CLASS } from "./IconButton"
 import UsedByPopover from "./UsedByPopover"
 import { useFormatSize } from "@/utils/java/useFormatSize"
+import type { createDeleteGuard } from "@/utils/deleteGuard"
 
 const PATH_MAX = 60
 
@@ -66,6 +67,8 @@ interface Props {
   /** For when the focused control goes away, as an unpinned pin or a deleted
    *  row does. */
   focusHeading: () => void
+  /** One Java deleted at a time across the page. */
+  deletes: ReturnType<typeof createDeleteGuard>
 }
 
 const JavaRow = (props: Props) => {
@@ -90,8 +93,8 @@ const JavaRow = (props: Props) => {
     if (deleteJava.isPending || deleteBlocked()) return
     const id = props.entry.id
     if (!deleteNeedsConfirm(props.entry)) {
-      deleteJava.mutate(id, { onSuccess: props.focusHeading })
-      return
+      // Its failure is told by the global handler.
+      return deleteJava.mutateAsync(id).then(props.focusHeading, () => {})
     }
 
     const data: DeleteJavaConfirmData = {
@@ -350,14 +353,14 @@ const JavaRow = (props: Props) => {
                       { name: name() }
                     )}
                     tooltip={tooltip()}
-                    disabled={deleteBlocked()}
+                    disabled={deleteBlocked() || props.deletes.busy()}
                     busy={deleteJava.isPending}
                     class={
-                      deleteBlocked()
+                      deleteBlocked() || props.deletes.busy()
                         ? "text-darkSlate-300"
                         : "text-lightSlate-700 hover:text-red-400"
                     }
-                    onClick={remove}
+                    onClick={props.deletes.press(remove)}
                   >
                     <div class="i-hugeicons:delete-02 h-5 w-5" />
                   </IconButton>
