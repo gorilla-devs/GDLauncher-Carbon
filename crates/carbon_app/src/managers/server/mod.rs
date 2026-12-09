@@ -1033,7 +1033,7 @@ impl ManagerRef<'_, ServerManager> {
                     tokio::task::spawn_blocking(move || repair_backup::restore(&data_path)).await;
                 if let Ok(Err(error)) = restored {
                     warn!(
-                        "Could not put back what Repair replaced in {}: {error:#}",
+                        "Could not settle what an earlier Repair left in {}: {error:#}",
                         db_server.shortpath
                     );
                 }
