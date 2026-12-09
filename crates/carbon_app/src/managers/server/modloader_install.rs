@@ -196,13 +196,7 @@ async fn install_quilt(
     let output = crate::managers::runtime_lifecycle::tracked_output_reserved(
         lifecycle,
         tokio::process::Command::new(java_path)
-            .arg("-jar")
-            .arg("quilt-installer.jar")
-            .arg("install")
-            .arg("server")
-            .arg(game_version)
-            .arg(loader_version)
-            .arg(format!("--install-dir={}", data_path.display()))
+            .args(quilt_install_args(game_version, loader_version))
             .current_dir(&data_path),
         crate::managers::runtime_lifecycle::ActivityPolicy::Installer,
         None,
@@ -224,10 +218,7 @@ async fn install_quilt(
 
     let launch_jar = data_path.join("quilt-server-launch.jar");
     if !launch_jar.exists() {
-        bail!(
-            "Quilt installer did not produce quilt-server-launch.jar in {}",
-            data_path.display()
-        );
+        bail!(no_launch_jar(&data_path, &output.stdout, &output.stderr));
     }
 
     // Create mods directory
@@ -244,6 +235,40 @@ async fn install_quilt(
         jar_path: Some("quilt-server-launch.jar".to_string()),
         ..LaunchConfig::vanilla()
     })
+}
+
+/// The arguments of Quilt's server installer, run in the server's folder.
+/// That folder is given as `.`: given as a path holding a space, the
+/// installer prints its usage, exits with success and installs nothing.
+fn quilt_install_args(game_version: &str, loader_version: &str) -> [String; 7] {
+    [
+        "-jar".into(),
+        "quilt-installer.jar".into(),
+        "install".into(),
+        "server".into(),
+        game_version.into(),
+        loader_version.into(),
+        "--install-dir=.".into(),
+    ]
+}
+
+/// The failure of a Quilt install that exited with success and left no
+/// launch jar, with the installer's last lines, which say why.
+fn no_launch_jar(data_path: &Path, stdout: &[u8], stderr: &[u8]) -> String {
+    let said = [stdout, stderr]
+        .iter()
+        .map(|text| String::from_utf8_lossy(text).into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let lines: Vec<&str> = said
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let last = lines[lines.len().saturating_sub(5)..].join("\n");
+    format!(
+        "Quilt installer did not produce quilt-server-launch.jar in {}. It said:\n{last}",
+        data_path.display()
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -720,6 +745,41 @@ async fn find_loader_args_file(
 
 #[cfg(test)]
 mod tests {
+    /// Quilt's installer given a folder whose path holds a space prints its
+    /// usage, exits with success and installs nothing: no Quilt server could
+    /// be made on a Mac ("Application Support"), or on Windows under a user
+    /// name with a space. It runs in the server's folder, so it is given that.
+    #[test]
+    fn the_quilt_installer_is_given_its_own_folder_by_no_path() {
+        assert_eq!(
+            super::quilt_install_args("1.20.1", "0.30.2"),
+            [
+                "-jar",
+                "quilt-installer.jar",
+                "install",
+                "server",
+                "1.20.1",
+                "0.30.2",
+                "--install-dir=."
+            ]
+        );
+    }
+
+    /// The installer exits with success when it installs nothing (a loader
+    /// version it does not know, say). Its own last words say why.
+    #[test]
+    fn an_install_that_left_no_launch_jar_says_what_the_installer_said() {
+        let message = super::no_launch_jar(
+            std::path::Path::new("/servers/Quilt/server"),
+            b"Loading\njava.lang.IllegalStateException: Specified loader version 0.17.5-beta.5 was not found\n",
+            b"",
+        );
+        assert!(
+            message.contains("Specified loader version 0.17.5-beta.5 was not found"),
+            "{message}"
+        );
+        assert!(message.contains("quilt-server-launch.jar"), "{message}");
+    }
     use super::*;
 
     /// Build the directory layout that `neoforge-<ver>-installer.jar
