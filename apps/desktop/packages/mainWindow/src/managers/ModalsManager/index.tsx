@@ -16,6 +16,10 @@ import { useGDNavigate } from "../NavigationManager"
 import adSize from "@/utils/adhelper"
 import { listenMemoryWarning } from "@/utils/memoryWarningBridge"
 import { listenShutdownQuestion } from "@/utils/shutdownQuestion"
+import {
+  listenOlderReleaseQuestion,
+  olderReleaseChoice
+} from "@/utils/olderReleaseQuestion"
 import { listenServerEula } from "@/utils/serverEulaBridge"
 import { listenSignInExpired } from "@/utils/signInExpiredBridge"
 import { listenJavaMismatch } from "@/utils/javaMismatchBridge"
@@ -483,6 +487,13 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
     const cleanupShutdownQuestion = listenShutdownQuestion((question) => {
       manager.openModal({ name: "windowCloseWarning" }, question)
     })
+    // Asked before an update check goes back to an older release.
+    const cleanupOlderRelease = listenOlderReleaseQuestion((question) => {
+      manager.openModal(
+        { name: "confirmChoice" },
+        olderReleaseChoice(question, t, __APP_VERSION__)
+      )
+    })
     // PLAY on a Java that doesn't fit: the crash help dialog asks first.
     const cleanupJavaMismatch = listenJavaMismatch((data) => {
       manager.openModal({ name: "javaIssue" }, javaMismatchPrompt(data))
@@ -515,6 +526,7 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
       cleanupEula()
       cleanupSignIn()
       cleanupShutdownQuestion()
+      cleanupOlderRelease()
       cleanupJavaMismatch()
       document.removeEventListener("keydown", onKeyDown)
       dialogFocus.disconnect()

@@ -20,6 +20,7 @@ function controller(
   memory: {
     rememberChannel?(channel: string): Promise<void>
     recalledChannel?(): Promise<any>
+    latestVersion?(): Promise<string>
   } = {}
 ) {
   const events: Record<string, (...args: any[]) => void> = {},
@@ -778,10 +779,165 @@ describe("an update check from the screen shown when the core cannot start", () 
     expect(c.updater.channel).toBe("latest")
     expect(c.updater.allowDowngrade).toBe(false)
   })
-  it("a normal check keeps the channel and still allows the downgrade the user chose", async () => {
+  it("a normal check keeps the channel", async () => {
     const c = recovery("2.0.41-beta.3", null)
     await c.wrapper.check("stable")
     expect(c.remembered).toEqual(["stable"])
+  })
+})
+describe("an older release on a lower channel", () => {
+  const BETA_BUILD = "2.1.0-beta.3"
+  function onBeta(latestVersion?: () => Promise<string>) {
+    const reads = { count: 0 }
+    const c = controller(undefined, undefined, BETA_BUILD, {
+      latestVersion:
+        latestVersion &&
+        (() => {
+          reads.count++
+          return latestVersion()
+        })
+    })
+    return { ...c, reads }
+  }
+  it("is not taken by a check on its own", async () => {
+    const c = onBeta()
+    await c.wrapper.check("stable")
+    expect(c.updater.channel).toBe("latest")
+    expect(c.updater.allowDowngrade).toBe(false)
+  })
+  it("is taken by a check the user agreed to", async () => {
+    const c = onBeta()
+    await c.wrapper.check("stable", true)
     expect(c.updater.allowDowngrade).toBe(true)
+  })
+  it.each(["beta", "alpha"] as const)(
+    "is never taken on the %s channel of a beta build, agreed or not",
+    async (channel) => {
+      const c = onBeta()
+      await c.wrapper.check(channel, true)
+      expect(c.updater.allowDowngrade).toBe(false)
+    }
+  )
+  it("is named from the channel's metadata, without a check or a download", async () => {
+    let read: { channel: string | null; prerelease: boolean; older: boolean }
+    const c: ReturnType<typeof onBeta> = onBeta(async () => {
+      read = {
+        channel: c.updater.channel,
+        prerelease: c.updater.allowPrerelease,
+        older: c.updater.allowDowngrade
+      }
+      return "2.0.40"
+    })
+    expect(await c.wrapper.olderRelease("stable")).toBe("2.0.40")
+    expect(read!).toEqual({
+      channel: "latest",
+      prerelease: false,
+      older: false
+    })
+    expect(c.checks).toBe(0)
+    expect(c.states).toEqual([])
+  })
+  it.each(["2.1.0", "2.1.0-beta.3", "not a version"])(
+    "is not named when the channel's latest is %s",
+    async (latest) => {
+      const c = onBeta(async () => latest)
+      expect(await c.wrapper.olderRelease("stable")).toBeNull()
+    }
+  )
+  it.each(["beta", "alpha"] as const)(
+    "is not looked for on the %s channel of a beta build",
+    async (channel) => {
+      const c = onBeta(async () => "2.0.40")
+      expect(await c.wrapper.olderRelease(channel)).toBeNull()
+      expect(c.reads.count).toBe(0)
+    }
+  )
+  it("is not looked for by a snapshot build", async () => {
+    const c = controller(undefined, undefined, "2.1.0-beta.3-snapshot.1", {
+      latestVersion: async () => "2.0.40"
+    })
+    expect(await c.wrapper.olderRelease("stable")).toBeNull()
+  })
+  it("is not named when the metadata cannot be read, and a check works afterwards", async () => {
+    const c = onBeta(async () => {
+      throw Error("synthetic metadata failure")
+    })
+    expect(await c.wrapper.olderRelease("stable")).toBeNull()
+    expect((await c.wrapper.check("beta")).status).not.toBe("busy")
+  })
+  it("is not looked for while a check is running, which keeps its channel", async () => {
+    let finish!: (value: null) => void
+    const c = controller(
+      () => new Promise((resolve) => (finish = resolve)),
+      undefined,
+      BETA_BUILD,
+      { latestVersion: async () => "2.0.40" }
+    )
+    const check = c.wrapper.check("beta")
+    expect(await c.wrapper.olderRelease("stable")).toBeNull()
+    expect(c.updater.channel).toBe("beta")
+    finish(null)
+    await check
+  })
+  it("keeps a check out while it is being read", async () => {
+    let answer!: (version: string) => void
+    const c = onBeta(() => new Promise((resolve) => (answer = resolve)))
+    const reading = c.wrapper.olderRelease("stable")
+    expect((await c.wrapper.check("beta")).status).toBe("busy")
+    expect(c.updater.channel).toBe("latest")
+    answer("2.0.40")
+    expect(await reading).toBe("2.0.40")
+    expect((await c.wrapper.check("beta")).status).not.toBe("busy")
+  })
+  it("is marked as older once it is ready to install", () => {
+    const c = onBeta()
+    c.events["update-available"]({ ...info, version: "2.0.40" })
+    c.events["update-downloaded"]()
+    expect(c.wrapper.getState().readyUpdate).toMatchObject({
+      version: "2.0.40",
+      older: true
+    })
+  })
+  it("a newer release that is ready is not marked as older", () => {
+    const c = onBeta()
+    c.events["update-available"]({ ...info, version: "2.1.0" })
+    c.events["update-downloaded"]()
+    expect(c.wrapper.getState().readyUpdate).toEqual({
+      id: expect.any(Number),
+      version: "2.1.0"
+    })
+  })
+  it("the channel's latest version is read from its metadata file alone", async () => {
+    const requested: string[] = []
+    const updater = { channel: "beta", isAddNoCacheQuery: false } as any
+    updater.clientPromise = Promise.resolve(
+      new GenericProvider(
+        { provider: "generic", url: "https://feed.invalid/" },
+        updater,
+        {
+          platform: "linux",
+          executor: {
+            async request(options: { path: string }) {
+              requested.push(options.path)
+              return [
+                "version: 2.0.40",
+                "files:",
+                "  - url: GDLauncher__2.0.40__linux__x64.zip",
+                "    sha512: synthetic",
+                "path: GDLauncher__2.0.40__linux__x64.zip",
+                "sha512: synthetic",
+                "releaseDate: '2026-10-01'"
+              ].join("\n")
+            }
+          } as any,
+          isUseMultipleRangeRequest: false
+        }
+      )
+    )
+    const metadata = activeUpdateMetadata(updater, installation, BETA_BUILD)
+    updater.channel = "latest"
+    expect(await metadata.latest()).toBe("2.0.40")
+    expect(requested).toHaveLength(1)
+    expect(requested[0]).toMatch(/^\/latest-linux[^/]*\.yml$/)
   })
 })

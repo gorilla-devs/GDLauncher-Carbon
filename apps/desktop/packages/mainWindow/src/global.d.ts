@@ -41,9 +41,14 @@ declare global {
     adSizeChanged: (
       cb: (event: Electron.IpcRendererEvent, ...args: any[]) => void
     ) => void
+    /** `older` says the user agreed to go back to the older release that
+     *  `olderRelease` named. No check takes one without it. */
     checkForUpdates: (
-      releaseChannel: FEReleaseChannel
+      releaseChannel: FEReleaseChannel,
+      older?: boolean
     ) => Promise<CheckForUpdatesResult | null>
+    /** The older release a check on this channel would go back to, or null. */
+    olderRelease?: (releaseChannel: FEReleaseChannel) => Promise<string | null>
     getUpdateState: () => Promise<UpdateStateData | null>
     onUpdateStateChanged: (
       cb: (event: Electron.IpcRendererEvent, state: UpdateStateData) => void

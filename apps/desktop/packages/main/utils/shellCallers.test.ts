@@ -323,6 +323,7 @@ it("actual main-window update consumer clears busy/manual state and Copy Link us
     lastUpdateRevision: -1,
     setHasPendingUpdate() {},
     setPendingUpdateVersion() {},
+    setPendingUpdateOlder() {},
     pendingReady: undefined,
     lastUpdatePhase: "idle",
     installingPresentation: undefined,

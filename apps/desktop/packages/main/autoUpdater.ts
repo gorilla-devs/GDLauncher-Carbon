@@ -82,6 +82,10 @@ export default function initAutoUpdater(
       await metadataReady
       return metadata!.manual()
     },
+    latestVersion: async () => {
+      await metadataReady
+      return metadata!.latest()
+    },
     installBlocker: () => appImageInstallBlocker(process.env.APPIMAGE),
     ...channelMemory,
     prepareShutdown: async () => {
@@ -91,10 +95,16 @@ export default function initAutoUpdater(
       return prepareShutdown()
     }
   })
-  ipcMain.handle("checkForUpdates", async (_, channel: FEReleaseChannel) => {
-    await metadataReady
-    return controller.check(channel)
-  })
+  ipcMain.handle(
+    "checkForUpdates",
+    async (_, channel: FEReleaseChannel, older?: unknown) => {
+      await metadataReady
+      return controller.check(channel, older === true)
+    }
+  )
+  ipcMain.handle("olderRelease", (_, channel: FEReleaseChannel) =>
+    controller.olderRelease(channel)
+  )
   ipcMain.handle("checkForUpdatesFromRecovery", async () => {
     await metadataReady
     return controller.checkForRecovery()

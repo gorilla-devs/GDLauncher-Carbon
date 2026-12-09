@@ -23,6 +23,13 @@ export function activeUpdateMetadata(
   currentVersion: string
 ) {
   const pinned = updater as unknown as PinnedUpdater
+  const client = () => {
+    if (!pinned.clientPromise)
+      pinned.clientPromise = pinned.configOnDisk.value.then((config) =>
+        createClient(config, updater, pinned.createProviderRuntimeOptions())
+      )
+    return pinned.clientPromise
+  }
   return {
     artifact(info: UpdateInfo) {
       const active = pinned.updateInfoAndProvider
@@ -32,6 +39,11 @@ export function activeUpdateMetadata(
         installation
       )
     },
+    /** The latest version on the channel the updater is set to. It reads the
+     *  channel's metadata file and nothing else. */
+    async latest(): Promise<string> {
+      return (await (await client()).getLatestVersion()).version
+    },
     /** The channel's latest version, compared with this build before any
      *  download is looked for: an installation that is up to date has no
      *  update, even when the channel publishes nothing for its format. A newer
@@ -39,11 +51,7 @@ export function activeUpdateMetadata(
     async manual(): Promise<
       { noUpdate: true } | (UpdateInfo & { downloadUrl: string | null })
     > {
-      if (!pinned.clientPromise)
-        pinned.clientPromise = pinned.configOnDisk.value.then((config) =>
-          createClient(config, updater, pinned.createProviderRuntimeOptions())
-        )
-      const provider = await pinned.clientPromise
+      const provider = await client()
       const info = await provider.getLatestVersion()
       if (
         info.version === currentVersion ||

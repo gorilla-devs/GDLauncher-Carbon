@@ -1,6 +1,7 @@
 import type { FEReleaseChannel } from "@gd/core_module/bindings"
 import { buildChannel, isReleaseChannel } from "./updateChannelMemory"
 import type { UpdateInfo } from "electron-updater"
+import { lt, valid } from "semver"
 import type {
   CheckForUpdatesResult,
   UpdateErrorCode,
@@ -41,6 +42,17 @@ const BLOCKED_INSTALL: Partial<Record<UpdateErrorCode, string>> = {
     "GDLauncher cannot replace its AppImage because it cannot write to the folder the AppImage is in. Move the AppImage to a folder you own and open it from there, or download the new version from gdlauncher.com."
 }
 
+const CHANNEL_RANK: Record<FEReleaseChannel, number> = {
+  stable: 0,
+  beta: 1,
+  alpha: 2
+}
+
+/** Whether `version` is an older release than `than`. Unreadable is not older. */
+function isOlder(version: string, than: string) {
+  return !!valid(version) && !!valid(than) && lt(version, than)
+}
+
 export function createUpdaterController(io: {
   version: string
   updater: {
@@ -74,6 +86,9 @@ export function createUpdaterController(io: {
   rememberChannel?(channel: FEReleaseChannel): Promise<void>
   /** The channel last kept, or null. Never rejects. */
   recalledChannel?(): Promise<FEReleaseChannel | null>
+  /** The latest version on the channel the updater is set to, read from the
+   *  channel's metadata alone: nothing is checked for or downloaded. */
+  latestVersion?(): Promise<string>
 }) {
   let locked = false
   let installing: InstallAttempt | null = null
@@ -105,7 +120,13 @@ export function createUpdaterController(io: {
       ...state,
       ...update,
       readyUpdate: downloaded
-        ? { id: downloaded.id, version: downloaded.info.version }
+        ? {
+            id: downloaded.id,
+            version: downloaded.info.version,
+            ...(isOlder(downloaded.info.version, io.version)
+              ? { older: true as const }
+              : {})
+          }
         : null,
       ...(coreStopped ? { restartRequired: true as const } : {}),
       revision: state.revision + 1
@@ -310,20 +331,32 @@ export function createUpdaterController(io: {
     // error releases admission only after known native download callbacks end.
     if (attempt?.stage === "pending") releaseFailedDispatch(attempt)
   })
+  const busy = () =>
+    !!(
+      locked ||
+      installing ||
+      downloaded?.operation.preparation ||
+      activeDownload?.preparation ||
+      downloaded?.operation.native?.pending() ||
+      activeDownload?.native?.pending()
+    )
+  /** A channel below the one this build was published on: the only place an
+   *  older release can come from. */
+  const below = (channel: FEReleaseChannel) =>
+    CHANNEL_RANK[channel] < CHANNEL_RANK[buildChannel(io.version)]
+  /** Sets the updater to a channel. Setting its channel alone would also
+   *  allow older releases, so that is always said last. */
+  function point(channel: FEReleaseChannel, older: boolean) {
+    io.updater.channel = channel === "stable" ? "latest" : channel
+    io.updater.allowPrerelease = channel !== "stable"
+    io.updater.allowDowngrade = older && below(channel)
+  }
   async function check(
     channel: FEReleaseChannel,
-    mayDowngrade: boolean
+    older: boolean
   ): Promise<CheckForUpdatesResult> {
     {
-      if (
-        locked ||
-        installing ||
-        downloaded?.operation.preparation ||
-        activeDownload?.preparation ||
-        downloaded?.operation.native?.pending() ||
-        activeDownload?.native?.pending()
-      )
-        return { status: "busy", currentState: state }
+      if (busy()) return { status: "busy", currentState: state }
       if (io.version.includes("snapshot"))
         return { status: "snapshot-version", currentState: state }
       locked = true
@@ -335,15 +368,7 @@ export function createUpdaterController(io: {
       try {
         const ownedRevision = ++revision
         set({ state: "checking", updateInfo: null, error: null, progress: 0 })
-        const numbers = { stable: 0, beta: 1, alpha: 2 }
-        const current = io.version.includes("alpha")
-          ? 2
-          : io.version.includes("beta")
-            ? 1
-            : 0
-        io.updater.channel = channel === "stable" ? "latest" : channel
-        io.updater.allowPrerelease = channel !== "stable"
-        io.updater.allowDowngrade = mayDowngrade && numbers[channel] < current
+        point(channel, older)
         try {
           const result = await io.updater.checkForUpdates()
           retainDownloadSettlement(result)
@@ -418,10 +443,45 @@ export function createUpdaterController(io: {
   }
   return {
     getState: () => state,
-    check(channel: FEReleaseChannel): Promise<CheckForUpdatesResult> {
+    /**
+     * A check never takes an older release by itself. `older` says the user
+     * agreed to go back to the one `olderRelease` named on a lower channel.
+     */
+    check(
+      channel: FEReleaseChannel,
+      older = false
+    ): Promise<CheckForUpdatesResult> {
       // Not awaited: the check must be admitted in the caller's own turn.
       if (isReleaseChannel(channel)) void io.rememberChannel?.(channel)
-      return check(channel, true)
+      return check(channel, older)
+    },
+    /**
+     * The version a check on `channel` would take this build back to, for the
+     * question asked before it does. Null when there is nothing to ask: the
+     * channel is not below this build's, its latest release is not older, or
+     * it cannot be read just now. Never rejects.
+     */
+    async olderRelease(channel: FEReleaseChannel): Promise<string | null> {
+      if (
+        !io.latestVersion ||
+        !isReleaseChannel(channel) ||
+        !below(channel) ||
+        io.version.includes("snapshot") ||
+        busy()
+      )
+        return null
+      // Held like a check: one that started now would set the updater to its
+      // own channel while this one is still being read.
+      locked = true
+      try {
+        point(channel, false)
+        const version = await io.latestVersion()
+        return isOlder(version, io.version) ? version : null
+      } catch {
+        return null
+      } finally {
+        locked = false
+      }
     },
     /**
      * The check of the screen shown when the core cannot start, which cannot read the

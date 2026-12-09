@@ -4,6 +4,7 @@ import { rspc } from "./rspcClient"
 import { toast, Progress } from "@gd/ui"
 import { i18n } from "@gd/i18n"
 import { confirmShutdownStops } from "./shutdownQuestion"
+import { askOlderRelease } from "./olderReleaseQuestion"
 import type {
   UpdateErrorCode,
   UpdateStateData
@@ -22,6 +23,9 @@ export const [hasPendingUpdate, setHasPendingUpdate] = createSignal(false)
 export const [pendingUpdateVersion, setPendingUpdateVersion] = createSignal<
   string | null
 >(null)
+
+// The ready update is an older release than this build.
+const [pendingUpdateOlder, setPendingUpdateOlder] = createSignal(false)
 
 // Store downloading version in a signal for reactive access
 const [downloadingVersion, setDownloadingVersion] = createSignal("...")
@@ -46,7 +50,12 @@ function t(key: string, options?: Record<string, unknown>) {
 function UpdateReadyTitle() {
   return (
     <>
-      {t("app:_trn_update_ready", { version: pendingUpdateVersion() || "..." })}
+      {t(
+        pendingUpdateOlder()
+          ? "app:_trn_update_older_ready"
+          : "app:_trn_update_ready",
+        { version: pendingUpdateVersion() || "..." }
+      )}
     </>
   )
 }
@@ -117,7 +126,7 @@ const updateErrorText = (
   fallbackKey: string
 ) => t((error?.code && UPDATE_ERROR_TEXT[error.code]) || fallbackKey)
 
-let pendingReady: { id: number; version: string } | undefined
+let pendingReady: { id: number; version: string; older?: true } | undefined
 let lastReleaseChannel: FEReleaseChannel = "stable"
 let installingReady: number | undefined
 let lastUpdatePhase = "idle"
@@ -278,6 +287,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
   lastUpdatePhase = stateData.state
   const previousReadyId = pendingReady?.id
   pendingReady = stateData.readyUpdate ?? undefined
+  setPendingUpdateOlder(!!pendingReady?.older)
   const keepReady = !!pendingReady && supportsAutoUpdate()
   if (keepReady) {
     setHasPendingUpdate(true)
@@ -553,28 +563,33 @@ export const checkForUpdates = async () => {
   })
 }
 
-export const manualCheckForUpdates = async (
-  releaseChannel: FEReleaseChannel
-) => {
-  lastReleaseChannel = releaseChannel
-  if (isCheckingForUpdates()) {
-    return
-  }
-
+/**
+ * The older release a check on `channel` would go back to, or null when there
+ * is nothing to ask. Never rejects, and gives up on a channel that does not
+ * answer: the control that asked must not be left waiting.
+ */
+async function olderReleaseOn(
+  channel: FEReleaseChannel
+): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const currentState = await window.getUpdateState()
-    // A check cannot bring the stopped core back; the notice says what does.
-    if (currentState?.restartRequired) showRestartRequired()
-    if (currentState?.readyUpdate && supportsAutoUpdate()) {
-      receiveUpdateState(currentState)
-      showPendingUpdateToast()
-      return
-    }
-    if (currentState?.restartRequired) return
+    return (
+      (await Promise.race([
+        window.olderRelease?.(channel),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(resolve, 5000, null)
+        })
+      ])) ?? null
+    )
   } catch (error) {
-    console.error("Failed to get update state:", error)
+    console.error("Failed to read the channel's latest version:", error)
+    return null
+  } finally {
+    clearTimeout(timer)
   }
+}
 
+function announceRequestedCheck() {
   setIsManualCheck(true)
   setIsCheckingForUpdates(true)
 
@@ -583,9 +598,14 @@ export const manualCheckForUpdates = async (
     description: <CheckingDescription />,
     duration: Infinity
   })
+}
 
+/** A check the user asked for. `older` says they agreed to go back. */
+async function requestedCheck(releaseChannel: FEReleaseChannel, older = false) {
   try {
-    const result = await window.checkForUpdates(releaseChannel)
+    const result = await (older
+      ? window.checkForUpdates(releaseChannel, true)
+      : window.checkForUpdates(releaseChannel))
 
     if (
       result &&
@@ -629,6 +649,78 @@ export const manualCheckForUpdates = async (
       duration: 5000
     })
   }
+}
+
+/** The check that follows a yes to going back to an older release. */
+async function goBackCheck(releaseChannel: FEReleaseChannel) {
+  lastReleaseChannel = releaseChannel
+  announceRequestedCheck()
+  await requestedCheck(releaseChannel, true)
+}
+
+export const manualCheckForUpdates = async (
+  releaseChannel: FEReleaseChannel
+) => {
+  lastReleaseChannel = releaseChannel
+  if (isCheckingForUpdates()) {
+    return
+  }
+
+  try {
+    const currentState = await window.getUpdateState()
+    // A check cannot bring the stopped core back; the notice says what does.
+    if (currentState?.restartRequired) showRestartRequired()
+    if (currentState?.readyUpdate && supportsAutoUpdate()) {
+      receiveUpdateState(currentState)
+      showPendingUpdateToast()
+      return
+    }
+    if (currentState?.restartRequired) return
+  } catch (error) {
+    console.error("Failed to get update state:", error)
+  }
+
+  announceRequestedCheck()
+
+  // On a channel below this build's, the latest release can be an older one.
+  // No check takes it by itself: the user is asked, and only a yes checks.
+  const older = await olderReleaseOn(releaseChannel)
+  if (older !== null) {
+    setIsManualCheck(false)
+    setIsCheckingForUpdates(false)
+    toast.dismiss(TOAST_ID_CHECKING)
+    askOlderRelease({
+      version: older,
+      channel: releaseChannel,
+      confirm: () => void goBackCheck(releaseChannel)
+    })
+    return
+  }
+
+  await requestedCheck(releaseChannel)
+}
+
+/**
+ * Changes the Release Channel setting. A channel below this build's whose
+ * latest release is older asks first; `save` runs only after a yes, so
+ * closing the question leaves the setting where it was.
+ */
+export async function chooseReleaseChannel(
+  releaseChannel: FEReleaseChannel,
+  save: () => void
+) {
+  const older = await olderReleaseOn(releaseChannel)
+  if (older === null) {
+    save()
+    return
+  }
+  askOlderRelease({
+    version: older,
+    channel: releaseChannel,
+    // The saved setting starts a check of its own, which never goes back. It
+    // has to find the agreed one already under way, so that one goes first.
+    confirm: () => void goBackCheck(releaseChannel).finally(save)
+  })
 }
 
 export default checkForUpdates

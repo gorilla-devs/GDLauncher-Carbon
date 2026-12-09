@@ -98,9 +98,9 @@ it("snapshot/manual-only checks retain policy and bare downloaded phase cannot a
   await expect(f.controller.install()).rejects.toThrow("No automatic update")
   expect(f.shutdown).not.toHaveBeenCalled()
 })
-it("explicit channel downgrade remains supported by positive downloaded ownership", async () => {
+it("a channel downgrade the user agreed to remains supported by positive downloaded ownership", async () => {
   const f = fixture("3.0.0-beta")
-  await f.controller.check("stable")
+  await f.controller.check("stable", true)
   expect(f.updater.allowDowngrade).toBe(true)
   const token = f.download(info("2.0.0"))
   await f.controller.install(token)

@@ -5,8 +5,14 @@ import type { UpdateStateData } from "../main/utils/updateState"
 
 contextBridge.exposeInMainWorld(
   "checkForUpdates",
+  async (releaseChannel: FEReleaseChannel, older?: boolean) =>
+    ipcRenderer.invoke("checkForUpdates", releaseChannel, older === true)
+)
+
+contextBridge.exposeInMainWorld(
+  "olderRelease",
   async (releaseChannel: FEReleaseChannel) =>
-    ipcRenderer.invoke("checkForUpdates", releaseChannel)
+    ipcRenderer.invoke("olderRelease", releaseChannel)
 )
 
 contextBridge.exposeInMainWorld("installUpdate", async (expectedId?: number) =>

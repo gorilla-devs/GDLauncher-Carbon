@@ -27,7 +27,11 @@ import PageTitle from "./components/PageTitle"
 import Title from "./components/Title"
 import RowsContainer from "./components/RowsContainer"
 import { useModal } from "@/managers/ModalsManager"
-import { manualCheckForUpdates, isCheckingForUpdates } from "@/utils/updater"
+import {
+  chooseReleaseChannel,
+  manualCheckForUpdates,
+  isCheckingForUpdates
+} from "@/utils/updater"
 import { formatBytes } from "@/utils/formatBytes"
 import { createRestart } from "@/utils/restartApp"
 import { confirmShutdownStops } from "@/utils/shutdownQuestion"
@@ -150,11 +154,14 @@ const General = () => {
               value={settings.releaseChannel}
               onChange={(value) => {
                 if (value) {
-                  settingsMutation.mutate({
-                    releaseChannel: {
-                      Set: value as FEReleaseChannel
-                    }
-                  })
+                  const channel = value as FEReleaseChannel
+                  void chooseReleaseChannel(channel, () =>
+                    settingsMutation.mutate({
+                      releaseChannel: {
+                        Set: channel
+                      }
+                    })
+                  )
                 }
               }}
               options={["stable", "beta", "alpha"]}

@@ -26,7 +26,12 @@ export interface UpdateStateData {
   progress: number
   error: { message: string; details: string; code?: UpdateErrorCode } | null
   /** Positive completed artifact ownership, independent of the current check phase. */
-  readyUpdate?: { id: number; version: string } | null
+  readyUpdate?: {
+    id: number
+    version: string
+    /** An older release than this build, which the user agreed to go back to. */
+    older?: true
+  } | null
   /** The core was stopped for an install that did not go through. It stays
    *  stopped, so GDLauncher has to restart before it can be used again. */
   restartRequired?: true
