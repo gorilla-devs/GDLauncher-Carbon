@@ -23,7 +23,8 @@ const COMPLETE: &str = ".complete";
 /// back. Beside it, so a backup folder that takes no new file is marked too.
 const SUCCEEDED: &str = ".gdl-repair-backup.succeeded";
 /// What a failed Repair had installed, moved out of the way so the old
-/// install can come back where deletes are refused; only ever deleted.
+/// install can come back where deletes are refused; only ever deleted, and
+/// what cannot be deleted never stops a later Repair.
 const FAILED: &str = ".gdl-repair-failed";
 
 /// The fixed names Repair replaces (it also replaces every jar at the root).
@@ -154,8 +155,20 @@ fn clear(path: &Path) -> Result<(), std::path::PathBuf> {
     remove_entry(path).map_err(|_| path.to_path_buf())
 }
 
+/// `name` in `folder`, or `name.1`, `name.2`... when what an earlier Repair
+/// left there could not be deleted.
+fn unused(folder: &Path, name: &str) -> std::path::PathBuf {
+    (0..)
+        .map(|n| match n {
+            0 => folder.join(name),
+            n => folder.join(format!("{name}.{n}")),
+        })
+        .find(|path| !exists(path))
+        .expect("a free name")
+}
+
 fn still_held(data_path: &Path, held: &Path) -> anyhow::Error {
-    let shown = [BACKUP, DISCARDED, FAILED]
+    let shown = [BACKUP, DISCARDED]
         .iter()
         .find_map(|folder| held.strip_prefix(data_path.join(folder)).ok())
         .filter(|shown| !shown.as_os_str().is_empty())
@@ -170,9 +183,13 @@ fn still_held(data_path: &Path, held: &Path) -> anyhow::Error {
 /// succeeded (renamed for deletion, or marked when it could not be renamed)
 /// and what one that failed had installed. None of it is ever put back.
 fn clean_up(data_path: &Path) -> anyhow::Result<()> {
-    for folder in [DISCARDED, FAILED] {
-        clear(&data_path.join(folder)).map_err(|held| still_held(data_path, &held))?;
+    if let Err(held) = clear(&data_path.join(FAILED)) {
+        warn!(
+            "What a failed Repair installed is deleted later: {} could not be deleted",
+            held.display()
+        );
     }
+    clear(&data_path.join(DISCARDED)).map_err(|held| still_held(data_path, &held))?;
     let succeeded = data_path.join(SUCCEEDED);
     if !exists(&succeeded) {
         return Ok(());
@@ -227,7 +244,7 @@ pub(super) fn restore(data_path: &Path) -> anyhow::Result<bool> {
         std::fs::create_dir_all(&failed)?;
         for name in replaced_entries(data_path)? {
             let live = data_path.join(&name);
-            if let Err(error) = std::fs::rename(&live, failed.join(&name)) {
+            if let Err(error) = std::fs::rename(&live, unused(&failed, &name)) {
                 if !on_another_volume(&live, data_path, &error) {
                     return Err(error).with_context(|| {
                         format!("Failed to move what Repair installed at {name} out of the way")
@@ -684,6 +701,54 @@ mod tests {
         set_mode(&leftover, 0o755);
         assert!(!restore(dir.path()).unwrap());
         assert_eq!(tree(dir.path()), before);
+    }
+
+    /// What a failed Repair installed and the launcher cannot delete (an
+    /// inherited "deny delete" ACL on macOS) stays behind, and later Repairs
+    /// go ahead as if it were not there.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_failed_repair_could_not_delete_does_not_stop_later_repairs() {
+        let dir = server();
+        let before = tree(dir.path());
+        set_aside(dir.path()).unwrap();
+        install_new(dir.path());
+        let stuck = dir.path().join("mods/stuck");
+        write(stuck.join("partial.jar"), b"partial");
+        set_mode(&stuck, 0o555);
+        if still_writable(&stuck) {
+            set_mode(&stuck, 0o755);
+            return;
+        }
+        assert!(restore(dir.path()).unwrap());
+        let leftover = dir.path().join(FAILED).join("mods/stuck");
+        assert!(exists(&leftover));
+
+        // A start, then a Repair that fails again: the old install is back.
+        let next_start = restore(dir.path());
+        let failed_again = set_aside(dir.path()).and_then(|()| {
+            install_new(dir.path());
+            restore(dir.path())
+        });
+        let after_failure = without_backup(tree(dir.path()));
+        // And one that succeeds keeps its new install.
+        let succeeded = set_aside(dir.path()).and_then(|()| {
+            install_new(dir.path());
+            let installed = without_backup(tree(dir.path()));
+            discard(dir.path())?;
+            Ok(installed)
+        });
+        let after_success = without_backup(tree(dir.path()));
+        set_mode(&leftover, 0o755);
+        assert!(!next_start.unwrap());
+        assert!(failed_again.unwrap());
+        assert_eq!(after_failure, before);
+        assert_eq!(succeeded.unwrap(), after_success);
+
+        // Once it can be deleted, the next start removes it.
+        assert!(!restore(dir.path()).unwrap());
+        assert_eq!(tree(dir.path()), after_success);
+        assert_ne!(after_success, before);
     }
 
     #[test]
