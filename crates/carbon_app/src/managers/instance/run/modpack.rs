@@ -2000,9 +2000,10 @@ async fn lost_pack_files(data: &Path, written: Vec<PathBuf>) -> anyhow::Result<V
 }
 
 /// Whether the system refused a file because another program holds it open
-/// or because it, or its folder, can't be written: access denied anywhere,
-/// and on Windows a sharing or lock violation. Windows reports a file that
-/// is open elsewhere as either, so the two are told as one.
+/// or because it, or its folder, can't be written: access denied anywhere
+/// (on a Mac also Finder's Locked), and on Windows a sharing or lock
+/// violation. Windows reports a file that is open elsewhere as either, so
+/// the two are told as one there.
 fn held_or_read_only(error: &anyhow::Error) -> bool {
     error
         .chain()
@@ -2026,10 +2027,18 @@ fn entry_failure(entry: &apply_plan::PlanEntry, error: anyhow::Error) -> anyhow:
         PlanAction::ReEnable => "switched back on",
         PlanAction::Replace | PlanAction::ReplaceDisabled | PlanAction::Keep => "replaced",
     };
+    // Only Windows lets a program hold a file so it can't change. Elsewhere
+    // the file or its folder is locked or read-only (on a Mac, Finder's
+    // Locked, a permission rule or a read-only folder).
+    #[cfg(windows)]
+    const WAY_ON: &str = "another program has it open or it is read-only. Close that program, then press Play to finish.";
+    #[cfg(target_os = "macos")]
+    const WAY_ON: &str = "it or its folder is locked or read-only. Unlock it in Finder (Get Info), then press Play to finish.";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    const WAY_ON: &str =
+        "it or its folder is read-only. Make it writable, then press Play to finish.";
     let message = if held_or_read_only(&error) {
-        format!(
-            "{file} could not be {done} because another program has it open or it is read-only. Close that program, then press Play to finish."
-        )
+        format!("{file} could not be {done} because {WAY_ON}")
     } else {
         format!(
             "{file} could not be {done}: {}. Press Play to try again.",
@@ -2509,6 +2518,52 @@ async fn publish_staged(
             return Ok(Publication::SourceChanged);
         }
     }
+    // Windows refuses to replace a file marked read-only (deleting one
+    // works). The pack's file takes its place with the mark, and a file not
+    // replaced gets its mark back.
+    #[cfg(windows)]
+    let read_only = !no_clobber && set_read_only(destination, false).await;
+    let published = publish_unmarked(source, destination, expected, no_clobber, routes).await;
+    #[cfg(windows)]
+    if read_only {
+        set_read_only(destination, true).await;
+    }
+    published
+}
+
+/// Sets or clears the read-only mark of the file at `path`, and says whether
+/// it changed it. A folder, a missing file and a refusal change nothing.
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+async fn set_read_only(path: &Path, read_only: bool) -> bool {
+    let Ok(metadata) = tokio::fs::symlink_metadata(path).await else {
+        return false;
+    };
+    let mut permissions = metadata.permissions();
+    if !metadata.is_file() || permissions.readonly() == read_only {
+        return false;
+    }
+    permissions.set_readonly(read_only);
+    match tokio::fs::set_permissions(path, permissions).await {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(
+                "Could not change the read-only mark of {}: {error}",
+                path.display()
+            );
+            false
+        }
+    }
+}
+
+/// [`publish_staged`] once nothing marks the destination read-only.
+async fn publish_unmarked(
+    source: &Path,
+    destination: &Path,
+    expected: [u8; 64],
+    no_clobber: bool,
+    routes: &mut Routes,
+) -> anyhow::Result<Publication> {
     let folder = destination
         .parent()
         .context("publication destination has no parent")?

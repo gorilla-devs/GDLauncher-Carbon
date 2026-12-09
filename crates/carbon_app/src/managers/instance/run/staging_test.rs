@@ -5876,17 +5876,86 @@ async fn a_file_the_apply_cannot_change_is_named_with_the_way_on() {
         let failed = super::execute_plan(&[entry], &instance_root, &staging_dir, &target).await;
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
         let error = failed.expect_err("the folder refuses every change");
+        // No program holds a file here, so the text names the lock instead.
+        let way_on = if cfg!(target_os = "macos") {
+            "it or its folder is locked or read-only. Unlock it in Finder (Get Info), then press Play to finish."
+        } else {
+            "it or its folder is read-only. Make it writable, then press Play to finish."
+        };
         assert_eq!(
             error.to_string(),
-            format!(
-                "config/held.toml could not be {done} because another program has it open or it is read-only. Close that program, then press Play to finish."
-            )
+            format!("config/held.toml could not be {done} because {way_on}")
         );
         assert!(
             format!("{error:#}").contains("Permission denied"),
             "{error:#}"
         );
     }
+}
+
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn set_read_only(path: &std::path::Path, read_only: bool) {
+    let mut permissions = std::fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(read_only);
+    std::fs::set_permissions(path, permissions).unwrap();
+}
+
+/// Windows refuses to replace a file marked read-only, so a Repair or a
+/// pack version change over a pack file the player marked so failed, and
+/// the instance could not start until the mark was cleared by hand. The
+/// pack's file now takes its place and keeps the player's mark, and the
+/// staging it came from still goes.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_read_only_pack_file_is_replaced_and_stays_read_only() {
+    const PATH: &str = "/config/protected.json";
+    let (_tmp, instance_root, staging_dir) = scaffold();
+    write_live(&instance_root, PATH, b"the player's").await;
+    write_staged(&staging_dir, PATH, b"the pack's").await;
+    let live = live_path(&instance_root, PATH);
+    set_read_only(&live, true);
+    let entry = PlanEntry {
+        path: PATH.into(),
+        action: PlanAction::Replace,
+        reason: PlanReason::PackUpdate,
+    };
+
+    execute_plan(&[entry], &instance_root, &staging_dir)
+        .await
+        .expect("a read-only pack file is replaced");
+
+    assert_eq!(std::fs::read(&live).unwrap(), b"the pack's");
+    assert!(std::fs::metadata(&live).unwrap().permissions().readonly());
+    std::fs::remove_dir_all(&staging_dir).expect("the staging goes");
+    set_read_only(&live, false);
+}
+
+/// A read-only pack file whose replacement fails for another reason keeps
+/// its mark.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_read_only_pack_file_that_is_not_replaced_keeps_its_mark() {
+    const PATH: &str = "/config/protected.json";
+    let (_tmp, instance_root, staging_dir) = scaffold();
+    write_live(&instance_root, PATH, b"the player's").await;
+    write_staged(&staging_dir, PATH, b"the pack's").await;
+    let live = live_path(&instance_root, PATH);
+    set_read_only(&live, true);
+    fail_io("link", live.clone());
+    let entry = PlanEntry {
+        path: PATH.into(),
+        action: PlanAction::Replace,
+        reason: PlanReason::PackUpdate,
+    };
+
+    execute_plan(&[entry], &instance_root, &staging_dir)
+        .await
+        .expect_err("the replacement fails");
+
+    assert_eq!(std::fs::read(&live).unwrap(), b"the player's");
+    assert!(std::fs::metadata(&live).unwrap().permissions().readonly());
+    set_read_only(&live, false);
 }
 
 /// A failure that is not a held or read-only file says what the system
