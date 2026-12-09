@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import {
   followRecoveryUpdate,
+  recoveryUpdateCheck,
   updateButtonView,
   updateLinkView,
   type UpdateView
@@ -19,6 +20,10 @@ const data = (revision: number, state: string, extra: object = {}) => ({
   progress: 0,
   error: null,
   ...extra
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 function setup(invoke: (name: string, ...args: any[]) => Promise<any>) {
@@ -51,7 +56,7 @@ it("checks by itself when nothing was checked, and reports the download", async 
           })
         }
   )
-  await t.follow()
+  await t.follow().ready
   expect(t.views).toEqual([
     { state: "checking" },
     { state: "downloading", version: "2.1.0", percent: 43.4 }
@@ -60,7 +65,7 @@ it("checks by itself when nothing was checked, and reports the download", async 
 
 it("ignores a state older than the one shown", async () => {
   const t = setup(async () => data(2, "no-update"))
-  await t.follow()
+  await t.follow().ready
   t.push(data(1, "error", { error: { message: "late" } }))
   expect(t.views).toEqual([{ state: "no-update" }])
 })
@@ -71,7 +76,8 @@ it("a click on a ready update installs it", async () => {
       ? data(1, "downloaded", { readyUpdate: { id: 7, version: "2.1.0" } })
       : undefined
   )
-  const click = await t.follow()
+  const { click, ready } = t.follow()
+  await ready
   expect(t.views).toEqual([{ state: "ready", version: "2.1.0" }])
   await click()
   expect(t.ipc.invoke).toHaveBeenCalledWith("installUpdate", 7)
@@ -83,7 +89,8 @@ it("a click after a failed install installs again", async () => {
       return data(1, "downloaded", { readyUpdate: { id: 7, version: "2.1.0" } })
     throw Error("disk full")
   })
-  const click = await t.follow()
+  const { click, ready } = t.follow()
+  await ready
   await click()
   expect(t.views.at(-1)).toEqual({ state: "error", message: "disk full" })
   await click()
@@ -104,7 +111,8 @@ it("a click on the manual update copies the download link", async () => {
   const t = setup(async () =>
     data(1, "manual-update", { updateInfo: info("2.1.0", "https://x/dl") })
   )
-  const click = await t.follow()
+  const { click, ready } = t.follow()
+  await ready
   expect(t.views).toEqual([{ state: "manual-update", version: "2.1.0" }])
   await click()
   expect(writeText).toHaveBeenCalledWith("https://x/dl")
@@ -116,7 +124,8 @@ it("a click on an error or no-update checks again", async () => {
       ? data(1, "error", { error: { message: "offline" } })
       : { status: "no-update", currentState: data(2, "no-update") }
   )
-  const click = await t.follow()
+  const { click, ready } = t.follow()
+  await ready
   expect(t.views).toEqual([{ state: "error", message: "offline" }])
   await click()
   expect(t.views.slice(1)).toEqual([
@@ -131,7 +140,8 @@ it("a snapshot build is reported as such, and a click checks again", async () =>
       ? data(1, "idle")
       : { status: "snapshot-version", currentState: data(1, "idle") }
   )
-  const click = await t.follow()
+  const { click, ready } = t.follow()
+  await ready
   expect(t.views.at(-1)).toEqual({ state: "snapshot" })
   await click()
   expect(t.views.slice(-2)).toEqual([
@@ -147,9 +157,7 @@ it("a rejected state read is an error view, not a throw", async () => {
     on: vi.fn()
   }
   const show = vi.fn()
-  await expect(
-    followRecoveryUpdate({ ipc: ipc as any, show })
-  ).resolves.toBeTypeOf("function")
+  await followRecoveryUpdate({ ipc: ipc as any, show }).ready
   expect(show).toHaveBeenLastCalledWith({
     state: "error",
     message: "Failed to check for updates"
@@ -162,11 +170,46 @@ it("a rejected check is an error view, not a throw", async () => {
     if (name === "getUpdateState") return data(1, "idle")
     throw Error("controlled")
   })
-  await t.follow()
+  await t.follow().ready
   expect(t.views.at(-1)).toEqual({
     state: "error",
     message: "Failed to check for updates"
   })
+})
+
+it("a click before main has answered still checks for updates", async () => {
+  const t = setup(async (name) =>
+    name === "getUpdateState"
+      ? new Promise(() => {})
+      : { status: "no-update", currentState: data(2, "no-update") }
+  )
+  const { click } = t.follow()
+  await click()
+  expect(t.ipc.invoke).toHaveBeenCalledWith("checkForUpdatesFromRecovery")
+  expect(t.views.at(-1)).toEqual({ state: "no-update" })
+})
+
+it("the old entry point listens for clicks before main has answered", async () => {
+  const t = setup(async (name) =>
+    name === "getUpdateState"
+      ? new Promise(() => {})
+      : { status: "no-update", currentState: data(2, "no-update") }
+  )
+  const el = () => document.createElement("div")
+  const btn = document.createElement("button")
+  void recoveryUpdateCheck({
+    ipc: t.ipc as any,
+    button: btn,
+    status: el(),
+    progress: el(),
+    bar: el(),
+    idle: "",
+    noUpdate: () => {},
+    oneLine: false
+  })
+  btn.click()
+  await new Promise((r) => setTimeout(r, 0))
+  expect(t.ipc.invoke).toHaveBeenCalledWith("checkForUpdatesFromRecovery")
 })
 
 const rows: {

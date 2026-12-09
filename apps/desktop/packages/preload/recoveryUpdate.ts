@@ -17,16 +17,18 @@ const CHECK_FAILED = "Failed to check for updates"
 
 /**
  * Follows main's update state and reports what to show for it. It checks at
- * once when nothing has been checked yet, and resolves to what a click on the
- * control does.
+ * once when nothing has been checked yet. `click` is what a click on the control
+ * does and works at once, checking for updates until main's state has arrived;
+ * `ready` settles when that state has been read, and checked if it was idle.
+ * `ready` never rejects.
  *
  * The core is down on these screens, so main picks the channel: the one last
  * checked, else this build's own, and never an older release.
  */
-export async function followRecoveryUpdate(io: {
+export function followRecoveryUpdate(io: {
   ipc: Pick<IpcRenderer, "invoke" | "on">
   show: (view: UpdateView) => void
-}): Promise<() => Promise<void>> {
+}): { click: () => Promise<void>; ready: Promise<void> } {
   let current: UpdateView = { state: "idle" }
   let downloadUrl: string | null = null
   let readyDownloadId: number | undefined
@@ -105,16 +107,18 @@ export async function followRecoveryUpdate(io: {
   io.ipc.on("gd-update-state-changed", (_, stateData) =>
     receiveUpdateState(stateData)
   )
-  try {
-    const currentState = await io.ipc.invoke("getUpdateState")
-    if (currentState?.state === "idle") await checkForUpdates()
-    else if (currentState) receiveUpdateState(currentState)
-  } catch (error) {
-    console.error("Update check failed:", error)
-    show({ state: "error", message: CHECK_FAILED })
-  }
+  const ready = (async () => {
+    try {
+      const currentState = await io.ipc.invoke("getUpdateState")
+      if (currentState?.state === "idle") await checkForUpdates()
+      else if (currentState) receiveUpdateState(currentState)
+    } catch (error) {
+      console.error("Update check failed:", error)
+      show({ state: "error", message: CHECK_FAILED })
+    }
+  })()
 
-  return async () => {
+  const click = async () => {
     const state = current.state
     if (state === "error" && readyDownloadId !== undefined) {
       await installReady()
@@ -131,6 +135,8 @@ export async function followRecoveryUpdate(io: {
       await installReady()
     }
   }
+
+  return { click, ready }
 }
 
 const updateName = (version?: string) =>
@@ -342,6 +348,7 @@ export async function recoveryUpdateCheck(io: {
     }
   }
 
-  const click = await followRecoveryUpdate({ ipc: io.ipc, show })
+  const { click, ready } = followRecoveryUpdate({ ipc: io.ipc, show })
   button.addEventListener("click", click)
+  await ready
 }
