@@ -315,11 +315,34 @@ fn read_icon_entry(path: &Path, entry_name: &str) -> Option<(String, Vec<u8>)> {
     Some((format!("icon.{ext}"), data))
 }
 
-/// `ZipArchive::extract` refuses entries that would escape `dest`.
+/// Unpacks the archive into `dest`, leaving out link entries as the other
+/// pack formats do: the instance is copied out of `dest` through any link,
+/// so one would bring in whatever it points to on this computer. Entries
+/// that would escape `dest` are refused.
 fn extract_archive(path: &Path, dest: &Path) -> anyhow::Result<()> {
     let file = std::fs::File::open(path)?;
     let mut zip = zip::ZipArchive::new(file)?;
-    zip.extract(dest)?;
+    std::fs::create_dir_all(dest)?;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index)?;
+        let Some(name) = entry.enclosed_name() else {
+            anyhow::bail!("Archive entry {} leaves the archive's folder", entry.name());
+        };
+        if crate::managers::minecraft::modrinth::is_symlink_mode(entry.unix_mode()) {
+            tracing::warn!("Left out link entry {} of {}", entry.name(), path.display());
+            continue;
+        }
+        let target = dest.join(name);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut out = std::fs::File::create(&target)?;
+        std::io::copy(&mut entry, &mut out)?;
+    }
     Ok(())
 }
 
@@ -522,6 +545,56 @@ mod test {
                 ..
             })
         ));
+    }
+
+    /// A link entry would be unpacked as a link and the instance copied
+    /// through it: whatever it points to would land in the instance.
+    #[cfg(unix)]
+    #[test]
+    fn link_entries_are_left_out_and_nothing_they_point_to_is_unpacked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(outside.join("folder")).unwrap();
+        std::fs::write(outside.join("secret.db"), b"tokens").unwrap();
+        std::fs::write(outside.join("folder/inner.txt"), b"inner").unwrap();
+
+        let zip_path = tmp.path().join("pack.zip");
+        let file = std::fs::File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("My Pack/.minecraft/mods/sodium.jar", options)
+            .unwrap();
+        zip.write_all(b"mod").unwrap();
+        zip.add_symlink(
+            "My Pack/.minecraft/config/stolen.db",
+            outside.join("secret.db").to_str().unwrap(),
+            options,
+        )
+        .unwrap();
+        zip.add_symlink(
+            "My Pack/.minecraft/climb.db",
+            "../../../outside/secret.db",
+            options,
+        )
+        .unwrap();
+        zip.add_symlink(
+            "My Pack/.minecraft/saves",
+            outside.join("folder").to_str().unwrap(),
+            options,
+        )
+        .unwrap();
+        zip.finish().unwrap();
+
+        let dest = tmp.path().join("extract");
+        extract_archive(&zip_path, &dest).unwrap();
+        let game = dest.join("My Pack/.minecraft");
+        assert_eq!(std::fs::read(game.join("mods/sodium.jar")).unwrap(), b"mod");
+        for left_out in ["config/stolen.db", "climb.db", "saves"] {
+            assert!(
+                std::fs::symlink_metadata(game.join(left_out)).is_err(),
+                "{left_out}"
+            );
+        }
     }
 
     use super::super::common::DeclaredModLoader;
