@@ -155,7 +155,7 @@ it.each([
     VERSION,
     "Another GDLauncher version changed it.",
     "restore-snapshot-btn",
-    [UPDATE, DISCORD, RESET]
+    ["restart-btn", UPDATE, DISCORD, RESET]
   ],
   [
     "version without a backup",
@@ -171,7 +171,7 @@ it.each([
     VERSION,
     DOWNGRADE,
     "restore-snapshot-btn",
-    [UPDATE, DISCORD, RESET]
+    ["restart-btn", UPDATE, DISCORD, RESET]
   ],
   [
     "downgrade without a backup",
@@ -207,6 +207,7 @@ it("the two entry points keep their own test id", async () => {
   await bridge.api.fatalError("failure", "CoreModule")
   expect(document.querySelectorAll(fatalScreen)).toHaveLength(1)
   expect(document.querySelector(newerScreen)).toBeNull()
+  await ready()
   await newer()
   expect(document.querySelectorAll(newerScreen)).toHaveLength(1)
   expect(document.querySelector(fatalScreen)).toBeNull()
@@ -222,7 +223,7 @@ it("Restart relaunches whether it is the button or a link", async () => {
   button("#restart-btn").click()
   expect(bridge.invoke).toHaveBeenCalledWith("relaunch")
   await settle()
-  bridge.invoke.mockClear()
+  await ready()
   await bridge.api.fatalError("failure", "CoreModule", undefined, "corruption")
   expect(button("#restart-btn").hasAttribute("data-link")).toBe(true)
   expect(text("#restart-btn")).toBe("Restart")
@@ -450,7 +451,7 @@ it("Get help on Discord opens the invite, as the button and as a link", async ()
     "openExternalLink",
     "https://discord.gdlauncher.com"
   )
-  bridge.invoke.mockClear()
+  await ready()
   await bridge.api.fatalError("failure", "CoreModule")
   expect(button("#discord-btn").hasAttribute("data-link")).toBe(true)
   expect(text("#discord-btn")).toBe("Get help on Discord")
@@ -475,6 +476,9 @@ it("Open folder opens the database's folder", async () => {
   await bridge.api.fatalError("failure", "CoreModule")
   await settle()
   expect(text("#recovery-db-path")).toBe(DB_PATH)
+  expect(document.querySelector<HTMLElement>("#recovery-db-path")!.title).toBe(
+    DB_PATH
+  )
   const open = button("#open-db-folder-btn")
   expect(open.style.display).toBe("")
   open.click()
@@ -595,6 +599,8 @@ it("a snapshot build shows no update link, and the sentence in place of the upda
   await bridge.api.fatalError("failure", "CoreModule")
   await settle()
   expect(button("#check-updates-btn").style.display).toBe("none")
+  await ready()
+  updater(state(1, { state: "idle" }), { status: "snapshot-version" })
   await newer()
   await settle()
   expect(button("#check-updates-btn").style.display).toBe("none")
@@ -622,11 +628,26 @@ it("HTML in the log or in the database path is shown as text", async () => {
   expect(text("#error-detail-content")).toBe("<img src=x onerror=1>")
   expect(text("#recovery-db-path")).toContain("<img src=x onerror=1>")
 })
-it("a second failure replaces the first screen and still follows the update", async () => {
-  await bridge.api.fatalError("first", "CoreModule")
+const listeners = () =>
+  bridge.on.mock.calls.filter((call) => call[0] === "gd-update-state-changed")
+    .length
+it("a window error while a window error shows keeps the first screen as it is", async () => {
+  await bridge.api.fatalError("first", "Window")
+  bridge.invoke.mockImplementation(() => new Promise(() => {}))
+  button("#restart-btn").click()
+  expect(button("#restart-btn").disabled).toBe(true)
   await bridge.api.fatalError("second", "Window")
-  expect(document.querySelectorAll("#recovery-headline")).toHaveLength(1)
   expect(text("#recovery-headline")).toBe("GDLauncher stopped working")
+  expect(text("#error-detail-content")).toBe("first")
+  expect(button("#restart-btn").disabled).toBe(true)
+  expect(listeners()).toBe(1)
+})
+it("a core failure replaces a window error, offers its backup and still follows the update", async () => {
+  await bridge.api.fatalError("window", "Window")
+  await bridge.api.fatalError("core", "CoreModule", BACKUP, "version")
+  expect(document.querySelectorAll("#recovery-headline")).toHaveLength(1)
+  expect(text("#recovery-headline")).toBe(VERSION)
+  expect(document.querySelector("#restore-snapshot-btn")).not.toBeNull()
   await settle()
   expect(() =>
     pushed(
@@ -641,9 +662,25 @@ it("a second failure replaces the first screen and still follows the update", as
     "Update 2.1.0 is ready. Apply and restart"
   )
 })
+it("a window error never replaces a core failure", async () => {
+  await bridge.api.fatalError("core", "CoreModule")
+  await bridge.api.fatalError("window", "Window")
+  expect(text("#recovery-headline")).toBe("GDLauncher couldn't start")
+  expect(text("#error-detail-content")).toBe("core")
+})
+it("a second core failure keeps the first screen", async () => {
+  await bridge.api.fatalError("first", "CoreModule")
+  await bridge.api.fatalError("second", "CoreModule", BACKUP, "version")
+  await newer()
+  expect(text("#recovery-headline")).toBe("GDLauncher couldn't start")
+  expect(text("#error-detail-content")).toBe("first")
+  expect(document.querySelector("#restore-snapshot-btn")).toBeNull()
+  expect(listeners()).toBe(1)
+})
 it("an error that is neither text nor log lines is still shown", async () => {
   await bridge.api.fatalError(new Error("boom") as any, "CoreModule")
   expect(text("#error-detail-content")).toBe("Error: boom")
+  await ready()
   await bridge.api.fatalError(undefined as any, "CoreModule")
   expect(text("#recovery-headline")).toBe("GDLauncher couldn't start")
 })
@@ -670,4 +707,159 @@ it("a rejected data folder read leaves the path empty and the screen working", a
   expect(button("#open-db-folder-btn").style.display).toBe("none")
   button("#restart-btn").click()
   expect(bridge.invoke).toHaveBeenCalledWith("relaunch")
+})
+
+// The log, one record per line.
+it("draws each log record on its own line and marks the errors", async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal("navigator", { clipboard: { writeText } })
+  await bridge.api.fatalError(
+    [
+      { type: "info", message: "Opening database" },
+      { type: "error", message: "<b>refused</b>" }
+    ],
+    "CoreModule"
+  )
+  const log = document.querySelector("#error-detail-content")!
+  expect(log.textContent).toBe("Opening database\n<b>refused</b>")
+  expect(log.querySelector("b")).toBeNull()
+  const [info, error] = [...log.querySelectorAll("span")]
+  expect(info.classList.contains("rs-err")).toBe(false)
+  expect(error.classList.contains("rs-err")).toBe(true)
+  button("#copy-error-detail-btn").click()
+  await settle()
+  expect(writeText).toHaveBeenCalledWith(
+    "GDLauncher synthetic (CoreModule)\n\nOpening database\n<b>refused</b>"
+  )
+})
+it("Copy says so when the clipboard refuses, then reads Copy again", async () => {
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: () => Promise.reject(Error("denied")) }
+  })
+  await bridge.api.fatalError("failure", "CoreModule")
+  vi.useFakeTimers({ toFake: ["setTimeout"] })
+  try {
+    button("#copy-error-detail-btn").click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(text("#copy-error-detail-btn")).toBe("Could not copy")
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(text("#copy-error-detail-btn")).toBe("Copy")
+  } finally {
+    vi.useRealTimers()
+  }
+})
+it("the stylesheet sits beside the screen, not inside it", async () => {
+  await bridge.api.fatalError("failure", "CoreModule")
+  const root = document.querySelector("#appFatalCrash")!
+  expect(root.firstElementChild!.tagName).toBe("STYLE")
+  const screen = document.querySelector(
+    '[data-testid="recovery-fatal-screen"]'
+  )!
+  expect(screen.parentElement).toBe(root)
+  expect(screen.querySelector("style")).toBeNull()
+  expect(screen.textContent).not.toContain("{")
+})
+
+// Restore that fails.
+it("a failed Restore says why under the button and can be retried", async () => {
+  await bridge.api.fatalError("failure", "CoreModule", BACKUP, "version")
+  bridge.invoke.mockImplementation(async (name: string) =>
+    name === "restoreDbSnapshotAndRestart"
+      ? { ok: false, message: "<i>This copy can't be restored.</i>" }
+      : undefined
+  )
+  const restore = button("#restore-snapshot-btn")
+  restore.click()
+  await settle()
+  expect(text("#recovery-action-error")).toBe(
+    "<i>This copy can't be restored.</i>"
+  )
+  expect(document.querySelector("#recovery-action-error i")).toBeNull()
+  expect(text("#restore-snapshot-btn")).toBe("Retry Restore")
+  expect(restore.querySelector("svg")).not.toBeNull()
+  expect(restore.disabled).toBe(false)
+  restore.click()
+  await settle()
+  expect(calls("restoreDbSnapshotAndRestart")).toHaveLength(2)
+})
+
+// A failed install, from the update link.
+it("a failed install from the update link says why under the button until the update changes", async () => {
+  updater(downloaded)
+  await bridge.api.fatalError("failure", "CoreModule")
+  await settle()
+  bridge.invoke.mockImplementation(async (name: string) => {
+    if (name === "installUpdate") throw Error("disk full")
+  })
+  button("#check-updates-btn").click()
+  await settle()
+  expect(text("#check-updates-btn")).toBe(
+    "The update could not be installed. Retry"
+  )
+  expect(text("#recovery-action-error")).toBe("disk full")
+  pushed(state(5, { state: "no-update" }))
+  expect(text("#recovery-action-error")).toBe("")
+})
+it("an update that changes does not wipe a Restore error", async () => {
+  updater(downloaded)
+  await bridge.api.fatalError("failure", "CoreModule", BACKUP, "version")
+  await settle()
+  bridge.invoke.mockImplementation(async (name: string) => {
+    if (name === "installUpdate") throw Error("disk full")
+    if (name === "restoreDbSnapshotAndRestart")
+      return { ok: false, message: "restore refused" }
+  })
+  button("#check-updates-btn").click()
+  await settle()
+  expect(text("#recovery-action-error")).toBe("disk full")
+  button("#restore-snapshot-btn").click()
+  await settle()
+  expect(text("#recovery-action-error")).toBe("restore refused")
+  pushed(state(5, { state: "no-update" }))
+  pushed(state(6, { state: "checking" }))
+  expect(text("#recovery-action-error")).toBe("restore refused")
+})
+
+// Keyboard.
+it("the screen takes the focus, not its primary button", async () => {
+  await bridge.api.fatalError("failure", "CoreModule", BACKUP, "version")
+  const screen = document.querySelector<HTMLElement>("[data-recovery-screen]")!
+  expect(screen.tabIndex).toBe(-1)
+  expect(document.activeElement).toBe(screen)
+})
+it("the reset question takes the focus to Cancel, and Cancel gives it back", async () => {
+  await bridge.api.fatalError("failure", "CoreModule")
+  const { open, cancel } = reset()
+  open.click()
+  expect(document.activeElement).toBe(cancel)
+  cancel.click()
+  expect(document.activeElement).toBe(open)
+})
+
+// Nothing on screen is never an outcome.
+it("the log is still readable when the screen cannot be drawn", async () => {
+  vi.doMock("./recoveryScreen", () => ({
+    showRecoveryScreen: () => {
+      throw Error("controlled")
+    }
+  }))
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  try {
+    await ready()
+    await bridge.api.fatalError(
+      [
+        { type: "info", message: "first line" },
+        { type: "error", message: "<b>second</b>" }
+      ],
+      "CoreModule"
+    )
+    const root = document.querySelector("#appFatalCrash")!
+    expect(root.textContent).toContain("GDLauncher couldn't start")
+    expect(root.querySelector("pre")!.textContent).toBe(
+      "first line\n<b>second</b>"
+    )
+    expect(root.querySelector("b")).toBeNull()
+  } finally {
+    vi.doUnmock("./recoveryScreen")
+  }
 })

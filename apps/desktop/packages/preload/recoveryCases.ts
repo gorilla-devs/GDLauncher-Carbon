@@ -103,7 +103,7 @@ const CASES = {
     headline: VERSION_HEADLINE,
     sentence: "Another GDLauncher version changed it.",
     primary: "restore",
-    links: ["update", "discord", "reset"]
+    links: ["restart", "update", "discord", "reset"]
   },
   version: {
     headline: VERSION_HEADLINE,
@@ -115,7 +115,7 @@ const CASES = {
     headline: VERSION_HEADLINE,
     sentence: DOWNGRADE,
     primary: "restore",
-    links: ["update", "discord", "reset"]
+    links: ["restart", "update", "discord", "reset"]
   },
   downgrade: {
     headline: VERSION_HEADLINE,
@@ -142,7 +142,10 @@ function pickRow(cause: RecoveryCause): RecoveryCase {
     return backup ? CASES.downgradeBackup : CASES.downgrade
   }
   if (dbRecovery) return CASES[dbRecovery]
-  return cause.moduleName === "Window" ? CASES.window : CASES.core
+  // Only the core's own startup names its module; the window's error boundary
+  // and its global error handler (which passes a file name) are both window
+  // errors.
+  return cause.moduleName === "CoreModule" ? CASES.core : CASES.window
 }
 
 export function recoveryCase(cause: RecoveryCause): RecoveryCase {

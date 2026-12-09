@@ -13,7 +13,11 @@ export function backupDate(takenAt: number): string {
     year: "numeric"
   })
 }
-/** The same for Recover Database on the startup screen of an interrupted restore. */
+/**
+ * Recover database, on the startup screen of an interrupted restore. Success
+ * stays busy through the restart; a failure shows its message as text and can
+ * be retried.
+ */
 export function recoverRestoreClick(
   button: Pick<HTMLButtonElement, "disabled" | "textContent" | "style">,
   error: Pick<HTMLElement, "textContent">,

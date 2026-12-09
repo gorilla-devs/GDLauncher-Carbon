@@ -15,7 +15,6 @@ export function recoveryUpdateScreen(
   }
   const status = {
     textContent: "",
-    innerHTML: "",
     style: {} as Record<string, string>
   }
   const { click, ready } = followRecoveryUpdate({

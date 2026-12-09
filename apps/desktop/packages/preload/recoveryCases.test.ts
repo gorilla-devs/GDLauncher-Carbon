@@ -129,7 +129,7 @@ const rows: [RecoveryCause, RecoveryCase][] = [
       headline: VERSION_HEADLINE,
       sentence: "Another GDLauncher version changed it.",
       primary: "restore",
-      links: ["update", "discord", "reset"]
+      links: ["restart", "update", "discord", "reset"]
     }
   ],
   [
@@ -159,7 +159,7 @@ const rows: [RecoveryCause, RecoveryCase][] = [
       sentence:
         "A newer GDLauncher changed it, and this version could not change it back.",
       primary: "restore",
-      links: ["update", "discord", "reset"]
+      links: ["restart", "update", "discord", "reset"]
     }
   ],
   [
@@ -203,6 +203,15 @@ describe("recoveryCase", () => {
         backup: false
       }).headline
     ).toBe("The database is in use")
+  })
+
+  it.each([
+    ["another module name", "index.html -> assets -> main.js"],
+    ["no module name", undefined]
+  ])("a failure with %s is a window error", (_, moduleName) => {
+    expect(
+      recoveryCase({ screen: "fatal", moduleName, backup: false }).headline
+    ).toBe("GDLauncher stopped working")
   })
 
   it("a backup the table has no row for still leads with Restore", () => {

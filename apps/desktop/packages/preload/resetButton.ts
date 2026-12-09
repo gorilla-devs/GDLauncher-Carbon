@@ -36,8 +36,8 @@ export const RESET_CONFIRM_GUARD_MS = 600
 /**
  * The reset of a screen whose first choice is something else: `open` shows
  * `panel`, which holds the warning, `confirm` and `cancel`, in place of the
- * `hide` elements. Only `confirm` resets, and it stays for a retry when the
- * reset fails.
+ * `hide` elements, and takes the focus to `cancel`. Only `confirm` resets,
+ * and it stays for a retry when the reset fails.
  */
 export function revealedResetClick(io: {
   open: HTMLButtonElement
@@ -62,9 +62,15 @@ export function revealedResetClick(io: {
   }
 
   io.panel.style.display = "none"
-  io.open.addEventListener("click", () => show(true))
+  // The focus follows the question, so a keyboard user lands on the safe
+  // choice and comes back to where they were.
+  io.open.addEventListener("click", () => {
+    show(true)
+    io.cancel.focus()
+  })
   io.cancel.addEventListener("click", () => {
     show(false)
+    io.open.focus()
   })
   io.confirm.addEventListener("click", async () => {
     if (shownAt === undefined || now() - shownAt < RESET_CONFIRM_GUARD_MS)

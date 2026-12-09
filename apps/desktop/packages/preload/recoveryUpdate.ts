@@ -10,7 +10,9 @@ export type UpdateView =
   | { state: "ready"; version?: string }
   | { state: "no-update" }
   | { state: "manual-update"; version?: string }
-  | { state: "error"; message: string }
+  /** `install` when installing a downloaded update failed, `check` for any
+   * other failure, main's own included. */
+  | { state: "error"; kind: "check" | "install"; message: string }
   | { state: "snapshot" }
 
 const CHECK_FAILED = "Failed to check for updates"
@@ -75,6 +77,7 @@ export function followRecoveryUpdate(io: {
       case "unsupported":
         show({
           state: "error",
+          kind: "check",
           message: stateData.error?.message || "Update check failed"
         })
         break
@@ -94,14 +97,14 @@ export function followRecoveryUpdate(io: {
       else if (result?.currentState) receiveUpdateState(result.currentState)
     } catch (error) {
       console.error("Update check failed:", error)
-      show({ state: "error", message: CHECK_FAILED })
+      show({ state: "error", kind: "check", message: CHECK_FAILED })
     }
   }
 
   const installReady = installReadyUpdateAction(
     () => readyDownloadId,
     (id) => io.ipc.invoke("installUpdate", id),
-    (message) => show({ state: "error", message })
+    (message) => show({ state: "error", kind: "install", message })
   )
 
   io.ipc.on("gd-update-state-changed", (_, stateData) =>
@@ -114,7 +117,7 @@ export function followRecoveryUpdate(io: {
       else if (currentState) receiveUpdateState(currentState)
     } catch (error) {
       console.error("Update check failed:", error)
-      show({ state: "error", message: CHECK_FAILED })
+      show({ state: "error", kind: "check", message: CHECK_FAILED })
     }
   })()
 
@@ -130,7 +133,10 @@ export function followRecoveryUpdate(io: {
     ) {
       await checkForUpdates()
     } else if (state === "manual-update" && downloadUrl) {
-      await navigator.clipboard.writeText(downloadUrl)
+      // A refused clipboard leaves the link where it is for another try.
+      await navigator.clipboard.writeText(downloadUrl).catch((error) => {
+        console.error("Copying the download link failed:", error)
+      })
     } else if (state === "ready") {
       await installReady()
     }
@@ -142,10 +148,11 @@ export function followRecoveryUpdate(io: {
 const updateName = (version?: string) =>
   version ? `Update ${version}` : "The update"
 
-const enable = (
-  control: { disabled: boolean; style: CSSStyleDeclaration },
-  enabled: boolean
-) => {
+type Control = Pick<HTMLButtonElement, "disabled" | "textContent"> & {
+  style: Pick<CSSStyleDeclaration, "display" | "opacity" | "background">
+}
+
+const enable = (control: Control, enabled: boolean) => {
   control.disabled = !enabled
   control.style.opacity = enabled ? "1" : "0.6"
 }
@@ -153,10 +160,10 @@ const enable = (
 /** Draws the update check as the screen's main button, with a status line and
  * a progress bar. */
 export function updateButtonView(io: {
-  button: HTMLButtonElement
-  status: HTMLElement
-  progress: HTMLElement
-  bar: HTMLElement
+  button: Control
+  status: Pick<HTMLElement, "textContent">
+  progress: { style: Pick<CSSStyleDeclaration, "display"> }
+  bar: { style: Pick<CSSStyleDeclaration, "width"> }
 }): (view: UpdateView) => void {
   const { button, status, progress, bar } = io
   return (view) => {
@@ -210,14 +217,25 @@ export function updateButtonView(io: {
   }
 }
 
-/** Draws the update check as a quiet link. */
+/**
+ * Draws the update check as a quiet link. A failed install matters too much
+ * for a tooltip, so its reason goes to `report`, which shows it on the screen;
+ * `report("")` takes it away once a later view replaces that failure.
+ */
 export function updateLinkView(
-  link: HTMLButtonElement
+  link: Control & Pick<HTMLButtonElement, "title" | "dataset">,
+  report: (message: string) => void = () => {}
 ): (view: UpdateView) => void {
+  let reported = false
   return (view) => {
     link.style.display = ""
     link.title = ""
     link.dataset.state = view.state
+    const installFailed = view.state === "error" && view.kind === "install"
+    if (reported && !installFailed) {
+      reported = false
+      report("")
+    }
     switch (view.state) {
       case "idle":
         link.textContent = "Check for updates"
@@ -244,8 +262,14 @@ export function updateLinkView(
         enable(link, true)
         break
       case "error":
-        link.textContent = "Update check failed"
-        link.title = view.message
+        if (view.kind === "install") {
+          link.textContent = "The update could not be installed. Retry"
+          reported = true
+          report(view.message)
+        } else {
+          link.textContent = "Update check failed"
+          link.title = view.message
+        }
         enable(link, true)
         break
       case "snapshot":

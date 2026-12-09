@@ -91,7 +91,11 @@ it("a click after a failed install installs again", async () => {
   const { click, ready } = t.follow()
   await ready
   await click()
-  expect(t.views.at(-1)).toEqual({ state: "error", message: "disk full" })
+  expect(t.views.at(-1)).toEqual({
+    state: "error",
+    kind: "install",
+    message: "disk full"
+  })
   await click()
   expect(
     t.ipc.invoke.mock.calls.filter((c) => c[0] === "installUpdate")
@@ -125,7 +129,9 @@ it("a click on an error or no-update checks again", async () => {
   )
   const { click, ready } = t.follow()
   await ready
-  expect(t.views).toEqual([{ state: "error", message: "offline" }])
+  expect(t.views).toEqual([
+    { state: "error", kind: "check", message: "offline" }
+  ])
   await click()
   expect(t.views.slice(1)).toEqual([
     { state: "checking" },
@@ -159,6 +165,7 @@ it("a rejected state read is an error view, not a throw", async () => {
   await followRecoveryUpdate({ ipc: ipc as any, show }).ready
   expect(show).toHaveBeenLastCalledWith({
     state: "error",
+    kind: "check",
     message: "Failed to check for updates"
   })
 })
@@ -172,8 +179,66 @@ it("a rejected check is an error view, not a throw", async () => {
   await t.follow().ready
   expect(t.views.at(-1)).toEqual({
     state: "error",
+    kind: "check",
     message: "Failed to check for updates"
   })
+})
+
+it("main's unsupported state is a failed check", async () => {
+  const t = setup(async () =>
+    data(1, "unsupported", { error: { message: "Not on this system" } })
+  )
+  await t.follow().ready
+  t.push(data(2, "unsupported"))
+  expect(t.views).toEqual([
+    { state: "error", kind: "check", message: "Not on this system" },
+    { state: "error", kind: "check", message: "Update check failed" }
+  ])
+})
+
+it("a ready update that arrives with an error state is installed by a click", async () => {
+  const t = setup(async (name) =>
+    name === "getUpdateState"
+      ? data(1, "error", {
+          error: { message: "offline" },
+          readyUpdate: { id: 9, version: "2.1.0" }
+        })
+      : undefined
+  )
+  const { click, ready } = t.follow()
+  await ready
+  expect(t.views).toEqual([
+    { state: "error", kind: "check", message: "offline" }
+  ])
+  await click()
+  expect(t.ipc.invoke).toHaveBeenCalledWith("installUpdate", 9)
+  expect(t.ipc.invoke).not.toHaveBeenCalledWith("checkForUpdatesFromRecovery")
+})
+
+it("a state with the revision already shown is ignored", async () => {
+  const t = setup(async () => data(2, "no-update"))
+  await t.follow().ready
+  t.push(data(2, "error", { error: { message: "same revision" } }))
+  expect(t.views).toEqual([{ state: "no-update" }])
+})
+
+it("a manual update whose link cannot be copied stays as it is", async () => {
+  const writeText = vi.fn(async () => {
+    throw Error("denied")
+  })
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true
+  })
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  const t = setup(async () =>
+    data(1, "manual-update", { updateInfo: info("2.1.0", "https://x/dl") })
+  )
+  const { click, ready } = t.follow()
+  await ready
+  await expect(click()).resolves.toBeUndefined()
+  expect(writeText).toHaveBeenCalledWith("https://x/dl")
+  expect(t.views).toEqual([{ state: "manual-update", version: "2.1.0" }])
 })
 
 it("a click before main has answered still checks for updates", async () => {
@@ -263,7 +328,7 @@ const rows: {
   },
   {
     name: "error",
-    view: { state: "error", message: "offline" },
+    view: { state: "error", kind: "check", message: "offline" },
     button: { text: "Retry", disabled: false, status: "offline" },
     link: { text: "Update check failed", disabled: false, title: "offline" }
   },
@@ -319,7 +384,7 @@ it.each(rows)("the button shows $name", ({ view, button: want }) => {
 
 it.each(rows)("the link shows $name", ({ view, link: want }) => {
   const show = updateLinkView(link)
-  show({ state: "error", message: "stale" })
+  show({ state: "error", kind: "check", message: "stale" })
   show(view)
   expect(link.dataset.state).toBe(view.state)
   if (want.hidden) {
@@ -331,6 +396,38 @@ it.each(rows)("the link shows $name", ({ view, link: want }) => {
   expect(link.disabled).toBe(want.disabled)
   expect(link.style.opacity).toBe(want.disabled ? "0.6" : "1")
   expect(link.title).toBe(want.title ?? "")
+})
+
+it("the link says a failed install in words and hands the reason to the screen", () => {
+  const report = vi.fn()
+  const show = updateLinkView(link, report)
+  show({ state: "error", kind: "install", message: "disk full" })
+  expect(link.textContent).toBe("The update could not be installed. Retry")
+  expect(link.disabled).toBe(false)
+  expect(link.title).toBe("")
+  expect(report.mock.calls).toEqual([["disk full"]])
+  show({ state: "checking" })
+  show({ state: "no-update" })
+  expect(report.mock.calls).toEqual([["disk full"], [""]])
+})
+
+it("a failed check on the link reports nothing to the screen", () => {
+  const report = vi.fn()
+  const show = updateLinkView(link, report)
+  show({ state: "error", kind: "check", message: "offline" })
+  show({ state: "idle" })
+  expect(report).not.toHaveBeenCalled()
+  expect(link.textContent).toBe("Check for updates")
+})
+
+it("the button shows a failed install as Retry with the reason", () => {
+  updateButtonView({ button, status, progress, bar })({
+    state: "error",
+    kind: "install",
+    message: "disk full"
+  })
+  expect(button.textContent).toBe("Retry")
+  expect(status.textContent).toBe("disk full")
 })
 
 it("an update whose version main did not give is still named", () => {

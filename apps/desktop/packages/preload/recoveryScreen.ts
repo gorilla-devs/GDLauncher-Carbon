@@ -94,18 +94,33 @@ function iconButton(
 
 /**
  * The button as the click helpers and the update presenters see it: they only
- * set properties, and the text they set goes to the label beside the icon.
+ * set these properties, and the text they set goes to the label beside the
+ * icon, so the icon stays.
  */
-function labelled(button: HTMLButtonElement): HTMLButtonElement {
+function labelled(button: HTMLButtonElement) {
   const label = button.lastElementChild!
-  return new Proxy(button, {
-    get: (target, key) =>
-      key === "textContent" ? label.textContent : Reflect.get(target, key),
-    set: (target, key, value) =>
-      key === "textContent"
-        ? ((label.textContent = value), true)
-        : Reflect.set(target, key, value)
-  })
+  return {
+    get disabled() {
+      return button.disabled
+    },
+    set disabled(value: boolean) {
+      button.disabled = value
+    },
+    get textContent(): string {
+      return label.textContent ?? ""
+    },
+    set textContent(value: string) {
+      label.textContent = value
+    },
+    get title() {
+      return button.title
+    },
+    set title(value: string) {
+      button.title = value
+    },
+    style: button.style,
+    dataset: button.dataset
+  }
 }
 
 /** Shows `text` on the label for two seconds, then `label` again. */
@@ -126,7 +141,8 @@ export function showRecoveryScreen(input: {
   ipc: Pick<IpcRenderer, "invoke" | "on">
   cause: RecoveryCause
   testId: "recovery-fatal-screen" | "recovery-backwards-migration-screen"
-  log: string
+  /** The core's records, one per line, or the error as one record. */
+  log: { type: "info" | "error"; message: string }[]
   version: string
   moduleName: string
   /** Resolves to the database file's path; may reject or never settle. */
@@ -138,6 +154,10 @@ export function showRecoveryScreen(input: {
 
   const screen = el("div", { testId: input.testId })
   screen.setAttribute("data-recovery-screen", "")
+  // Focused on show, so Tab starts inside the screen and not in the app under
+  // it; the primary button is not focused, because Enter on Restore changes
+  // data.
+  screen.tabIndex = -1
 
   // Left pane: the case, or the reset question in its place.
   const left = el("section", { class: "rs-left" })
@@ -231,22 +251,35 @@ export function showRecoveryScreen(input: {
   openFolder.style.display = "none"
   const pathRow = el("div", { class: "rs-path" })
   pathRow.append(pathLine, openFolder)
-  right.append(
-    top,
-    el(
-      "div",
-      {
-        class: "rs-log",
-        id: "error-detail-content",
-        testId: "recovery-error-detail"
-      },
-      input.log
-    ),
-    pathRow
-  )
+  const log = el("div", {
+    class: "rs-log",
+    id: "error-detail-content",
+    testId: "recovery-error-detail"
+  })
+  input.log.forEach((record, index) => {
+    if (index > 0) log.append("\n")
+    log.append(
+      el(
+        "span",
+        { class: record.type === "error" ? "rs-err" : undefined },
+        record.message
+      )
+    )
+  })
+  right.append(top, log, pathRow)
 
-  screen.append(el("style", {}, RECOVERY_STYLE), left, right)
-  input.root.replaceChildren(screen)
+  screen.append(left, right)
+  input.root.replaceChildren(el("style", {}, RECOVERY_STYLE), screen)
+  screen.focus({ preventScroll: true })
+
+  // The update link's failed install shows here; it takes away only its own
+  // text, never a Restore or Restart error written since.
+  let reported = ""
+  const report = (message: string) => {
+    if (message || actionError.textContent === reported)
+      actionError.textContent = message
+    reported = message
+  }
 
   // What each control does.
   for (const [action, button] of controls) {
@@ -288,7 +321,7 @@ export function showRecoveryScreen(input: {
                 progress,
                 bar
               })
-            : updateLinkView(labelled(button))
+            : updateLinkView(labelled(button), report)
         // A click works before main has answered; the check fills in later.
         const { click } = followRecoveryUpdate({ ipc, show })
         button.addEventListener("click", () => void click())
@@ -340,11 +373,16 @@ export function showRecoveryScreen(input: {
     }
   }
 
+  const messages = input.log.map((record) => record.message).join("\n")
   copy.addEventListener("click", async () => {
-    await navigator.clipboard.writeText(
-      `GDLauncher ${input.version} (${input.moduleName})\n\n${input.log}`
-    )
-    flash(copy, "Copied!", "Copy")
+    try {
+      await navigator.clipboard.writeText(
+        `GDLauncher ${input.version} (${input.moduleName})\n\n${messages}`
+      )
+      flash(copy, "Copied!", "Copy")
+    } catch {
+      flash(copy, "Could not copy", "Copy")
+    }
   })
 
   let databasePath: string | undefined
@@ -357,6 +395,7 @@ export function showRecoveryScreen(input: {
     (path) => {
       databasePath = path
       pathLine.textContent = path
+      pathLine.title = path
       openFolder.style.display = ""
     },
     () => {}
