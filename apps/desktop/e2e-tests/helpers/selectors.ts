@@ -215,13 +215,14 @@ export const TEST_IDS = Object.freeze({
   // the link reached the App. A plain `<div>`, so neither hazard applies.
   sharePreview: "share-preview",
 
-  // The DB recovery ladder (`packages/preload/loading.ts`'s `fatalError`/
-  // `backwardsMigrationError`, rendered into `#appFatalCrash` by
-  // `packages/main/index.ts`'s failure path). Neither hazard above applies
-  // here: this screen is raw `innerHTML` built from template strings in the
-  // Electron preload, not a `@gd/ui` component (hazard 1) and not anywhere
-  // near `FilterSidebar` (hazard 2) — confirmed by reading how it mounts,
-  // not assumed. `fatalError` and `backwardsMigrationError` fully replace
+  // The startup error screen (`packages/preload/loading.ts`'s `fatalError`/
+  // `backwardsMigrationError`, drawn by `recoveryScreen.ts`'s
+  // `showRecoveryScreen` into `#appFatalCrash` on `packages/main/index.ts`'s
+  // failure path). Neither hazard above applies here: this screen is built
+  // with DOM calls in the Electron preload, not a `@gd/ui` component
+  // (hazard 1) and not anywhere near `FilterSidebar` (hazard 2) — confirmed
+  // by reading how it mounts, not assumed. `fatalError` and
+  // `backwardsMigrationError` fully replace
   // `#appFatalCrash`'s contents and are mutually exclusive (only one status
   // event ever fires per launch), so the two screen-container ids below
   // never coexist, and `recoveryResetDbButton` is deliberately the same
@@ -229,21 +230,22 @@ export const TEST_IDS = Object.freeze({
   // reuse one id across mutually-exclusive mounts.
   recoveryFatalScreen: "recovery-fatal-screen",
   recoveryBackwardsMigrationScreen: "recovery-backwards-migration-screen",
+  // Restart, as the primary button or as a link; absent where only another
+  // version can open the database.
   recoveryRetryButton: "recovery-retry-button",
-  // Present only when the core's refusal line (`BACKWARDS_MIGRATION`,
-  // `DB_DIVERGED` or `DB_DOWNGRADE_FAILED`) named a backup it can open, with
-  // its date (`loading.ts`'s `restoreStepHtml`); absent, not merely hidden,
-  // otherwise. A DOM query for this id is a real presence check, not
-  // a visibility one.
+  // "Restore the copy from <date>", present only when the core's refusal
+  // line (`BACKWARDS_MIGRATION`, `DB_DIVERGED` or `DB_DOWNGRADE_FAILED`)
+  // named a backup it can open; absent, not merely hidden, otherwise. A DOM query for this id is a
+  // real presence check, not a visibility one.
   recoveryRestoreSnapshotButton: "recovery-restore-snapshot-button",
   recoveryResetDbButton: "recovery-reset-db-button",
-  // Hidden until `recoveryResetDbButton` is clicked, which then reads Cancel;
-  // only this one resets, and not within the first moment after it appears.
+  // Hidden until `recoveryResetDbButton` is clicked, which then shows the
+  // reset question in place of the case (and hides itself with it); only
+  // this one resets, and not within the first moment after it appears.
   recoveryResetDbConfirmButton: "recovery-reset-db-confirm-button",
   // The fatal screen's log text box — the core's own log lines plus the
   // `Database error: <EVENT>` line `main/index.ts` appends, rendered via
-  // `textContent` (never interpolated as HTML; see `loading.ts`'s own
-  // comment on why). Used to assert which status event actually drove the
+  // `textContent` (never interpolated as HTML). Used to assert which status event actually drove the
   // screen, independent of which buttons happen to be present.
   recoveryErrorDetail: "recovery-error-detail",
 

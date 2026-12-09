@@ -9,9 +9,10 @@
  *    (`crates/carbon_app/src/managers/db_bootstrap.rs`'s `DbStatus` funnel —
  *    the single place that formats these).
  * 2. `apps/desktop/packages/main/index.ts` parsed that line and drove the
- *    *correct* rung of the recovery screen
+ *    *correct* case of the recovery screen
  *    (`apps/desktop/packages/preload/loading.ts`'s `fatalError`/
- *    `backwardsMigrationError`).
+ *    `backwardsMigrationError`, drawn by `recoveryScreen.ts`'s
+ *    `showRecoveryScreen` from `recoveryCases.ts`).
  *
  * Asserting only the log line would pass even if the UI rendered nothing;
  * asserting only the UI would pass if the shell happened to guess right for
@@ -45,13 +46,13 @@
  * empirically for the line it is used for.
  *
  * **This screen is not the SolidJS app.** `fatalError`/
- * `backwardsMigrationError` build raw `innerHTML` from template strings in
- * the Electron preload and mount into `#appFatalCrash`
+ * `backwardsMigrationError` build the screen with DOM calls in the Electron
+ * preload (`recoveryScreen.ts`) and mount it into `#appFatalCrash`
  * (`packages/mainWindow/index.html`), entirely outside Solid's render tree —
- * confirmed by reading `loading.ts` and `main.tsx`, not assumed. Neither
- * `helpers/selectors.ts` anchor hazard applies here: there is no `@gd/ui`
- * component to spread props onto (hazard 1), and this code path never goes
- * near `FilterSidebar` (hazard 2). Every `data-testid` this task adds was
+ * confirmed by reading `loading.ts`, `recoveryScreen.ts` and `main.tsx`,
+ * not assumed. Neither `helpers/selectors.ts` anchor hazard applies here:
+ * there is no `@gd/ui` component to spread props onto (hazard 1), and this
+ * code path never goes near `FilterSidebar` (hazard 2). Every `data-testid` this task adds was
  * read back from the real running app's DOM, not
  * inferred from the template source.
  *
@@ -59,12 +60,12 @@
  *
  * | Seed                  | `_STATUS_:` event      | UI                                     |
  * |------------------------|-------------------------|-----------------------------------------|
- * | `DB_CORRUPT`           | `DB_CORRUPT`             | fatal screen, no restore step  |
- * | `BACKWARDS_MIGRATION`  | `BACKWARDS_MIGRATION`    | the *other*, simpler screen — no retry/update steps (no backup named) |
- * | `DB_DIVERGED`          | `DB_DIVERGED`            | fatal screen, no restore step (see below) |
- * | `DB_DOWNGRADE_FAILED`  | `DB_DOWNGRADE_FAILED`    | fatal screen, no restore step (see below) |
+ * | `DB_CORRUPT`           | `DB_CORRUPT`             | fatal screen, no Restore, Restart as a link |
+ * | `BACKWARDS_MIGRATION`  | `BACKWARDS_MIGRATION`    | the newer-database screen — Check for updates first, no Restart, no Restore |
+ * | `DB_DIVERGED`          | `DB_DIVERGED`            | fatal screen, no Restore (see below), no Restart: Check for updates first |
+ * | `DB_DOWNGRADE_FAILED`  | `DB_DOWNGRADE_FAILED`    | fatal screen, no Restore (see below), no Restart: Check for updates first |
  * | `DB_DOWNGRADED`        | `DB_DOWNGRADED`          | *no* recovery screen — non-fatal, boots normally |
- * | `DB_MIGRATION_FAILED`  | `DB_MIGRATION_FAILED`    | fatal screen, no restore step  |
+ * | `DB_MIGRATION_FAILED`  | `DB_MIGRATION_FAILED`    | fatal screen, no Restore, Restart GDLauncher first |
  *
  * A seventh test seeds nothing — a genuinely healthy, unseeded first launch
  * — and asserts every one of those same checks goes negative against it
@@ -75,8 +76,8 @@
  * this suite whose recovery assertions were unconditionally true would
  * still fail this one.
  *
- * **Where "Restore Previous Database" is asserted absent, and where it is
- * pressed.** `loading.ts` only renders that step when a refusal line
+ * **Where "Restore the copy" is asserted absent, and where it is
+ * pressed.** `recoveryScreen.ts` only shows that button when a refusal line
  * (`BACKWARDS_MIGRATION`, `DB_DIVERGED` or `DB_DOWNGRADE_FAILED`) names a
  * backup the core can open: `|<absolute path>|<taken at, ms>` after the
  * event, from `backup.rs`'s `newest_usable`, which looks only at the
@@ -84,19 +85,19 @@
  * says when it was taken. The pre-downgrade snapshot is never offered. No seed
  * `dbSeed.ts` produces writes such a backup (`seedDatabase` removes any left
  * by an earlier run, and the restore record with them), so in the per-state
- * tests the refusal lines carry no offer and the rung is asserted absent, not
- * skipped. The last test in this file has the core write a real backup
+ * tests the refusal lines carry no offer and the button is asserted absent,
+ * not skipped. The last test in this file has the core write a real backup
  * before an update, then refuses the database and presses Restore.
  *
- * **Destructive actions are not clicked blindly.** "Reset Database" is
+ * **Destructive actions are not clicked blindly.** "Reset database" is
  * asserted present and enabled on every screen that offers it, never
  * clicked in the per-state tests. The one test that does click it
- * (`"Reset Database & Restart" deletes the database file for real`) says so
+ * (`"Reset database" deletes the database file for real`) says so
  * in its own name and runs against its own freshly seeded, throwaway
  * runtime path — never a path anything else in this file still needs.
  *
  * **"Retry" is exercised for real, once.** Every recovery button that acts
- * (`Restart`, `Reset Database & Restart`) ultimately calls
+ * (`Restart`, and `Reset database` once confirmed) ultimately calls
  * `app.relaunch(); app.exit()` in `main/index.ts` — a genuine OS-level
  * relaunch Playwright never mediated, not something this suite can silently
  * absorb. The retry test below drives it exactly once (rather than once per
@@ -148,6 +149,7 @@ import {
   DATABASE,
   RESTORED_MARKER
 } from "../packages/main/utils/databaseFiles"
+import { RESTORE_NOTE } from "../packages/preload/recoveryCases"
 import { backupDate } from "../packages/preload/restoreButton"
 import { byTestId, TEST_IDS } from "./helpers/selectors.js"
 import {
@@ -278,18 +280,22 @@ async function launchAgainstHarness(
 
 /**
  * The fatal screen's four `_STATUS_:` events — the ones `loading.ts`'s
- * `fatalError` renders. All four are asserted the same shape: no
- * restore step (see the module doc comment), a retry button, and a
- * present-and-enabled (never clicked here) reset-database button.
+ * `fatalError` renders. All four are asserted with no Restore button (see
+ * the module doc comment) and a present-and-enabled (never clicked here)
+ * reset-database button. `restart` says whether Restart is offered: it is
+ * not where only another version can open the database (`DB_DIVERGED`, and
+ * `DB_DOWNGRADE_FAILED` without a backup), and there Check for updates is
+ * the primary button instead. `DB_MIGRATION_FAILED`'s seed is a schema
+ * collision, not a refused 2024 history (`|history`), so Restart stays.
  */
-const FATAL_STATES: { seed: SeedState; event: string }[] = [
-  { seed: "DB_CORRUPT", event: "DB_CORRUPT" },
-  { seed: "DB_DIVERGED", event: "DB_DIVERGED" },
-  { seed: "DB_DOWNGRADE_FAILED", event: "DB_DOWNGRADE_FAILED" },
-  { seed: "DB_MIGRATION_FAILED", event: "DB_MIGRATION_FAILED" }
+const FATAL_STATES: { seed: SeedState; event: string; restart: boolean }[] = [
+  { seed: "DB_CORRUPT", event: "DB_CORRUPT", restart: true },
+  { seed: "DB_DIVERGED", event: "DB_DIVERGED", restart: false },
+  { seed: "DB_DOWNGRADE_FAILED", event: "DB_DOWNGRADE_FAILED", restart: false },
+  { seed: "DB_MIGRATION_FAILED", event: "DB_MIGRATION_FAILED", restart: true }
 ]
 
-for (const { seed, event } of FATAL_STATES) {
+for (const { seed, event, restart } of FATAL_STATES) {
   // Playwright's test callback always takes the fixtures object first; none
   // of this file's tests use the shared fixtures (each manages its own
   // harness/app lifecycle — see the module doc comment) — only the plain
@@ -329,19 +335,29 @@ for (const { seed, event } of FATAL_STATES) {
         page.locator(byTestId(TEST_IDS.recoveryErrorDetail))
       ).toContainText(`Database error: ${event}`)
 
-      // Non-destructive rungs: present and usable.
+      // Restart: present and usable where it can help. Where it cannot, it
+      // is absent and Check for updates is the primary button. Its
+      // visibility is not asserted: the e2e build is a snapshot build, where
+      // a sentence stands in its place.
       const retryButton = page.locator(byTestId(TEST_IDS.recoveryRetryButton))
-      await expect(retryButton).toBeVisible()
-      await expect(retryButton).toBeEnabled()
+      if (restart) {
+        await expect(retryButton).toBeVisible()
+        await expect(retryButton).toBeEnabled()
+      } else {
+        await expect(retryButton).toHaveCount(0)
+        await expect(
+          page.locator("#check-updates-btn[data-primary]")
+        ).toHaveCount(1)
+      }
 
       // See the module doc comment: none of the four seeds in this table
-      // leaves a backup the core could offer, so the restore rung must be
+      // leaves a backup the core could offer, so the Restore button must be
       // genuinely absent, not merely hidden by CSS.
       await expect(
         page.locator(byTestId(TEST_IDS.recoveryRestoreSnapshotButton))
       ).toHaveCount(0)
 
-      // Destructive rung: presence and enablement only (module doc comment
+      // Destructive action: presence and enablement only (module doc comment
       // — never clicked here).
       const resetButton = page.locator(byTestId(TEST_IDS.recoveryResetDbButton))
       await expect(resetButton).toBeVisible()
@@ -395,10 +411,9 @@ test("seeding BACKWARDS_MIGRATION drives the dedicated version-mismatch screen, 
     )
     await expect(backwardsScreen).toBeVisible({ timeout: 60_000 })
 
-    // Proves the shell picked the *right* rung, not just *a* rung: the
-    // fatal screen's own controls — retry, restore, the error
-    // detail box — must be genuinely absent, since `backwardsMigrationError`
-    // never renders them.
+    // Proves the shell picked the *right* screen, not just *a* screen: the
+    // fatal screen's container, Restart and Restore must be genuinely
+    // absent, since `backwardsMigrationError` never shows them.
     await expect(
       page.locator(byTestId(TEST_IDS.recoveryFatalScreen))
     ).toHaveCount(0)
@@ -409,7 +424,7 @@ test("seeding BACKWARDS_MIGRATION drives the dedicated version-mismatch screen, 
       page.locator(byTestId(TEST_IDS.recoveryRestoreSnapshotButton))
     ).toHaveCount(0)
 
-    // Destructive rung: presence and enablement only.
+    // Destructive action: presence and enablement only.
     const resetButton = page.locator(byTestId(TEST_IDS.recoveryResetDbButton))
     await expect(resetButton).toBeVisible()
     await expect(resetButton).toBeEnabled()
@@ -890,7 +905,7 @@ async function pressResetDialogRestart(app: ElectronApplication) {
 }
 
 // eslint-disable-next-line no-empty-pattern
-test('"Reset Database & Restart" deletes the database file for real, on its own throwaway runtime path', async ({}, testInfo) => {
+test('"Reset database" deletes the database file for real, on its own throwaway runtime path', async ({}, testInfo) => {
   expect(isCoreModulePresent()).toBeTruthy()
 
   const beforePids = new Set([
@@ -924,15 +939,16 @@ test('"Reset Database & Restart" deletes the database file for real, on its own 
     const seeded = fs.readFileSync(dbPath)
     await stubResetDialog(launched.app)
 
-    // The first click only asks: nothing is reset until the confirming
-    // button is pressed, and that one ignores a click that follows at once.
+    // The first click only asks, in place of the case: nothing is reset
+    // until the confirming button is pressed, and that one ignores a click
+    // that follows at once.
     const confirmButton = page.locator(
       byTestId(TEST_IDS.recoveryResetDbConfirmButton)
     )
     await expect(confirmButton).toBeHidden()
     await resetButton.click()
     await expect(confirmButton).toBeVisible()
-    await expect(resetButton).toHaveText("Cancel")
+    await expect(resetButton).toBeHidden()
     expect(await resetDialogs(launched.app)).toEqual([])
     expect(fs.readFileSync(dbPath).equals(seeded)).toBe(true)
     await page.waitForTimeout(700)
@@ -970,7 +986,7 @@ test('"Reset Database & Restart" deletes the database file for real, on its own 
     ).toBe(true)
 
     // Pressing Restart then genuinely relaunches, as the retry test proves
-    // for the Restart step.
+    // for the Restart button.
     const current = captureRelaunchAttempt(
       launched.app.process(),
       harness,
@@ -1159,7 +1175,8 @@ test("the copy the core takes before an update is offered once a newer build lea
     )
     await expect(restoreButton).toBeVisible()
     await expect(restoreButton).toBeEnabled()
-    await expect(fatalScreen).toContainText(backupDate(takenAt))
+    await expect(restoreButton).toContainText(backupDate(takenAt))
+    await expect(fatalScreen).toContainText(RESTORE_NOTE)
 
     // Nothing is restored before the button is pressed.
     expect(fs.readFileSync(dbPath).equals(refused)).toBe(true)
