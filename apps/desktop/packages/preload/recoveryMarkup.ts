@@ -89,7 +89,10 @@ ${S} .rs-mid {
   flex-direction: column;
   justify-content: safe center;
   overflow-y: auto;
-  max-width: 480px;
+  /* Room for a focus ring, which a scrolling box would otherwise cut off. */
+  padding: 4px;
+  margin: -4px;
+  max-width: 488px;
 }
 ${S} .rs-case {
   display: flex;
@@ -134,6 +137,7 @@ ${S} .rs-btn:hover:not(:disabled) {
 }
 ${S} .rs-btn.rs-danger {
   background: rgb(var(--red-500));
+  color: rgb(var(--lightSlate-50));
 }
 ${S} .rs-btn.rs-ghost {
   background: transparent;

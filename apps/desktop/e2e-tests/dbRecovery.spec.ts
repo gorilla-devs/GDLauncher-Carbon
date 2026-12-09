@@ -669,7 +669,7 @@ function pidsForBinary(binaryPath: string): number[] {
  * spawns a brand new OS process this harness never launched through
  * `_electron.launch()` and has no Playwright handle to — Electron re-execs
  * the binary directly. Clicking a real button for real (deliberately done
- * only twice in this file — see the module doc comment) unavoidably leaves
+ * only three times in this file — see the module doc comment) unavoidably leaves
  * that sibling running. This sweeps up anything matching the app or core
  * binary path that was not part of `before` (the pre-*launch* snapshot, not
  * the outgoing main identity `waitForRelaunchMain` uses — this function's

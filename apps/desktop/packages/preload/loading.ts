@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron"
 import type { DbRecoveryCategory } from "../main/utils/dbRecovery"
 import { showRecoveryScreen } from "./recoveryScreen"
-import { domReady } from "./utils"
 import { AD_VIEW } from "../main/adView/channels"
 import type { DatabaseBackup } from "../main/utils/coreOutput"
 import { DATABASE } from "../main/utils/databaseFiles"
@@ -20,18 +19,26 @@ function pathJoin(...paths: string[]) {
   return paths.join(pathSep)
 }
 
-let oDiv: HTMLDivElement
-
-/** Text only, for when the screen itself could not be drawn. */
-function showPlainText(root: HTMLElement, log: Log[]) {
-  const headline = document.createElement("h1")
-  headline.textContent = "GDLauncher couldn't start"
-  headline.style.margin = "24px"
-  const pre = document.createElement("pre")
-  pre.style.cssText =
-    "margin: 0 24px 24px; overflow: auto; white-space: pre-wrap; user-select: text"
-  pre.textContent = log.map((record) => record.message).join("\n")
-  root.replaceChildren(headline, pre)
+/**
+ * Text only, for when the screen itself could not be drawn. Nothing here may
+ * throw, whatever the log holds: it is what is left when the rest failed.
+ */
+function showPlainText(root: HTMLElement, log: unknown[]) {
+  const text = log
+    .map((record) => String((record as Log | null)?.message ?? record))
+    .join("\n")
+  try {
+    const headline = document.createElement("h1")
+    headline.textContent = "GDLauncher couldn't start"
+    headline.style.margin = "24px"
+    const pre = document.createElement("pre")
+    pre.style.cssText =
+      "margin: 0 24px 24px; overflow: auto; white-space: pre-wrap; user-select: text"
+    pre.textContent = text
+    root.replaceChildren(headline, pre)
+  } catch {
+    root.textContent = `GDLauncher couldn't start\n${text}`
+  }
 }
 
 function useLoading() {
@@ -45,15 +52,25 @@ function useLoading() {
     screen: Omit<Parameters<typeof showRecoveryScreen>[0], "root" | "ipc">
   ) => {
     if (showing === "core" || showing === from) return
-    showing = from
+    // Looked up now, not once at load: an error can arrive while the page is
+    // still being read, before its container exists. It is shown once it does.
+    const root = document.querySelector<HTMLElement>("#appFatalCrash")
+    if (!root) {
+      document.addEventListener("DOMContentLoaded", () => show(from, screen), {
+        once: true
+      })
+      return
+    }
     ipcRenderer.send(AD_VIEW.suppress, { reason: "fatal", on: true })
-    oDiv.classList.add("appFatalCrash")
+    root.classList.add("appFatalCrash")
     try {
-      showRecoveryScreen({ root: oDiv, ipc: ipcRenderer, ...screen })
+      showRecoveryScreen({ root, ipc: ipcRenderer, ...screen })
     } catch (error) {
       console.error("The startup error screen could not be drawn:", error)
-      showPlainText(oDiv, screen.log)
+      showPlainText(root, screen.log)
     }
+    // Only now: a screen that never appeared must not hold back the next one.
+    showing = from
   }
   const databasePath = (): Promise<string> =>
     Promise.resolve(ipcRenderer.invoke("getRuntimePath")).then(
@@ -94,11 +111,6 @@ function useLoading() {
 }
 
 const { fatalError, backwardsMigrationError } = useLoading()
-
-;(async () => {
-  await domReady()
-  oDiv = document.querySelector("#appFatalCrash")!
-})()
 
 contextBridge.exposeInMainWorld("fatalError", fatalError)
 contextBridge.exposeInMainWorld(

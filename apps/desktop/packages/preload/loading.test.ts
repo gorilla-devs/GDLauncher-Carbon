@@ -18,7 +18,6 @@ vi.mock("electron", () => ({
   },
   ipcRenderer: { invoke: bridge.invoke, on: bridge.on, send: bridge.send }
 }))
-vi.mock("./utils", () => ({ domReady: async () => true }))
 let clock = 0
 /** Clicks the reset link, waits past the double-click guard and confirms. */
 function confirmReset() {
@@ -862,4 +861,34 @@ it("the log is still readable when the screen cannot be drawn", async () => {
   } finally {
     vi.doUnmock("./recoveryScreen")
   }
+})
+it("a log that holds something unreadable is still shown when the screen cannot be drawn", async () => {
+  vi.doMock("./recoveryScreen", () => ({
+    showRecoveryScreen: () => {
+      throw Error("controlled")
+    }
+  }))
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  try {
+    await ready()
+    expect(() =>
+      bridge.api.fatalError(
+        [null, { type: "info", message: "readable" }, 7] as any,
+        "CoreModule"
+      )
+    ).not.toThrow()
+    expect(document.querySelector("#appFatalCrash pre")!.textContent).toBe(
+      "null\nreadable\n7"
+    )
+  } finally {
+    vi.doUnmock("./recoveryScreen")
+  }
+})
+it("an error that arrives before the page is ready is shown once it is", async () => {
+  document.body.innerHTML = ""
+  expect(() => bridge.api.fatalError("early", "Window")).not.toThrow()
+  document.body.innerHTML = '<div id="appFatalCrash"></div>'
+  document.dispatchEvent(new Event("DOMContentLoaded"))
+  expect(text("#recovery-headline")).toBe("GDLauncher stopped working")
+  expect(text("#error-detail-content")).toBe("early")
 })
