@@ -50,7 +50,7 @@ const UPDATE = {
 }
 type Events = Record<string, (...args: any[]) => void>
 /** What the release server answers a check with. */
-type Server = (events: Events) => void
+type Server = (events: Events) => void | Promise<void>
 /** The way electron-updater reports a release server it cannot reach. */
 const unreachable: Server = (events) => {
   const error = new Error("net::ERR_INTERNET_DISCONNECTED")
@@ -61,6 +61,8 @@ const hasUpdate: Server = (events) => {
   events["update-available"](UPDATE)
   events["update-downloaded"]()
 }
+/** A release server that takes its time. */
+const slow: Server = () => new Promise(() => {})
 /** An update is found, and its download breaks. */
 const brokenDownload: Server = (events) => {
   events["update-available"](UPDATE)
@@ -86,7 +88,7 @@ async function fixture(server: Server) {
         events[event] = callback
       },
       checkForUpdates: async () => {
-        server(events)
+        await server(events)
         return {}
       },
       quitAndInstall: () => {}
@@ -139,6 +141,14 @@ async function fixture(server: Server) {
     },
     serve: (next: Server) => {
       server = next
+    },
+    press: async (label: string) => {
+      const button = [...container.querySelectorAll("button")].find(
+        (node) => node.textContent === label
+      )
+      if (!button) throw new Error(`no button "${label}"`)
+      button.click()
+      await settle()
     }
   }
 }
@@ -174,4 +184,21 @@ it("a download that breaks is still said when an automatic check started it", as
   expect(f.notices()[0]).toContain(
     "app:_trn_update_connection_failed_description"
   )
+})
+// The toast library closes a notice for a moment longer than it shows it, and
+// takes with it whatever is shown in its place meanwhile.
+it("a download that breaks at once after a check the person asked for is said, with Retry", async () => {
+  const f = await fixture(brokenDownload)
+  await f.askedCheck()
+  expect(f.notices()).toHaveLength(1)
+  expect(f.notices()[0]).toContain("app:_trn_update_failed")
+  expect(f.notices()[0]).toContain("general:_trn_retry")
+})
+it("Retry pressed on a failure leaves the checking notice on screen", async () => {
+  const f = await fixture(unreachable)
+  await f.askedCheck()
+  f.serve(slow)
+  await f.press("general:_trn_retry")
+  expect(f.notices()).toHaveLength(1)
+  expect(f.notices()[0]).toContain("app:_trn_update_checking")
 })

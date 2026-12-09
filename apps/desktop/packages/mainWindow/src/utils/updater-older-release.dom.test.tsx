@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { toast, useSomoto } from "somoto"
 import { gt } from "semver"
@@ -144,7 +145,7 @@ async function fixture(stable: string | Error = "2.0.40") {
       await renderer!.manualCheckForUpdates(channel)
       await flush()
     },
-    find: (id: string) => store.toasts().find((t) => t.id === id) as any
+    find: (id: string) => store.toasts().find(noticeAt(id)) as any
   }
 }
 

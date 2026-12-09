@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { toast, useSomoto } from "somoto"
 import { createUpdaterController } from "../../../main/utils/updaterController"
@@ -73,7 +74,7 @@ async function readyNotice() {
   events["update-available"]({ version: "2.0.51", files: [] })
   events["update-downloaded"]()
   for (let i = 0; i < 40; i++) await Promise.resolve()
-  return store.toasts().find((shown) => shown.id === READY) as any
+  return store.toasts().find(noticeAt(READY)) as any
 }
 
 it("tells a deb or rpm install that its system will ask for a password", async () => {

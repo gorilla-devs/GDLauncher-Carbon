@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { render } from "solid-js/web"
 import {
@@ -82,28 +83,30 @@ async function fixture() {
 it("carrier removes failed progress in actual Somoto active store and retry restores fresh progress", async () => {
   const f = await fixture()
   await f.emit("downloading")
-  expect(
-    f.store.toasts().find((t) => t.id === "updater-downloading")
-  ).toMatchObject({ type: "loading", duration: Infinity, closeButton: false })
+  expect(f.store.toasts().find(noticeAt("updater-downloading"))).toMatchObject({
+    type: "loading",
+    duration: Infinity,
+    closeButton: false
+  })
   await f.emit("error", { error: { message: "synthetic download failed" } })
-  expect(f.store.toasts().some((t) => t.id === "updater-downloading")).toBe(
-    false
-  )
-  expect(
-    f.store.toasts().find((t) => t.id === "updater-checking")
-  ).toMatchObject({ type: "error", duration: 8000 })
+  expect(f.store.toasts().some(noticeAt("updater-downloading"))).toBe(false)
+  expect(f.store.toasts().find(noticeAt("updater-checking"))).toMatchObject({
+    type: "error",
+    duration: 8000
+  })
   await f.emit("downloading")
-  expect(
-    f.store.toasts().find((t) => t.id === "updater-downloading")?.type
-  ).toBe("loading")
+  expect(f.store.toasts().find(noticeAt("updater-downloading"))?.type).toBe(
+    "loading"
+  )
 })
 it("ready success restores merged close button after unclosable progress", async () => {
   const f = await fixture()
   await f.emit("downloading")
   await f.emit("downloaded")
-  expect(
-    f.store.toasts().find((t) => t.id === "updater-downloading")
-  ).toMatchObject({ type: "success", closeButton: true })
+  expect(f.store.toasts().find(noticeAt("updater-downloading"))).toMatchObject({
+    type: "success",
+    closeButton: true
+  })
 })
 it.each(["idle", "no-update"])(
   "%s preserves genuine completed pending prompt and Install action",
@@ -113,7 +116,7 @@ it.each(["idle", "no-update"])(
     await f.emit("downloaded")
     await f.emit(state)
     expect(f.updater.hasPendingUpdate()).toBe(true)
-    const ready = f.store.toasts().find((t) => t.id === "updater-downloading")!
+    const ready = f.store.toasts().find(noticeAt("updater-downloading"))!
     expect(ready.type).toBe("success")
     expect(ready.action).toBeDefined()
     expect(ready.cancel).toBeDefined()
@@ -122,9 +125,7 @@ it.each(["idle", "no-update"])(
 it("pre-download error has no progress ghost and stale revisions cannot remove ready state", async () => {
   const f = await fixture()
   await f.emit("error")
-  expect(f.store.toasts().some((t) => t.id === "updater-downloading")).toBe(
-    false
-  )
+  expect(f.store.toasts().some(noticeAt("updater-downloading"))).toBe(false)
   await f.emit("downloaded")
   listener!(null, { state: "error", revision: revision - 1 })
   await flush()

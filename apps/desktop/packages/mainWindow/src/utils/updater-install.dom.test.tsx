@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { toast, useSomoto } from "somoto"
 import { createUpdaterController } from "../../../main/utils/updaterController"
@@ -90,7 +91,7 @@ async function fixture(
     await flush()
   }
   await download()
-  const shown = (id: string) => store.toasts().find((t) => t.id === id) as any
+  const shown = (id: string) => store.toasts().find(noticeAt(id)) as any
   const ready = () => shown("updater-downloading")!
   return {
     controller,
@@ -275,7 +276,7 @@ it("after the core stopped, a check the player asks for brings the restart notic
   )
   await f.ready().action!.onClick()
   await flush()
-  toast.dismiss("updater-checking")
+  toast.dismiss(f.shown("updater-checking").id)
   await flush()
   expect(f.shown("updater-checking")).toBeUndefined()
   await renderer!.manualCheckForUpdates("stable")

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { render } from "solid-js/web"
 import { toast, Toaster, useSomoto } from "somoto"
@@ -112,7 +113,7 @@ async function fixture(updater: {
       await renderer!.manualCheckForUpdates("stable")
       await flush()
     },
-    find: (id: string) => store.toasts().find((t) => t.id === id) as any
+    find: (id: string) => store.toasts().find(noticeAt(id)) as any
   }
 }
 // electron-updater is inactive: its check resolves null and the channel's
@@ -161,7 +162,7 @@ it("after the player closed the notice, automatic checks stay quiet and a check 
   const f = await inactiveUpdater()
   await f.automatic()
   expect(f.notice()).toBeDefined()
-  toast.dismiss(NOTICE)
+  toast.dismiss(f.find(NOTICE).id)
   await flush()
   await f.automatic()
   await f.automatic()

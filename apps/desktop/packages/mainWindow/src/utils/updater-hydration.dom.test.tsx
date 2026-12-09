@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { toast, useSomoto } from "somoto"
 import { createUpdaterController } from "../../../main/utils/updaterController"
@@ -65,18 +66,16 @@ it("fresh no-update hydration exposes genuine downloaded authority once and same
   try {
     const renderer = await import("./updater")
     for (let i = 0; i < 30; i++) await Promise.resolve()
-    const ready = store.toasts().find((t) => t.id === "updater-downloading")!
+    const ready = store.toasts().find(noticeAt("updater-downloading"))!
     expect(ready).toMatchObject({ type: "success", closeButton: true })
     expect(renderer.pendingUpdateVersion()).toBe("2.0.0")
-    toast.dismiss("updater-downloading")
+    toast.dismiss(ready.id)
     await controller.check("stable")
     for (let i = 0; i < 30; i++) await Promise.resolve()
-    expect(store.toasts().some((t) => t.id === "updater-downloading")).toBe(
-      false
-    )
+    expect(store.toasts().some(noticeAt("updater-downloading"))).toBe(false)
     renderer.showPendingUpdateToast()
     await (
-      store.toasts().find((t) => t.id === "updater-downloading")!.action as any
+      store.toasts().find(noticeAt("updater-downloading"))!.action as any
     ).onClick()
     expect(shutdown).toHaveBeenCalledTimes(1)
     expect(install).toHaveBeenCalledTimes(1)

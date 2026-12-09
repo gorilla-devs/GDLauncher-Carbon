@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { toast, useSomoto } from "somoto"
 import { createUpdaterController } from "../../../main/utils/updaterController"
@@ -83,7 +84,7 @@ async function fixture(manual: () => Promise<any>) {
       await renderer!.manualCheckForUpdates("stable")
       await flush()
     },
-    shown: () => store.toasts().find((t) => t.id === "updater-checking") as any,
+    shown: () => store.toasts().find(noticeAt("updater-checking")) as any,
     toasts: () => store.toasts()
   }
 }

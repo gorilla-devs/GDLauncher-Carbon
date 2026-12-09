@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
@@ -284,9 +285,9 @@ async function fixture(main = false, delayedFirstResult = false) {
   })
   await flush()
   const presentation = () =>
-    store.toasts().find((t) => t.id === "updater-downloading") as any
+    store.toasts().find(noticeAt("updater-downloading")) as any
   const checking = () =>
-    store.toasts().find((t) => t.id === "updater-checking") as any
+    store.toasts().find(noticeAt("updater-checking")) as any
   const fail = (index = 0) => {
     operations[index].active = false
     const error = Error("Injected native preparation failure")

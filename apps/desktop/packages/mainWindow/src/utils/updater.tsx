@@ -10,22 +10,31 @@ import type {
   UpdateStateData
 } from "../../../main/utils/updateState"
 
-const TOAST_ID_CHECKING = "updater-checking"
-const TOAST_ID_DOWNLOADING = "updater-downloading"
-// The toast library closes a notice whose button was pressed, and for a
-// moment after that it also removes whatever is shown under that notice's id:
-// the installing notice, the question's answer, a failure. So what follows a
-// press is a new notice, under an id of its own.
-let pressedNotices = 0
-const updateNoticeId = () =>
-  pressedNotices
-    ? `${TOAST_ID_DOWNLOADING}-${pressedNotices}`
-    : TOAST_ID_DOWNLOADING
-/** `press` is the click the toast library hands to a button's action. */
-const noticePressed = (press?: unknown) => {
-  if (press) pressedNotices++
+/**
+ * The place of one update notice. For a moment after the toast library closes
+ * a notice, on a pressed button or on `dismiss`, it also removes whatever is
+ * shown under that notice's id: the checking notice that follows Retry, the
+ * failure that follows a download. So a place whose notice was closed moves
+ * on to a new id, and what is shown there next stays.
+ */
+function noticePlace(base: string) {
+  let closed = 0
+  const id = () => (closed ? `${base}-${closed}` : base)
+  return {
+    id,
+    close() {
+      toast.dismiss(id())
+      closed++
+    },
+    /** `press` is the click the toast library hands to a button's action. */
+    pressed(press?: unknown) {
+      if (press) closed++
+    }
+  }
 }
-const TOAST_ID_MANUAL_UPDATE = "updater-manual-update"
+const checkNotice = noticePlace("updater-checking")
+const updateNotice = noticePlace("updater-downloading")
+const manualNotice = noticePlace("updater-manual-update")
 
 export const [supportsAutoUpdate, setSupportsAutoUpdate] = createSignal(false)
 // A deb or rpm install: the system asks for an administrator password when
@@ -174,7 +183,7 @@ function installationFailure(message: string, captured: InstallPresentation) {
   if (installingPresentation === captured) installingPresentation = undefined
   captured.reported = true
   toast.error(t("app:_trn_update_failed"), {
-    id: updateNoticeId(),
+    id: updateNotice.id(),
     description: message,
     duration: 8000,
     closeButton: true,
@@ -185,7 +194,7 @@ function installationFailure(message: string, captured: InstallPresentation) {
         : {
             label: i18n.t("general:_trn_retry"),
             onClick: (press?: unknown) => {
-              noticePressed(press)
+              updateNotice.pressed(press)
               return manualCheckForUpdates(lastReleaseChannel)
             }
           }
@@ -196,7 +205,7 @@ export function showPendingUpdateToast() {
   const captured = pendingReady
   if (!captured || installingPresentation?.id === captured.id) return
   const install = async (press?: unknown) => {
-    noticePressed(press)
+    updateNotice.pressed(press)
     if (pendingReady?.id !== captured.id || installingReady !== undefined)
       return
     installingReady = captured.id
@@ -217,7 +226,7 @@ export function showPendingUpdateToast() {
     }
     installingPresentation = presentation
     toast.loading(<UpdateInstallingTitle />, {
-      id: updateNoticeId(),
+      id: updateNotice.id(),
       description: <UpdateInstallingDescription />,
       duration: Infinity,
       closeButton: false,
@@ -248,7 +257,7 @@ export function showPendingUpdateToast() {
   }
   installingPresentation = undefined
   toast.success(<UpdateReadyTitle />, {
-    id: updateNoticeId(),
+    id: updateNotice.id(),
     description: <UpdateReadyDescription />,
     duration: Infinity,
     closeButton: true,
@@ -258,7 +267,7 @@ export function showPendingUpdateToast() {
     },
     cancel: {
       label: <LaterButtonLabel />,
-      onClick: noticePressed
+      onClick: updateNotice.pressed
     }
   })
 }
@@ -277,13 +286,16 @@ async function restartAfterFailedInstall() {
  *  starts it again, so the launcher cannot be used until it restarts. */
 function showRestartRequired() {
   toast.error(i18n.t("app:_trn_update_failed"), {
-    id: TOAST_ID_CHECKING,
+    id: checkNotice.id(),
     description: t("app:_trn_update_restart_required_description"),
     duration: Infinity,
     closeButton: true,
     action: {
       label: i18n.t("settings:_trn_restart_app"),
-      onClick: restartAfterFailedInstall
+      onClick: (press?: unknown) => {
+        checkNotice.pressed(press)
+        return restartAfterFailedInstall()
+      }
     }
   })
 }
@@ -341,12 +353,11 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
     setPendingUpdateVersion(null)
     setDownloadingVersion("...")
     setDownloadProgress(0)
-    // A failure may take the notice's place instead: a notice closed and
-    // shown again under its id at once is removed a moment later.
-    if (stateData.state !== "error") toast.dismiss(updateNoticeId())
+    // A failure may take over the notice instead of closing it.
+    if (stateData.state !== "error") updateNotice.close()
     // A check in progress leaves the manual download notice up; its result
     // decides whether the offer still stands.
-    if (stateData.state !== "checking") toast.dismiss(TOAST_ID_MANUAL_UPDATE)
+    if (stateData.state !== "checking") manualNotice.close()
   }
   switch (stateData.state) {
     case "idle":
@@ -363,7 +374,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
 
       if (wasManualCheck) {
         toast.success(i18n.t("app:_trn_update_up_to_date"), {
-          id: TOAST_ID_CHECKING,
+          id: checkNotice.id(),
           description: i18n.t("app:_trn_update_latest_version", {
             version: __APP_VERSION__
           }),
@@ -386,7 +397,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
       setPendingUpdateVersion(null)
       setIsCheckingForUpdates(false)
       // A restart notice stays: a later download does not bring the core back.
-      if (!stateData.restartRequired) toast.dismiss(TOAST_ID_CHECKING)
+      if (!stateData.restartRequired) checkNotice.close()
       const wasManualCheck = isManualCheck()
       setIsManualCheck(false)
 
@@ -402,7 +413,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
         // Re-create toast on every progress update to show current progress
         // (somoto doesn't maintain SolidJS reactivity for already-rendered content)
         toast.loading(<DownloadingTitle />, {
-          id: updateNoticeId(),
+          id: updateNotice.id(),
           description: <DownloadProgress />,
           duration: Infinity,
           closeButton: false,
@@ -419,12 +430,13 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
         // closed it; a check the player asks for always answers with it.
         isShowingDownloadToast = true
         toast(<ManualUpdateTitle version={version} />, {
-          id: TOAST_ID_MANUAL_UPDATE,
+          id: manualNotice.id(),
           description: <ManualUpdateDescription />,
           duration: Infinity,
           action: {
             label: <CopyLinkButtonLabel />,
-            onClick: async () => {
+            onClick: async (press?: unknown) => {
+              manualNotice.pressed(press)
               try {
                 await navigator.clipboard.writeText(
                   stateData.updateInfo!.downloadUrl!
@@ -449,7 +461,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
     }
 
     case "downloaded":
-      if (!stateData.restartRequired) toast.dismiss(TOAST_ID_CHECKING)
+      if (!stateData.restartRequired) checkNotice.close()
       setIsCheckingForUpdates(false)
       isShowingDownloadToast = false
 
@@ -480,7 +492,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
           ? i18n.t("app:_trn_update_version", { version })
           : i18n.t("app:_trn_update_check_failed"),
         {
-          id: TOAST_ID_CHECKING,
+          id: checkNotice.id(),
           description: updateErrorText(
             stateData.error,
             "app:_trn_update_unavailable_check_failed_description"
@@ -492,7 +504,10 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
             ? undefined
             : {
                 label: i18n.t("general:_trn_retry"),
-                onClick: () => manualCheckForUpdates(lastReleaseChannel)
+                onClick: (press?: unknown) => {
+                  checkNotice.pressed(press)
+                  return manualCheckForUpdates(lastReleaseChannel)
+                }
               }
         }
       )
@@ -509,7 +524,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
       if (stateData.restartRequired) {
         if (installingPresentation) installingPresentation.reported = true
         installingPresentation = undefined
-        toast.dismiss(updateNoticeId())
+        updateNotice.close()
         showRestartRequired()
         break
       }
@@ -541,11 +556,11 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
           }
         )
 
-      if (!keepReady && !said) toast.dismiss(updateNoticeId())
+      if (!keepReady && !said) updateNotice.close()
       // Said once: the notice above carries the reason, and the button that
       // installs or checks again.
       if (said) {
-        toast.dismiss(TOAST_ID_CHECKING)
+        checkNotice.close()
         break
       }
       // Nothing was downloading or installing: the release server could not
@@ -561,7 +576,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
             : "app:_trn_update_failed"
         ),
         {
-          id: TOAST_ID_CHECKING,
+          id: checkNotice.id(),
           description: installerFailed
             ? t("app:_trn_update_install_failed_description")
             : updateErrorText(
@@ -573,7 +588,10 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
           action: !keepReady
             ? {
                 label: i18n.t("general:_trn_retry"),
-                onClick: () => manualCheckForUpdates(lastReleaseChannel)
+                onClick: (press?: unknown) => {
+                  checkNotice.pressed(press)
+                  return manualCheckForUpdates(lastReleaseChannel)
+                }
               }
             : undefined
         }
@@ -656,7 +674,7 @@ function announceRequestedCheck() {
   setIsCheckingForUpdates(true)
 
   toast.loading(<CheckingTitle />, {
-    id: TOAST_ID_CHECKING,
+    id: checkNotice.id(),
     description: <CheckingDescription />,
     duration: Infinity
   })
@@ -683,7 +701,7 @@ async function requestedCheck(releaseChannel: FEReleaseChannel, older = false) {
       setIsManualCheck(false)
       setIsCheckingForUpdates(false)
       toast.info(i18n.t("app:_trn_update_in_progress"), {
-        id: TOAST_ID_CHECKING,
+        id: checkNotice.id(),
         description: i18n.t("app:_trn_update_in_progress_description"),
         duration: 5000
       })
@@ -694,7 +712,7 @@ async function requestedCheck(releaseChannel: FEReleaseChannel, older = false) {
       setIsManualCheck(false)
       setIsCheckingForUpdates(false)
       toast.info(i18n.t("app:_trn_update_snapshot"), {
-        id: TOAST_ID_CHECKING,
+        id: checkNotice.id(),
         description: i18n.t("app:_trn_update_snapshot_description"),
         duration: 5000
       })
@@ -706,7 +724,7 @@ async function requestedCheck(releaseChannel: FEReleaseChannel, older = false) {
     setIsCheckingForUpdates(false)
 
     toast.error(i18n.t("app:_trn_update_check_failed"), {
-      id: TOAST_ID_CHECKING,
+      id: checkNotice.id(),
       description: i18n.t("app:_trn_update_check_failed_description"),
       duration: 5000
     })
@@ -752,7 +770,7 @@ export const manualCheckForUpdates = async (
   if (older !== null) {
     setIsManualCheck(false)
     setIsCheckingForUpdates(false)
-    toast.dismiss(TOAST_ID_CHECKING)
+    checkNotice.close()
     askOlderRelease({
       version: older,
       channel: releaseChannel,

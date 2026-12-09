@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { noticeAt } from "./updaterNotices.testing"
 import { createRoot } from "solid-js"
 import { EventEmitter } from "node:events"
 import { toast, useSomoto } from "somoto"
@@ -117,14 +118,12 @@ async function fixture(
   }
   await complete(available("2.0.0"))
   const presentation = () =>
-    store.toasts().find((t) => t.id === "updater-downloading") as any
+    store.toasts().find(noticeAt("updater-downloading")) as any
   /** Once the core has stopped, a failed install leaves one notice: the one
    *  that restarts GDLauncher. */
   const expectRestartNoticeAlone = () => {
     expect(presentation()).toBeUndefined()
-    expect(
-      store.toasts().find((t) => t.id === "updater-checking")
-    ).toMatchObject({
+    expect(store.toasts().find(noticeAt("updater-checking"))).toMatchObject({
       type: "error",
       description: "app:_trn_update_restart_required_description",
       duration: Infinity
@@ -461,7 +460,7 @@ it("a thrown dispatch retains admission until its known native download callback
 })
 it("manual ready reopen preserves a pending install presentation, and a real error then asks for a restart", async () => {
   const f = await fixture()
-  toast.dismiss("updater-downloading")
+  toast.dismiss(f.presentation().id)
   await renderer!.manualCheckForUpdates("stable")
   await flush()
   expect(f.presentation().type).toBe("success")
@@ -507,7 +506,7 @@ it("Later stays closed when a later check finds the same update: no download not
   const f = await fixture(),
     token = f.controller.getState().readyUpdate!.id
   expect(f.presentation().type).toBe("success")
-  toast.dismiss("updater-downloading")
+  toast.dismiss(f.presentation().id)
   await flush()
   expect(f.presentation()).toBeUndefined()
   const sent = sentStates()
@@ -539,7 +538,7 @@ it("Later stays closed when a later check finds the same update: no download not
 it("a newer update found by a later check replaces the closed one and is announced", async () => {
   const f = await fixture(),
     token = f.controller.getState().readyUpdate!.id
-  toast.dismiss("updater-downloading")
+  toast.dismiss(f.presentation().id)
   await flush()
   await repeatCheck(f, "2.1.0")
   const ready = f.controller.getState().readyUpdate!
@@ -609,7 +608,7 @@ it("a failed check leaves a ready update whose file is still there", async () =>
 it("the same version published again with another file is a new update, not a repeat", async () => {
   const f = await fixture(),
     token = f.controller.getState().readyUpdate!.id
-  toast.dismiss("updater-downloading")
+  toast.dismiss(f.presentation().id)
   await flush()
   const rebuilt: UpdateInfo = {
     ...info("2.0.0"),
@@ -677,8 +676,7 @@ it("an update whose install failed is announced again when a later check downloa
   f.events.error(Error("Asynchronous install failed"))
   await flush()
   expect(f.controller.getState().readyUpdate!.id).toBe(token)
-  toast.dismiss("updater-downloading")
-  await flush()
+  f.expectRestartNoticeAlone()
   await repeatCheck(f, "2.0.0")
   const ready = f.controller.getState().readyUpdate!
   expect(ready.version).toBe("2.0.0")

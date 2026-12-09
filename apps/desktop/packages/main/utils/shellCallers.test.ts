@@ -319,6 +319,7 @@ it("actual main-window update consumer clears busy/manual state and Copy Link us
       }
     }
   )
+  const place = { id: () => "notice", close() {}, pressed() {} }
   const context: Record<string, unknown> = {
     lastUpdateRevision: -1,
     setHasPendingUpdate() {},
@@ -341,9 +342,9 @@ it("actual main-window update consumer clears busy/manual state and Copy Link us
     toast,
     i18n: { t: (s: string) => s },
     updateErrorText: () => "description",
-    TOAST_ID_CHECKING: "checking",
-    TOAST_ID_MANUAL_UPDATE: "manual",
-    updateNoticeId: () => "download",
+    checkNotice: place,
+    manualNotice: place,
+    updateNotice: place,
     ManualUpdateTitle: "title",
     ManualUpdateDescription: "description",
     CopyLinkButtonLabel: "copy",
