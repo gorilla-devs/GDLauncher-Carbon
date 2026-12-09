@@ -148,7 +148,7 @@ import {
   DATABASE,
   RESTORED_MARKER
 } from "../packages/main/utils/databaseFiles"
-import { backupDateLine } from "../packages/preload/restoreButton"
+import { backupDate } from "../packages/preload/restoreButton"
 import { byTestId, TEST_IDS } from "./helpers/selectors.js"
 import {
   describeLauncherProcesses,
@@ -1159,7 +1159,7 @@ test("the copy the core takes before an update is offered once a newer build lea
     )
     await expect(restoreButton).toBeVisible()
     await expect(restoreButton).toBeEnabled()
-    await expect(fatalScreen).toContainText(backupDateLine(takenAt))
+    await expect(fatalScreen).toContainText(backupDate(takenAt))
 
     // Nothing is restored before the button is pressed.
     expect(fs.readFileSync(dbPath).equals(refused)).toBe(true)

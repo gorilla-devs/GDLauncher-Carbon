@@ -84,7 +84,7 @@ render(() => {
         }
       } else if (coreModule?.type === "backwardsMigration") {
         console.log("Backwards migration detected, showing dedicated UI")
-        window.backwardsMigrationError()
+        window.backwardsMigrationError(coreModule.logs)
         result = new Error("BackwardsMigration")
       } else {
         if (coreModule.logs) {

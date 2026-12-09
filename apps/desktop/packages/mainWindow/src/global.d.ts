@@ -24,7 +24,7 @@ declare global {
       backup?: DatabaseBackup,
       dbRecovery?: DbRecoveryCategory
     ) => void
-    backwardsMigrationError: () => void
+    backwardsMigrationError: (logs?: Log[]) => void
     ipcRenderer: import("electron").IpcRenderer
     report: any
     getAdSize: () => Promise<{

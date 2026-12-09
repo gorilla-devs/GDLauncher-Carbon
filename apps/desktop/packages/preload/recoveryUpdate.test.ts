@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import {
   followRecoveryUpdate,
-  recoveryUpdateCheck,
   updateButtonView,
   updateLinkView,
   type UpdateView
@@ -187,29 +186,6 @@ it("a click before main has answered still checks for updates", async () => {
   await click()
   expect(t.ipc.invoke).toHaveBeenCalledWith("checkForUpdatesFromRecovery")
   expect(t.views.at(-1)).toEqual({ state: "no-update" })
-})
-
-it("the old entry point listens for clicks before main has answered", async () => {
-  const t = setup(async (name) =>
-    name === "getUpdateState"
-      ? new Promise(() => {})
-      : { status: "no-update", currentState: data(2, "no-update") }
-  )
-  const el = () => document.createElement("div")
-  const btn = document.createElement("button")
-  void recoveryUpdateCheck({
-    ipc: t.ipc as any,
-    button: btn,
-    status: el(),
-    progress: el(),
-    bar: el(),
-    idle: "",
-    noUpdate: () => {},
-    oneLine: false
-  })
-  btn.click()
-  await new Promise((r) => setTimeout(r, 0))
-  expect(t.ipc.invoke).toHaveBeenCalledWith("checkForUpdatesFromRecovery")
 })
 
 const rows: {

@@ -3,18 +3,15 @@ import type {
   RestoreRecoveryOutcome
 } from "../main/utils/databaseRestore"
 /**
- * The line under Restore Previous Database: the backup's date, and what a
- * restore leaves out. The date is written in English, as the sentence around
- * it is, whatever the system language ("25 Nov 2026"), in the viewer's time
- * zone.
+ * The backup's day on the Restore button, in English as the label around it is,
+ * whatever the system language ("25 Nov 2026"), in the viewer's time zone.
  */
-export function backupDateLine(takenAt: number): string {
-  const date = new Date(takenAt).toLocaleDateString("en-GB", {
+export function backupDate(takenAt: number): string {
+  return new Date(takenAt).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric"
   })
-  return `Copy from ${date}. Sign-ins and settings changed since then are not included.`
 }
 /** The same for Recover Database on the startup screen of an interrupted restore. */
 export function recoverRestoreClick(

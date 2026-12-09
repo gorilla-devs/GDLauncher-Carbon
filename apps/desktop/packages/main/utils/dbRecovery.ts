@@ -32,37 +32,5 @@ export function dbResetOffered(category?: DbRecoveryCategory): boolean {
     category !== "locked" && category !== "access" && category !== "storage"
   )
 }
-/**
- * The advice at the top of the startup error screen. `backupOffered`: the
- * screen offers Restore Previous Database.
- */
-export function dbRecoveryAdvice(
-  category?: DbRecoveryCategory,
-  backupOffered = false
-): string {
-  switch (category) {
-    case "locked":
-      return "Another operation may hold a database lock. Wait for it to finish, then Restart."
-    case "access":
-      return "The database cannot be accessed. Check path availability, permissions and read-only storage, then Restart."
-    case "storage":
-      return "SQLite reported a storage or I/O failure. Check free space and storage availability, then Restart."
-    case "corruption":
-      return "SQLite reported corrupt or non-database bytes. Preserve the recovery files and contact support; a last-resort reset creates a fresh database."
-    case "version":
-      return "Database history differs from this build. Use a compatible launcher version or contact support before resetting metadata."
-    case "downgrade":
-      return backupOffered
-        ? "A newer GDLauncher changed the database and this version could not change it back. Restore the previous database, or go back to the newer version."
-        : "A newer GDLauncher changed the database and this version could not change it back. Go back to the newer version."
-    case "interrupted_restore":
-      return "A database restore did not finish, so GDLauncher will not open the database until its files are back together. Choose Recover Database below. It checks every file and changes nothing it cannot verify."
-    case "unknown":
-      return "Database initialization failed without a known cause. Restart, check for updates, or inspect the database folder with support before resetting metadata."
-    default:
-      return "Restart and check for updates first. Reset is a last resort for database metadata and may not resolve this failure."
-  }
-}
 /** How long a reset or restore keeps its copy of the database once the launcher starts cleanly. */
 export const RECOVERY_COPY_DAYS = 30
-export const RESET_WARNING = `You'll need to sign in again. Active accounts, settings, preferences, Java configuration and library metadata return to defaults. Servers this version of GDLauncher has listed before come back from their folders with their settings. Instance, world, addon and server directories on disk remain. A complete recovery copy of existing database files is retained for manual recovery for ${RECOVERY_COPY_DAYS} days, so the drive needs room for it; it is not automatically merged or guaranteed healthy.`
