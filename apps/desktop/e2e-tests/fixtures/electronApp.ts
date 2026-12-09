@@ -101,8 +101,8 @@ export interface LaunchOptions {
  *
  * The returned `pageErrors` array collects every uncaught renderer exception
  * for the page's whole life: an error thrown outside Solid's error boundary
- * — in an event handler, or an unhandled rejection — never mounts
- * `#appFatalCrashState`, so nothing else would ever observe it. Collecting
+ * — in an event handler, or an unhandled rejection — never draws the
+ * startup error screen, so nothing else would ever observe it. Collecting
  * into an array and letting the caller assert on it in a test body is the
  * pattern Playwright recommends over throwing from inside the listener,
  * which does not reliably propagate to the runner as a failed assertion.

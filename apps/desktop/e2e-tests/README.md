@@ -1310,14 +1310,17 @@ discriminate a real failure state rather than passing by construction — a
 version of this suite whose recovery assertions were unconditionally true
 would still fail this one.
 
-Two further tests click a real recovery-screen button rather than only
+Three further tests click a real recovery-screen button rather than only
 asserting its presence: one drives "Restart" and confirms a brand-new OS
 process for the app/core binary actually appeared (not just that the
-handler's log line printed); the other drives "Reset Database & Restart" and
-confirms the seeded database file is genuinely gone from disk afterward.
+handler's log line printed); one drives "Reset database", confirms the
+question that replaces the case, and confirms the seeded database file is
+genuinely gone from disk afterward; the last has the core write a real backup
+before an update, refuses the database, and presses "Restore the copy from
+<date>", then checks that the backup is back in place.
 
-**The one deliberate omission.** The "Restore Previous Database" rung is
-asserted **absent**, never exercised. It renders only when a refusal line
+**Where Restore is asserted absent.** In the per-state tests the "Restore the
+copy" button is asserted **absent**. It renders only when a refusal line
 (`BACKWARDS_MIGRATION`, `DB_DIVERGED` or `DB_DOWNGRADE_FAILED`) names a
 backup the core can open, as `|<absolute path>|<taken at, ms>` after the
 event: one of the per-channel `gdl_conf.backup-<channel>.db` files beside the
@@ -1326,12 +1329,11 @@ database, dated, that this build opens without undo scripts (`backup.rs`'s
 `dbSeed.ts` writes such a backup, and `seedDatabase` removes any backup and
 restore record (`gdl_conf.restored.json`) an earlier run left, so the
 refusal lines carry no offer. With an offer, `BACKWARDS_MIGRATION` shows the
-fatal screen with the restore step instead of its own screen. Exercising the
-step end to end needs a seed that writes a dated, usable backup beside a
-database the build refuses; until one exists, the screen and the restore are
-covered by the desktop unit tests (`loading.test.ts`,
-`databaseRestoreBackup.test.ts`). The test asserts this rung's absence
-explicitly rather than skipping the check.
+fatal screen with Restore instead of its own screen. The per-state tests
+assert the absence explicitly rather than skipping the check; the restore
+test above is the one with an offer, and the screen's cases are also covered
+by the desktop unit tests (`loading.test.ts`,
+`databaseRestoreBackup.test.ts`).
 
 ### Correction: `DB_DOWNGRADED` needs a breaking tail, not an "additive" one
 

@@ -9,12 +9,16 @@ test.describe("Init", () => {
 
     await page.waitForSelector("#root")
 
-    // The crash screen replaces the app entirely, so its absence is the real
-    // assertion — #root renders either way.
-    expect(await page.$("#appFatalCrashState")).toBeNull()
+    // The startup error screen covers the app entirely, so its absence is
+    // the real assertion — #root renders either way. Checked once the login
+    // page shows, when the core's startup result is in.
+    await expect(page.locator("#auth-flow")).toBeVisible()
+    await expect(
+      page.locator("#appFatalCrash [data-recovery-screen]")
+    ).toHaveCount(0)
     expect(await page.title()).toBe("GDLauncher Carbon")
-    // An uncaught exception outside Solid's error boundary never mounts
-    // #appFatalCrashState, so this is what actually catches it.
+    // An uncaught exception the window's error handlers miss draws no
+    // screen, so this is what catches it.
     expect(pageErrors).toEqual([])
   })
 

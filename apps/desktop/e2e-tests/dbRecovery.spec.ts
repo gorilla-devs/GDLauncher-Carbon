@@ -18,9 +18,9 @@
  * asserting only the UI would pass if the shell happened to guess right for
  * the wrong reason. Every state test below checks both.
  *
- * **Half 1's real channel, and why it isn't `app.process().stdout`.** The
- * brief for this task points at `fixtures/electronApp.ts` for an
- * already-captured core stdout to reuse. That capture (`launchApp`'s
+ * **Half 1's real channel, and why it isn't `app.process().stdout`.**
+ * `fixtures/electronApp.ts` already captures the core's stdout. That
+ * capture (`launchApp`'s
  * `stdout` array, piping `app.process().stdout`) turns out to be racy for
  * exactly the events this file cares about most: `loadCoreModule()` spawns
  * the core at Electron main's *module scope* (`main/index.ts`), which runs
@@ -52,20 +52,24 @@
  * confirmed by reading `loading.ts`, `recoveryScreen.ts` and `main.tsx`,
  * not assumed. Neither `helpers/selectors.ts` anchor hazard applies here:
  * there is no `@gd/ui` component to spread props onto (hazard 1), and this
- * code path never goes near `FilterSidebar` (hazard 2). Every `data-testid` this task adds was
- * read back from the real running app's DOM, not
- * inferred from the template source.
+ * code path never goes near `FilterSidebar` (hazard 2). Every `data-testid`
+ * used here was read back from the real running app's DOM, not inferred
+ * from the template source.
  *
  * **Six seedable states, six different outcomes:**
  *
- * | Seed                  | `_STATUS_:` event      | UI                                     |
- * |------------------------|-------------------------|-----------------------------------------|
- * | `DB_CORRUPT`           | `DB_CORRUPT`             | fatal screen, no Restore, Restart as a link |
- * | `BACKWARDS_MIGRATION`  | `BACKWARDS_MIGRATION`    | the newer-database screen — Check for updates first, no Restart, no Restore |
- * | `DB_DIVERGED`          | `DB_DIVERGED`            | fatal screen, no Restore (see below), no Restart: Check for updates first |
- * | `DB_DOWNGRADE_FAILED`  | `DB_DOWNGRADE_FAILED`    | fatal screen, no Restore (see below), no Restart: Check for updates first |
- * | `DB_DOWNGRADED`        | `DB_DOWNGRADED`          | *no* recovery screen — non-fatal, boots normally |
- * | `DB_MIGRATION_FAILED`  | `DB_MIGRATION_FAILED`    | fatal screen, no Restore, Restart GDLauncher first |
+ * The seed and the `_STATUS_:` event share one name. What each one shows:
+ *
+ * - `DB_CORRUPT`: the fatal screen, no Restore, Restart as a link.
+ * - `BACKWARDS_MIGRATION`: the newer-database screen. Check for updates
+ *   first, no Restart, no Restore.
+ * - `DB_DIVERGED`: the fatal screen, no Restore (see below), no Restart.
+ *   Check for updates first.
+ * - `DB_DOWNGRADE_FAILED`: the fatal screen, no Restore (see below), no
+ *   Restart. Check for updates first.
+ * - `DB_DOWNGRADED`: *no* recovery screen. Non-fatal, it boots normally.
+ * - `DB_MIGRATION_FAILED`: the fatal screen, no Restore, Restart
+ *   GDLauncher first.
  *
  * A seventh test seeds nothing — a genuinely healthy, unseeded first launch
  * — and asserts every one of those same checks goes negative against it
@@ -219,8 +223,9 @@ function stdoutText(launched: Launched): string {
 
 /**
  * Polls the already-captured stdout (see the module doc comment — reliable
- * for a line logged well after the app is fully up) for `needle`. Bounded so a line that never arrives is a real,
- * diagnosable timeout rather than eating the whole 15-minute test ceiling.
+ * for a line logged well after the app is fully up) for `needle`. Bounded so
+ * a line that never arrives is a real, diagnosable timeout rather than eating
+ * the whole 15-minute test ceiling.
  *
  * A hand-rolled poll rather than `expect.poll` deliberately: Playwright's
  * `message` option for `expect.poll` is a fixed string evaluated once, up
@@ -287,15 +292,42 @@ async function launchAgainstHarness(
  * `DB_DOWNGRADE_FAILED` without a backup), and there Check for updates is
  * the primary button instead. `DB_MIGRATION_FAILED`'s seed is a schema
  * collision, not a refused 2024 history (`|history`), so Restart stays.
+ * `headline` is the one `recoveryCases.ts` gives the event's category.
  */
-const FATAL_STATES: { seed: SeedState; event: string; restart: boolean }[] = [
-  { seed: "DB_CORRUPT", event: "DB_CORRUPT", restart: true },
-  { seed: "DB_DIVERGED", event: "DB_DIVERGED", restart: false },
-  { seed: "DB_DOWNGRADE_FAILED", event: "DB_DOWNGRADE_FAILED", restart: false },
-  { seed: "DB_MIGRATION_FAILED", event: "DB_MIGRATION_FAILED", restart: true }
+const VERSION_HEADLINE = "This version can't open your data"
+const FATAL_STATES: {
+  seed: SeedState
+  event: string
+  restart: boolean
+  headline: string
+}[] = [
+  {
+    seed: "DB_CORRUPT",
+    event: "DB_CORRUPT",
+    restart: true,
+    headline: "The database is damaged"
+  },
+  {
+    seed: "DB_DIVERGED",
+    event: "DB_DIVERGED",
+    restart: false,
+    headline: VERSION_HEADLINE
+  },
+  {
+    seed: "DB_DOWNGRADE_FAILED",
+    event: "DB_DOWNGRADE_FAILED",
+    restart: false,
+    headline: VERSION_HEADLINE
+  },
+  {
+    seed: "DB_MIGRATION_FAILED",
+    event: "DB_MIGRATION_FAILED",
+    restart: true,
+    headline: "GDLauncher couldn't open its database"
+  }
 ]
 
-for (const { seed, event, restart } of FATAL_STATES) {
+for (const { seed, event, restart, headline } of FATAL_STATES) {
   // Playwright's test callback always takes the fixtures object first; none
   // of this file's tests use the shared fixtures (each manages its own
   // harness/app lifecycle — see the module doc comment) — only the plain
@@ -328,6 +360,7 @@ for (const { seed, event, restart } of FATAL_STATES) {
       await expect(
         page.locator(byTestId(TEST_IDS.recoveryBackwardsMigrationScreen))
       ).toHaveCount(0)
+      await expect(page.locator("#recovery-headline")).toHaveText(headline)
 
       // The error detail box names the exact event `main/index.ts` resolved
       // — proves the shell parsed *this* event, not merely "some" fatal one.
@@ -410,6 +443,9 @@ test("seeding BACKWARDS_MIGRATION drives the dedicated version-mismatch screen, 
       byTestId(TEST_IDS.recoveryBackwardsMigrationScreen)
     )
     await expect(backwardsScreen).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator("#recovery-headline")).toHaveText(
+      VERSION_HEADLINE
+    )
 
     // Proves the shell picked the *right* screen, not just *a* screen: the
     // fatal screen's container, Restart and Restore must be genuinely
@@ -460,11 +496,10 @@ test("seeding DB_DOWNGRADED is non-fatal: the core emits it and the app boots no
     const { page } = launched
 
     // Half 1: the core still reports the event — read off the `logs`
-    // `getCoreModule()` now carries on the *success* path too (this task's
-    // one addition to `main/index.ts` beyond the recovery-screen anchors;
-    // see the module doc comment for why this state specifically needed
-    // it: nothing else threads a non-fatal status line anywhere
-    // observable once startup moves on to READY).
+    // `getCoreModule()` now carries on the *success* path too (see the
+    // module doc comment for why this state specifically needed it: nothing
+    // else threads a non-fatal status line anywhere observable once startup
+    // moves on to READY).
     const coreResult = await getCoreModuleResult(page)
     expect(coreResult.type, "getCoreModule().type").toBe("success")
     expect(
@@ -587,8 +622,9 @@ test("a genuinely healthy, unseeded first launch reports success and none of the
  * used by this suite's CI matrix). Windows has no command-line-matching
  * equivalent readily available, so `tasklist` filters by image name (the
  * basename) instead — coarser than `pgrep -f`, but the recovery-screen
- * binaries (`GDLauncher.exe`, `core_module.exe`) are only a coarse cleanup inventory. Neither same-binary matching nor a new
- * PID proves this harness relaunched; the Restart oracle uses owned markers.
+ * binaries (`GDLauncher.exe`, `core_module.exe`) are only a coarse cleanup
+ * inventory. Neither same-binary matching nor a new PID proves this harness
+ * relaunched; the Restart oracle uses owned markers.
  */
 function pidsForBinary(binaryPath: string): number[] {
   if (process.platform === "win32") {
@@ -636,8 +672,8 @@ function pidsForBinary(binaryPath: string): number[] {
  * only twice in this file — see the module doc comment) unavoidably leaves
  * that sibling running. This sweeps up anything matching the app or core
  * binary path that was not part of `before` (the pre-*launch* snapshot, not
- * the outgoing main identity `waitForRelaunchMain` uses — this function's job is
- * "nothing from this whole test is still running", a superset of "the
+ * the outgoing main identity `waitForRelaunchMain` uses — this function's
+ * job is "nothing from this whole test is still running", a superset of "the
  * relaunch sibling specifically"), so a real test run does not leave an idle
  * GUI process behind on a developer's own machine.
  *
