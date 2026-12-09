@@ -343,7 +343,7 @@ it("actual main-window update consumer clears busy/manual state and Copy Link us
     updateErrorText: () => "description",
     TOAST_ID_CHECKING: "checking",
     TOAST_ID_MANUAL_UPDATE: "manual",
-    TOAST_ID_DOWNLOADING: "download",
+    updateNoticeId: () => "download",
     ManualUpdateTitle: "title",
     ManualUpdateDescription: "description",
     CopyLinkButtonLabel: "copy",

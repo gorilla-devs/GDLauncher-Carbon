@@ -12,6 +12,19 @@ import type {
 
 const TOAST_ID_CHECKING = "updater-checking"
 const TOAST_ID_DOWNLOADING = "updater-downloading"
+// The toast library closes a notice whose button was pressed, and for a
+// moment after that it also removes whatever is shown under that notice's id:
+// the installing notice, the question's answer, a failure. So what follows a
+// press is a new notice, under an id of its own.
+let pressedNotices = 0
+const updateNoticeId = () =>
+  pressedNotices
+    ? `${TOAST_ID_DOWNLOADING}-${pressedNotices}`
+    : TOAST_ID_DOWNLOADING
+/** `press` is the click the toast library hands to a button's action. */
+const noticePressed = (press?: unknown) => {
+  if (press) pressedNotices++
+}
 const TOAST_ID_MANUAL_UPDATE = "updater-manual-update"
 
 export const [supportsAutoUpdate, setSupportsAutoUpdate] = createSignal(false)
@@ -147,7 +160,7 @@ function installationFailure(message: string, captured: InstallPresentation) {
   if (installingPresentation === captured) installingPresentation = undefined
   captured.reported = true
   toast.error(t("app:_trn_update_failed"), {
-    id: TOAST_ID_DOWNLOADING,
+    id: updateNoticeId(),
     description: message,
     duration: 8000,
     closeButton: true,
@@ -157,14 +170,18 @@ function installationFailure(message: string, captured: InstallPresentation) {
         ? { label: <InstallButtonLabel />, onClick: captured.retry }
         : {
             label: i18n.t("general:_trn_retry"),
-            onClick: () => manualCheckForUpdates(lastReleaseChannel)
+            onClick: (press?: unknown) => {
+              noticePressed(press)
+              return manualCheckForUpdates(lastReleaseChannel)
+            }
           }
   })
 }
 export function showPendingUpdateToast() {
   const captured = pendingReady
   if (!captured || installingPresentation?.id === captured.id) return
-  const install = async () => {
+  const install = async (press?: unknown) => {
+    noticePressed(press)
     if (pendingReady?.id !== captured.id || installingReady !== undefined)
       return
     installingReady = captured.id
@@ -185,7 +202,7 @@ export function showPendingUpdateToast() {
     }
     installingPresentation = presentation
     toast.loading(<UpdateInstallingTitle />, {
-      id: TOAST_ID_DOWNLOADING,
+      id: updateNoticeId(),
       description: <UpdateInstallingDescription />,
       duration: Infinity,
       closeButton: false,
@@ -216,7 +233,7 @@ export function showPendingUpdateToast() {
   }
   installingPresentation = undefined
   toast.success(<UpdateReadyTitle />, {
-    id: TOAST_ID_DOWNLOADING,
+    id: updateNoticeId(),
     description: <UpdateReadyDescription />,
     duration: Infinity,
     closeButton: true,
@@ -226,7 +243,7 @@ export function showPendingUpdateToast() {
     },
     cancel: {
       label: <LaterButtonLabel />,
-      onClick: () => {}
+      onClick: noticePressed
     }
   })
 }
@@ -308,7 +325,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
     setPendingUpdateVersion(null)
     setDownloadingVersion("...")
     setDownloadProgress(0)
-    toast.dismiss(TOAST_ID_DOWNLOADING)
+    toast.dismiss(updateNoticeId())
     // A check in progress leaves the manual download notice up; its result
     // decides whether the offer still stands.
     if (stateData.state !== "checking") toast.dismiss(TOAST_ID_MANUAL_UPDATE)
@@ -367,7 +384,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
         // Re-create toast on every progress update to show current progress
         // (somoto doesn't maintain SolidJS reactivity for already-rendered content)
         toast.loading(<DownloadingTitle />, {
-          id: TOAST_ID_DOWNLOADING,
+          id: updateNoticeId(),
           description: <DownloadProgress />,
           duration: Infinity,
           closeButton: false,
