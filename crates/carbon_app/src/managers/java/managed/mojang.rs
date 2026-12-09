@@ -517,10 +517,9 @@ impl Managed for MojangRuntime {
         .await;
 
         if result.is_err()
-            && let Err(e) = std::fs::remove_dir_all(&install_root)
-            && e.kind() != std::io::ErrorKind::NotFound
+            && let Err(e) = super::set_aside::remove_java_folder(&install_root)
         {
-            tracing::warn!("Could not clean up unusable managed JRE at {install_root:?}: {e}");
+            tracing::warn!("Could not clean up unusable managed JRE at {install_root:?}: {e:#}");
         }
 
         result

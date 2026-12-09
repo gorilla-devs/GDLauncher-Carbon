@@ -364,6 +364,21 @@ async fn start_router(
         tracing::warn!("Not linking the Java profiles until the Java defaults are migrated");
     }
 
+    // What a Java delete or reinstall set aside and could not delete then,
+    // before anything can set a Java aside again.
+    let managed_javas = app
+        .settings_manager()
+        .runtime_path
+        .get_managed_javas()
+        .to_path();
+    if let Err(error) = tokio::task::spawn_blocking(move || {
+        crate::managers::java::managed::set_aside::sweep(&managed_javas)
+    })
+    .await
+    {
+        tracing::warn!("Could not clear the Javas set aside: {error}");
+    }
+
     let t = std::time::Instant::now();
     crate::managers::java::JavaManager::scan_and_sync(
         &app.db,

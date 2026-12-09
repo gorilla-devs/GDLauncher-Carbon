@@ -818,6 +818,44 @@ mod tests {
         );
     }
 
+    /// On Windows a Java another program runs on cannot be deleted whole:
+    /// Remove (and Update's removal of the old build) used to stop halfway
+    /// and leave a Java that no longer ran but stayed listed. It now
+    /// refuses, and the Java stays whole and listed.
+    #[tokio::test]
+    async fn a_java_another_program_uses_is_kept_whole() {
+        let Fixture { app, .. } = fixture().await;
+        let old_path = entry_path(&app.app, "m21-old").await;
+        let root = app
+            .settings_manager()
+            .runtime_path
+            .get_managed_javas()
+            .to_path();
+        let folder = root.join(
+            Path::new(&old_path)
+                .strip_prefix(&root)
+                .unwrap()
+                .components()
+                .next()
+                .unwrap(),
+        );
+        crate::managers::java::managed::set_aside::refusals::refuse(&folder);
+
+        let error = delete_java(&app.app, "m21-old").await.unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            crate::managers::java::managed::set_aside::IN_USE
+        );
+        assert!(Path::new(&old_path).exists());
+        assert!(
+            java_repo::get_java_by_id(&app.db, "m21-old")
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
     #[tokio::test]
     async fn unpin_managed_java_removes_only_that_pin() {
         let app = test_app(vec![]).await;

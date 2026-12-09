@@ -373,9 +373,12 @@ impl ManagerRef<'_, JavaManager> {
 
                 let managed_java_dir = root_managed_path.join(managed_java_dir_name);
 
-                if managed_java_dir.exists() {
-                    std::fs::remove_dir_all(managed_java_dir)?;
-                }
+                // Whole or not at all: a Java another program runs on is
+                // refused, not half deleted.
+                tokio::task::spawn_blocking(move || {
+                    managed::set_aside::remove_java_folder(&managed_java_dir)
+                })
+                .await??;
 
                 let id = java_id.clone();
                 java_repo::delete_java(&self.app.db, &id).await?;

@@ -103,6 +103,76 @@ mod tests {
             );
         }
     }
+    fn archive_of(dir: &Path, files: &[(&str, &[u8])]) -> zip::ZipArchive<std::fs::File> {
+        use std::io::Write;
+        let path = dir.join("build.zip");
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for (name, bytes) in files {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+        zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap()
+    }
+
+    fn installed(base: &Path) -> PathBuf {
+        let install = base.join("zulu17");
+        std::fs::create_dir_all(install.join("bin")).unwrap();
+        std::fs::write(install.join("bin").join("java"), b"old").unwrap();
+        std::fs::write(install.join("stale"), b"old").unwrap();
+        install
+    }
+
+    /// Unpacking a Java again (Play does it with Java on Automatic when the
+    /// installed one fails its check) used to write over the Java in place
+    /// and delete it all on a failed check; on Windows, with a program on
+    /// it, it stopped halfway. A Java another program runs on is now left
+    /// untouched.
+    #[test]
+    fn unpacking_again_over_a_java_in_use_touches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("managed");
+        let install = installed(&base);
+        let archive = archive_of(dir.path(), &[("zulu17/bin/java", b"new")]);
+        super::super::set_aside::refusals::refuse(&install);
+        let (progress, _watching) = tokio::sync::watch::channel(Step::default());
+
+        let error = unpack(archive, &base, "zulu17.zip", &progress).unwrap_err();
+
+        assert_eq!(error.to_string(), super::super::set_aside::IN_USE);
+        assert_eq!(
+            std::fs::read(install.join("bin").join("java")).unwrap(),
+            b"old"
+        );
+        assert_eq!(std::fs::read(install.join("stale")).unwrap(), b"old");
+    }
+
+    /// Otherwise it unpacks into an empty folder, and a failed check puts
+    /// the earlier Java back.
+    #[test]
+    fn unpacking_again_starts_empty_and_a_failure_puts_the_java_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("managed");
+        let install = installed(&base);
+        let archive = archive_of(dir.path(), &[("zulu17/bin/java", b"new")]);
+        let (progress, _watching) = tokio::sync::watch::channel(Step::default());
+
+        let (java, root, previous) = unpack(archive, &base, "zulu17.zip", &progress).unwrap();
+
+        assert_eq!(root, install);
+        assert_eq!(std::fs::read(&java).unwrap(), b"new");
+        assert!(!install.join("stale").exists());
+        super::super::set_aside::settle(previous, &root, false);
+        assert_eq!(
+            std::fs::read(install.join("bin").join("java")).unwrap(),
+            b"old"
+        );
+        assert_eq!(std::fs::read(install.join("stale")).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 1);
+    }
+
     #[tokio::test]
     async fn managed_frozen_probe_preserves_existing_install() {
         cleanup_case("freeze").await;
@@ -202,9 +272,9 @@ async fn validate_managed_install<G: JavaChecker + Send + Sync>(
             // fail every launch — the size-based skip in the extraction loop never
             // re-writes an existing same-size file, so it can't self-heal. Remove
             // the install directory to force a clean re-download on the next try.
-            if let Err(rm) = std::fs::remove_dir_all(install_root) {
+            if let Err(rm) = super::set_aside::remove_java_folder(install_root) {
                 tracing::warn!(
-                    "Could not clean up unusable managed JRE at {:?}: {}",
+                    "Could not clean up unusable managed JRE at {:?}: {:#}",
                     install_root,
                     rm
                 );
@@ -333,139 +403,19 @@ impl Managed for AzulZulu {
 
             let progress_report_clone = progress_report.clone();
             let version_name = build.name.clone();
-            let (main_binary_path, install_root) = spawn_blocking(move || {
-                let total_archive_files = archive.len() as u64;
-
-                let root_dir = {
-                    let root: PathBuf = archive
-                        .by_index(0)?
-                        .enclosed_name()
-                        .ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "Invalid zip. Cannot get enclosed name for item 0 of zip"
-                            )
-                        })?
-                        .to_owned();
-
-                    single_root_component(&root)?
-                };
-
-                let is_single_root_dir = archive.file_names().all(|file_name| {
-                    let path = Path::new(file_name);
-                    let Some(os_str) = path.components().next() else {
-                        return false;
-                    };
-                    os_str.as_os_str() == root_dir
-                });
-
-                let java_managed_path = if is_single_root_dir {
-                    base_managed_java_path.to_path()
-                } else {
-                    let removed_extension = PathBuf::from(version_name).with_extension("");
-                    base_managed_java_path.to_path().join(removed_extension)
-                };
-
-                // Directory to wipe if this install turns out unusable. Always a
-                // per-install subdirectory (base/<root_dir> in the single-root case,
-                // where java_managed_path is the managed-javas root itself), never
-                // the managed-javas root, so cleanup can't take out other JREs.
-                let install_root = if is_single_root_dir {
-                    java_managed_path.join(&root_dir)
-                } else {
-                    java_managed_path.clone()
-                };
-
-                std::fs::create_dir_all(&java_managed_path).with_context(|| {
-                    format!("Could not create directory: {:?}", &java_managed_path)
-                })?;
-
-                let mut main_binary_path = None;
-
-                for i in 0..archive.len() {
-                    let mut file = archive.by_index(i)?;
-                    let outpath = match file.enclosed_name() {
-                        Some(path) => Path::new(&java_managed_path).join(path),
-                        None => continue,
-                    };
-
-                    // Skip symlink entries. The JRE zip ships convenience aliases
-                    // (e.g. bin -> zulu-.../Contents/Home/bin) as symlinks whose body
-                    // is just the target-path text; writing that as a regular file
-                    // corrupts the tree. The real bin/java is a regular file, so this
-                    // must run before main-binary detection to avoid selecting a link.
-                    if file
-                        .unix_mode()
-                        .is_some_and(|mode| mode & 0o170000 == 0o120000)
-                    {
-                        continue;
-                    }
-
-                    if (*file.name()).ends_with("bin/java")
-                        || (*file.name()).ends_with("bin/java.exe")
-                    {
-                        main_binary_path = Some(outpath.clone());
-                    }
-
-                    if (*file.name()).ends_with('/') {
-                        std::fs::create_dir_all(&outpath)?;
-                    } else {
-                        if let Some(p) = outpath.parent() {
-                            if !p.exists() {
-                                std::fs::create_dir_all(p).map_err(|err| {
-                                    anyhow::anyhow!("Can't create directory {:?} - {}", p, err)
-                                })?;
-                            }
-                        }
-
-                        if !outpath.exists() || file.size() != outpath.metadata()?.len() {
-                            let mut outfile = std::fs::File::create(&outpath).map_err(|err| {
-                                anyhow::anyhow!("Can't create file {:?} - {}", outpath, err)
-                            })?;
-
-                            std::io::copy(&mut file, &mut outfile).map_err(|err| {
-                                anyhow::anyhow!(
-                                    "Can't copy file {} -> {:?} - {}",
-                                    file.name(),
-                                    outpath,
-                                    err
-                                )
-                            })?;
-                        }
-                    }
-
-                    // Get and Set permissions
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-
-                        if let Some(mode) = file.unix_mode() {
-                            std::fs::set_permissions(
-                                &outpath,
-                                std::fs::Permissions::from_mode(mode),
-                            )
-                            .map_err(|err| {
-                                anyhow::anyhow!(
-                                    "Can't set file permission on {} - {}",
-                                    file.name(),
-                                    err
-                                )
-                            })?;
-                        }
-                    }
-
-                    progress_report_clone.send(Step::Extracting(i as u64, total_archive_files))?;
-                }
-
-                let main_binary_path =
-                    main_binary_path.ok_or_else(|| anyhow::anyhow!("No main binary found"))?;
-
-                Ok::<_, anyhow::Error>((main_binary_path, install_root))
+            let (main_binary_path, install_root, previous) = spawn_blocking(move || {
+                unpack(
+                    archive,
+                    &base_managed_java_path.to_path(),
+                    &version_name,
+                    &progress_report_clone,
+                )
             })
             .await??;
 
             progress_report.send(Step::Done)?;
 
-            Ok::<_, anyhow::Error>((main_binary_path, install_root))
+            Ok::<_, anyhow::Error>((main_binary_path, install_root, previous))
         };
 
         let delete = std::fs::remove_file(&downloadable.path);
@@ -474,14 +424,166 @@ impl Managed for AzulZulu {
             tracing::warn!("Could not delete downloaded file: {}", e);
         }
 
-        let (main_binary_path, install_root) = result?;
+        let (main_binary_path, install_root, previous) = result?;
         let main_binary_path = match dunce::canonicalize(&main_binary_path) {
             Ok(p) => p,
             Err(_) => main_binary_path,
         };
 
-        validate_managed_install(db, java_checker, &main_binary_path, &install_root).await
+        let validated =
+            validate_managed_install(db, java_checker, &main_binary_path, &install_root).await;
+        // The new unpack stays when it checked out, or when the check could
+        // not tell; then the earlier one goes. Otherwise it comes back.
+        let kept = match &validated {
+            Ok(_) => true,
+            Err(error) => crate::managers::java::java_checker::validation_inconclusive(error),
+        };
+        spawn_blocking(move || super::set_aside::settle(previous, &install_root, kept)).await?;
+        validated
     }
+}
+
+/// Unpacks a downloaded Azul archive into the managed Javas folder `base`:
+/// its `java`, the folder to delete should it turn out unusable, and the
+/// earlier unpack of this Java set aside, if there was one.
+fn unpack(
+    mut archive: zip::ZipArchive<std::fs::File>,
+    base: &Path,
+    version_name: &str,
+    progress_report: &Sender<Step>,
+) -> anyhow::Result<(PathBuf, PathBuf, Option<super::set_aside::SetAside>)> {
+    let total_archive_files = archive.len() as u64;
+
+    let root_dir = {
+        let root: PathBuf = archive
+            .by_index(0)?
+            .enclosed_name()
+            .ok_or_else(|| {
+                anyhow::anyhow!("Invalid zip. Cannot get enclosed name for item 0 of zip")
+            })?
+            .to_owned();
+
+        single_root_component(&root)?
+    };
+
+    let is_single_root_dir = archive.file_names().all(|file_name| {
+        let path = Path::new(file_name);
+        let Some(os_str) = path.components().next() else {
+            return false;
+        };
+        os_str.as_os_str() == root_dir
+    });
+
+    let java_managed_path = if is_single_root_dir {
+        base.to_path_buf()
+    } else {
+        let removed_extension = PathBuf::from(version_name).with_extension("");
+        base.join(removed_extension)
+    };
+
+    // Directory to wipe if this install turns out unusable. Always a
+    // per-install subdirectory (base/<root_dir> in the single-root case,
+    // where java_managed_path is the managed-javas root itself), never
+    // the managed-javas root, so cleanup can't take out other JREs.
+    let install_root = if is_single_root_dir {
+        java_managed_path.join(&root_dir)
+    } else {
+        java_managed_path.clone()
+    };
+
+    // An earlier unpack of this Java is set aside first, so this one starts
+    // from an empty folder and a failed one can put it back. A Java another
+    // program runs on cannot be set aside on Windows: refused, untouched.
+    let previous = super::set_aside::set_aside(&install_root)?;
+    match extract(
+        &mut archive,
+        &java_managed_path,
+        total_archive_files,
+        progress_report,
+    ) {
+        Ok(main_binary_path) => Ok((main_binary_path, install_root, previous)),
+        Err(error) => {
+            super::set_aside::settle(previous, &install_root, false);
+            Err(error)
+        }
+    }
+}
+
+/// Unpacks `archive` into `java_managed_path` and returns its `java`.
+fn extract(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    java_managed_path: &Path,
+    total_archive_files: u64,
+    progress_report: &Sender<Step>,
+) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(&java_managed_path)
+        .with_context(|| format!("Could not create directory: {:?}", &java_managed_path))?;
+
+    let mut main_binary_path = None;
+
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i)?;
+        let outpath = match file.enclosed_name() {
+            Some(path) => Path::new(&java_managed_path).join(path),
+            None => continue,
+        };
+
+        // Skip symlink entries. The JRE zip ships convenience aliases
+        // (e.g. bin -> zulu-.../Contents/Home/bin) as symlinks whose body
+        // is just the target-path text; writing that as a regular file
+        // corrupts the tree. The real bin/java is a regular file, so this
+        // must run before main-binary detection to avoid selecting a link.
+        if file
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            continue;
+        }
+
+        if (*file.name()).ends_with("bin/java") || (*file.name()).ends_with("bin/java.exe") {
+            main_binary_path = Some(outpath.clone());
+        }
+
+        if (*file.name()).ends_with('/') {
+            std::fs::create_dir_all(&outpath)?;
+        } else {
+            if let Some(p) = outpath.parent() {
+                if !p.exists() {
+                    std::fs::create_dir_all(p).map_err(|err| {
+                        anyhow::anyhow!("Can't create directory {:?} - {}", p, err)
+                    })?;
+                }
+            }
+
+            if !outpath.exists() || file.size() != outpath.metadata()?.len() {
+                let mut outfile = std::fs::File::create(&outpath)
+                    .map_err(|err| anyhow::anyhow!("Can't create file {:?} - {}", outpath, err))?;
+
+                std::io::copy(&mut file, &mut outfile).map_err(|err| {
+                    anyhow::anyhow!("Can't copy file {} -> {:?} - {}", file.name(), outpath, err)
+                })?;
+            }
+        }
+
+        // Get and Set permissions
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            if let Some(mode) = file.unix_mode() {
+                std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode)).map_err(
+                    |err| anyhow::anyhow!("Can't set file permission on {} - {}", file.name(), err),
+                )?;
+            }
+        }
+
+        progress_report.send(Step::Extracting(i as u64, total_archive_files))?;
+    }
+
+    let main_binary_path =
+        main_binary_path.ok_or_else(|| anyhow::anyhow!("No main binary found"))?;
+
+    Ok(main_binary_path)
 }
 
 /// Extracts and validates the first path component of a zip's root entry name,

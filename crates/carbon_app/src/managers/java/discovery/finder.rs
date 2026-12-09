@@ -30,6 +30,14 @@ pub(super) async fn scan_managed_java_paths(path: PathBuf) -> Vec<PathBuf> {
     };
 
     while let Some(java_folder) = java_folders.next_entry().await.ok().flatten() {
+        // A Java set aside to be deleted is not one to list.
+        if java_folder
+            .file_name()
+            .to_string_lossy()
+            .starts_with(crate::managers::java::managed::set_aside::PREFIX)
+        {
+            continue;
+        }
         let java_folder = java_folder.path();
 
         if !java_folder.is_dir() {
@@ -400,4 +408,26 @@ async fn scan_java_dirs(dir_path: &str) -> Vec<PathBuf> {
     }
 
     result
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    /// A Java folder set aside to be deleted is not a Java to list.
+    #[tokio::test]
+    async fn a_java_set_aside_is_not_found() {
+        let root = tempfile::tempdir().unwrap();
+        let aside = format!("{}left", crate::managers::java::managed::set_aside::PREFIX);
+        for install in ["zulu17", aside.as_str()] {
+            let bin = root.path().join(install).join("jre").join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("java"), b"").unwrap();
+        }
+
+        let found = super::scan_managed_java_paths(root.path().to_owned()).await;
+
+        assert_eq!(
+            found,
+            [std::fs::canonicalize(root.path().join("zulu17/jre/bin/java")).unwrap()]
+        );
+    }
 }

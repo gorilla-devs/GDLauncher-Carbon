@@ -19,6 +19,7 @@ use tokio::sync::{
 
 pub mod azul_zulu;
 pub mod mojang;
+pub mod set_aside;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum Step {
