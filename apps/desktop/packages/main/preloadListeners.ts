@@ -22,5 +22,5 @@ ipcMain.handle("openExternalLink", async (_, link) => {
 })
 
 ipcMain.handle("copyToClipboard", async (_, text) => {
-  clipboard.writeText(text, "clipboard")
+  await clipboard.writeText(text)
 })
