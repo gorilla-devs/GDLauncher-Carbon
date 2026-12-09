@@ -698,3 +698,9 @@ it("an update whose install failed is announced again when a later check downloa
   expect(ready.id).not.toBe(token)
   expect(f.presentation().type).toBe("success")
 })
+it("the ready notice mentions no password where the system asks for none", async () => {
+  const f = await fixture()
+  let text = f.presentation().description
+  while (typeof text === "function") text = text()
+  expect(String(text)).toBe("app:_trn_update_ready_description")
+})

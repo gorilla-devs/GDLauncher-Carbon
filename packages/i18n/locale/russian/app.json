@@ -20,6 +20,7 @@
   "_trn_update_up_to_date": "У вас установлена последняя версия",
   "_trn_update_latest_version": "GDLauncher {{version}} является последней версией",
   "_trn_update_ready_description": "Установите сейчас или дождитесь выхода из приложения",
+  "_trn_update_ready_description_password": "Система запросит пароль администратора",
   "_trn_update_installing": "Установка...",
   "_trn_update_installing_description": "Приложение скоро перезапустится",
   "_trn_update_failed": "Ошибка обновления",

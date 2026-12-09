@@ -471,12 +471,14 @@ it("actual updater wrapper null branch hydrates a packaged-provider manual artif
       },
       "electron-updater": { autoUpdater: updater },
       "electron-log/main": { transports: { file: {} } },
-      "node:fs/promises": {
-        readFile: async () => {
-          throw Object.assign(Error("missing marker"), { code: "ENOENT" })
-        }
+      // No package marker: an unpacked build.
+      "./utils/updateCapability": {
+        linuxPackageType: async () => "none"
       },
-      "node:path": path,
+      "./utils/systemPackageInstall": {
+        passwordDismissed: () => false,
+        systemPackageInstall: () => undefined
+      },
       "./utils/runtimeOperation": { assertRuntimeOperationAvailable() {} }
     }
   const { activeUpdateMetadata } = await import("./updateProvider"),
@@ -603,12 +605,14 @@ it("actual main wrapper owns a queued install callback through error before a su
       },
       "electron-updater": { autoUpdater: updater },
       "electron-log/main": { transports: { file: {} } },
-      "node:fs/promises": {
-        readFile: async () => {
-          throw Object.assign(Error("missing marker"), { code: "ENOENT" })
-        }
+      // No package marker: an unpacked build.
+      "./utils/updateCapability": {
+        linuxPackageType: async () => "none"
       },
-      "node:path": path,
+      "./utils/systemPackageInstall": {
+        passwordDismissed: () => false,
+        systemPackageInstall: () => undefined
+      },
       "./utils/runtimeOperation": { assertRuntimeOperationAvailable() {} },
       semver: { gt: () => true },
       "./utils/updateProvider": await import("./updateProvider"),

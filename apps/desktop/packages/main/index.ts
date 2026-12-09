@@ -109,6 +109,7 @@ import {
   whenRuntimeOperationIdle,
   withRuntimeOperation
 } from "./utils/runtimeOperation"
+import { linuxPackageType, updateCapability } from "./utils/updateCapability"
 import {
   handleBeforeSendHeaders,
   handleHeadersReceived
@@ -1201,31 +1202,21 @@ ipcMain.handle("getCurrentOS", async () => {
   const platform = os.platform()
   const arch = os.arch()
 
-  // Determine if this build supports auto-updates
-  // electron-updater only works with:
-  // - Windows: NSIS installer (not portable ZIP)
-  // - Linux: AppImage (not other formats)
-  // - macOS: DMG and ZIP distributions
-  let supportsAutoUpdate = false
-
-  if (platform === "win32") {
-    // On Windows, NSIS builds support auto-update
-    // Portable builds (ZIP) do not
-    // We can detect this by checking if we're installed or portable
-    supportsAutoUpdate = app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR
-  } else if (platform === "linux") {
-    // On Linux, only AppImage supports auto-update
-    // AppImage sets the APPIMAGE environment variable
-    supportsAutoUpdate = !!process.env.APPIMAGE
-  } else if (platform === "darwin") {
-    // On macOS, packaged builds (DMG/ZIP) support auto-update
-    supportsAutoUpdate = app.isPackaged
-  }
-
   return {
     platform,
     arch,
-    supportsAutoUpdate
+    ...updateCapability({
+      platform,
+      packaged: app.isPackaged,
+      portable: !!process.env.PORTABLE_EXECUTABLE_DIR,
+      // AppImage sets the APPIMAGE environment variable
+      appImage: !!process.env.APPIMAGE,
+      packageType:
+        platform === "linux"
+          ? await linuxPackageType(process.resourcesPath)
+          : "none",
+      root: process.getuid?.() === 0
+    })
   }
 })
 
@@ -1591,11 +1582,19 @@ app.whenReady().then(async () => {
     }
   )
 
-  initAutoUpdater(e2eUpdateFeed?.value, () => ownedShutdown("update"), {
-    rememberChannel: (channel) =>
-      rememberUpdateChannel(app.getPath("userData"), channel),
-    recalledChannel: () => recallUpdateChannel(app.getPath("userData"))
-  })
+  initAutoUpdater(
+    e2eUpdateFeed?.value,
+    () => ownedShutdown("update"),
+    {
+      rememberChannel: (channel) =>
+        rememberUpdateChannel(app.getPath("userData"), channel),
+      recalledChannel: () => recallUpdateChannel(app.getPath("userData"))
+    },
+    () => {
+      app.relaunch()
+      app.exit()
+    }
+  )
 })
 
 /**

@@ -20,6 +20,7 @@
   "_trn_update_up_to_date": "You're up to date!",
   "_trn_update_latest_version": "GDLauncher {{version}} is the latest version",
   "_trn_update_ready_description": "Install now or wait until you quit the app",
+  "_trn_update_ready_description_password": "Your system will ask for an administrator password",
   "_trn_update_installing": "Installing update...",
   "_trn_update_installing_description": "The app will restart shortly",
   "_trn_update_failed": "Update failed",

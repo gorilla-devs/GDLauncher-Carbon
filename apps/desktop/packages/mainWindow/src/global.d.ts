@@ -82,6 +82,9 @@ declare global {
       platform: string
       arch: string
       supportsAutoUpdate: boolean
+      /** A deb or rpm install: the system asks for an administrator
+       *  password when the update is installed. */
+      updateAsksForPassword: boolean
     }>
     getInitialRuntimePath: () => Promise<string>
     getRuntimePath: () => Promise<string>

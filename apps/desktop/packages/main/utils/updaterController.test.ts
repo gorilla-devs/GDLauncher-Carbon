@@ -941,3 +941,109 @@ describe("an older release on a lower channel", () => {
     expect(requested[0]).toMatch(/^\/latest-linux[^/]*\.yml$/)
   })
 })
+
+// A deb or rpm install: the system's package manager installs the update
+// after asking for an administrator password, while GDLauncher still runs.
+describe("an update the system's package manager installs", () => {
+  /** `place` is the package manager: it reports a failure the way the
+   *  updater does, as its error, and says whether the package went in. */
+  function packaged(
+    place: (fail: (reason: string) => void) => boolean | undefined
+  ) {
+    const events: Record<string, (...args: any[]) => void> = {},
+      states: UpdateStateData[] = [],
+      order: string[] = []
+    let keep = false
+    const wrapper = createUpdaterController({
+      version: "1.0.0",
+      updater: {
+        channel: null,
+        allowPrerelease: false,
+        allowDowngrade: false,
+        checkForUpdates: async () => null,
+        on: (event: string, callback: (...args: any[]) => void) => {
+          events[event] = callback
+        },
+        quitAndInstall: () => {
+          order.push("installer")
+        }
+      },
+      broadcast: (state) => states.push(state),
+      artifact: () => null,
+      manual: async () => null,
+      isDownloaded: () => true,
+      prepareShutdown: async () => {
+        order.push("shutdown")
+        return keep ? "kept" : "stopped"
+      },
+      installInPlace: () => {
+        order.push("package")
+        return place((reason) => events.error(Error(reason)))
+      },
+      dismissed: (error) => (error as Error).message === "prompt closed",
+      restart: () => {
+        order.push("restart")
+      }
+    })
+    events["update-available"](info)
+    events["update-downloaded"]()
+    return {
+      wrapper,
+      order,
+      state: () => states.at(-1)!,
+      keepOpen(value: boolean) {
+        keep = value
+      }
+    }
+  }
+  it("installs the package before anything is stopped, then stops and restarts", async () => {
+    const f = packaged(() => true)
+    expect(await f.wrapper.install()).toBeUndefined()
+    expect(f.order).toEqual(["package", "shutdown", "restart"])
+  })
+  it("leaves GDLauncher running and the update ready when the package did not go in", async () => {
+    const f = packaged((fail) => {
+      fail("Command pkexec exited with code 127")
+      return false
+    })
+    await expect(f.wrapper.install()).rejects.toThrow()
+    expect(f.order).toEqual(["package"])
+    expect(f.state()).toMatchObject({
+      state: "error",
+      error: { code: "update-failed" },
+      readyUpdate: { version: "2.0.0" }
+    })
+    expect(f.state().restartRequired).toBeUndefined()
+    // Nothing holds the next try back.
+    await expect(f.wrapper.install()).rejects.toThrow()
+    expect(f.order).toEqual(["package", "package"])
+  })
+  it("reports no failure when the password prompt was closed", async () => {
+    const f = packaged((fail) => {
+      fail("prompt closed")
+      return false
+    })
+    expect(await f.wrapper.install()).toBe("kept")
+    expect(f.order).toEqual(["package"])
+    expect(f.state()).toMatchObject({
+      state: "downloaded",
+      error: null,
+      readyUpdate: { version: "2.0.0" }
+    })
+    expect((await f.wrapper.check("stable")).status).not.toBe("busy")
+  })
+  it("only restarts when asked again after GDLauncher was kept open", async () => {
+    const f = packaged(() => true)
+    f.keepOpen(true)
+    expect(await f.wrapper.install()).toBe("kept")
+    expect(f.order).toEqual(["package", "shutdown"])
+    f.keepOpen(false)
+    expect(await f.wrapper.install()).toBeUndefined()
+    expect(f.order).toEqual(["package", "shutdown", "shutdown", "restart"])
+  })
+  it("installs the usual way where no package manager is involved", async () => {
+    const f = packaged(() => undefined)
+    expect(await f.wrapper.install()).toBeUndefined()
+    expect(f.order).toEqual(["package", "shutdown", "installer"])
+  })
+})

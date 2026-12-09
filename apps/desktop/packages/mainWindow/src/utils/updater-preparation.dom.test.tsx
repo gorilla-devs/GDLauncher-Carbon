@@ -203,14 +203,14 @@ async function fixture(main = false, delayedFirstResult = false) {
         },
         "electron-updater": { autoUpdater: updater },
         "electron-log/main": { transports: { file: {} } },
-        "node:fs/promises": {
-          readFile: async () => {
-            throw Object.assign(Error("missing synthetic marker"), {
-              code: "ENOENT"
-            })
-          }
+        // No package marker: an unpacked build.
+        "./utils/updateCapability": {
+          linuxPackageType: async () => "none"
         },
-        "node:path": path,
+        "./utils/systemPackageInstall": {
+          passwordDismissed: () => false,
+          systemPackageInstall: () => undefined
+        },
         "./utils/runtimeOperation": { assertRuntimeOperationAvailable() {} },
         semver: { gt: () => true },
         "./utils/updateProvider":

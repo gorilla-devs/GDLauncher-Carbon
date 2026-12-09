@@ -20,6 +20,7 @@
   "_trn_update_up_to_date": "最新の状態です",
   "_trn_update_latest_version": "GDLauncher {{version}} は最新バージョンです",
   "_trn_update_ready_description": "今すぐインストールするか、アプリ終了時まで待機します",
+  "_trn_update_ready_description_password": "システムが管理者パスワードを求めます",
   "_trn_update_installing": "アップデートをインストール中...",
   "_trn_update_installing_description": "まもなくアプリが再起動します",
   "_trn_update_failed": "アップデートに失敗しました",

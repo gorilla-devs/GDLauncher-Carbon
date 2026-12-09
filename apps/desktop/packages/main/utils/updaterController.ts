@@ -13,8 +13,10 @@ import {
 } from "./ownedNativePreparation"
 
 interface InstallAttempt {
-  stage: "settling" | "shutdown" | "dispatching" | "pending"
+  stage: "settling" | "placing" | "shutdown" | "dispatching" | "pending"
   failed: boolean
+  /** The user closed the system's password prompt: nothing failed. */
+  dismissed?: true
   retire?: () => void
 }
 interface DownloadOperation {
@@ -82,6 +84,19 @@ export function createUpdaterController(io: {
   prepareShutdown(): Promise<void | "stopped" | "forced" | "kept">
   isDownloaded(info: UpdateInfo): boolean
   dispatchInstall?(): () => void
+  /**
+   * A deb or rpm install: has the system's package manager install the ready
+   * update now, while GDLauncher still runs, and resolves whether it went in.
+   * The system asks for an administrator password first, so this comes before
+   * anything is stopped: a refused password leaves GDLauncher as it was. A
+   * failure is the updater's error by the time this returns false. Undefined
+   * for an installation updated the usual way, by `dispatchInstall`.
+   */
+  installInPlace?(): boolean | undefined
+  /** Whether an updater error is the user closing that password prompt. */
+  dismissed?(error: unknown): boolean
+  /** Restarts GDLauncher into the version `installInPlace` put on disk. */
+  restart?(): void
   /** Keeps the channel of a normal check for checkForRecovery. Never rejects. */
   rememberChannel?(channel: FEReleaseChannel): Promise<void>
   /** The channel last kept, or null. Never rejects. */
@@ -105,6 +120,9 @@ export function createUpdaterController(io: {
     spent?: true
   } | null = null
   let revision = 0
+  // The ready update the package manager has already installed. GDLauncher
+  // was kept open after it, so only the restart is left.
+  let placed: number | null = null
   // Set once an install stopped the core. Nothing starts it again in this
   // process, so every later state says a restart is needed.
   let coreStopped = false
@@ -308,6 +326,10 @@ export function createUpdaterController(io: {
   io.updater.on("error", (error: unknown) => {
     if (nativePreparation.ownsError(error)) return
     const attempt = installing
+    if (attempt?.stage === "placing" && io.dismissed?.(error)) {
+      attempt.dismissed = true
+      return
+    }
     if (attempt) {
       attempt.failed = true
       if (downloaded) downloaded.spent = true
@@ -545,6 +567,19 @@ export function createUpdaterController(io: {
           })
           throw new Error(message)
         }
+        if (io.restart && io.installInPlace && placed !== captured.id) {
+          attempt.stage = "placing"
+          const installed = io.installInPlace()
+          if (installed === false) {
+            if (attempt.dismissed) {
+              if (installing === attempt) installing = null
+              return "kept"
+            }
+            throw new Error("The update could not be installed.")
+          }
+          if (installed) placed = captured.id
+        }
+        const restartOnly = placed === captured.id
         attempt.stage = "shutdown"
         if ((await io.prepareShutdown()) === "kept") {
           // The core is back to normal and the download is untouched, so
@@ -553,15 +588,20 @@ export function createUpdaterController(io: {
           return "kept"
         }
         coreStopped = true
-        if (!admitted())
-          refuse(
-            "update-changed",
-            "The selected update changed during shutdown. Check for updates and retry."
-          )
-        if (attempt.failed)
-          throw new Error("Update failed during shutdown. Please retry.")
+        // A package that is installed is restarted into whatever happened
+        // meanwhile: the version on disk is the new one already.
+        if (!restartOnly) {
+          if (!admitted())
+            refuse(
+              "update-changed",
+              "The selected update changed during shutdown. Check for updates and retry."
+            )
+          if (attempt.failed)
+            throw new Error("Update failed during shutdown. Please retry.")
+        }
         attempt.stage = "dispatching"
-        if (io.dispatchInstall) attempt.retire = io.dispatchInstall()
+        if (restartOnly) io.restart!()
+        else if (io.dispatchInstall) attempt.retire = io.dispatchInstall()
         else io.updater.quitAndInstall(true, true)
         attempt.stage = "pending"
         // A void return is neither completion nor failure. Retain this owner

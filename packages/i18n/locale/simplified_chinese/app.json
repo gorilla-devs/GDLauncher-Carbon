@@ -20,6 +20,7 @@
   "_trn_update_up_to_date": "您已是最新版本！",
   "_trn_update_latest_version": "GDLauncher {{version}} 是最新版本",
   "_trn_update_ready_description": "立即安装或等到退出应用时",
+  "_trn_update_ready_description_password": "系统会要求输入管理员密码",
   "_trn_update_installing": "正在安装更新...",
   "_trn_update_installing_description": "应用将很快重启",
   "_trn_update_failed": "更新失败",

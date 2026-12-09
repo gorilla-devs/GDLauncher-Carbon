@@ -3,44 +3,28 @@ import type { FEReleaseChannel } from "@gd/core_module/bindings"
 import { BrowserWindow, ipcMain } from "electron"
 import { autoUpdater } from "electron-updater"
 import log from "electron-log/main"
-import fs from "node:fs/promises"
-import path from "node:path"
 import { activeUpdateMetadata } from "./utils/updateProvider"
 import type { Installation } from "./utils/updateArtifact"
 import { createUpdaterController } from "./utils/updaterController"
 import { ownsDownloadedUpdate } from "./utils/downloadedUpdate"
 import { createOwnedInstallDispatch } from "./utils/ownedInstallDispatch"
 import { appImageInstallBlocker } from "./utils/appImageInstall"
+import { linuxPackageType } from "./utils/updateCapability"
+import {
+  passwordDismissed,
+  systemPackageInstall
+} from "./utils/systemPackageInstall"
 
 async function installationIdentity(): Promise<Installation> {
   let format: Installation["format"] = null
   if (process.platform === "linux") {
     if (process.env.APPIMAGE) format = "appimage"
     else {
-      try {
-        const packageType = (
-          await fs.readFile(
-            path.join(process.resourcesPath, "package-type"),
-            "utf8"
-          )
-        ).trim()
-        if (packageType === "deb" || packageType === "rpm") format = packageType
-        else
-          return {
-            platform: process.platform,
-            arch: process.arch,
-            format: null
-          }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-          return {
-            platform: process.platform,
-            arch: process.arch,
-            format: null
-          }
-      }
+      const packageType = await linuxPackageType(process.resourcesPath)
+      if (packageType === "unknown")
+        return { platform: process.platform, arch: process.arch, format: null }
       // This builder's other supported Linux format is ZIP.
-      if (!format) format = "zip"
+      format = packageType === "none" ? "zip" : packageType
     }
   } else if (process.platform === "darwin") format = "zip"
   else if (process.platform === "win32" && process.env.PORTABLE_EXECUTABLE_DIR)
@@ -53,7 +37,9 @@ export default function initAutoUpdater(
   channelMemory?: {
     rememberChannel(channel: FEReleaseChannel): Promise<void>
     recalledChannel(): Promise<FEReleaseChannel | null>
-  }
+  },
+  /** Restarts GDLauncher once its core has been stopped for an update. */
+  restart?: () => void
 ) {
   log.transports.file.level = "info"
   autoUpdater.logger = log
@@ -64,8 +50,11 @@ export default function initAutoUpdater(
   autoUpdater.disableDifferentialDownload = true
   autoUpdater.disableWebInstaller = true
   let metadata: ReturnType<typeof activeUpdateMetadata> | undefined
+  let packageInstall: ReturnType<typeof systemPackageInstall>
   const metadataReady = installationIdentity().then((identity) => {
     metadata = activeUpdateMetadata(autoUpdater, identity, __APP_VERSION__)
+    if (identity.format === "deb" || identity.format === "rpm")
+      packageInstall = systemPackageInstall(autoUpdater)
   })
   const controller = createUpdaterController({
     version: __APP_VERSION__,
@@ -87,6 +76,9 @@ export default function initAutoUpdater(
       return metadata!.latest()
     },
     installBlocker: () => appImageInstallBlocker(process.env.APPIMAGE),
+    installInPlace: () => packageInstall?.install(),
+    dismissed: passwordDismissed,
+    restart,
     ...channelMemory,
     prepareShutdown: async () => {
       assertRuntimeOperationAvailable()

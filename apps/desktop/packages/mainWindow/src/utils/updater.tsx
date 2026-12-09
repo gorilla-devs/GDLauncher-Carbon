@@ -28,6 +28,9 @@ const noticePressed = (press?: unknown) => {
 const TOAST_ID_MANUAL_UPDATE = "updater-manual-update"
 
 export const [supportsAutoUpdate, setSupportsAutoUpdate] = createSignal(false)
+// A deb or rpm install: the system asks for an administrator password when
+// the update is installed, at once after Install Now or when GDLauncher quits.
+const [updateAsksForPassword, setUpdateAsksForPassword] = createSignal(false)
 export const [isManualCheck, setIsManualCheck] = createSignal(false)
 export const [isCheckingForUpdates, setIsCheckingForUpdates] =
   createSignal(false)
@@ -74,7 +77,15 @@ function UpdateReadyTitle() {
 }
 
 function UpdateReadyDescription() {
-  return <>{t("app:_trn_update_ready_description")}</>
+  return (
+    <>
+      {t(
+        updateAsksForPassword()
+          ? "app:_trn_update_ready_description_password"
+          : "app:_trn_update_ready_description"
+      )}
+    </>
+  )
 }
 
 function UpdateInstallingTitle() {
@@ -288,6 +299,7 @@ const updateCapability = (async () => {
   try {
     const os = await window.getCurrentOS()
     setSupportsAutoUpdate(os.supportsAutoUpdate)
+    setUpdateAsksForPassword(!!os.updateAsksForPassword)
   } catch {
     setSupportsAutoUpdate(false)
   }
@@ -451,10 +463,10 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
       isShowingDownloadToast = false
       const wasManualCheck = isManualCheck()
       setIsManualCheck(false)
-      // This copy cannot update itself (a package manager or an unpacked
-      // build owns it). Automatic checks at launch and every 30 minutes stay
-      // quiet; a check the player asked for says why and where to get the
-      // latest version.
+      // This copy cannot update itself (an unpacked build, or a package
+      // GDLauncher did not make). Automatic checks at launch and every 30
+      // minutes stay quiet; a check the player asked for says why and where
+      // to get the latest version.
       if (!wasManualCheck) break
       const version = stateData.updateInfo?.version
       toast.info(
