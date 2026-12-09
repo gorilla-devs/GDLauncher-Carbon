@@ -503,6 +503,15 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
       setIsCheckingForUpdates(false)
       isShowingDownloadToast = false
       setIsManualCheck(false)
+      // The core is stopped, so only a restart helps: its notice is the one
+      // notice. After the restart a check offers the update again.
+      if (stateData.restartRequired) {
+        if (installingPresentation) installingPresentation.reported = true
+        installingPresentation = undefined
+        toast.dismiss(updateNoticeId())
+        showRestartRequired()
+        break
+      }
       // An installer that fails to start (antivirus, a locked file) reports
       // the same code as a failed download, but the update is already on
       // disk, so the player is not sent to check their connection.
@@ -531,14 +540,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
           }
         )
 
-      // An update that is gone leaves its notice only to a failure whose
-      // button checks again, which a stopped core makes pointless.
-      if (!keepReady && (!said || stateData.restartRequired))
-        toast.dismiss(updateNoticeId())
-      if (stateData.restartRequired) {
-        showRestartRequired()
-        break
-      }
+      if (!keepReady && !said) toast.dismiss(updateNoticeId())
       // Said once: the notice above carries the reason, and the button that
       // installs or checks again.
       if (said) {
@@ -715,13 +717,15 @@ export const manualCheckForUpdates = async (
   try {
     const currentState = await window.getUpdateState()
     // A check cannot bring the stopped core back; the notice says what does.
-    if (currentState?.restartRequired) showRestartRequired()
+    if (currentState?.restartRequired) {
+      showRestartRequired()
+      return
+    }
     if (currentState?.readyUpdate && supportsAutoUpdate()) {
       receiveUpdateState(currentState)
       showPendingUpdateToast()
       return
     }
-    if (currentState?.restartRequired) return
   } catch (error) {
     console.error("Failed to get update state:", error)
   }

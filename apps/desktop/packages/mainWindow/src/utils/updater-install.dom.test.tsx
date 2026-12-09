@@ -170,8 +170,10 @@ it("lost downloaded eligibility refuses before shutdown and recovers the install
     closeButton: true
   })
 })
+// Once the core has stopped, a failed install leaves one notice: the one
+// that restarts GDLauncher.
 it.each(["synchronous", "later"])(
-  "%s installer error event with void return recovers the real installing toast",
+  "%s installer error event with void return replaces the installing toast with the restart notice",
   async (timing) => {
     const f = await fixture()
     if (timing === "synchronous")
@@ -184,12 +186,12 @@ it.each(["synchronous", "later"])(
       f.events.error(Error("Native adapter rejected"))
       await flush()
     }
-    expect(f.ready()).toMatchObject({
+    expect(f.ready()).toBeUndefined()
+    expect(f.shown("updater-checking")).toMatchObject({
       type: "error",
-      duration: 8000,
-      closeButton: true
+      description: "app:_trn_update_restart_required_description",
+      duration: Infinity
     })
-    expect(f.ready().action).toBeDefined()
   }
 )
 it("a failed later provider check preserves positive readiness and its healthy Install action", async () => {
@@ -230,16 +232,18 @@ it("an install failure main did not publish shows the general translated reason"
     "app:_trn_update_install_failed_description"
   )
 })
-it("an installer error during install says the install failed, not to check the connection", async () => {
-  const f = await fixture()
-  f.install.mockImplementation(() =>
+it("an installer error before anything stopped says the install failed, not to check the connection", async () => {
+  const f = await fixture(undefined, async () => {
     f.events.error(Error("Native adapter rejected"))
-  )
+    return null
+  })
   await f.ready().action!.onClick()
   await flush()
+  expect(f.shutdown).not.toHaveBeenCalled()
   expect(f.ready().description).toBe(
     "app:_trn_update_install_failed_description"
   )
+  expect(f.ready().action.label).toBeDefined()
 })
 // The core was stopped for the install and nothing starts it again, so the
 // launcher cannot be used until it restarts.

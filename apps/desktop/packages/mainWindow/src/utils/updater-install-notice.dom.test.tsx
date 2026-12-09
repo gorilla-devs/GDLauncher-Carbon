@@ -69,6 +69,9 @@ async function fixture(
 ) {
   vi.useFakeTimers()
   const events: Record<string, (...args: any[]) => void> = {}
+  const { quitAndInstall = () => {}, ...rest } = io as {
+    quitAndInstall?: () => void
+  }
   const controller = createUpdaterController({
     version: "1.0.0",
     artifact: () => null,
@@ -88,9 +91,9 @@ async function fixture(
         check()
         return {}
       },
-      quitAndInstall: () => {}
+      quitAndInstall
     },
-    ...io
+    ...rest
   } as any)
   Object.assign(window, {
     getCurrentOS: async () => ({ supportsAutoUpdate: true }),
@@ -230,4 +233,28 @@ it("an update that is gone once the core has stopped leaves the restart notice a
   expect(f.failures()[0]).toContain(
     "app:_trn_update_restart_required_description"
   )
+})
+// Once the core has stopped, only a restart helps: its notice is the one
+// notice, with no Install Now next to it.
+const RESTART = "app:_trn_update_restart_required_description"
+async function installerFailedAfterTheCoreStopped() {
+  const f = await fixture(async () => {}, {
+    quitAndInstall: () => f.events.error(new Error("Native adapter rejected"))
+  })
+  await f.press("app:_trn_update_install_button")
+  return f
+}
+it("an installer that fails once the core has stopped leaves the restart notice alone", async () => {
+  const f = await installerFailedAfterTheCoreStopped()
+  expect(f.failures()).toHaveLength(1)
+  expect(f.failures()[0]).toContain(RESTART)
+  expect(f.visible()).not.toContain("app:_trn_update_install_button")
+})
+it("a check asked for once the core has stopped shows the restart notice alone", async () => {
+  const f = await installerFailedAfterTheCoreStopped()
+  await renderer!.manualCheckForUpdates("stable")
+  await f.settle()
+  expect(f.failures()).toHaveLength(1)
+  expect(f.failures()[0]).toContain(RESTART)
+  expect(f.visible()).not.toContain("app:_trn_update_install_button")
 })

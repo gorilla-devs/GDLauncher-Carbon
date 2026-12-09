@@ -118,7 +118,20 @@ async function fixture(
   await complete(available("2.0.0"))
   const presentation = () =>
     store.toasts().find((t) => t.id === "updater-downloading") as any
+  /** Once the core has stopped, a failed install leaves one notice: the one
+   *  that restarts GDLauncher. */
+  const expectRestartNoticeAlone = () => {
+    expect(presentation()).toBeUndefined()
+    expect(
+      store.toasts().find((t) => t.id === "updater-checking")
+    ).toMatchObject({
+      type: "error",
+      description: "app:_trn_update_restart_required_description",
+      duration: Infinity
+    })
+  }
   return {
+    expectRestartNoticeAlone,
     controller,
     events,
     helper,
@@ -145,12 +158,8 @@ it("void install owns admission until a late error, then retry and a new positiv
   )
   f.events.error(Error("Asynchronous installer failed"))
   await flush()
-  expect(f.presentation()).toMatchObject({
-    type: "error",
-    duration: 8000,
-    closeButton: true
-  })
-  await f.presentation().action.onClick()
+  f.expectRestartNoticeAlone()
+  await f.controller.install(tokenA)
   await flush()
   expect(f.installer).toHaveBeenCalledTimes(2)
   expect((await f.controller.check("beta")).status).toBe("busy")
@@ -250,7 +259,8 @@ it("all previously admitted checks settle even when an error allowed another che
   expect(f.presentation().type).toBe("success")
 })
 it("synchronous installer failure retains admission through dispatch and releases a real retry afterward", async () => {
-  const f = await fixture()
+  const f = await fixture(),
+    token = f.controller.getState().readyUpdate!.id
   let reentrant: Promise<any> | undefined
   f.installer.mockImplementationOnce(() => {
     f.events.error(Error("Synchronous native rejection"))
@@ -260,12 +270,8 @@ it("synchronous installer failure retains admission through dispatch and release
   await flush()
   expect((await reentrant!).status).toBe("busy")
   expect(f.checks).not.toHaveBeenCalled()
-  expect(f.presentation()).toMatchObject({
-    type: "error",
-    duration: 8000,
-    closeButton: true
-  })
-  await f.presentation().action.onClick()
+  f.expectRestartNoticeAlone()
+  await f.controller.install(token)
   await flush()
   expect(f.installer).toHaveBeenCalledTimes(2)
 })
@@ -325,11 +331,7 @@ it("failed dispatched install keeps admission until its exposed native download 
   // promise settles; an error must fence its later error callback and retry.
   f.events.error(Error("Native forwarding error"))
   await flush()
-  expect(f.presentation()).toMatchObject({
-    type: "error",
-    duration: 8000,
-    closeButton: true
-  })
+  f.expectRestartNoticeAlone()
   expect((await f.controller.check("beta")).status).toBe("busy")
   expect(f.checks).toHaveBeenCalledTimes(1)
   f.events.error(Error("Download promise error forwarding"))
@@ -363,11 +365,7 @@ it.each(["synchronous", "later"])(
       f.events.error(Error("Native install rejected"))
       await flush()
     }
-    expect(f.presentation()).toMatchObject({
-      type: "error",
-      duration: 8000,
-      closeButton: true
-    })
+    f.expectRestartNoticeAlone()
     expect(native.listeners("update-downloaded")).toEqual([normalCompletion])
     f.checks.mockImplementationOnce(async () => {
       f.available("3.0.0")
@@ -446,11 +444,7 @@ it("a thrown dispatch retains admission until its known native download callback
   })
   await f.presentation().action.onClick()
   await flush()
-  expect(f.presentation()).toMatchObject({
-    type: "error",
-    duration: 8000,
-    closeButton: true
-  })
+  f.expectRestartNoticeAlone()
   expect((await f.controller.check("beta")).status).toBe("busy")
   expect(f.checks).toHaveBeenCalledTimes(1)
   f.events.error(Error("Known native callback failed"))
@@ -465,7 +459,7 @@ it("a thrown dispatch retains admission until its known native download callback
   expect(f.controller.getState().readyUpdate?.version).toBe("3.0.0")
   expect(f.presentation().type).toBe("success")
 })
-it("manual ready reopen preserves a pending install presentation and real error restores retry", async () => {
+it("manual ready reopen preserves a pending install presentation, and a real error then asks for a restart", async () => {
   const f = await fixture()
   toast.dismiss("updater-downloading")
   await renderer!.manualCheckForUpdates("stable")
@@ -484,14 +478,7 @@ it("manual ready reopen preserves a pending install presentation and real error 
   expect(f.presentation().action).toBeUndefined()
   f.events.error(Error("Asynchronous install failed"))
   await flush()
-  expect(f.presentation()).toMatchObject({
-    type: "error",
-    duration: 8000,
-    closeButton: true
-  })
-  await f.presentation().action.onClick()
-  await flush()
-  expect(f.installer).toHaveBeenCalledTimes(2)
+  f.expectRestartNoticeAlone()
 })
 
 /** The 30-minute check finding `version` again, served from its cached file. */
