@@ -144,6 +144,7 @@ ${S} .rs-status {
   font-size: 14px;
   line-height: 1.5;
   margin-top: 16px;
+  overflow-wrap: anywhere;
 }
 ${S} .rs-progress {
   width: 260px;
@@ -167,6 +168,7 @@ ${S} .rs-error {
   line-height: 1.5;
   margin-top: 12px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 ${S} .rs-status:empty,
 ${S} .rs-error:empty {
