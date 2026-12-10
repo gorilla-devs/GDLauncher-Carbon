@@ -309,6 +309,19 @@ mod test {
         (url, tries, answers)
     }
 
+    /// The connections counted once the stand-in host has caught up: under
+    /// load a request can give up before the host's task has counted its
+    /// last connection.
+    async fn counted(tries: &AtomicUsize, expected: usize) -> usize {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while tries.load(Ordering::SeqCst) < expected && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // Long enough for a connection too many to be counted as well.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tries.load(Ordering::SeqCst)
+    }
+
     fn client_with_retries(
         unreachable_for: std::time::Duration,
     ) -> reqwest_middleware::ClientWithMiddleware {
@@ -334,17 +347,17 @@ mod test {
         let client = client_with_retries(std::time::Duration::from_secs(60));
 
         assert!(client.get(&url).send().await.is_err());
-        assert_eq!(tries.load(Ordering::SeqCst), 4);
+        assert_eq!(counted(&tries, 4).await, 4);
         assert!(client.get(&url).send().await.is_err());
-        assert_eq!(tries.load(Ordering::SeqCst), 5);
+        assert_eq!(counted(&tries, 5).await, 5);
 
         // It answers again: the next failure gets its retries back.
         answers.store(true, Ordering::SeqCst);
         assert!(client.get(&url).send().await.unwrap().status().is_success());
-        assert_eq!(tries.load(Ordering::SeqCst), 6);
+        assert_eq!(counted(&tries, 6).await, 6);
         answers.store(false, Ordering::SeqCst);
         assert!(client.get(&url).send().await.is_err());
-        assert_eq!(tries.load(Ordering::SeqCst), 10);
+        assert_eq!(counted(&tries, 10).await, 10);
     }
 
     #[tokio::test]
@@ -368,7 +381,7 @@ mod test {
         assert!(client.get(&url).send().await.is_err());
         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
         assert!(client.get(&url).send().await.is_err());
-        assert_eq!(tries.load(Ordering::SeqCst), 8);
+        assert_eq!(counted(&tries, 8).await, 8);
     }
 
     #[tokio::test]
