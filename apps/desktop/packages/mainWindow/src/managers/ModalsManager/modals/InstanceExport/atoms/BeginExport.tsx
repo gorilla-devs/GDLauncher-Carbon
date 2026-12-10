@@ -3,6 +3,7 @@ import { setTaskId } from "@/utils/import"
 import { rspc } from "@/utils/rspcClient"
 import { useTransContext } from "@gd/i18n"
 import { Button } from "@gd/ui"
+import { createSignal } from "solid-js"
 import { CancelLink, DialogFooter } from "../../../DialogFooter"
 import { setPayload, payload, setExportStep } from ".."
 import { ExportArgs, ExportEntry } from "@gd/core_module/bindings"
@@ -38,11 +39,18 @@ interface Props {
 const BeginExport = (props: Props) => {
   const [t] = useTransContext()
   const modalsContext = useModal()
+  // One export per press: a second click while the first is starting would
+  // start another export to the same file, and the progress screen follows
+  // only the first.
+  const [starting, setStarting] = createSignal(false)
   const exportInstanceMutation = rspc.createMutation(() => ({
     mutationKey: ["instance.export"],
     onSuccess(taskId) {
       setTaskId(taskId)
       setExportStep(1)
+    },
+    onSettled() {
+      setStarting(false)
     }
   }))
 
@@ -52,7 +60,7 @@ const BeginExport = (props: Props) => {
   }
 
   const handleExportInstance = () => {
-    if (!validatePayload(payload as ExportArgs)) return
+    if (starting() || !validatePayload(payload as ExportArgs)) return
     setPayload((prev) => ({
       ...prev,
       instance_id: props.instanceId
@@ -72,6 +80,7 @@ const BeginExport = (props: Props) => {
     }
 
     if (validatePayload(exportObj)) {
+      setStarting(true)
       exportInstanceMutation.mutate(exportObj)
     }
   }
@@ -85,7 +94,7 @@ const BeginExport = (props: Props) => {
         }}
         type="primary"
         size="large"
-        disabled={!validatePayload(payload as ExportArgs)}
+        disabled={starting() || !validatePayload(payload as ExportArgs)}
       >
         {t("instances:_trn_begin_export")}
       </Button>

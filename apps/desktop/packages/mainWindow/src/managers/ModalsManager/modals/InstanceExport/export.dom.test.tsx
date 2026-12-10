@@ -8,7 +8,9 @@ import { taskId, setTaskId } from "@/utils/import"
 const c = vi.hoisted(() => ({
   query: undefined as any,
   mutate: vi.fn(),
-  keys: [] as any[]
+  keys: [] as any[],
+  /** "pending": the export has not answered yet; "refused": it failed to start. */
+  answer: "accepted" as "accepted" | "pending" | "refused"
 }))
 vi.mock("@gd/ui", async () => import("@/test/uiForms.fixture"))
 vi.mock("@gd/i18n", () => ({
@@ -46,7 +48,10 @@ vi.mock("@/utils/rspcClient", () => ({
     createMutation: (f: any) => ({
       mutate: (v: any) => {
         c.mutate(v)
-        f().onSuccess?.(33)
+        if (c.answer === "pending") return
+        if (c.answer === "refused") f().onError?.(new Error("refused"))
+        else f().onSuccess?.(33)
+        f().onSettled?.()
       }
     })
   }
@@ -55,6 +60,7 @@ let dispose: (() => void) | undefined, setResult: any
 beforeEach(() => {
   vi.clearAllMocks()
   c.keys = []
+  c.answer = "accepted"
   setFailedMsg(undefined)
   setExportStep(1)
   setTaskId(11)
@@ -168,3 +174,27 @@ it.each(["Unavailable", "Dismissed"])(
     expect(root.textContent).not.toContain("open_folder")
   }
 )
+
+it("a double click on Begin export starts one export", async () => {
+  setExportStep(0)
+  setTaskId(undefined)
+  c.answer = "pending"
+  const root = mount()
+  button(root, "begin_export").click()
+  button(root, "begin_export").click()
+  await settle()
+  expect(c.mutate).toHaveBeenCalledTimes(1)
+})
+it("an export that failed to start can be begun again", async () => {
+  setExportStep(0)
+  setTaskId(undefined)
+  c.answer = "refused"
+  const root = mount()
+  button(root, "begin_export").click()
+  await settle()
+  c.answer = "accepted"
+  button(root, "begin_export").click()
+  await settle()
+  expect(c.mutate).toHaveBeenCalledTimes(2)
+  expect(taskId()).toBe(33)
+})
