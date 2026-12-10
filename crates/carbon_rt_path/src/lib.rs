@@ -583,6 +583,14 @@ impl Deref for RuntimePath {
 /// keeps open files well under low per-process limits such as macOS's 256.
 const COPY_CONCURRENCY: usize = 16;
 
+/// `what <path>: <reason>`, over the disk error itself. The window shows an
+/// error's first line only, so that line carries the reason, and names the
+/// player's file rather than the temporary copy.
+fn saying_why(error: std::io::Error, what: &str, path: &Path) -> anyhow::Error {
+    let line = format!("{what} {}: {error}", path.display());
+    anyhow::Error::new(error).context(line)
+}
+
 /// Recursively copy `from` to `to`, overwriting files. The filter sees paths relative to
 /// `from` and never the root itself; rejected directories prune their entire subtree.
 /// Traversal errors in included subtrees are reported.
@@ -648,8 +656,13 @@ where
                     continue;
                 }
                 Err(error) => {
-                    return Err(error)
-                        .with_context(|| format!("Traversing included source {}", from.display()));
+                    let path = error.path().unwrap_or(from).to_path_buf();
+                    let reason = match error.io_error() {
+                        Some(io) => io.to_string(),
+                        None => error.to_string(),
+                    };
+                    return Err(anyhow::Error::new(error)
+                        .context(format!("Could not read {}: {reason}", path.display())));
                 }
             };
             let source = entry.path().to_path_buf();
@@ -676,13 +689,8 @@ where
     // In walk order, so every parent exists before its children and files.
     tokio::task::spawn_blocking(move || {
         for (source, destination) in directories {
-            std::fs::create_dir_all(&destination).with_context(|| {
-                format!(
-                    "Copying directory {} to {}",
-                    source.display(),
-                    destination.display()
-                )
-            })?;
+            std::fs::create_dir_all(&destination)
+                .map_err(|error| saying_why(error, "Could not copy the folder", &source))?;
         }
         anyhow::Ok(())
     })
@@ -695,9 +703,7 @@ where
         |(source, destination)| async move {
             tokio::fs::copy(&source, &destination)
                 .await
-                .with_context(|| {
-                    format!("Copying {} to {}", source.display(), destination.display())
-                })
+                .map_err(|error| saying_why(error, "Could not copy", &source))
                 .map(drop)
         },
     )
@@ -895,6 +901,55 @@ mod tests {
             b"options"
         );
         assert!(!root.join("excluded/saves").exists());
+    }
+    /// The window shows only the first line of an error, so that line names
+    /// the file and the reason, never the temporary destination.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_copy_says_why_in_its_first_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = fixture("copy-reason");
+        let source = root.join("source");
+        std::fs::create_dir_all(source.join("saves/world")).unwrap();
+        let file = source.join("options.txt");
+        std::fs::write(&file, b"options").unwrap();
+        struct Restore(Vec<(PathBuf, u32)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                for (path, mode) in &self.0 {
+                    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(*mode));
+                }
+            }
+        }
+        let world = source.join("saves/world");
+        let _restore = Restore(vec![(file.clone(), 0o600), (world.clone(), 0o700)]);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        assert!(
+            std::fs::read(&file).is_err(),
+            "fixture requires unprivileged permissions; do not claim root coverage"
+        );
+        let destination = root.join("temp-destination");
+        let error = copy_dir_filter(&source, &destination, |_| true)
+            .await
+            .unwrap_err();
+        let first = error.to_string();
+        assert!(first.contains("options.txt"), "{first}");
+        assert!(first.contains("Permission denied"), "{first}");
+        assert!(!first.contains("temp-destination"), "{first}");
+        assert!(
+            error.downcast_ref::<std::io::Error>().is_some(),
+            "the disk error stays attached for the full-disk check"
+        );
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&world, std::fs::Permissions::from_mode(0)).unwrap();
+        let error = copy_dir_filter(&source, &root.join("temp-destination-2"), |_| true)
+            .await
+            .unwrap_err();
+        let first = error.to_string();
+        assert!(first.contains("world"), "{first}");
+        assert!(first.contains("Permission denied"), "{first}");
+        assert!(!first.contains("IO error for operation"), "{first}");
     }
 }
 
