@@ -197,7 +197,8 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
     worldTargetName(
       selection().instanceId,
       { type: props.addonType, loaders: props.supportedModloaders },
-      searchParams.world
+      searchParams.world,
+      searchContext?.searchQuery().projectType
     )
   )
   // The addon type of the search the page was opened from: only a data pack

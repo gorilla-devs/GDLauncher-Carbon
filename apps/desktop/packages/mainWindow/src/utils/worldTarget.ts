@@ -165,14 +165,22 @@ export function newestDatapackBuild<
 }
 
 /** The world an install goes to. The `world` search param counts only beside
- *  an instance and only for a project that can be a data pack, so it never
- *  reaches another install. */
+ *  an instance, and only for a project that can be a data pack or in a data
+ *  pack search (`searchedType`), so it never reaches another install. In a
+ *  data pack search a project found by its id or link comes as its platform
+ *  types it, a mod among them: it still goes to the world, where the core
+ *  refuses one with no data pack, as Prism and ATLauncher do. */
 export function worldTargetName(
   instanceId: number | null | undefined,
   project: ProjectKind,
-  world: string | null | undefined
+  world: string | null | undefined,
+  searchedType?: SearchedType
 ): string | undefined {
-  return instanceId && canBeDatapack(project) && world ? world : undefined
+  return instanceId &&
+    (canBeDatapack(project) || searchedType === "datapack") &&
+    world
+    ? world
+    : undefined
 }
 
 export function readableWorld(

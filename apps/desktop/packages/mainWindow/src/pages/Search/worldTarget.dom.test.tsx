@@ -746,9 +746,25 @@ it.each(["list", "grid"])(
     )
   }
 )
-it("a plain mod beside a world installs into the instance and opens without the world", async () => {
+// A project found by its id or link in a world's data pack search comes as
+// its platform types it, here a mod: it goes to the world, where the core
+// refuses a project with no data pack, never into the instance's mods.
+it("a plain mod in a world's data pack search installs into the world and opens with the world", async () => {
   control.worlds = [world("My World")]
   const root = search("list", [undefined], "My World", plainMod)
+  installButtons(root)[0].click()
+  await flush()
+  expect(control.mutations.map((m) => m.key)).toEqual([
+    "instance.installWorldDatapack"
+  ])
+  root.querySelector<HTMLElement>('[data-testid="search-result-row"]')!.click()
+  expect(control.navigate).toHaveBeenCalledWith(
+    "/addon/P/modrinth?instanceId=1&world=My%20World"
+  )
+})
+it("a plain mod in a mod search beside a world installs into the instance and opens without the world", async () => {
+  control.worlds = [world("My World")]
+  const root = search("list", [undefined], "My World", plainMod, "mod")
   installButtons(root)[0].click()
   await flush()
   expect(control.mutations.map((m) => m.key)).toEqual([

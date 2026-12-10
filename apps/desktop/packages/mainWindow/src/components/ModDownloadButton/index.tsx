@@ -131,6 +131,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
   })
 
   const globalStore = useGlobalStore()
+  const searchContext = useSearchContext()
   const ctx = rspc.useContext()
   const instanceTarget = (instanceId: number | undefined) =>
     instanceLinkTarget(globalStore?.instances?.data, instanceId)
@@ -149,7 +150,8 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
       : worldTargetName(
           props.selectedInstanceId,
           props.addon,
-          props.selectedWorld
+          props.selectedWorld,
+          searchContext?.searchQuery().projectType
         )
   // The file an install into the selected instance or server uses: the
   // link's file only where it fits that target.
@@ -202,7 +204,6 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
       ? isDatapackBuild(linkedVersion.data)
       : undefined)
 
-  const searchContext = useSearchContext()
   // A data pack for an instance with no world chosen asks where in it. A
   // picked mod jar does not: no world can take it.
   const asksWhere = () =>

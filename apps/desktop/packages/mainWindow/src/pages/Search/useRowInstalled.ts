@@ -5,10 +5,10 @@ import { isAddonInstalled } from "@/utils/installedAddon"
 import { LOCAL_ERROR_TOAST } from "@/utils/mutationErrorToast"
 import {
   asksWhichWorld,
-  canBeDatapack,
   installedInInstance,
   instanceInstall,
   readInstallPlaces,
+  worldTargetName,
   WORLDS_STALE_TIME
 } from "@/utils/worldTarget"
 import {
@@ -35,9 +35,16 @@ export function useRowInstalled() {
     enabled: !isNaN(instanceId()) && instanceId() > 0
   }))
 
-  // Data pack rows of a world search are judged against that world's packs.
+  // Every row of a world's data pack search installs into that world and is
+  // judged against its packs, a project found by its id or link and typed
+  // as a mod too.
   const worldName = (row: LinkedSearchResult) =>
-    canBeDatapack(row) ? searchContext?.selectedWorld?.name : undefined
+    worldTargetName(
+      instanceId(),
+      row,
+      searchContext?.selectedWorld?.name,
+      searchContext?.searchQuery().projectType
+    )
 
   // A link row whose linked file does not fit the instance or server installs
   // that target's own version, so any installed copy counts as installed. On

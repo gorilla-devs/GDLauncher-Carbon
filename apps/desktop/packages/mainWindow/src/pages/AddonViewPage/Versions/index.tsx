@@ -12,11 +12,13 @@ import { getModloaderDisplayName } from "@/utils/helpers"
 import { extractErrorDisplay } from "@/utils/rspcErrorText"
 import { TranslatedError } from "@/utils/translatedError"
 import { worldTargetName } from "@/utils/worldTarget"
+import useSearchContext from "@/components/SearchInputContext"
 
 // Instance and server names render as text, so skip HTML escaping.
 const noEscape = { escapeValue: false }
 
 const Versions = () => {
+  const searchContext = useSearchContext()
   const [searchParams] = useSearchParams<{
     instanceId: string
     serverId: string
@@ -100,7 +102,12 @@ const Versions = () => {
   }))
 
   const world = () =>
-    worldTargetName(instanceId(), mod?.data, searchParams.world)
+    worldTargetName(
+      instanceId(),
+      mod?.data,
+      searchParams.world,
+      searchContext?.searchQuery().projectType
+    )
   const worlds = rspc.createQuery(() => ({
     queryKey: ["instance.getWorlds", instanceId() ?? 0],
     enabled: world() !== undefined

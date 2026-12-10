@@ -469,6 +469,22 @@ describe("worldTargetName", () => {
     expect(worldTargetName(3, curseforgePack, undefined)).toBeUndefined()
     expect(worldTargetName(3, modrinthHybrid, "")).toBeUndefined()
   })
+  // A project found by its id or link comes as its platform types it: in a
+  // data pack search for a world it still goes to the world, where the core
+  // refuses one with no data pack, never into the instance's mods.
+  it("names the world for any project of a data pack search", () => {
+    expect(worldTargetName(3, plainMod, "My World", "datapack")).toBe(
+      "My World"
+    )
+    expect(
+      worldTargetName(3, { type: "resourcePack" }, "My World", "datapack")
+    ).toBe("My World")
+    expect(worldTargetName(3, plainMod, "My World", "mod")).toBeUndefined()
+    expect(
+      worldTargetName(undefined, plainMod, "My World", "datapack")
+    ).toBeUndefined()
+    expect(worldTargetName(3, plainMod, undefined, "datapack")).toBeUndefined()
+  })
 })
 
 describe("readableWorld", () => {
