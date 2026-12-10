@@ -97,8 +97,8 @@ export const AccountStrip = (props: {
   const [ready, setReady] = createSignal(false)
   onMount(() => requestAnimationFrame(() => setReady(true)))
 
-  // The button's and the strip's own widths. The root animates between them,
-  // so the top bar reflows every frame and the search box glides along.
+  // The button's and the strip's own widths. The strip grows from the one to
+  // the other over the bar, so nothing else in the bar moves.
   const [buttonWidth, setButtonWidth] = createSignal(0)
   const [contentWidth, setContentWidth] = createSignal(0)
   const measure = (el: HTMLElement, set: (width: number) => void) => {
@@ -107,7 +107,7 @@ export const AccountStrip = (props: {
     observer.observe(el)
     onCleanup(() => observer.disconnect())
   }
-  const rootWidth = () => {
+  const stripWidth = () => {
     const width = phases.shown() ? contentWidth() : buttonWidth()
     return width > 0 ? `${width}px` : undefined
   }
@@ -197,17 +197,7 @@ export const AccountStrip = (props: {
   })
 
   return (
-    <div
-      ref={root}
-      class="relative flex h-full items-center justify-end"
-      style={{
-        width: rootWidth(),
-        transition: transition(
-          `width ${STRIP_OPEN_MS}ms ${STRIP_OPEN_EASE}`,
-          `width ${STRIP_CLOSE_MS}ms ${STRIP_CLOSE_EASE}`
-        )
-      }}
-    >
+    <div ref={root} class="relative flex h-full items-center justify-end">
       <button
         ref={(el) => {
           button = el
@@ -217,7 +207,7 @@ export const AccountStrip = (props: {
         data-gdl="account-menu.button"
         aria-expanded={expanded()}
         inert={expanded()}
-        class="absolute right-0 top-1/2 -translate-y-1/2 cursor-pointer rounded-lg border-0 bg-transparent p-0 text-inherit"
+        class="cursor-pointer rounded-lg border-0 bg-transparent p-0 text-inherit"
         style={{
           opacity: phases.shown() ? 0 : 1,
           "pointer-events": expanded() ? "none" : undefined,
@@ -254,9 +244,10 @@ export const AccountStrip = (props: {
         </div>
       </button>
       <Show when={phases.mounted()}>
-        {/* The pill: as wide as the root, so it grows out of the button and
-            shrinks back into it; its contents sit at its right edge and are
-            uncovered as it grows. */}
+        {/* The pill: over the bar, from the button's right edge, so it grows
+            out of the button and shrinks back into it, covering the buttons
+            beside it; its contents sit at its right edge and are uncovered as
+            it grows. */}
         <div
           ref={strip}
           data-gdl="account-menu.strip"
@@ -264,13 +255,14 @@ export const AccountStrip = (props: {
           aria-label={t("accounts:_trn_minecraft_accounts")}
           tabIndex={-1}
           inert={!expanded()}
-          class="bg-darkSlate-700 absolute inset-x-0 top-1/2 -translate-y-1/2 overflow-clip rounded-lg outline-none"
+          class="bg-darkSlate-700 absolute right-0 top-1/2 z-10 -translate-y-1/2 overflow-clip rounded-lg outline-none"
           style={{
+            width: stripWidth(),
             height: `${props.dense ? 36 : 40}px`,
             opacity: phases.shown() ? 1 : 0,
             transition: transition(
-              "opacity 120ms ease-out",
-              "opacity 120ms ease-in 140ms"
+              `width ${STRIP_OPEN_MS}ms ${STRIP_OPEN_EASE}, opacity 120ms ease-out`,
+              `width ${STRIP_CLOSE_MS}ms ${STRIP_CLOSE_EASE}, opacity 120ms ease-in 140ms`
             )
           }}
           onKeyDown={onStripKeyDown}

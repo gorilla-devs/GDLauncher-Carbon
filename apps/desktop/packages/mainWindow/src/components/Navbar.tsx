@@ -1,5 +1,5 @@
 import { useLocation } from "@solidjs/router"
-import { Show, createSignal, onCleanup, onMount } from "solid-js"
+import { Show, createSignal, onMount } from "solid-js"
 import { wideLogoUrl } from "@/utils/logos"
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from "@gd/ui"
 import { useGDNavigate } from "@/managers/NavigationManager"
@@ -9,13 +9,7 @@ import GameCrashes from "./GameCrashes"
 import HookRuns from "./HookRuns"
 import RestoredServers from "./RestoredServers"
 import { AccountStrip } from "./AccountStrip"
-import {
-  animatesOpen,
-  STRIP_CLOSE_EASE,
-  STRIP_CLOSE_MS,
-  STRIP_OPEN_EASE,
-  STRIP_OPEN_MS
-} from "./AccountStrip/behaviour"
+import { animatesOpen } from "./AccountStrip/behaviour"
 import { motion } from "@/themes/motion"
 
 import { useGlobalStore } from "./GlobalStoreContext"
@@ -38,26 +32,19 @@ const AppNavbar = () => {
   const { isLogin, selectedValue } = useNavState()
   const metrics = () =>
     layout().nav === "compact" ? NAV_METRICS.compact : NAV_METRICS.standard
-  // The open account strip takes the place of the update, Settings and News
-  // buttons; the search box narrows if it needs more room, and follows the
-  // bar's width as it animates.
+  // The open account strip lies over the update, warning, Settings and News
+  // buttons, which fade out under it and keep their place, so the search box
+  // and the rest of the bar never move.
   const [stripOpen, setStripOpen] = createSignal(false)
-  const [extrasWidth, setExtrasWidth] = createSignal(0)
-  const measureExtras = (el: HTMLElement) => {
-    setExtrasWidth(el.offsetWidth)
-    const observer = new ResizeObserver(() => setExtrasWidth(el.offsetWidth))
-    observer.observe(el)
-    onCleanup(() => observer.disconnect())
-  }
   // No transitions until the first paint, so the bar doesn't animate in.
   const [ready, setReady] = createSignal(false)
   onMount(() => requestAnimationFrame(() => setReady(true)))
-  const foldTransition = () =>
+  const fadeTransition = () =>
     !ready() || !animatesOpen(motion())
       ? "none"
       : stripOpen()
-        ? `width ${STRIP_OPEN_MS}ms ${STRIP_OPEN_EASE}, opacity 100ms ease-out`
-        : `width ${STRIP_CLOSE_MS}ms ${STRIP_CLOSE_EASE}, opacity 160ms ease-out 120ms`
+        ? "opacity 100ms ease-out"
+        : "opacity 160ms ease-out 120ms"
 
   return (
     <Show when={!isLogin() && layout().nav !== "rail"}>
@@ -123,26 +110,15 @@ const AppNavbar = () => {
           data-gdl="nav.actions"
           class="text-lightSlate-50 flex h-full shrink-0 list-none items-center"
         >
-          {/* Update, Settings and News fold away while the account strip is
-              open, on its timing, so the bar's width changes smoothly. */}
           <div
-            class="flex h-full items-center justify-end overflow-clip"
+            class="flex h-full items-center justify-end"
             inert={stripOpen()}
             style={{
-              width: stripOpen()
-                ? "0px"
-                : extrasWidth() > 0
-                  ? `${extrasWidth()}px`
-                  : undefined,
               opacity: stripOpen() ? 0 : 1,
-              "overflow-clip-margin": "6px",
-              transition: foldTransition()
+              transition: fadeTransition()
             }}
           >
-            <div
-              ref={(el) => measureExtras(el)}
-              class="flex w-max shrink-0 items-center gap-6 pr-6"
-            >
+            <div class="flex w-max shrink-0 items-center gap-6 pr-6">
               <AddonFailures />
               <TaskWarnings />
               <GameCrashes />
