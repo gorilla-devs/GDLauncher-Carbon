@@ -388,34 +388,49 @@ pub(super) async fn load_and_migrate(
 /// Every step returns through `DbResult` so corruption or a refusal is
 /// classified into a single `_STATUS_:` line by the caller — no fatal step
 /// bypasses the funnel.
-fn migrate_db(
-    db_path: &Path,
-    migration_set: &MigrationSet,
-    tell: &mut dyn FnMut(&str),
-) -> DbResult<OpenReport> {
-    let mut conn = rusqlite::Connection::open(db_path)?;
-    // Ride out a transient lock (an AV scan, a backup tool, or a just-exiting
-    // previous instance) rather than failing the migration instantly.
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
-
-    // On Unix, restrict the DB (and -wal/-shm sidecars) to 0600 since they
-    // contain MS access/refresh tokens.
+/// Makes the database and its -wal/-shm files writable before they are
+/// opened: SQLite opens a file it cannot write read-only, and the start then
+/// stops at its first write. On Unix they are also kept to their owner (0600,
+/// the folder 0700), since they hold Microsoft access and refresh tokens.
+fn prepare_database_files(db_path: &Path) {
+    let files = [
+        db_path.to_path_buf(),
+        db_path.with_extension("db-wal"),
+        db_path.with_extension("db-shm"),
+    ];
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        for sidecar in [
-            db_path.to_path_buf(),
-            db_path.with_extension("db-wal"),
-            db_path.with_extension("db-shm"),
-        ] {
-            if sidecar.exists() {
-                let _ = std::fs::set_permissions(&sidecar, std::fs::Permissions::from_mode(0o600));
-            }
+        for file in files.iter().filter(|f| f.exists()) {
+            let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
         }
         if let Some(parent) = db_path.parent() {
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
     }
+    #[cfg(not(unix))]
+    for file in &files {
+        let Ok(metadata) = std::fs::metadata(file) else {
+            continue;
+        };
+        let mut permissions = metadata.permissions();
+        if permissions.readonly() {
+            permissions.set_readonly(false);
+            let _ = std::fs::set_permissions(file, permissions);
+        }
+    }
+}
+
+fn migrate_db(
+    db_path: &Path,
+    migration_set: &MigrationSet,
+    tell: &mut dyn FnMut(&str),
+) -> DbResult<OpenReport> {
+    prepare_database_files(db_path);
+    let mut conn = rusqlite::Connection::open(db_path)?;
+    // Ride out a transient lock (an AV scan, a backup tool, or a just-exiting
+    // previous instance) rather than failing the migration instantly.
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
 
     // Journal-mode changes cannot run inside the atomic history conversion.
     conn.pragma_update(None, "journal_mode", &"WAL")?;
@@ -1572,6 +1587,40 @@ mod bootstrap_tests {
                     .is_none()
             );
         }
+    }
+
+    /// A database made read-only (a copy from a backup, a read-only mark on
+    /// Windows, a mode change on Linux or macOS) opens as before 2.0.41: it is
+    /// made writable before it is opened, not after.
+    #[test]
+    fn a_read_only_database_is_made_writable_and_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gdl_conf.db");
+        let (current, _) = carbon_repos::get_migrations();
+        assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
+        let files = [
+            path.clone(),
+            path.with_extension("db-wal"),
+            path.with_extension("db-shm"),
+        ];
+        for file in files.iter().filter(|f| f.exists()) {
+            let mut permissions = std::fs::metadata(file).unwrap().permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(file, permissions).unwrap();
+        }
+        assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+
+        assert_eq!(open_verdict(&path, &current).unwrap(), OpenVerdict::Proceed);
+        for file in files.iter().filter(|f| f.exists()) {
+            assert!(
+                !std::fs::metadata(file).unwrap().permissions().readonly(),
+                "{}",
+                file.display()
+            );
+        }
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE written(x); DROP TABLE written;")
+            .unwrap();
     }
 }
 
