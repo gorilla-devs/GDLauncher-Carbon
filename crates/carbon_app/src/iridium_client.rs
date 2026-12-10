@@ -37,96 +37,152 @@ pub fn single_attempt_client() -> reqwest::Client {
     .expect("Failed to build HTTP client")
 }
 
+/// Retries requests that fail transiently (5xx, 429, connect/timeout
+/// errors) with exponential backoff. Only replayable requests are
+/// retried: GETs, and the read-only POST queries of the mod platform
+/// APIs. Streaming uploads can't be cloned and pass through untouched.
+struct TransientRetryMiddleware {
+    max_retries: u32,
+    retryable_post_hosts: Vec<String>,
+    /// The pause before the first retry; it doubles before each next one.
+    first_pause: std::time::Duration,
+    /// How long a host that failed every try gets one try only.
+    unreachable_for: std::time::Duration,
+    /// Hosts (with their port) whose last request failed every try on the
+    /// network, with when. On a dead network the retries only add waiting,
+    /// to every request in turn: Play asks several things one after another.
+    unreachable: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+}
+
+impl TransientRetryMiddleware {
+    fn new(max_retries: u32, retryable_post_hosts: Vec<String>) -> Self {
+        Self {
+            max_retries,
+            retryable_post_hosts,
+            first_pause: std::time::Duration::from_millis(500),
+            unreachable_for: std::time::Duration::from_secs(60),
+            unreachable: Default::default(),
+        }
+    }
+
+    fn unreachable(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, std::time::Instant>> {
+        self.unreachable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// How many retries a request to `host` gets: none while it failed every
+    /// try a short while ago.
+    fn retries_for(&self, host: &str) -> u32 {
+        let mut unreachable = self.unreachable();
+        unreachable.retain(|_, at| at.elapsed() < self.unreachable_for);
+        if unreachable.contains_key(host) {
+            0
+        } else {
+            self.max_retries
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl reqwest_middleware::Middleware for TransientRetryMiddleware {
+    async fn handle(
+        &self,
+        req: reqwest::Request,
+        extensions: &mut axum::http::Extensions,
+        next: reqwest_middleware::Next<'_>,
+    ) -> reqwest_middleware::Result<reqwest::Response> {
+        let host_allows_post = req
+            .url()
+            .host_str()
+            .is_some_and(|host| self.retryable_post_hosts.iter().any(|h| h == host));
+        let replayable = req.method() == reqwest::Method::GET
+            || (req.method() == reqwest::Method::POST && host_allows_post);
+
+        let host = format!(
+            "{}:{}",
+            req.url().host_str().unwrap_or_default(),
+            req.url().port_or_known_default().unwrap_or_default()
+        );
+        let max_retries = self.retries_for(&host);
+        let mut attempt = 0u32;
+        loop {
+            let attempt_req = if replayable { req.try_clone() } else { None };
+            let Some(attempt_req) = attempt_req else {
+                return next.run(req, extensions).await;
+            };
+
+            let result = next.clone().run(attempt_req, extensions).await;
+            let transient = match &result {
+                Ok(response) => {
+                    let status = response.status();
+                    status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                }
+                Err(reqwest_middleware::Error::Reqwest(error)) => {
+                    error.is_connect() || error.is_timeout()
+                }
+                Err(_) => false,
+            };
+
+            match &result {
+                // An answer, even a refusal, says the host can be reached.
+                Ok(_) => {
+                    self.unreachable().remove(&host);
+                }
+                Err(_) if transient && attempt >= max_retries => {
+                    self.unreachable()
+                        .insert(host.clone(), std::time::Instant::now());
+                }
+                Err(_) => {}
+            }
+            if !transient || attempt >= max_retries {
+                return result;
+            }
+
+            // A 429 that names its window is obeyed rather than guessed at:
+            // both platforms limit per minute, so the plain backoff below
+            // retries inside the same window and is refused again.
+            let declared_wait = match &result {
+                Ok(response) if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {
+                    rate_limit_wait(response.headers())
+                }
+                _ => None,
+            };
+            if exceeds_honoured_rate_limit_wait(declared_wait) {
+                tracing::warn!(
+                    "rate limited by {} for longer than we will wait; returning the response",
+                    req.url()
+                );
+                return result;
+            }
+            let delay = declared_wait.unwrap_or_else(|| self.first_pause * (1u32 << attempt));
+            match &result {
+                Ok(response) => tracing::warn!(
+                    "transient {} from {}, retrying in {:?}",
+                    response.status(),
+                    req.url(),
+                    delay
+                ),
+                Err(error) => tracing::warn!(
+                    "transient network error from {} ({}), retrying in {:?}",
+                    req.url(),
+                    error,
+                    delay
+                ),
+            }
+            tokio::time::sleep(delay).await;
+            attempt += 1;
+        }
+    }
+}
+
 pub fn get_client(gdl_base_api: String) -> reqwest_middleware::ClientBuilder {
     use reqwest::{Request, Response};
     use reqwest_middleware::{Middleware, Next};
 
     use crate::managers::modplatforms::modrinth::MODRINTH_API_BASE;
-
-    /// Retries requests that fail transiently (5xx, 429, connect/timeout
-    /// errors) with exponential backoff. Only replayable requests are
-    /// retried: GETs, and the read-only POST queries of the mod platform
-    /// APIs. Streaming uploads can't be cloned and pass through untouched.
-    struct TransientRetryMiddleware {
-        max_retries: u32,
-        retryable_post_hosts: Vec<String>,
-    }
-
-    #[async_trait::async_trait]
-    impl Middleware for TransientRetryMiddleware {
-        async fn handle(
-            &self,
-            req: Request,
-            extensions: &mut axum::http::Extensions,
-            next: Next<'_>,
-        ) -> reqwest_middleware::Result<Response> {
-            let host_allows_post = req
-                .url()
-                .host_str()
-                .is_some_and(|host| self.retryable_post_hosts.iter().any(|h| h == host));
-            let replayable = req.method() == reqwest::Method::GET
-                || (req.method() == reqwest::Method::POST && host_allows_post);
-
-            let mut attempt = 0u32;
-            loop {
-                let attempt_req = if replayable { req.try_clone() } else { None };
-                let Some(attempt_req) = attempt_req else {
-                    return next.run(req, extensions).await;
-                };
-
-                let result = next.clone().run(attempt_req, extensions).await;
-                let transient = match &result {
-                    Ok(response) => {
-                        let status = response.status();
-                        status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS
-                    }
-                    Err(reqwest_middleware::Error::Reqwest(error)) => {
-                        error.is_connect() || error.is_timeout()
-                    }
-                    Err(_) => false,
-                };
-
-                if !transient || attempt >= self.max_retries {
-                    return result;
-                }
-
-                // A 429 that names its window is obeyed rather than guessed at:
-                // both platforms limit per minute, so the plain backoff below
-                // retries inside the same window and is refused again.
-                let declared_wait = match &result {
-                    Ok(response) if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {
-                        rate_limit_wait(response.headers())
-                    }
-                    _ => None,
-                };
-                if exceeds_honoured_rate_limit_wait(declared_wait) {
-                    tracing::warn!(
-                        "rate limited by {} for longer than we will wait; returning the response",
-                        req.url()
-                    );
-                    return result;
-                }
-                let delay = declared_wait
-                    .unwrap_or_else(|| std::time::Duration::from_millis(500u64 << attempt));
-                match &result {
-                    Ok(response) => tracing::warn!(
-                        "transient {} from {}, retrying in {:?}",
-                        response.status(),
-                        req.url(),
-                        delay
-                    ),
-                    Err(error) => tracing::warn!(
-                        "transient network error from {} ({}), retrying in {:?}",
-                        req.url(),
-                        error,
-                        delay
-                    ),
-                }
-                tokio::time::sleep(delay).await;
-                attempt += 1;
-            }
-        }
-    }
 
     struct AddHeaderMiddleware {
         gdl_api_base_host: url::Url,
@@ -215,15 +271,106 @@ pub fn get_client(gdl_base_api: String) -> reqwest_middleware::ClientBuilder {
     .collect();
 
     reqwest_middleware::ClientBuilder::new(client)
-        .with(TransientRetryMiddleware {
-            max_retries: 3,
-            retryable_post_hosts,
-        })
+        .with(TransientRetryMiddleware::new(3, retryable_post_hosts))
         .with(AddHeaderMiddleware { gdl_api_base_host })
 }
 
 #[cfg(test)]
 mod test {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// A host that counts the connections made to it and either never
+    /// answers (a dead network, as a request sees it: the wait runs out) or,
+    /// once `answers` is set, answers at once.
+    async fn stand_in_host() -> (String, Arc<AtomicUsize>, Arc<AtomicBool>) {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let tries = Arc::new(AtomicUsize::new(0));
+        let answers = Arc::new(AtomicBool::new(false));
+        let (counted, answering) = (tries.clone(), answers.clone());
+        tokio::spawn(async move {
+            let mut silent = Vec::new();
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                counted.fetch_add(1, Ordering::SeqCst);
+                if answering.load(Ordering::SeqCst) {
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .await;
+                } else {
+                    silent.push(socket);
+                }
+            }
+        });
+        (url, tries, answers)
+    }
+
+    fn client_with_retries(
+        unreachable_for: std::time::Duration,
+    ) -> reqwest_middleware::ClientWithMiddleware {
+        let mut retries = super::TransientRetryMiddleware::new(3, Vec::new());
+        retries.first_pause = std::time::Duration::from_millis(5);
+        retries.unreachable_for = unreachable_for;
+        let client = super::shared_client_builder(
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(150),
+        )
+        .build()
+        .unwrap();
+        reqwest_middleware::ClientBuilder::new(client)
+            .with(retries)
+            .build()
+    }
+
+    /// On a dead network every request paid four tries and their pauses, one
+    /// request after another; now only the first one to a host does.
+    #[tokio::test]
+    async fn a_host_that_failed_every_try_is_tried_once_until_it_answers() {
+        let (url, tries, answers) = stand_in_host().await;
+        let client = client_with_retries(std::time::Duration::from_secs(60));
+
+        assert!(client.get(&url).send().await.is_err());
+        assert_eq!(tries.load(Ordering::SeqCst), 4);
+        assert!(client.get(&url).send().await.is_err());
+        assert_eq!(tries.load(Ordering::SeqCst), 5);
+
+        // It answers again: the next failure gets its retries back.
+        answers.store(true, Ordering::SeqCst);
+        assert!(client.get(&url).send().await.unwrap().status().is_success());
+        assert_eq!(tries.load(Ordering::SeqCst), 6);
+        answers.store(false, Ordering::SeqCst);
+        assert!(client.get(&url).send().await.is_err());
+        assert_eq!(tries.load(Ordering::SeqCst), 10);
+    }
+
+    #[tokio::test]
+    async fn another_host_keeps_its_retries() {
+        let (dead, dead_tries, _) = stand_in_host().await;
+        let (other, other_tries, _) = stand_in_host().await;
+        let client = client_with_retries(std::time::Duration::from_secs(60));
+
+        assert!(client.get(&dead).send().await.is_err());
+        assert!(client.get(&other).send().await.is_err());
+        assert_eq!(dead_tries.load(Ordering::SeqCst), 4);
+        assert_eq!(other_tries.load(Ordering::SeqCst), 4);
+    }
+
+    /// The one-try spell ends after a while even with no answer between.
+    #[tokio::test]
+    async fn the_one_try_spell_ends() {
+        let (url, tries, _) = stand_in_host().await;
+        let client = client_with_retries(std::time::Duration::from_millis(300));
+
+        assert!(client.get(&url).send().await.is_err());
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        assert!(client.get(&url).send().await.is_err());
+        assert_eq!(tries.load(Ordering::SeqCst), 8);
+    }
+
     #[tokio::test]
     async fn get_retries_transient_503() {
         let mut server = mockito::Server::new_async().await;
