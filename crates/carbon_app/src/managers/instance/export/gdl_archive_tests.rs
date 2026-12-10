@@ -993,3 +993,119 @@ fn a_share_leaves_out_a_world_copy_in_the_making() {
         assert!(!shared.0.contains_key(".gdl-world-copy-1-abc"));
     }
 }
+
+fn exports_running(app: &App) -> usize {
+    app.runtime_lifecycle
+        .running_work()
+        .iter()
+        .filter(|blocker| blocker.name == "instance export")
+        .count()
+}
+
+async fn wait_until_no_export_runs(app: &App) {
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while exports_running(app) > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the export leaves the running work when it ends");
+}
+
+#[tokio::test]
+async fn a_curseforge_export_is_running_work_until_it_ends() {
+    let (app, id, base) = fixture("cf-running").await;
+    let (_, worker) = curseforge_archive::export_curseforge(
+        app.clone(),
+        id,
+        base.parent().unwrap().join("export.zip"),
+        true,
+        filter(&["mods"]),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        exports_running(&app),
+        1,
+        "a quit or a folder move waits for it"
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(20), worker)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exports_running(&app), 0);
+}
+
+#[tokio::test]
+async fn a_modrinth_export_is_running_work_until_it_ends() {
+    let (app, id, base) = fixture("mr-running").await;
+    let (_, worker) = modrinth_archive::export_modrinth(
+        app.clone(),
+        id,
+        base.parent().unwrap().join("export.mrpack"),
+        true,
+        filter(&["mods"]),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        exports_running(&app),
+        1,
+        "a quit or a folder move waits for it"
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(20), worker)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exports_running(&app), 0);
+}
+
+#[tokio::test]
+async fn a_gdlauncher_export_is_running_work_until_it_ends() {
+    let (app, id, base) = fixture("gdl-running").await;
+    gdlauncher_archive::export_gdlauncher(
+        app.clone(),
+        id,
+        base.parent().unwrap().join("export.gdlpack"),
+        true,
+        filter(&["mods"]),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        exports_running(&app),
+        1,
+        "a quit or a folder move waits for it"
+    );
+    wait_until_no_export_runs(&app).await;
+}
+
+#[tokio::test]
+async fn a_running_export_refuses_the_launcher_cache_clean_up() {
+    let (app, id, base) = fixture("export-cache").await;
+    gdlauncher_archive::export_gdlauncher(
+        app.clone(),
+        id,
+        base.parent().unwrap().join("export.gdlpack"),
+        true,
+        filter(&["mods"]),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        !app.settings_manager()
+            .cache_cleanup_blockers()
+            .gdlauncher
+            .is_none(),
+        "Clean Up Cache does not empty the folders an export reads from"
+    );
+    wait_until_no_export_runs(&app).await;
+}

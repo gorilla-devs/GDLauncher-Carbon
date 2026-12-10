@@ -10,6 +10,7 @@ use crate::{
     managers::{
         AppInner,
         instance::{InstanceType, InvalidInstanceIdError, export::ZipMode},
+        runtime_lifecycle::{ActivityPolicy, spawn_retained},
         vtask::{TaskState, VisualTask},
     },
 };
@@ -115,11 +116,17 @@ pub async fn export_gdlauncher(
         ));
     };
 
+    // A quit, a data folder move and Clean Up Cache wait for the export
+    // and name it, rather than move or empty folders it still reads.
+    let activity = app
+        .runtime_lifecycle
+        .admit_owned("instance export", ActivityPolicy::CoreWork)?;
     let vtask = VisualTask::new(Translation::InstanceExport);
     let vtask_id = app.task_manager().spawn_task(&vtask).await;
 
-    tokio::spawn(async move {
-        let try_result: anyhow::Result<_> = async {
+    spawn_retained(activity, move |_| {
+        Box::pin(async move {
+            let try_result: anyhow::Result<_> = async {
             let mut pack_files: Vec<PackFile> = Vec::new();
             let mut linked_files = Vec::new();
 
@@ -407,9 +414,10 @@ pub async fn export_gdlauncher(
         }
         .await;
 
-        if let Err(e) = try_result {
-            vtask.fail(e).await;
-        }
+            if let Err(e) = try_result {
+                vtask.fail(e).await;
+            }
+        })
     });
 
     Ok(vtask_id)
