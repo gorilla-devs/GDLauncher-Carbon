@@ -102,5 +102,10 @@
   "_trn_servers_restored_one": "サーバーを {{count}} 件復元しました",
   "_trn_servers_restored_other": "サーバーを {{count}} 件復元しました",
   "_trn_servers_restored_hint_one": "サーバーフォルダーには残っていましたが、データベースのリセットなどでライブラリから消えていました。保存されていた設定のまま元に戻しました。",
-  "_trn_servers_restored_hint_other": "サーバーフォルダーには残っていましたが、データベースのリセットなどでライブラリから消えていました。保存されていた設定のまま元に戻しました。"
+  "_trn_servers_restored_hint_other": "サーバーフォルダーには残っていましたが、データベースのリセットなどでライブラリから消えていました。保存されていた設定のまま元に戻しました。",
+  "_trn_nothing_deleted": "何も削除されていません",
+  "_trn_recycle_bin_full": "ディスクがいっぱいのため、{{name}} をごみ箱に移動できません。",
+  "_trn_recycle_bin_full_items_one": "ディスクがいっぱいのため、{{count}} 件の項目をごみ箱に移動できません。",
+  "_trn_recycle_bin_full_items_other": "ディスクがいっぱいのため、{{count}} 件の項目をごみ箱に移動できません。",
+  "_trn_delete_for_good": "完全に削除"
 }

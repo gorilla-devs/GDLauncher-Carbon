@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   updateMod: vi.fn(),
   errorToast: vi.fn(),
   infoToast: vi.fn(),
+  allowDeleteForGood: vi.fn(async () => null),
   translate: vi.fn(
     (key: string, params?: Record<string, unknown>) =>
       `${key} ${JSON.stringify(params ?? {})}`
@@ -40,12 +41,17 @@ vi.mock(
   "@/utils/deletionTarget",
   () => import("../../../../../../utils/deletionTarget")
 )
+vi.mock(
+  "@/utils/deleteForGood",
+  () => import("../../../../../../utils/deleteForGood")
+)
 vi.mock("@gd/ui", () => ({
   toast: { error: state.errorToast, info: state.infoToast }
 }))
 vi.mock("@gd/i18n", () => ({ i18n: { t: state.translate } }))
 vi.mock("@solidjs/router", () => ({ useParams: () => state.params }))
 vi.mock("@/utils/rspcClient", () => ({
+  allowDeleteForGood: state.allowDeleteForGood,
   queryClient: { ensureQueryData: state.ensureQueryData },
   rspc: {
     useContext: () => ({ client: { query: state.query } }),
@@ -471,5 +477,39 @@ describe("asking before addons are deleted", () => {
           'content:_trn_worlds.busy {"interpolation":{"escapeValue":false}}'
       }
     ])
+  })
+
+  it("offers Delete for good for what a full disk kept out of the Recycle Bin, and deletes only those again", async () => {
+    state.deleteMods.mockResolvedValueOnce([
+      { mod_id: "a", kept: null, error: null },
+      {
+        mod_id: "b",
+        kept: null,
+        error: "Nothing was deleted, because the disk is full",
+        error_code: "RECYCLE_BIN_FULL",
+        error_data: { token: "t-b", name: "b.jar" }
+      }
+    ])
+    const { actions } = setup()
+    await actions.handleDeleteSelected([addon("a", "mods"), addon("b", "mods")])
+    await state.openModal.mock.calls[0][1].onConfirm()
+
+    await vi.waitFor(() => expect(state.errorToast).toHaveBeenCalledOnce())
+    const [title, options] = state.errorToast.mock.calls[0]
+    expect(title).toBe("notifications:_trn_nothing_deleted {}")
+    expect(options.description).toContain(
+      'notifications:_trn_recycle_bin_full {"name":"b.jar"'
+    )
+    state.deleteMods.mockResolvedValueOnce([
+      { mod_id: "b", kept: null, error: null }
+    ])
+    options.action.onClick()
+    await vi.waitFor(() => expect(state.deleteMods).toHaveBeenCalledTimes(2))
+    expect(state.allowDeleteForGood).toHaveBeenCalledWith(["t-b"])
+    expect(state.deleteMods.mock.calls[1][0]).toEqual({
+      instance_id: 1,
+      mod_ids: ["b"]
+    })
+    expect(state.errorToast).toHaveBeenCalledOnce()
   })
 })

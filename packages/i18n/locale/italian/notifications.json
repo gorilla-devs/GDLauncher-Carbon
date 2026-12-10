@@ -104,5 +104,10 @@
   "_trn_servers_restored_many": "{{count}} server ripristinati",
   "_trn_servers_restored_hint_one": "Era ancora nella cartella dei server ma non compariva più nella tua libreria, ad esempio dopo un reset del database. È tornato con le impostazioni salvate.",
   "_trn_servers_restored_hint_other": "Erano ancora nella cartella dei server ma non comparivano più nella tua libreria, ad esempio dopo un reset del database. Sono tornati con le impostazioni salvate.",
-  "_trn_servers_restored_hint_many": "Erano ancora nella cartella dei server ma non comparivano più nella tua libreria, ad esempio dopo un reset del database. Sono tornati con le impostazioni salvate."
+  "_trn_servers_restored_hint_many": "Erano ancora nella cartella dei server ma non comparivano più nella tua libreria, ad esempio dopo un reset del database. Sono tornati con le impostazioni salvate.",
+  "_trn_nothing_deleted": "Non è stato eliminato nulla",
+  "_trn_recycle_bin_full": "Il disco è pieno, quindi il Cestino non può accogliere {{name}}.",
+  "_trn_recycle_bin_full_items_one": "Il disco è pieno, quindi il Cestino non può accogliere {{count}} elemento.",
+  "_trn_recycle_bin_full_items_other": "Il disco è pieno, quindi il Cestino non può accogliere {{count}} elementi.",
+  "_trn_delete_for_good": "Elimina definitivamente"
 }

@@ -102,5 +102,10 @@
   "_trn_servers_restored_one": "Restored {{count}} server",
   "_trn_servers_restored_other": "Restored {{count}} servers",
   "_trn_servers_restored_hint_one": "It was still in the servers folder but missing from your library, for example after a database reset. It is back with its saved settings.",
-  "_trn_servers_restored_hint_other": "They were still in the servers folder but missing from your library, for example after a database reset. They are back with their saved settings."
+  "_trn_servers_restored_hint_other": "They were still in the servers folder but missing from your library, for example after a database reset. They are back with their saved settings.",
+  "_trn_nothing_deleted": "Nothing was deleted",
+  "_trn_recycle_bin_full": "The disk is full, so the Recycle Bin can't take {{name}}.",
+  "_trn_recycle_bin_full_items_one": "The disk is full, so the Recycle Bin can't take {{count}} item.",
+  "_trn_recycle_bin_full_items_other": "The disk is full, so the Recycle Bin can't take {{count}} items.",
+  "_trn_delete_for_good": "Delete for good"
 }

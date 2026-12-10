@@ -4,7 +4,12 @@ import {
   resolveTaskPoll
 } from "@/components/ModDownloadButton/hooks/resolveTaskPoll"
 import { useParams } from "@solidjs/router"
-import { queryClient, rspc } from "@/utils/rspcClient"
+import { allowDeleteForGood, queryClient, rspc } from "@/utils/rspcClient"
+import {
+  RECYCLE_BIN_FULL,
+  fullBinRefusals,
+  offerDeleteForGood
+} from "@/utils/deleteForGood"
 import { useGDNavigate } from "@/managers/NavigationManager"
 import { Mod as ModType, FEKeptAddonCopy } from "@gd/core_module/bindings"
 import { i18n } from "@gd/i18n"
@@ -332,15 +337,38 @@ export const useAddonMutations = (
       })
       deleted.forEach((addon) => announceKeptCopy(addon.kept))
       const failed = deleted.filter((addon) => addon.error)
-      if (failed.length > 0) {
+      // What a full disk kept out of the Recycle Bin can be deleted for good.
+      const binFull = failed.filter(
+        (addon) => addon.error_code === RECYCLE_BIN_FULL
+      )
+      const refused = failed.filter(
+        (addon) => addon.error_code !== RECYCLE_BIN_FULL
+      )
+      if (refused.length > 0) {
         toast.error(i18n.t("notifications:_trn_addons_not_deleted"), {
           description: refusalText(
-            failed[0].error_code,
-            failed[0].error_data,
-            failed[0].error
+            refused[0].error_code,
+            refused[0].error_data,
+            refused[0].error
           )
         })
       }
+      offerDeleteForGood(
+        fullBinRefusals(
+          binFull.map((addon) => ({
+            code: addon.error_code,
+            data: addon.error_data
+          }))
+        ),
+        allowDeleteForGood,
+        () =>
+          performDeleteSelected(
+            instanceId,
+            selectedMods.filter((mod) =>
+              binFull.some((addon) => addon.mod_id === mod.id)
+            )
+          )
+      )
       if (isCurrentInstance(instanceId)) {
         await refetchAddons()
         // What could not be deleted is still there: show it again.

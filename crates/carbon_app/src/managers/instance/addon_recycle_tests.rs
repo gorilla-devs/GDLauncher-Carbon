@@ -191,6 +191,50 @@ async fn a_recycle_bin_that_refuses_keeps_the_addon_and_its_row() {
     assert!(!row_exists(&app, &row.id).await);
 }
 
+/// A disk too full for the Recycle Bin: the refusal says so with a token, and
+/// the player's "Delete for good" has the same delete erase the world and its
+/// row, the setting untouched.
+#[tokio::test]
+async fn delete_for_good_after_a_full_recycle_bin_erases_the_addon_and_its_row() {
+    let app = crate::setup_managers_for_test().await;
+    let (id, row, path) =
+        addon_fixture(&app, "full-bin-world", AddonType::Worlds, "World", b"save").await;
+    std::fs::write(
+        bin_under_test(&path),
+        crate::util::recycle_bin::FULL_BIN_UNDER_TEST,
+    )
+    .unwrap();
+
+    let deleted = app
+        .instance_manager()
+        .delete_mods(id, vec![row.id.clone()])
+        .await
+        .unwrap();
+    let error = deleted[0].1.as_ref().unwrap_err();
+    let (code, data) = crate::error::coded_cause(error).unwrap();
+    assert_eq!(code, "RECYCLE_BIN_FULL");
+    assert!(path.exists() && row_exists(&app, &row.id).await);
+
+    let token = data.unwrap()["token"].as_str().unwrap().to_string();
+    assert_eq!(crate::util::recycle_bin::allow_delete_for_good(&[token]), 1);
+    app.instance_manager()
+        .delete_mods(id, vec![row.id.clone()])
+        .await
+        .unwrap()[0]
+        .1
+        .as_ref()
+        .unwrap();
+    assert!(!path.exists());
+    assert!(!row_exists(&app, &row.id).await);
+    assert!(
+        app.settings_manager()
+            .get_settings()
+            .await
+            .unwrap()
+            .deletion_through_recycle_bin
+    );
+}
+
 /// A mod that is a link to a jar kept elsewhere: only the link is removed,
 /// directly, and the jar it points to stays where it is.
 #[cfg(unix)]

@@ -704,3 +704,71 @@ describe("parseInvalidateFrame", () => {
     })
   })
 })
+
+describe("a delete the Recycle Bin refused for lack of room", () => {
+  beforeEach(() => {
+    toastError.mockClear()
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const binFull = corePayload([
+    { display: "Failed to delete" },
+    {
+      display: "Nothing was deleted, because the disk is full",
+      code: "RECYCLE_BIN_FULL",
+      data: { token: "t-1", name: "World" }
+    }
+  ])
+
+  it("offers Delete for good, which allows the token and sends the same delete again", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ result: { type: "response", data: null } })
+        )
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    const sent: unknown[] = []
+    const deleteServer = vi.fn(async (id: number) => {
+      sent.push(id)
+      if (sent.length === 1) throw binFull
+      return null
+    })
+    const onSuccess = vi.fn()
+    // A dialog's own toast stays quiet for it, as for any global refusal.
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, {
+        mutationFn: deleteServer,
+        onSuccess,
+        meta: LOCAL_ERROR_TOAST
+      })
+      .execute(7)
+      .catch(() => undefined)
+
+    expect(toastError).toHaveBeenCalledTimes(1)
+    const [title, options] = toastError.mock.calls[0]
+    expect(title).toBe("notifications:_trn_nothing_deleted")
+    expect(options.description).toBe("notifications:_trn_recycle_bin_full")
+    expect(options.action.label).toBe("notifications:_trn_delete_for_good")
+
+    options.action.onClick()
+    await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit
+    ]
+    expect(url).toMatch(/\/rspc\/settings\.allowDeleteForGood$/)
+    expect(JSON.parse(init.body as string)).toEqual(["t-1"])
+    expect(sent).toEqual([7, 7])
+  })
+
+  it("only says why when there is nothing to send again", () => {
+    handleGlobalError(binFull, "query")
+    expect(toastError).toHaveBeenCalledTimes(1)
+    expect(toastError.mock.calls[0][1]?.action?.label).not.toBe(
+      "notifications:_trn_delete_for_good"
+    )
+  })
+})

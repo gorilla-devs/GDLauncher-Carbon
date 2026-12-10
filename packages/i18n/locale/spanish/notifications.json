@@ -104,5 +104,10 @@
   "_trn_servers_restored_many": "{{count}} servidores restaurados",
   "_trn_servers_restored_hint_one": "Seguía en la carpeta de servidores, pero ya no aparecía en tu biblioteca, por ejemplo después de restablecer la base de datos. Ha vuelto con su configuración guardada.",
   "_trn_servers_restored_hint_other": "Seguían en la carpeta de servidores, pero ya no aparecían en tu biblioteca, por ejemplo después de restablecer la base de datos. Han vuelto con su configuración guardada.",
-  "_trn_servers_restored_hint_many": "Seguían en la carpeta de servidores, pero ya no aparecían en tu biblioteca, por ejemplo después de restablecer la base de datos. Han vuelto con su configuración guardada."
+  "_trn_servers_restored_hint_many": "Seguían en la carpeta de servidores, pero ya no aparecían en tu biblioteca, por ejemplo después de restablecer la base de datos. Han vuelto con su configuración guardada.",
+  "_trn_nothing_deleted": "No se eliminó nada",
+  "_trn_recycle_bin_full": "El disco está lleno, así que la papelera de reciclaje no puede recibir {{name}}.",
+  "_trn_recycle_bin_full_items_one": "El disco está lleno, así que la papelera de reciclaje no puede recibir {{count}} elemento.",
+  "_trn_recycle_bin_full_items_other": "El disco está lleno, así que la papelera de reciclaje no puede recibir {{count}} elementos.",
+  "_trn_delete_for_good": "Eliminar definitivamente"
 }

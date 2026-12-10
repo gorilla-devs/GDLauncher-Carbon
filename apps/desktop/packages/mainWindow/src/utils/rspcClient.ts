@@ -46,6 +46,7 @@ import {
   type RspcErrorCause
 } from "./rspcErrorText"
 import { refreshWorldsAfter, refusalText } from "./refusalText"
+import { fullBinRefusals, offerDeleteForGood } from "./deleteForGood"
 
 export { extractErrorDisplay } from "./rspcErrorText"
 
@@ -175,7 +176,8 @@ const globalPresenters: Record<
   (
     cause: RspcErrorCause,
     parsed: ParsedRspcError,
-    source: "query" | "mutation"
+    source: "query" | "mutation",
+    sendAgain?: () => Promise<unknown>
   ) => void
 > = {
   ACCOUNT_BANNED: () => dispatchBannedEvent(),
@@ -201,7 +203,20 @@ const globalPresenters: Record<
       cause.display ||
       parsed.cause?.[0]?.display
     if (display) showDedupedErrorToast(display, source)
+  },
+  // A delete the Recycle Bin refused for lack of room: "Delete for good"
+  // sends the same request again once its token is allowed.
+  RECYCLE_BIN_FULL: (cause, _parsed, _source, sendAgain) => {
+    const refusals = fullBinRefusals([cause])
+    if (sendAgain) offerDeleteForGood(refusals, allowDeleteForGood, sendAgain)
+    else showDedupedErrorToast(cause.display, "mutation")
   }
+}
+
+/** Lets the deletes the Recycle Bin refused with `tokens` erase what they
+ *  name, when they are sent again. */
+export function allowDeleteForGood(tokens: string[]): Promise<null> {
+  return rspcFetch<null>("mutation", "settings.allowDeleteForGood", tokens)
 }
 
 // A refusal with a sentence in refusalText.ts needs no presenter of its own:
@@ -268,12 +283,13 @@ function logRspcError(error: Error, parsed: ParsedRspcError | undefined) {
 // mutation that shows its own failure toast (see mutationErrorToast.ts): the
 // plain cause is then left to that toast, and only the codes this handler
 // presents itself are handled here. `input` is what a refused mutation was
-// sent with.
+// sent with, and `sendAgain` sends it once more as it was.
 export function handleGlobalError(
   error: Error,
   source: "query" | "mutation",
   localToast = false,
-  input?: unknown
+  input?: unknown,
+  sendAgain?: () => Promise<unknown>
 ) {
   const parsed = parseRspcErrorPayload(error.message)
   const errorCause = firstCodedCause(parsed)
@@ -298,7 +314,7 @@ export function handleGlobalError(
   // worded refusal; any other code is left to the caller.
   if (presentedGlobally(errorCause)) {
     if (hasOwnPresenter(errorCause))
-      globalPresenters[errorCause.code](errorCause, parsed, source)
+      globalPresenters[errorCause.code](errorCause, parsed, source, sendAgain)
     else presentRefusal(errorCause, parsed, source, input)
     return
   }
@@ -320,7 +336,7 @@ export function handleGlobalError(
 // QueryClient (same defaults as before, now with global error caches)
 // ---------------------------------------------------------------------------
 
-export const queryClient = new QueryClient({
+export const queryClient: QueryClient = new QueryClient({
   // A query that shows its failure in place (an inline error with Retry)
   // sets the same `meta` as a mutation with its own toast, so the global
   // toast does not repeat it.
@@ -338,7 +354,13 @@ export const queryClient = new QueryClient({
         error,
         "mutation",
         mutation.meta?.localErrorToast === true,
-        variables
+        variables,
+        // As a component's mutate does: its own callbacks run again.
+        () =>
+          queryClient
+            .getMutationCache()
+            .build(queryClient, mutation.options)
+            .execute(variables)
       )
   }),
   defaultOptions: {
@@ -611,7 +633,20 @@ export default function initRspc(_port: number, _apiToken: string) {
         const data = parseInvalidateFrame(event.data)
         if (!data) return
         if (data.key === "instance.deleteInstanceFailed") {
-          const args = data.args as { error?: string } | null
+          const args = data.args as {
+            instanceId?: number
+            error?: string
+            code?: string | null
+            data?: unknown
+          } | null
+          const refusals = fullBinRefusals(args ? [args] : [])
+          if (refusals.length > 0 && typeof args?.instanceId === "number") {
+            const instanceId = args.instanceId
+            offerDeleteForGood(refusals, allowDeleteForGood, () =>
+              rspcFetch("mutation", "instance.deleteInstance", instanceId)
+            )
+            return
+          }
           toast.error(i18n.t("notifications:_trn_cannot_delete_instance"), {
             description: args?.error
           })

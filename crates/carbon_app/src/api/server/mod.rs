@@ -384,6 +384,10 @@ struct FEDeletedServerAddon {
     addon_id: String,
     /// Why this addon was not deleted.
     error: Option<String>,
+    /// The code and data of the refusal behind `error`, when it has one
+    /// (see [`crate::error::FeErrorCode`]).
+    error_code: Option<String>,
+    error_data: Option<serde_json::Value>,
 }
 
 #[derive(Type, Debug, Deserialize)]
@@ -991,9 +995,16 @@ pub(super) fn mount() -> RouterBuilder<App> {
                 .delete_server_addons(req.server_id.into(), req.addon_ids)
                 .await?
                 .into_iter()
-                .map(|(addon_id, deleted)| FEDeletedServerAddon {
-                    addon_id,
-                    error: deleted.err().map(|error| format!("{error:#}")),
+                .map(|(addon_id, deleted)| {
+                    let error = deleted.err();
+                    let (error_code, error_data) =
+                        error.as_ref().and_then(crate::error::coded_cause).unzip();
+                    FEDeletedServerAddon {
+                        addon_id,
+                        error: error.map(|error| format!("{error:#}")),
+                        error_code,
+                        error_data: error_data.flatten(),
+                    }
                 })
                 .collect::<Vec<_>>())
         }

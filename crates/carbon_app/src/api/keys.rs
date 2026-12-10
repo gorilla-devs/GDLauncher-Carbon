@@ -217,6 +217,7 @@ keys! {
     settings {
         GET_SETTINGS                                = "getSettings";
         SET_SETTINGS                                = "setSettings";
+        ALLOW_DELETE_FOR_GOOD                       = "allowDeleteForGood";
         GET_TERMS_OF_SERVICE_BODY                   = "getTermsOfServiceBody";
         GET_PRIVACY_STATEMENT_BODY                  = "getPrivacyStatementBody";
         // First launch

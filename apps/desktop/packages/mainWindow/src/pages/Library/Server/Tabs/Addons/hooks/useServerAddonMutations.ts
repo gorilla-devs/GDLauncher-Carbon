@@ -1,5 +1,10 @@
 import { useParams } from "@solidjs/router"
-import { rspc } from "@/utils/rspcClient"
+import { allowDeleteForGood, rspc } from "@/utils/rspcClient"
+import {
+  RECYCLE_BIN_FULL,
+  fullBinRefusals,
+  offerDeleteForGood
+} from "@/utils/deleteForGood"
 import { useGDNavigate } from "@/managers/NavigationManager"
 import { FEServerId, ServerAddon } from "@gd/core_module/bindings"
 import { RowSelectionState } from "@tanstack/solid-table"
@@ -149,11 +154,34 @@ export const useServerAddonMutations = (
         addonIds: selectedIds
       })
       const failed = deleted.filter((addon) => addon.error)
-      if (failed.length > 0) {
+      // What a full disk kept out of the Recycle Bin can be deleted for good.
+      const binFull = failed.filter(
+        (addon) => addon.errorCode === RECYCLE_BIN_FULL
+      )
+      const refused = failed.filter(
+        (addon) => addon.errorCode !== RECYCLE_BIN_FULL
+      )
+      if (refused.length > 0) {
         toast.error(i18n.t("notifications:_trn_addons_not_deleted"), {
-          description: failed[0].error ?? undefined
+          description: refused[0].error ?? undefined
         })
       }
+      offerDeleteForGood(
+        fullBinRefusals(
+          binFull.map((addon) => ({
+            code: addon.errorCode,
+            data: addon.errorData
+          }))
+        ),
+        allowDeleteForGood,
+        () =>
+          performDeleteSelected(
+            target,
+            selectedAddons.filter((addon) =>
+              binFull.some((failure) => failure.addonId === addon.id)
+            )
+          )
+      )
       if (current()) {
         await refetchAddons()
         // What could not be deleted is still there: show it again.

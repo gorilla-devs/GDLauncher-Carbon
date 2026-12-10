@@ -49,6 +49,7 @@ fn extract_fe_error(
     use crate::managers::instance::world_refusal::{RefusalWithCause, WorldRefusal};
     use crate::managers::server::{EulaNotAcceptedError, RecoveredServerError};
     use crate::managers::themes::error::ThemeError;
+    use crate::util::recycle_bin::RecycleBinFull;
 
     macro_rules! try_downcast {
         ($entry:expr, $($ty:ty),+ $(,)?) => {
@@ -73,7 +74,8 @@ fn extract_fe_error(
         AlreadyInWorld,
         NoDatapackForVersion,
         WorldRefusal,
-        ThemeError
+        ThemeError,
+        RecycleBinFull
     );
 
     if let Some(e) = entry.downcast_ref::<RefusalWithCause>() {

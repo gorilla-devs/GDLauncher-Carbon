@@ -4,9 +4,9 @@ use crate::{
         keys::{
             self,
             settings::{
-                CLEANUP_CACHES, COMPLETE_FIRST_LAUNCH, DISMISS_BETA_PROMPT_PERMANENTLY,
-                GET_CACHE_CLEANUP_BLOCKERS, GET_CACHE_SIZES, GET_DB_SIZE,
-                GET_MEMORY_WARNING_DISMISSED, GET_PRIVACY_STATEMENT_BODY,
+                ALLOW_DELETE_FOR_GOOD, CLEANUP_CACHES, COMPLETE_FIRST_LAUNCH,
+                DISMISS_BETA_PROMPT_PERMANENTLY, GET_CACHE_CLEANUP_BLOCKERS, GET_CACHE_SIZES,
+                GET_DB_SIZE, GET_MEMORY_WARNING_DISMISSED, GET_PRIVACY_STATEMENT_BODY,
                 GET_SEARCH_SIDEBAR_DOCKED, GET_SEEN_ONBOARDING_TIPS, GET_SETTINGS,
                 GET_TERMS_OF_SERVICE_BODY, GET_WORLD_DELETION_WARNING_DISMISSED, IS_FIRST_LAUNCH,
                 MARK_CHANGELOG_SEEN, MARK_ONBOARDING_TIP_SEEN, REMIND_BETA_PROMPT_LATER,
@@ -130,6 +130,13 @@ pub(super) fn mount() -> RouterBuilder<App> {
             app.settings_manager()
                 .set_settings(new_settings)
                 .await
+        }
+
+        // "Delete for good" on a full Recycle Bin's refusal: the same delete,
+        // sent again, erases what those refusals named.
+        mutation ALLOW_DELETE_FOR_GOOD[_app, tokens: Vec<String>] {
+            crate::util::recycle_bin::allow_delete_for_good(&tokens);
+            Ok(())
         }
 
         query GET_TERMS_OF_SERVICE_BODY[app, _args: ()] {

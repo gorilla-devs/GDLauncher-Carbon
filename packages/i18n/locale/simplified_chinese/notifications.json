@@ -102,5 +102,10 @@
   "_trn_servers_restored_one": "已恢复 {{count}} 个服务器",
   "_trn_servers_restored_other": "已恢复 {{count}} 个服务器",
   "_trn_servers_restored_hint_one": "其文件夹仍在服务器文件夹中，但库中已不再显示（例如重置数据库后）。现已按保存的设置恢复。",
-  "_trn_servers_restored_hint_other": "其文件夹仍在服务器文件夹中，但库中已不再显示（例如重置数据库后）。现已按保存的设置恢复。"
+  "_trn_servers_restored_hint_other": "其文件夹仍在服务器文件夹中，但库中已不再显示（例如重置数据库后）。现已按保存的设置恢复。",
+  "_trn_nothing_deleted": "未删除任何内容",
+  "_trn_recycle_bin_full": "磁盘已满，回收站无法容纳 {{name}}。",
+  "_trn_recycle_bin_full_items_one": "磁盘已满，回收站无法容纳 {{count}} 个项目。",
+  "_trn_recycle_bin_full_items_other": "磁盘已满，回收站无法容纳 {{count}} 个项目。",
+  "_trn_delete_for_good": "永久删除"
 }

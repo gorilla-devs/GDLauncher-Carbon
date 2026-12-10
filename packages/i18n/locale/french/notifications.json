@@ -104,5 +104,10 @@
   "_trn_servers_restored_many": "{{count}} serveurs restaurés",
   "_trn_servers_restored_hint_one": "Il se trouvait toujours dans le dossier des serveurs mais n’apparaissait plus dans votre bibliothèque, par exemple après une réinitialisation de la base de données. Il est de retour avec ses paramètres enregistrés.",
   "_trn_servers_restored_hint_other": "Ils se trouvaient toujours dans le dossier des serveurs mais n’apparaissaient plus dans votre bibliothèque, par exemple après une réinitialisation de la base de données. Ils sont de retour avec leurs paramètres enregistrés.",
-  "_trn_servers_restored_hint_many": "Ils se trouvaient toujours dans le dossier des serveurs mais n’apparaissaient plus dans votre bibliothèque, par exemple après une réinitialisation de la base de données. Ils sont de retour avec leurs paramètres enregistrés."
+  "_trn_servers_restored_hint_many": "Ils se trouvaient toujours dans le dossier des serveurs mais n’apparaissaient plus dans votre bibliothèque, par exemple après une réinitialisation de la base de données. Ils sont de retour avec leurs paramètres enregistrés.",
+  "_trn_nothing_deleted": "Rien n'a été supprimé",
+  "_trn_recycle_bin_full": "Le disque est plein : la corbeille ne peut pas recevoir {{name}}.",
+  "_trn_recycle_bin_full_items_one": "Le disque est plein : la corbeille ne peut pas recevoir {{count}} élément.",
+  "_trn_recycle_bin_full_items_other": "Le disque est plein : la corbeille ne peut pas recevoir {{count}} éléments.",
+  "_trn_delete_for_good": "Supprimer définitivement"
 }

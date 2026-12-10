@@ -3502,6 +3502,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             async move {
                 if let Err(e) = app.instance_manager()._delete_instance(instance_id).await {
                     tracing::error!("Failed to delete instance {}: {:#}", instance_id.0, e);
+                    let coded = crate::error::coded_cause(&e);
 
                     // The instance was put into `LaunchState::Deleting` before the
                     // deletion failed. Without restoring it, the frontend stays
@@ -3541,6 +3542,10 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                             "instanceId": instance_id.0,
                             "instanceName": instance_name,
                             "error": format!("{e:#}"),
+                            // A full Recycle Bin's refusal carries the token
+                            // of its "Delete for good".
+                            "code": coded.as_ref().map(|(code, _)| code),
+                            "data": coded.and_then(|(_, data)| data),
                         })),
                     );
                 }
@@ -3632,7 +3637,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                 return Ok(());
             }
             if should_go_to_trash {
-                crate::util::recycle_bin::recycle_bin().delete(&path)?;
+                crate::util::recycle_bin::move_to_recycle_bin_blocking(&path)?;
             } else {
                 std::fs::remove_dir_all(&path)?;
             }

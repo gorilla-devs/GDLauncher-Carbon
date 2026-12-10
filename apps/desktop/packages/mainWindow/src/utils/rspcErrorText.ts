@@ -92,7 +92,8 @@ export const GLOBALLY_PRESENTED = {
   INSUFFICIENT_MEMORY: (cause: RspcErrorCause) => !!cause.data,
   JAVA_MISMATCH: (cause: RspcErrorCause) => !!cause.data,
   ACCOUNT_SIGN_IN_EXPIRED: (cause: RspcErrorCause) => !!cause.data,
-  EULA_NOT_ACCEPTED: (cause: RspcErrorCause) => !!cause.data
+  EULA_NOT_ACCEPTED: (cause: RspcErrorCause) => !!cause.data,
+  RECYCLE_BIN_FULL: (cause: RspcErrorCause) => !!cause.data
 }
 
 export type GloballyPresentedCode = keyof typeof GLOBALLY_PRESENTED

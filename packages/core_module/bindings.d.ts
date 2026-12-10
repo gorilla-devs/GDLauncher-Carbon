@@ -272,6 +272,7 @@ export type Procedures = {
         { key: "settings.resetOnboardingTips", input: never, result: null } | 
         { key: "settings.setMemoryWarningDismissed", input: boolean, result: null } | 
         { key: "settings.setSearchSidebarDocked", input: boolean, result: null } | 
+        { key: "settings.allowDeleteForGood", input: string[], result: null } | 
         { key: "settings.setSettings", input: FESettingsUpdate, result: null } | 
         { key: "settings.setWorldDeletionWarningDismissed", input: boolean, result: null } | 
         { key: "themes.ackSeasonNotice", input: never, result: null } | 
@@ -811,7 +812,7 @@ export type ListInstanceStatus = { status: "valid"; value: ValidListInstance } |
 /**
  * What a delete of a selection did with one addon.
  */
-export type FEDeletedServerAddon = { addonId: string; error: string | null }
+export type FEDeletedServerAddon = { addonId: string; error: string | null; errorCode: string | null; errorData: any | null }
 
 export type ListGroup = { id: FEGroupId; name: string; library_position: number | null }
 
