@@ -583,6 +583,8 @@ async fn run_cache_cleanup(
     }
     let mut paths = Vec::new();
     if selection.gdlauncher {
+        // Emptied below: a link there is removed, not what it points at.
+        crate::managers::instance::world_map::store::unlink_store_folder(&runtime.get_world_maps());
         paths.push(runtime.get_temp().to_path());
         paths.push(runtime.get_world_maps());
     }
@@ -1347,6 +1349,42 @@ mod tests {
             0
         );
         assert_eq!(store.counted_bytes(), None);
+    }
+
+    /// A link in place of `world_maps`: Clean Up Cache removes the link and
+    /// leaves the folder it points at as it was.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_world_maps_folder_is_unlinked_not_emptied_by_the_clean_up() {
+        let app = crate::setup_managers_for_test().await;
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("note.txt"), b"keep me").unwrap();
+        std::fs::create_dir_all(outside.path().join("inner")).unwrap();
+        std::fs::write(outside.path().join("inner").join("x"), b"x").unwrap();
+        let world_maps = app.settings_manager().runtime_path.get_world_maps();
+        let _ = std::fs::remove_dir_all(&world_maps);
+        std::os::unix::fs::symlink(outside.path(), &world_maps).unwrap();
+
+        let task_id = app
+            .settings_manager()
+            .cleanup_caches(CacheCleanupSelection {
+                gdlauncher: true,
+                minecraft: false,
+            })
+            .await
+            .unwrap();
+        wait_for_task(&app, task_id).await;
+
+        assert_eq!(
+            std::fs::read(outside.path().join("note.txt")).unwrap(),
+            b"keep me"
+        );
+        assert!(outside.path().join("inner").join("x").exists());
+        assert!(
+            std::fs::symlink_metadata(&world_maps)
+                .map(|meta| !meta.file_type().is_symlink())
+                .unwrap_or(true)
+        );
     }
 }
 

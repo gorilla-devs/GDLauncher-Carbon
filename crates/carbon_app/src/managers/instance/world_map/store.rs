@@ -62,6 +62,7 @@ impl Store {
 
     /// The piece kept for `key`, only for its revision. It is then the most recently used.
     pub(crate) fn get(&self, key: &PieceKey) -> Option<Vec<u8>> {
+        self.own_folders(key.instance);
         let (folder, name) = self.place(key)?;
         let path = folder.join(name);
         let png = fs::read(&path).ok()?;
@@ -74,6 +75,7 @@ impl Store {
     /// Keeps `png` for `key`, in place of any other revision of the same piece, then drops
     /// the least recently used pieces if the store holds more than its limit.
     pub(crate) fn put(&self, key: &PieceKey, png: &[u8]) -> io::Result<()> {
+        self.own_folders(key.instance);
         let (folder, name) = self.place(key).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "not a revision of a map piece")
         })?;
@@ -112,6 +114,7 @@ impl Store {
 
     /// Drops every piece kept for `world` of `instance`.
     pub(crate) fn forget_world(&self, instance: InstanceId, world: &str) {
+        self.own_folders(instance);
         let mut total = self.lock();
         let folder = self.instance_folder(instance).join(part(world));
         self.forget_folder(&mut total, &folder);
@@ -119,6 +122,7 @@ impl Store {
 
     /// Drops every piece kept for `instance`.
     pub(crate) fn forget_instance(&self, instance: InstanceId) {
+        self.own_folders(instance);
         let mut total = self.lock();
         let folder = self.instance_folder(instance);
         self.forget_folder(&mut total, &folder);
@@ -126,6 +130,7 @@ impl Store {
 
     /// Drops the pieces of every world of `instance` whose folder name is not in `existing`.
     pub(crate) fn forget_missing_worlds(&self, instance: InstanceId, existing: &[String]) {
+        self.own_folders(instance);
         let mut total = self.lock();
         let folder = self.instance_folder(instance);
         let entries = match fs::read_dir(&folder) {
@@ -174,6 +179,12 @@ impl Store {
 
     fn instance_folder(&self, instance: InstanceId) -> PathBuf {
         self.root.join(instance.0.to_string())
+    }
+
+    /// The store's folder and `instance`'s, with a link in place of either removed first.
+    fn own_folders(&self, instance: InstanceId) {
+        unlink_store_folder(&self.root);
+        unlink_store_folder(&self.instance_folder(instance));
     }
 
     /// The folder and file name of `key`; `None` for a revision that is not one.
@@ -281,6 +292,22 @@ fn write_new(folder: &Path, name: &str, png: &[u8]) -> io::Result<()> {
 
 /// Every file below `folder` with its size and when it was last used. Links are not
 /// followed.
+/// Removes `folder` when it is a link (on Windows also a junction), never what it points
+/// at: the store and Clean Up Cache delete what is in their folders, and through a link
+/// that would be another folder's files. The store makes a real folder again on its next
+/// piece. Anything else is left as it is.
+pub(crate) fn unlink_store_folder(folder: &Path) {
+    let Ok(meta) = fs::symlink_metadata(folder) else {
+        return;
+    };
+    if !meta.file_type().is_symlink() {
+        return;
+    }
+    if let Err(error) = fs::remove_file(folder).or_else(|_| fs::remove_dir(folder)) {
+        debug!(?error, "could not remove the link {}", folder.display());
+    }
+}
+
 fn pieces_below(folder: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
     let mut found = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
@@ -670,5 +697,82 @@ mod tests {
         assert!(!stray.exists());
         assert_eq!(store.get(&key("Kept", 0, "aa11")), Some(piece(1)));
         assert_eq!(store.counted_bytes(), Some(PIECE as u64));
+    }
+
+    /// A folder outside the store with a file and a folder of its own.
+    #[cfg(unix)]
+    fn outside_folder(folder: &Path) -> PathBuf {
+        let outside = folder.join("outside");
+        fs::create_dir_all(outside.join("inner")).unwrap();
+        fs::write(outside.join("note.txt"), b"keep me").unwrap();
+        fs::write(outside.join("inner").join("x"), vec![0u8; 5 * PIECE]).unwrap();
+        outside
+    }
+
+    #[cfg(unix)]
+    fn untouched(outside: &Path) -> bool {
+        fs::read(outside.join("note.txt")).is_ok_and(|note| note == b"keep me")
+            && outside.join("inner").join("x").exists()
+    }
+
+    /// An instance's folder that is a link: the Worlds tab's clean-up removed
+    /// everything behind it not named after a world.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_instance_folder_is_removed_without_following_it() {
+        let (folder, store) = store_in("linked-instance", STORE_LIMIT);
+        let outside = outside_folder(folder.path());
+        fs::create_dir_all(&store.root).unwrap();
+        let link = store.instance_folder(InstanceId(1));
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+        store.forget_missing_worlds(InstanceId(1), &["Kept".to_owned()]);
+        assert!(untouched(&outside));
+        assert!(fs::symlink_metadata(&link).is_err());
+
+        // The map goes on in a folder of its own.
+        store.put(&key("Kept", 0, "aa11"), &piece(1)).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_dir());
+        assert_eq!(store.get(&key("Kept", 0, "aa11")), Some(piece(1)));
+        assert!(untouched(&outside));
+    }
+
+    /// The store's own folder that is a link: dropping old pieces over the
+    /// limit removed the oldest files behind it.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_store_folder_is_removed_without_following_it() {
+        let (folder, store) = store_in("linked-root", 2 * PIECE as u64);
+        let outside = outside_folder(folder.path());
+        std::os::unix::fs::symlink(&outside, &store.root).unwrap();
+
+        store.put(&key("A", 0, "aa11"), &piece(1)).unwrap();
+        store.put(&key("A", 1, "aa11"), &piece(2)).unwrap();
+        store.put(&key("A", 2, "aa11"), &piece(3)).unwrap();
+        store.forget_instance(InstanceId(2));
+
+        assert!(untouched(&outside));
+        assert!(fs::symlink_metadata(&store.root).unwrap().is_dir());
+        assert_eq!(store.get(&key("A", 2, "aa11")), Some(piece(3)));
+    }
+
+    /// Clean Up Cache empties `world_maps`: through a link it emptied the
+    /// folder behind it.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_store_folder_is_unlinked_before_a_clean_up() {
+        let folder = tempfile::tempdir().unwrap();
+        let outside = outside_folder(folder.path());
+        let root = folder.path().join("world_maps");
+        std::os::unix::fs::symlink(&outside, &root).unwrap();
+
+        unlink_store_folder(&root);
+
+        assert!(fs::symlink_metadata(&root).is_err());
+        assert!(untouched(&outside));
+        // A real folder stays as it is.
+        fs::create_dir_all(root.join("1")).unwrap();
+        unlink_store_folder(&root);
+        assert!(root.join("1").is_dir());
     }
 }
