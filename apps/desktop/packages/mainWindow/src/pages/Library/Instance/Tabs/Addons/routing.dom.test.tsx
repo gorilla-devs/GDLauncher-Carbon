@@ -184,6 +184,25 @@ it.each(kinds.map((kind, i) => [kind, routes[i]] as const))(
     )
   }
 )
+it("asks the core to watch the next instance when the tab moves to it", async () => {
+  const [params, setParams] = createStore({ id: "7" })
+  io.params = params
+  const [state, set] = createStore({
+    rows: kinds.map(addon),
+    details: { modloaders: [{}], modpack: null } as any
+  })
+  io.state = state
+  setState = set
+  const root = document.createElement("div")
+  document.body.append(root)
+  dispose = render(() => <Addons />, root)
+  await flush()
+  expect(io.mutation).toHaveBeenLastCalledWith(7)
+  setParams("id", "8")
+  await flush()
+  expect(io.mutation).toHaveBeenLastCalledWith(8)
+})
+
 it("optional producer type preserves missing-segment target navigation", () => {
   io.params = { id: "7" }
   io.state = { rows: [] }

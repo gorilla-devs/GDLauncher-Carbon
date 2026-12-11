@@ -15,7 +15,6 @@ import {
   createSignal,
   on,
   onCleanup,
-  onMount,
   untrack
 } from "solid-js"
 import { rspc } from "@/utils/rspcClient"
@@ -74,9 +73,12 @@ const Worlds = () => {
   const prioritizeCache = rspc.createMutation(() => ({
     mutationKey: ["instance.prioritizeInstanceCache"]
   }))
-  onMount(() => {
-    if (!isNaN(instanceId())) prioritizeCache.mutate(instanceId())
-  })
+  // Again when the tab moves to another instance: it stays mounted.
+  createEffect(
+    on(instanceId, (id) => {
+      if (!isNaN(id)) prioritizeCache.mutate(id)
+    })
+  )
 
   const openWorldFolder = rspc.createMutation(() => ({
     mutationKey: ["instance.openWorldFolder"]

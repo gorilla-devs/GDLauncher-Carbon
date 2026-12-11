@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, onMount, on } from "solid-js"
+import { createSignal, createMemo, createEffect, on } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useParams } from "@solidjs/router"
 import { rspc } from "@/utils/rspcClient"
@@ -103,8 +103,6 @@ export const useAddonData = () => {
     )
   )
 
-  const [cachePrioritized, setCachePrioritized] = createSignal(false)
-
   const allAddons = rspc.createQuery(() => ({
     queryKey: ["instance.getInstanceMods", parseInt(params.id, 10)]
   }))
@@ -113,13 +111,16 @@ export const useAddonData = () => {
     mutationKey: ["instance.prioritizeInstanceCache"]
   }))
 
-  onMount(() => {
-    const instanceId = parseInt(params.id, 10)
-    if (!isNaN(instanceId) && !cachePrioritized()) {
-      setCachePrioritized(true)
-      prioritizeCache.mutate(instanceId)
-    }
-  })
+  // Again when the tab moves to another instance: it stays mounted.
+  createEffect(
+    on(
+      () => params.id,
+      (id) => {
+        const instanceId = parseInt(id, 10)
+        if (!isNaN(instanceId)) prioritizeCache.mutate(instanceId)
+      }
+    )
+  )
 
   // Reconcile addons data to maintain stable object references
   createEffect(() => {

@@ -371,6 +371,16 @@ it("selects the first world and asks the core to watch the instance", async () =
   expect(io.mutate["instance.prioritizeInstanceCache"]).toHaveBeenCalledWith(5)
 })
 
+it("asks the core to watch the next instance when the tab moves to it", async () => {
+  mount([world("Alpha", [])])
+  await flush()
+  setParams("id", "6")
+  await flush()
+  expect(
+    io.mutate["instance.prioritizeInstanceCache"]
+  ).toHaveBeenLastCalledWith(6)
+})
+
 it("names a world by its in-game name, with the folder beneath the title only when it differs", async () => {
   const root = mount([
     world("New World (2)", [], "id", "Skyblock with friends"),
