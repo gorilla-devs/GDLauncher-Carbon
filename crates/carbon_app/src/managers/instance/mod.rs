@@ -561,6 +561,59 @@ fn path_length(path: &Path) -> usize {
     path.as_os_str().len()
 }
 
+/// The extension an icon named `name` is saved with: its own when it is a
+/// known image format, otherwise `png`. Image bytes are never decoded.
+fn icon_extension(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|s| {
+            matches!(
+                s.as_str(),
+                "png"
+                    | "jpg"
+                    | "jpeg"
+                    | "gif"
+                    | "webp"
+                    | "svg"
+                    | "avif"
+                    | "ico"
+                    | "bmp"
+                    | "tif"
+                    | "tiff"
+                    | "apng"
+                    | "heic"
+                    | "heif"
+                    | "jxl"
+            )
+        })
+        .unwrap_or_else(|| "png".into())
+}
+
+/// The file a new icon is written to: `icon.<ext>`, or `icon-1.<ext>` when
+/// the instance already uses that name, so the old icon stays whole until
+/// the save that replaces it is.
+fn new_icon_file(name: &str, current: &InstanceIcon) -> String {
+    let extension = icon_extension(name);
+    let file = format!("icon.{extension}");
+    match current {
+        InstanceIcon::RelativePath(current) if *current == file => format!("icon-1.{extension}"),
+        _ => file,
+    }
+}
+
+/// Whether a replaced icon may be removed: only a plain file directly in the
+/// instance folder, never one of the instance's own files (an instance.json
+/// edited by hand can name any path as its icon).
+fn replaced_icon_removable(icon: &str) -> bool {
+    let mut components = Path::new(icon).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) && !matches!(icon, "instance.json" | "packinfo.json" | ".setup")
+}
+
 async fn stage_instance_icon(
     root: &Path,
     icon: Option<(String, Vec<u8>)>,
@@ -568,33 +621,7 @@ async fn stage_instance_icon(
     match icon {
         Some((name, data)) => {
             // The caller's basename is metadata, never a staging destination.
-            // Keep recognized formats without decoding or restricting image bytes.
-            let extension = Path::new(&name)
-                .extension()
-                .and_then(|s| s.to_str())
-                .map(str::to_ascii_lowercase)
-                .filter(|s| {
-                    matches!(
-                        s.as_str(),
-                        "png"
-                            | "jpg"
-                            | "jpeg"
-                            | "gif"
-                            | "webp"
-                            | "svg"
-                            | "avif"
-                            | "ico"
-                            | "bmp"
-                            | "tif"
-                            | "tiff"
-                            | "apng"
-                            | "heic"
-                            | "heif"
-                            | "jxl"
-                    )
-                })
-                .unwrap_or_else(|| "png".into());
-            let path = format!("icon.{extension}");
+            let path = format!("icon.{}", icon_extension(&name));
             tokio::fs::write(root.join(&path), data)
                 .await
                 .context("saving instance icon")?;
@@ -2999,13 +3026,16 @@ impl<'s> ManagerRef<'s, InstanceManager> {
 
         if let Some(use_loaded_icon) = update.use_loaded_icon {
             let icon = match (use_loaded_icon, self.loaded_icon.lock().await.take()) {
-                (true, Some((ipath, data))) => {
+                (true, Some((name, data))) => {
+                    // The caller's name only gives the extension: a name
+                    // like `instance.json` must never become the file.
+                    let ipath = new_icon_file(&name, &info.icon);
                     tokio::fs::write(path.join(&ipath), data)
                         .await
                         .context("saving instance icon")?;
 
                     if let InstanceIcon::RelativePath(oldpath) = &info.icon {
-                        if *oldpath != ipath {
+                        if *oldpath != ipath && replaced_icon_removable(oldpath) {
                             replaced_icon = Some(oldpath.clone());
                         }
                     }

@@ -11925,7 +11925,7 @@ async fn a_rename_keeps_the_replaced_icon_until_the_save_is_whole() -> anyhow::R
         }
     };
     set_icon("first.png", None).await?;
-    assert!(root.join("first.png").exists());
+    assert!(root.join("icon.png").exists());
 
     // The save fails after the new icon is written: the old one, which
     // instance.json still names, is still there.
@@ -11934,17 +11934,118 @@ async fn a_rename_keeps_the_replaced_icon_until_the_save_is_whole() -> anyhow::R
         .await
         .expect_err("the library update was made to fail");
     assert_eq!(names(&app, id).await?, all("Icons"));
-    assert!(root.join("first.png").exists());
+    assert_eq!(
+        tokio::fs::read(root.join("icon.png")).await?,
+        b"first.png".to_vec()
+    );
     assert!(matches!(
         disk_config(&root).await?.icon,
-        info::InstanceIcon::RelativePath(icon) if icon == "first.png"
+        info::InstanceIcon::RelativePath(icon) if icon == "icon.png"
     ));
 
     // A save that goes through removes it.
     set_icon("second.png", Some("Icons renamed")).await?;
     let root = root.with_file_name("Icons renamed");
-    assert!(root.join("second.png").exists());
-    assert!(!root.join("first.png").exists());
+    assert!(root.join("icon-1.png").exists());
+    assert!(!root.join("icon.png").exists());
+    Ok(())
+}
+
+async fn set_loaded_icon(
+    app: &crate::App,
+    id: InstanceId,
+    name: &str,
+    data: &[u8],
+) -> anyhow::Result<()> {
+    let manager = app.instance_manager();
+    *manager.loaded_icon.lock().await = Some((name.into(), data.to_vec()));
+    let mut edit = update(id);
+    edit.use_loaded_icon = Some(true);
+    manager.update_instance(edit).await.map(|_| ())
+}
+
+#[tokio::test]
+async fn an_icon_named_after_an_instance_file_never_writes_over_it() -> anyhow::Result<()> {
+    let app = crate::setup_managers_for_test().await;
+    let (id, root) = fixture(&app, "Named icons").await?;
+    tokio::fs::write(root.join("packinfo.json"), "kept").await?;
+    for name in ["instance.json", "packinfo.json", ".setup"] {
+        set_loaded_icon(&app, id, name, b"\x89PNG image").await?;
+        assert_eq!(disk_config(&root).await?.name, "Named icons", "{name}");
+        assert_eq!(
+            tokio::fs::read_to_string(root.join("packinfo.json")).await?,
+            "kept"
+        );
+        assert!(!root.join(".setup").is_file(), "{name}");
+        let info::InstanceIcon::RelativePath(icon) = disk_config(&root).await?.icon else {
+            panic!("{name}: no icon saved");
+        };
+        assert!(icon == "icon.png" || icon == "icon-1.png", "{name}: {icon}");
+        assert_eq!(
+            tokio::fs::read(root.join(&icon)).await?,
+            b"\x89PNG image".to_vec()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn icon_changes_take_turns_between_two_names_and_keep_one_file() -> anyhow::Result<()> {
+    let app = crate::setup_managers_for_test().await;
+    let (id, root) = fixture(&app, "Turns").await?;
+    let icon = |root: PathBuf| async move {
+        match disk_config(&root).await.unwrap().icon {
+            info::InstanceIcon::RelativePath(icon) => icon,
+            info::InstanceIcon::Default => String::new(),
+        }
+    };
+    set_loaded_icon(&app, id, "a.png", b"a").await?;
+    assert_eq!(icon(root.clone()).await, "icon.png");
+    set_loaded_icon(&app, id, "b.PNG", b"b").await?;
+    assert_eq!(icon(root.clone()).await, "icon-1.png");
+    assert!(!root.join("icon.png").exists());
+    set_loaded_icon(&app, id, "c.jpg", b"c").await?;
+    assert_eq!(icon(root.clone()).await, "icon.jpg");
+    assert!(!root.join("icon-1.png").exists());
+    set_loaded_icon(&app, id, "d.exe", b"d").await?;
+    assert_eq!(icon(root.clone()).await, "icon.png");
+    assert!(!root.join("icon.jpg").exists());
+    assert_eq!(tokio::fs::read(root.join("icon.png")).await?, b"d".to_vec());
+    Ok(())
+}
+
+/// An instance.json edited by hand may name one of the instance's own files
+/// as its icon: changing the icon never removes that file.
+#[tokio::test]
+async fn an_icon_change_never_removes_an_instance_file_named_as_the_old_icon() -> anyhow::Result<()>
+{
+    let app = crate::setup_managers_for_test().await;
+    let (id, root) = fixture(&app, "Hand edited").await?;
+    tokio::fs::write(root.join("packinfo.json"), "kept").await?;
+    tokio::fs::create_dir_all(root.join("minecraft")).await?;
+    tokio::fs::write(root.join("minecraft").join("options.txt"), "kept").await?;
+    for old in [
+        "packinfo.json",
+        "minecraft/options.txt",
+        "../Hand edited/packinfo.json",
+    ] {
+        {
+            let mut instances = app.instance_manager.instances.write().await;
+            let data = instances.get_mut(&id).unwrap().type_.data_mut()?;
+            data.config.icon = info::InstanceIcon::RelativePath(old.into());
+        }
+        set_loaded_icon(&app, id, "new.png", b"new").await?;
+        assert_eq!(
+            tokio::fs::read_to_string(root.join("packinfo.json")).await?,
+            "kept",
+            "{old}"
+        );
+        assert_eq!(
+            tokio::fs::read_to_string(root.join("minecraft").join("options.txt")).await?,
+            "kept",
+            "{old}"
+        );
+    }
     Ok(())
 }
 
