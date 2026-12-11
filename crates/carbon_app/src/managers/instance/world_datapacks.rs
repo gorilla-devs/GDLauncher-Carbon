@@ -918,6 +918,51 @@ mod tests {
         assert_eq!(rows(&app, id).await.len(), 1);
     }
 
+    async fn listed_soon(app: &App, id: InstanceId, world: &str) -> bool {
+        for _ in 0..100 {
+            let worlds = app.instance_manager().list_worlds(id).await.unwrap();
+            if worlds.iter().any(|listed| listed.name == world) {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        false
+    }
+
+    // The background passes wait while a game runs; the Worlds tab opened
+    // meanwhile still lists what is on disk.
+    #[tokio::test]
+    async fn a_world_made_while_a_game_runs_is_listed_when_its_instance_is_opened() {
+        let app = crate::setup_managers_for_test().await;
+        let (id, saves) = instance_with_world(&app, "opened-while-playing", "World").await;
+        let mcm = app.meta_cache_manager();
+        mcm.override_caching_and_wait(CacheEntityId::Instance(id), false, false)
+            .await
+            .unwrap();
+        mcm.set_paused_for_test(true);
+        add_world(&saves, "Made in game");
+        mcm.watch_and_prioritize(Some(CacheEntityId::Instance(id)))
+            .await;
+        assert!(listed_soon(&app, id, "Made in game").await);
+    }
+
+    // The instance was opened before Play, so no pass of it is waiting.
+    #[tokio::test]
+    async fn a_world_made_while_a_game_runs_is_listed_when_the_game_ends() {
+        let app = crate::setup_managers_for_test().await;
+        let (id, saves) = instance_with_world(&app, "open-when-game-ends", "World").await;
+        let mcm = app.meta_cache_manager();
+        mcm.watch_and_prioritize(Some(CacheEntityId::Instance(id)))
+            .await;
+        assert!(listed_soon(&app, id, "World").await);
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        mcm.set_paused_for_test(true);
+        add_world(&saves, "Made in game");
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        mcm.set_paused_for_test(false);
+        assert!(listed_soon(&app, id, "Made in game").await);
+    }
+
     #[tokio::test]
     async fn the_instance_scan_also_scans_its_worlds() {
         let app = crate::setup_managers_for_test().await;

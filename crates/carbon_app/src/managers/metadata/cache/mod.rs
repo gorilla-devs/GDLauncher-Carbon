@@ -1264,6 +1264,10 @@ impl ManagerRef<'_, MetaCacheManager> {
                     entity_id,
                     callback: Some(Box::new(move |r: anyhow::Result<()>| {
                         if r.is_ok() {
+                            // A page that asked before the pass ended holds
+                            // its first answer; the debounced notice only
+                            // follows changes seen while it is watched.
+                            invalidate_entity_lists(&app, entity_id);
                             tokio::spawn(async move {
                                 let mcm = app.meta_cache_manager();
 
@@ -1409,6 +1413,24 @@ impl ManagerRef<'_, MetaCacheManager> {
                 info!("Switching cache priority to {id}");
                 let _ = self.watched_entity.send(entity_id);
                 self.cache_with_priority(id).await;
+                // The priority pass waits while a game runs, and the page just
+                // opened would show what the last pass saw. One local pass of
+                // this entity runs now; nothing is asked of the platforms.
+                if *self.pause_caching.borrow() {
+                    let app = self.app.clone();
+                    tokio::spawn(async move {
+                        match app
+                            .meta_cache_manager()
+                            .override_caching_and_wait(id, false, false)
+                            .await
+                        {
+                            Ok(()) => invalidate_entity_lists(&app, id),
+                            Err(error) => {
+                                warn!(?error, "Could not look at {id} while a game runs")
+                            }
+                        }
+                    });
+                }
             }
             None => {
                 info!("Clearing cache priority - no entity being watched");
@@ -1428,6 +1450,13 @@ impl ManagerRef<'_, MetaCacheManager> {
             let _ =
                 tokio::time::timeout(WORLD_SCAN_WAIT, self.world_scans_settled(instance_id)).await;
         }
+    }
+
+    /// Pauses or resumes the background passes, as a game starting or ending
+    /// does.
+    #[cfg(test)]
+    pub(crate) fn set_paused_for_test(self, paused: bool) {
+        self.pause_caching.send_replace(paused);
     }
 
     /// How many background requests the CurseForge and Modrinth passes of
@@ -1509,6 +1538,28 @@ impl ManagerRef<'_, MetaCacheManager> {
             }
         });
 
+        // When the passes resume, what the game made (a world, a mod it
+        // downloaded) is not in the open page's lists yet: its entity is
+        // looked at again first.
+        let app_resume = self.app.clone();
+        let mut resumed = self.pause_caching.subscribe();
+        tokio::spawn(async move {
+            let mut paused = *resumed.borrow_and_update();
+            while resumed.changed().await.is_ok() {
+                let now = *resumed.borrow_and_update();
+                if paused && !now {
+                    let watched = *app_resume.meta_cache_manager().watched_entity.borrow();
+                    if let Some(watched) = watched {
+                        app_resume
+                            .meta_cache_manager()
+                            .cache_with_priority(watched)
+                            .await;
+                    }
+                }
+                paused = now;
+            }
+        });
+
         let (list_debounce_tx, mut list_debounce_rx) = watch::channel(());
 
         let debounce_target = Arc::new(AtomicI32::new(-1));
@@ -1545,15 +1596,7 @@ impl ManagerRef<'_, MetaCacheManager> {
 
                 tokio::select! {
                     _ = list_debounce_rx.changed() => {
-                        match watched {
-                            CacheEntityId::Instance(id) => {
-                                app_debounce.invalidate(INSTANCE_MODS, Some(id.0.into()));
-                                // The passes also save what they find for the
-                                // packs in the instance's worlds.
-                                app_debounce.invalidate(GET_WORLDS, Some(id.0.into()));
-                            }
-                            CacheEntityId::Server(id) => app_debounce.invalidate(GET_SERVER_ADDONS, Some(id.into())),
-                        }
+                        invalidate_entity_lists(&app_debounce, watched);
 
                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     },
@@ -4391,6 +4434,19 @@ async fn commit_instance_parsed(
         Ok(false) => Ok(CommitOutcome::Discarded),
         Err(error) if error.is_foreign_key_violation() => Ok(CommitOutcome::Orphaned),
         Err(error) => Err(error.into()),
+    }
+}
+
+/// Makes an open page ask again for the lists a pass of `entity_id` fills.
+fn invalidate_entity_lists(app: &App, entity_id: CacheEntityId) {
+    match entity_id {
+        CacheEntityId::Instance(id) => {
+            app.invalidate(INSTANCE_MODS, Some(id.0.into()));
+            // The passes also save what they find for the packs in the
+            // instance's worlds.
+            app.invalidate(GET_WORLDS, Some(id.0.into()));
+        }
+        CacheEntityId::Server(id) => app.invalidate(GET_SERVER_ADDONS, Some(id.into())),
     }
 }
 
