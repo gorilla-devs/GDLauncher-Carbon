@@ -217,7 +217,7 @@ fn supervise(
             log_tx,
             // Surface to in-app console so users (and bug reports) see the
             // actual exit status, not just "exited unexpectedly".
-            format!("[GDLauncher] Server process exited: {}", status),
+            format!("{}{}", super::SERVER_EXIT_LINE, status),
             &ownership,
             exited_tx,
             output_grace,

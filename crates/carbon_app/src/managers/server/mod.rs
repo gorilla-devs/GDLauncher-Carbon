@@ -62,6 +62,47 @@ const SERVER_LOG_DRAIN_GRACE: std::time::Duration = std::time::Duration::from_se
 /// Backoff delay before auto-restarting a crashed server, doubling per
 /// consecutive fast crash and capped so it can never grow unbounded (the
 /// exponent is clamped before the shift, so this never overflows).
+/// How the launcher's last console line of a run begins: it ends with the
+/// process's exit status.
+pub(crate) const SERVER_EXIT_LINE: &str = "[GDLauncher] Server process exited: ";
+
+/// Whether a run's console shows a crash: Minecraft's own crash-report line
+/// (a chat message repeating it starts with the player's name instead), or
+/// an exit with an error code or a signal.
+fn log_shows_crash(lines: &[String]) -> bool {
+    let reported = lines.iter().any(|line| {
+        let message = line
+            .split_once("]: ")
+            .map_or(line.as_str(), |(_, message)| message)
+            .trim_start();
+        message.starts_with("This crash report has been saved to")
+            || message.starts_with("We were unable to save this crash report to disk")
+    });
+    let failed_exit = lines
+        .iter()
+        .rev()
+        .find_map(|line| line.strip_prefix(SERVER_EXIT_LINE))
+        .is_some_and(|exit| !matches!(exit.trim(), "exit status: 0" | "exit code: 0"));
+    reported || failed_exit
+}
+
+/// Whether the server at `root` wrote a crash report at or after `since`.
+/// File times come from a coarser clock than `SystemTime::now`, so a report
+/// written just after `since` can carry a slightly earlier time.
+async fn crash_report_written_since(root: &std::path::Path, since: std::time::SystemTime) -> bool {
+    let since = since - std::time::Duration::from_secs(1);
+    let Ok(mut entries) = tokio::fs::read_dir(root.join("crash-reports")).await else {
+        return false;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let written = entry.metadata().await.and_then(|meta| meta.modified());
+        if written.is_ok_and(|written| written >= since) {
+            return true;
+        }
+    }
+    false
+}
+
 fn crash_restart_delay(attempts: u32) -> std::time::Duration {
     let exponent = attempts.saturating_sub(1).min(10);
     let backoff_secs = CRASH_RESTART_BASE_DELAY_SECS.saturating_mul(1u64 << exponent);
@@ -315,6 +356,9 @@ pub struct ServerManager {
     /// When each server was last asked to stop, for the time its page shows
     /// while it is Stopping.
     stop_requested: DashMap<ServerId, DateTime<Utc>>,
+    /// Runs (by handle generation) that were sent `stop` from the
+    /// launcher's console: they end as asked, never as a crash.
+    console_stops: DashMap<uuid::Uuid, ()>,
 }
 
 impl std::fmt::Debug for ServerManager {
@@ -346,6 +390,7 @@ impl ServerManager {
             record_lock: Mutex::new(()),
             restored_servers: AtomicU32::new(0),
             stop_requested: DashMap::new(),
+            console_stops: DashMap::new(),
         }
     }
 
@@ -534,6 +579,22 @@ impl ServerManager {
             outcome?;
         }
         Ok(())
+    }
+    /// Whether a run that ended without the launcher stopping it crashed,
+    /// and so may be restarted. A stop from inside the game, RCON or a
+    /// datapack exits with code 0 and leaves no crash report; a crash leaves
+    /// a report (even out of memory exits with code 0) or an error exit.
+    async fn ended_in_crash(
+        &self,
+        generation: uuid::Uuid,
+        lines: &[String],
+        root: &std::path::Path,
+        started: std::time::SystemTime,
+    ) -> bool {
+        if self.console_stops.remove(&generation).is_some() {
+            return false;
+        }
+        log_shows_crash(lines) || crash_report_written_since(root, started).await
     }
     async fn finalize_run(&self, id: ServerId, handle: &ServerHandle) -> anyhow::Result<bool> {
         // Lets the last console lines land before the tile shows Stopped. The
@@ -2854,6 +2915,8 @@ impl ManagerRef<'_, ServerManager> {
             crate::managers::java::advisories::mitigation_args_for_path(&self.app, &java_path)
                 .await;
 
+        let run_root = server_path.get_root();
+        let run_started = std::time::SystemTime::now();
         // Start server via provider
         let provider = self.get_provider();
         let mut handle = provider
@@ -2926,10 +2989,29 @@ impl ManagerRef<'_, ServerManager> {
                     _ => chrono::Duration::zero(),
                 }
             };
-            let Ok(unexpected) = app.server_manager.finalize_run(id, &watched_handle).await else {
+            let generation = watched_handle.generation;
+            let finalized = app.server_manager.finalize_run(id, &watched_handle).await;
+            let crashed = match finalized {
+                Ok(true) => {
+                    let lines = app
+                        .server_manager
+                        .server_logs
+                        .read()
+                        .await
+                        .get(&log_id)
+                        .map(|log| log.borrow().clone())
+                        .unwrap_or_default();
+                    app.server_manager
+                        .ended_in_crash(generation, &lines, &run_root, run_started)
+                        .await
+                }
+                _ => false,
+            };
+            app.server_manager.console_stops.remove(&generation);
+            let Ok(unexpected) = finalized else {
                 return;
             };
-            let should_restart = unexpected
+            let should_restart = crashed
                 && server_repo::get_server(&app.db, id.0)
                     .await
                     .ok()
@@ -2942,7 +3024,11 @@ impl ManagerRef<'_, ServerManager> {
             app.java_manager().note_runner_ended();
 
             if !should_restart {
-                warn!("Server {} exited unexpectedly", id.0);
+                if crashed {
+                    warn!("Server {} crashed", id.0);
+                } else if unexpected {
+                    info!("Server {} stopped on its own", id.0);
+                }
                 return;
             }
 
@@ -3233,7 +3319,11 @@ impl ManagerRef<'_, ServerManager> {
             .as_ref()
             .ok_or_else(|| anyhow!("Server is not running"))?;
 
-        provider.send_command(handle, &command).await
+        provider.send_command(handle, &command).await?;
+        if command.trim() == "stop" {
+            self.console_stops.insert(handle.generation, ());
+        }
+        Ok(())
     }
 
     pub async fn server_details(self, id: ServerId) -> anyhow::Result<ServerDetails> {
@@ -6912,5 +7002,161 @@ mod link_repair_tests {
                 "{link}"
             );
         }
+    }
+}
+
+/// A server that ended without the launcher stopping it is restarted only
+/// when the run left a sign of a crash: a stop from inside the game, RCON or
+/// a datapack ends with exit code 0 and no crash report, like any clean stop.
+#[cfg(test)]
+mod exit_restart_tests {
+    use super::*;
+
+    fn lines(lines: &[&str]) -> Vec<String> {
+        lines.iter().map(|line| line.to_string()).collect()
+    }
+
+    #[test]
+    fn a_clean_exit_is_not_a_crash() {
+        assert!(!log_shows_crash(&lines(&[
+            "[12:00:00] [Server thread/INFO]: Stopping the server",
+            "[12:00:01] [Server thread/INFO]: Stopping server",
+            "[GDLauncher] Server process exited: exit status: 0",
+        ])));
+        assert!(!log_shows_crash(&lines(&[
+            "[GDLauncher] Server process exited: exit code: 0"
+        ])));
+    }
+
+    #[test]
+    fn a_crash_report_in_the_log_is_a_crash_even_with_exit_code_zero() {
+        assert!(log_shows_crash(&lines(&[
+            "[12:00:00] [Server thread/ERROR]: This crash report has been saved to: /srv/crash-reports/crash-2026-12-11_12.00.00-server.txt",
+            "[GDLauncher] Server process exited: exit status: 0",
+        ])));
+        assert!(log_shows_crash(&lines(&[
+            "[12:00:00] [Server thread/ERROR] [minecraft/MinecraftServer]: We were unable to save this crash report to disk.",
+            "[GDLauncher] Server process exited: exit status: 0",
+        ])));
+    }
+
+    #[test]
+    fn a_player_repeating_the_crash_text_in_chat_is_not_a_crash() {
+        assert!(!log_shows_crash(&lines(&[
+            "[12:00:00] [Server thread/INFO]: <Steve> This crash report has been saved to: x",
+            "[12:00:00] [Server thread/INFO]: [Not Secure] [Server] This crash report has been saved to: x",
+            "[GDLauncher] Server process exited: exit status: 0",
+        ])));
+    }
+
+    #[test]
+    fn an_exit_with_an_error_code_or_a_signal_is_a_crash() {
+        for exit in [
+            "exit status: 1",
+            "exit status: 143",
+            "signal: 9 (SIGKILL)",
+            "exit code: 1",
+            "exit code: 0xc0000005",
+        ] {
+            assert!(
+                log_shows_crash(&lines(&[&format!(
+                    "[GDLauncher] Server process exited: {exit}"
+                )])),
+                "{exit}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_crash_report_written_during_the_run_counts() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!crash_report_written_since(root.path(), std::time::SystemTime::now()).await);
+        let reports = root.path().join("crash-reports");
+        tokio::fs::create_dir_all(&reports).await.unwrap();
+        let started = std::time::SystemTime::now();
+        let old = reports.join("crash-old-server.txt");
+        std::fs::write(&old, "old").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(started - std::time::Duration::from_secs(60))
+            .unwrap();
+        assert!(!crash_report_written_since(root.path(), started).await);
+        tokio::fs::write(reports.join("crash-new-server.txt"), "new")
+            .await
+            .unwrap();
+        assert!(crash_report_written_since(root.path(), started).await);
+    }
+
+    #[tokio::test]
+    async fn a_stop_typed_in_the_console_keeps_the_server_stopped_even_after_a_crash_report() {
+        let env = crate::setup_managers_for_test().await;
+        let app = env.app.clone();
+        let (kill_tx, _kill_rx) = mpsc::channel(1);
+        let (stdin_tx, mut stdin_rx) = mpsc::channel(4);
+        let (_exited_tx, exited) = provider::exit_signal();
+        let generation = uuid::Uuid::new_v4();
+        app.server_manager.servers.write().await.insert(
+            ServerId(1),
+            ServerData {
+                shortpath: "fixture".into(),
+                state: ServerState::Running {
+                    start_time: Utc::now(),
+                    log_id: ServerLogId(1),
+                    process_id: 4242,
+                },
+                handle: Some(ServerHandle {
+                    generation,
+                    log_drained: None,
+                    marker_root: None,
+                    runtime_activity: Default::default(),
+                    process_id: 4242,
+                    kill_tx,
+                    stdin_tx,
+                    exited,
+                }),
+                last_log_id: None,
+                java_path: None,
+            },
+        );
+        let crashed = lines(&[
+            "[12:00:00] [Server thread/ERROR]: This crash report has been saved to: x",
+            "[GDLauncher] Server process exited: exit status: 0",
+        ]);
+        let root = tempfile::tempdir().unwrap();
+        let started = std::time::SystemTime::now();
+        assert!(
+            app.server_manager
+                .ended_in_crash(generation, &crashed, root.path(), started)
+                .await
+        );
+
+        app.server_manager()
+            .send_console_command(ServerId(1), "say hi".into())
+            .await
+            .unwrap();
+        assert!(
+            app.server_manager
+                .ended_in_crash(generation, &crashed, root.path(), started)
+                .await
+        );
+        app.server_manager()
+            .send_console_command(ServerId(1), " stop ".into())
+            .await
+            .unwrap();
+        assert_eq!(stdin_rx.recv().await.as_deref(), Some("say hi"));
+        assert_eq!(stdin_rx.recv().await.as_deref(), Some(" stop "));
+        assert!(
+            !app.server_manager
+                .ended_in_crash(generation, &crashed, root.path(), started)
+                .await
+        );
+        // The next run starts without it.
+        assert!(
+            app.server_manager
+                .ended_in_crash(uuid::Uuid::new_v4(), &crashed, root.path(), started)
+                .await
+        );
     }
 }
