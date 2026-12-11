@@ -277,6 +277,7 @@ const Settings = () => {
           <KeptFiles
             instanceId={parseInt(params.id, 10)}
             instanceName={routeData.instanceDetails.data?.name}
+            version={routeData.modpackInfo.data?.version_name ?? undefined}
           />
         </div>
       </Show>

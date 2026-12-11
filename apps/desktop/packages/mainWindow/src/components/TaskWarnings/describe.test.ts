@@ -585,16 +585,16 @@ describe("describeTaskWarnings", () => {
     const files = ["config/example.toml", "kubejs/server_scripts/recipes.js"]
     expect(describeTaskWarnings(entry([kept(files)]), translate)).toEqual({
       title: "Steve's Pack was updated",
-      lines: ["2 files that changed since install were kept."],
+      lines: ["The update has its own version of 2 files you edited."],
       action: { kind: "reviewKept", instance: 6, name: "Steve's Pack", files }
     })
     expect(
       describeTaskWarnings(entry([kept(["options.cfg"])]), translate)?.lines
-    ).toEqual(["1 file that changed since install was kept."])
+    ).toEqual(["The update has its own version of a file you edited."])
     // Without the instance's name there is no dialog to open.
     expect(describeTaskWarnings(entry([kept(files)], ""), translate)).toEqual({
       title: "The modpack was updated",
-      lines: ["2 files that changed since install were kept."]
+      lines: ["The update has its own version of 2 files you edited."]
     })
     // What else the update kept is said under the same title.
     const both = describeTaskWarnings(
@@ -609,7 +609,7 @@ describe("describeTaskWarnings", () => {
     )
     expect(both?.title).toBe("Steve's Pack was updated")
     expect(both?.lines).toEqual([
-      "2 files that changed since install were kept.",
+      "The update has its own version of 2 files you edited.",
       "Some files of its previous version could not be checked, so they were kept."
     ])
     expect(both?.hint).toContain("open Repair in the instance settings")
