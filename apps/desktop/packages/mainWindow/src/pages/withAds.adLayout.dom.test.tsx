@@ -6,6 +6,11 @@ vi.mock("@/components/AdBanner", () => ({ AdsBanner: () => <div /> }))
 vi.mock("@/components/TopBannerAd", () => ({ TopBannerAd: () => <div /> }))
 vi.mock("@/components/Navbar", () => ({ default: () => <nav /> }))
 vi.mock("@/components/NavRail", () => ({ default: () => <nav /> }))
+vi.mock("@/components/AddonFailures", () => ({ default: () => null }))
+vi.mock("@/components/TaskWarnings", () => ({ default: () => null }))
+vi.mock("@/components/GameCrashes", () => ({ default: () => null }))
+vi.mock("@/components/HookRuns", () => ({ default: () => null }))
+vi.mock("@/components/RestoredServers", () => ({ default: () => null }))
 vi.mock("@/components/EnhancedSearchBar", () => ({
   EnhancedSearchBar: () => <div />
 }))

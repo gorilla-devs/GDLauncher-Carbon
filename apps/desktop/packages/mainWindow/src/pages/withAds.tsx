@@ -21,6 +21,11 @@ import {
   showsSearchStrip
 } from "@/themes/layout"
 import ThemedPatternSVG from "@/components/ThemedPatternSVG"
+import AddonFailures from "@/components/AddonFailures"
+import TaskWarnings from "@/components/TaskWarnings"
+import GameCrashes from "@/components/GameCrashes"
+import HookRuns from "@/components/HookRuns"
+import RestoredServers from "@/components/RestoredServers"
 
 function withAdsLayout(props: { children?: JSX.Element }) {
   const modalContext = useModal()
@@ -83,6 +88,13 @@ function withAdsLayout(props: { children?: JSX.Element }) {
 
   return (
     <SearchInputContext.Provider value={searchResults}>
+      {/* They draw nothing and only raise notices, so they run under every
+          nav: the top bar is not there under a rail. */}
+      <AddonFailures />
+      <TaskWarnings />
+      <GameCrashes />
+      <HookRuns />
+      <RestoredServers />
       <div class="flex h-screen" classList={{ "flex-col": !rail() }}>
         <div
           class="shrink-0"

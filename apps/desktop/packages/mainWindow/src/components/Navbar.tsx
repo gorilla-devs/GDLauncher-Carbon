@@ -3,12 +3,7 @@ import { Show, createSignal, onMount } from "solid-js"
 import { wideLogoUrl } from "@/utils/logos"
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from "@gd/ui"
 import { useGDNavigate } from "@/managers/NavigationManager"
-import AddonFailures from "./AddonFailures"
 import Notifications from "./Notifications"
-import TaskWarnings from "./TaskWarnings"
-import GameCrashes from "./GameCrashes"
-import HookRuns from "./HookRuns"
-import RestoredServers from "./RestoredServers"
 import { AccountStrip } from "./AccountStrip"
 import { animatesOpen } from "./AccountStrip/behaviour"
 import { motion } from "@/themes/motion"
@@ -120,11 +115,6 @@ const AppNavbar = () => {
             }}
           >
             <div class="flex w-max shrink-0 items-center gap-6 pr-6">
-              <AddonFailures />
-              <TaskWarnings />
-              <GameCrashes />
-              <HookRuns />
-              <RestoredServers />
               <Show when={hasPendingUpdate()}>
                 <div
                   data-gdl="nav.update"
