@@ -232,7 +232,7 @@ export function SearchCategoryDropdown(_props: DropdownProps) {
                       !categories.data?.curseforgeError
                     }
                   >
-                    <div class="text-lightSlate-900 text-sm">
+                    <div class="text-lightSlate-400 px-2 py-3 text-center text-sm">
                       <Trans key="search:_trn_no_categories_found" />
                     </div>
                   </Match>
@@ -313,7 +313,7 @@ export function SearchCategoryDropdown(_props: DropdownProps) {
                       !categories.data?.modrinthError
                     }
                   >
-                    <div class="text-lightSlate-900 text-sm">
+                    <div class="text-lightSlate-400 px-2 py-3 text-center text-sm">
                       <Trans key="search:_trn_no_categories_found" />
                     </div>
                   </Match>

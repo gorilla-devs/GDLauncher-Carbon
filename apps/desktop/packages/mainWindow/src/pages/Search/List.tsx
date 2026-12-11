@@ -72,10 +72,10 @@ export function List() {
                         size={12}
                         variant="Searching Gorilla - Magnifying Glass"
                       />
-                      <h3 class="mb-2 mt-6 text-xl font-semibold text-gray-300">
+                      <h3 class="text-lightSlate-200 mb-2 mt-6 text-xl font-semibold">
                         <Trans key="search:_trn_no_results_found" />
                       </h3>
-                      <p class="max-w-md text-gray-500">
+                      <p class="text-lightSlate-600 max-w-md">
                         <Trans
                           key="search:_trn_no_results_description"
                           options={{ type: t(getEmptyAddonPhraseKey(type())) }}

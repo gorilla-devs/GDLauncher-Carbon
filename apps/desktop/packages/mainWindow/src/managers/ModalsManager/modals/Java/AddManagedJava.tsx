@@ -528,7 +528,7 @@ const AddManagedJava = (props: ModalProps) => {
                 each={filteredBuilds()}
                 fallback={
                   <Show when={builds().length > 0}>
-                    <p class="text-lightSlate-700 m-0 p-1.5 text-sm">
+                    <p class="text-lightSlate-600 m-0 px-1.5 py-6 text-center text-sm">
                       <Trans key="java:_trn_no_builds_match" />
                     </p>
                   </Show>

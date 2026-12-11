@@ -26,8 +26,19 @@ const NewsTab = (props: NewsTabProps) => {
             }}
           />
         </Match>
-        <Match when={news.isPending || (news.data?.length || 0) === 0}>
+        <Match when={news.isPending}>
           <Skeleton.newsCarousel />
+        </Match>
+        <Match when={true}>
+          <div
+            data-gdl="news.empty"
+            class="flex flex-col items-center justify-center py-16 text-center"
+          >
+            <div class="i-hugeicons:news text-lightSlate-700 mb-4 h-12 w-12 opacity-60" />
+            <p class="text-lightSlate-600 m-0">
+              <Trans key="news:_trn_news_empty" />
+            </p>
+          </div>
         </Match>
       </Switch>
       <Switch>

@@ -102,6 +102,9 @@ const ServerAddons = () => {
       <AddonsPageLayout
         isLoading={addonData.allAddons.isLoading}
         filteredAddons={addonData.filteredAddons}
+        anyAddons={() => addonData.addonsStore.length > 0}
+        searchQuery={addonData.searchQuery}
+        onClearSearch={() => addonData.setSearchQuery("")}
         filterProps={{
           searchQuery: addonData.searchQuery,
           setSearchQuery: addonData.setSearchQuery,

@@ -474,9 +474,15 @@ const WorldDatapacks = (props: WorldDatapacksProps) => {
               <Show
                 when={props.world.datapacks.length > 0}
                 fallback={
-                  <p class="text-lightSlate-600 m-0 px-4 py-3 text-sm">
-                    <Trans key="content:_trn_worlds.no_datapacks" />
-                  </p>
+                  <div
+                    data-testid="world-datapacks-none"
+                    class="flex h-full min-h-30 flex-col items-center justify-center gap-2 px-4 text-center"
+                  >
+                    <div class="i-hugeicons:package-open text-lightSlate-700 h-8 w-8 opacity-60" />
+                    <p class="text-lightSlate-600 m-0 text-sm">
+                      <Trans key="content:_trn_worlds.no_datapacks" />
+                    </p>
+                  </div>
                 }
               >
                 <For each={props.world.datapacks}>

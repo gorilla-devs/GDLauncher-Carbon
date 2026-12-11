@@ -660,7 +660,7 @@ const ExpandedFolderContent = (props: ExpandedFolderContentProps) => {
 
                   {/* Empty state */}
                   <Show when={safeInstances().length === 0}>
-                    <div class="text-darkSlate-400 w-full py-8 text-center">
+                    <div class="text-lightSlate-600 w-full py-8 text-center text-sm">
                       <Trans key="instances:_trn_drag_instances_to_folder" />
                     </div>
                   </Show>

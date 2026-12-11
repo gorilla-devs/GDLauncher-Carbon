@@ -9,6 +9,12 @@ import type { useAddonTableState } from "../hooks"
 interface AddonsPageLayoutProps<T extends AddonTableItem> {
   isLoading: boolean
   filteredAddons: Accessor<T[]>
+  /** Whether any add-on is listed before the search and filters. */
+  anyAddons: Accessor<boolean>
+  // Apart from `filterProps`: each read of those builds them again, with
+  // the tab's extra actions.
+  searchQuery: Accessor<string>
+  onClearSearch: () => void
   filterProps: AddonFiltersProps
   stickyTop?: string
   columns: ColumnDef<any, any>[]
@@ -57,7 +63,15 @@ export function AddonsPageLayout<T extends AddonTableItem>(
       <Show when={!props.isLoading}>
         <Show
           when={props.filteredAddons().length > 0}
-          fallback={<NoAddons onAddAddons={props.onAddAddons} />}
+          fallback={
+            <NoAddons
+              onAddAddons={props.onAddAddons}
+              hidden={props.anyAddons()}
+              onClearSearch={
+                props.searchQuery() ? props.onClearSearch : undefined
+              }
+            />
+          }
         >
           <div class="px-6 pb-6">
             <AddonTable

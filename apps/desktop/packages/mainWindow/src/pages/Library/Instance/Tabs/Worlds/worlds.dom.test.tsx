@@ -610,11 +610,31 @@ it.each([
   ).toHaveBeenCalledExactlyOnceWith({ instance_id: 5, id: target.id })
 })
 
-it("says the instance has no worlds", async () => {
+it("says the instance has no worlds across the whole tab, without the worlds column", async () => {
   const root = mount([])
   await flush()
-  expect(one(root, "worlds-none")!.textContent).toBe("content:_trn_worlds.none")
+  const none = one(root, "worlds-none")!
+  expect(none.textContent).toBe(
+    "content:_trn_worlds.none_titlecontent:_trn_worlds.none_hint"
+  )
+  expect(root.textContent).not.toContain("content:_trn_tabs.worlds")
   expect(one(root, "world-title")).toBeNull()
+})
+
+it("keeps the worlds column while a copy runs with no world listed", async () => {
+  copyOutcome(copying(0.1))
+  const root = mount([], { copy: COPY })
+  await flush()
+  expect(one(root, "worlds-none")).toBeNull()
+  expect(one(root, "world-copy")).not.toBeNull()
+})
+
+it("says a world has no data packs under the table header", async () => {
+  const root = mount([world("Alpha", [])])
+  await flush()
+  expect(one(root, "world-datapacks-none")!.textContent).toBe(
+    "content:_trn_worlds.no_datapacks"
+  )
 })
 
 it.each([

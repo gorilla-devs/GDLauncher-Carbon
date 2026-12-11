@@ -212,6 +212,22 @@ it("optional producer type preserves missing-segment target navigation", () => {
   })
   expect(io.navigate).toHaveBeenCalledExactlyOnceWith("/search/?instanceId=7")
 })
+it("a search that hides every add-on says none match and clears the search", async () => {
+  const root = fixture()
+  await flush()
+  hideRows(root)
+  await flush()
+  expect(root.textContent).toContain("content:_trn_no_addons_match")
+  expect(root.textContent).not.toContain("content:_trn_no_addons_text")
+  const clear = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === "content:_trn_clear_search"
+  )!
+  clear.click()
+  await flush()
+  expect(root.querySelector<HTMLInputElement>("input")!.value).toBe("")
+  expect(root.textContent).not.toContain("content:_trn_no_addons_match")
+})
+
 it.each(["toolbar", "empty", "cached"])(
   "mounted %s Add action uses sole stored resourcepacks",
   async (action) => {
@@ -228,7 +244,7 @@ it.each(["toolbar", "empty", "cached"])(
       await flush()
     }
     if (action === "empty") {
-      hideRows(root)
+      setState("rows", [])
       await flush()
       const empty = [
         ...root.querySelectorAll<HTMLButtonElement>("button")

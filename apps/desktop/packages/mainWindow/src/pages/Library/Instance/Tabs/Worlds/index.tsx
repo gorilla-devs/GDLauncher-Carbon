@@ -28,7 +28,7 @@ import {
 import { tellAttemptFailure } from "@/components/AddonFailures/notice"
 import useInstanceData from "../../instance.data"
 import { useAddonMutations } from "../Addons/hooks/useAddonMutations"
-import WorldsSidebar from "./WorldsSidebar"
+import WorldsSidebar, { WorldsNone } from "./WorldsSidebar"
 import WorldDatapacks from "./WorldDatapacks"
 import { datapackCopies, sameDatapackProject } from "./datapackCopies"
 import { toastUpdateFailures } from "./updateFailures"
@@ -464,6 +464,13 @@ const Worlds = () => {
   })
 
   /** The copy this instance is making, until its task is seen to end. */
+  // Nothing to choose from: the tab says so across its whole width.
+  const noWorlds = () =>
+    !worlds.isLoading &&
+    !(worlds.isError && !worlds.data) &&
+    worldList().length === 0 &&
+    !runningCopy()
+
   const runningCopy = () => {
     const copy = worldCopy.data
     return copy && !endedCopies().has(copy.task) ? copy : undefined
@@ -713,102 +720,105 @@ const Worlds = () => {
 
   return (
     <div class="border-darkSlate-600 border-t-solid flex h-full w-full overflow-hidden border">
-      <WorldsSidebar
-        worlds={worldList()}
-        selected={selected()?.name}
-        onSelect={setSelectedName}
-        isLoading={worlds.isLoading}
-        isError={worlds.isError && !worlds.data}
-        onRetry={() => void worlds.refetch()}
-        copy={
-          runningCopy() && {
-            source: runningCopy()!.source,
-            name: runningCopy()!.name,
-            // Copied files are still synced and published after 100%.
-            percent:
-              copyPercent()?.task === runningCopy()!.task
-                ? Math.min(copyPercent()!.percent, 99)
-                : null,
-            onCancel: () => cancelWorldCopy.mutate(instanceId())
-          }
-        }
-      />
-      <Show when={selected()}>
-        {(world) => (
-          <WorldDatapacks
-            instanceId={instanceId()}
-            world={world()}
-            worldRow={worldRow(world())}
-            blocked={blocked()}
-            deletesWaiting={deletes.busy()}
-            beingCopied={copySource() === world().name}
-            copyRunning={copyRunning()}
-            isPending={isPending}
-            copiesWithUpdate={(pack) =>
-              datapackCopies(worldList(), instanceMods.data ?? [], pack)
-                .withUpdate
+      <Show when={!noWorlds()} fallback={<WorldsNone />}>
+        <WorldsSidebar
+          worlds={worldList()}
+          selected={selected()?.name}
+          onSelect={setSelectedName}
+          isLoading={worlds.isLoading}
+          isError={worlds.isError && !worlds.data}
+          onRetry={() => void worlds.refetch()}
+          copy={
+            runningCopy() && {
+              source: runningCopy()!.source,
+              name: runningCopy()!.name,
+              // Copied files are still synced and published after 100%.
+              percent:
+                copyPercent()?.task === runningCopy()!.task
+                  ? Math.min(copyPercent()!.percent, 99)
+                  : null,
+              onCancel: () => cancelWorldCopy.mutate(instanceId())
             }
-            actions={{
-              openFolder: () =>
-                openWorldFolder.mutate({
-                  instance_id: instanceId(),
-                  world: world().name
-                }),
-              duplicate: () => void duplicate(world()),
-              rename: (name) => rename(world(), name),
-              deleteWorld: deletes.press(() => deleteWorld(world())),
-              copyName: () => {
-                void window.navigator.clipboard.writeText(worldLabel(world()))
-                toast.success(t("notifications:_trn_copied_to_clipboard"))
-              },
-              updateWorld: (row) => {
-                if (blocked() || copySource() === world().name) return
-                // Its failure is told by the global handler; the arrow comes
-                // back after the refetch.
-                addonMutations.handleUpdateMod(row).catch(noop)
-              },
-              addDatapacks: () =>
-                navigator.navigate(
-                  `/search/datapack?instanceId=${params.id}&world=${worldParam(world())}`
-                ),
-              viewDetails: (row) =>
-                modalsContext?.openModal(
-                  { name: "modDetails" },
-                  { mod: row, instanceId: instanceId() }
-                ),
-              // Another version of a downloaded world is a save of its own.
-              switchWorldVersion: (row) =>
-                openVersions(row.metadata?.name || row.filename, row),
-              openInApp: (platform) => openOnPlatform(world(), platform, "app"),
-              openInBrowser: (platform) =>
-                openOnPlatform(world(), platform, "browser"),
-              updateHere: (pack) => void updateHere(pack),
-              updateEverywhere: (pack) => void updateEverywhereFrom(pack),
-              switchVersion: (pack) => switchVersion(world(), pack),
-              remove: deletes.press((pack: FEWorldDatapack) => remove(pack))
-            }}
-            map={{
-              get facts() {
-                return mapFacts()
-              },
-              get viewOf() {
-                return String(mapId())
-              },
-              get dimension() {
-                return mapDimension()
-              },
-              onDimension: (dimension) => {
-                const id = mapId()
-                if (id !== undefined) setChosenDimension({ id, dimension })
-              },
-              get filled() {
-                return isMapFilled()
-              },
-              onFill: setMapFilled,
-              onScreen: setMapOnScreen
-            }}
-          />
-        )}
+          }
+        />
+        <Show when={selected()}>
+          {(world) => (
+            <WorldDatapacks
+              instanceId={instanceId()}
+              world={world()}
+              worldRow={worldRow(world())}
+              blocked={blocked()}
+              deletesWaiting={deletes.busy()}
+              beingCopied={copySource() === world().name}
+              copyRunning={copyRunning()}
+              isPending={isPending}
+              copiesWithUpdate={(pack) =>
+                datapackCopies(worldList(), instanceMods.data ?? [], pack)
+                  .withUpdate
+              }
+              actions={{
+                openFolder: () =>
+                  openWorldFolder.mutate({
+                    instance_id: instanceId(),
+                    world: world().name
+                  }),
+                duplicate: () => void duplicate(world()),
+                rename: (name) => rename(world(), name),
+                deleteWorld: deletes.press(() => deleteWorld(world())),
+                copyName: () => {
+                  void window.navigator.clipboard.writeText(worldLabel(world()))
+                  toast.success(t("notifications:_trn_copied_to_clipboard"))
+                },
+                updateWorld: (row) => {
+                  if (blocked() || copySource() === world().name) return
+                  // Its failure is told by the global handler; the arrow comes
+                  // back after the refetch.
+                  addonMutations.handleUpdateMod(row).catch(noop)
+                },
+                addDatapacks: () =>
+                  navigator.navigate(
+                    `/search/datapack?instanceId=${params.id}&world=${worldParam(world())}`
+                  ),
+                viewDetails: (row) =>
+                  modalsContext?.openModal(
+                    { name: "modDetails" },
+                    { mod: row, instanceId: instanceId() }
+                  ),
+                // Another version of a downloaded world is a save of its own.
+                switchWorldVersion: (row) =>
+                  openVersions(row.metadata?.name || row.filename, row),
+                openInApp: (platform) =>
+                  openOnPlatform(world(), platform, "app"),
+                openInBrowser: (platform) =>
+                  openOnPlatform(world(), platform, "browser"),
+                updateHere: (pack) => void updateHere(pack),
+                updateEverywhere: (pack) => void updateEverywhereFrom(pack),
+                switchVersion: (pack) => switchVersion(world(), pack),
+                remove: deletes.press((pack: FEWorldDatapack) => remove(pack))
+              }}
+              map={{
+                get facts() {
+                  return mapFacts()
+                },
+                get viewOf() {
+                  return String(mapId())
+                },
+                get dimension() {
+                  return mapDimension()
+                },
+                onDimension: (dimension) => {
+                  const id = mapId()
+                  if (id !== undefined) setChosenDimension({ id, dimension })
+                },
+                get filled() {
+                  return isMapFilled()
+                },
+                onFill: setMapFilled,
+                onScreen: setMapOnScreen
+              }}
+            />
+          )}
+        </Show>
       </Show>
     </div>
   )

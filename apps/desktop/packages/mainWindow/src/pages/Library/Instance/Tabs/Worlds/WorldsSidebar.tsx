@@ -115,15 +115,7 @@ const WorldsSidebar = (props: WorldsSidebarProps) => {
         <Match when={props.isLoading}>
           <Skeleton.logsList />
         </Match>
-        <Match when={props.worlds.length === 0}>
-          <p
-            data-testid="worlds-none"
-            class="text-lightSlate-600 m-0 px-4 text-sm"
-          >
-            <Trans key="content:_trn_worlds.none" />
-          </p>
-        </Match>
-        <Match when={props.worlds.length > 0}>
+        <Match when={props.worlds.length > 0 || props.copy}>
           <div class="relative h-full overflow-y-auto">
             <For each={props.worlds}>
               {(world) => {
@@ -189,6 +181,24 @@ const WorldsSidebar = (props: WorldsSidebarProps) => {
           </div>
         </Match>
       </Switch>
+    </div>
+  )
+}
+
+/** In place of the worlds column and the world, when there is no world. */
+export function WorldsNone() {
+  return (
+    <div
+      data-testid="worlds-none"
+      class="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center"
+    >
+      <div class="i-hugeicons:globe-02 text-lightSlate-700 h-12 w-12 opacity-60" />
+      <p class="text-lightSlate-200 m-0 mt-1 text-lg font-semibold">
+        <Trans key="content:_trn_worlds.none_title" />
+      </p>
+      <p class="text-lightSlate-600 m-0 text-sm">
+        <Trans key="content:_trn_worlds.none_hint" />
+      </p>
     </div>
   )
 }
