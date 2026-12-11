@@ -76,6 +76,7 @@ const INSTANCES = [
 
 let dispose: (() => void) | undefined
 let root: HTMLElement
+let setInstances: (next: readonly PickableInstance[]) => void
 const picked = vi.fn()
 const part = (id: string) =>
   root.querySelector<HTMLElement>(`[data-testid="${id}"]`)
@@ -103,7 +104,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   root = document.createElement("div")
   document.body.append(root)
-  const [instances] = createSignal(INSTANCES)
+  const [instances, set] = createSignal<readonly PickableInstance[]>(INSTANCES)
+  setInstances = set
   dispose = render(
     () => (
       <InstancePicker
@@ -189,6 +191,58 @@ it("picks the row that is clicked, and opens empty of the last search", () => {
   expect((part("instance-picker-search") as HTMLInputElement).value).toBe("")
   expect(names()).toHaveLength(4)
   expect(lit()).toBe("Vanilla")
+})
+
+it("keeps the lit instance lit when one above it leaves the list", () => {
+  part("trigger")!.click()
+  press("ArrowDown")
+  press("ArrowDown")
+  expect(lit()).toBe("Skyblock")
+  setInstances(INSTANCES.filter((instance) => instance.id !== 1))
+  expect(lit()).toBe("Skyblock")
+  expect(
+    part("instance-picker-search")!.getAttribute("aria-activedescendant")
+  ).toBe(root.querySelector('[role="option"][aria-selected="true"]')!.id)
+  press("Enter")
+  expect(picked).toHaveBeenCalledWith(3)
+})
+
+it("keeps the lit instance lit when one is added above it or one below it leaves", () => {
+  part("trigger")!.click()
+  press("ArrowDown")
+  expect(lit()).toBe("Create with friends")
+  setInstances([row(9, "New pack"), ...INSTANCES.filter((i) => i.id !== 3)])
+  expect(lit()).toBe("Create with friends")
+  press("ArrowDown")
+  expect(lit()).toBe("Old world")
+  press("Enter")
+  expect(picked).toHaveBeenCalledWith(4)
+})
+
+it("lights nothing and picks nothing when the lit instance leaves the list", () => {
+  part("trigger")!.click()
+  press("ArrowDown")
+  expect(lit()).toBe("Create with friends")
+  setInstances(INSTANCES.filter((instance) => instance.id !== 2))
+  expect(lit()).toBeUndefined()
+  expect(
+    part("instance-picker-search")!.getAttribute("aria-activedescendant")
+  ).toBeNull()
+  press("Enter")
+  expect(picked).not.toHaveBeenCalled()
+  // The arrows start again from the top.
+  press("ArrowDown")
+  expect(lit()).toBe("Vanilla")
+})
+
+it("lights the first instance of a list that arrives while it is open", () => {
+  setInstances([])
+  part("trigger")!.click()
+  expect(lit()).toBeUndefined()
+  setInstances(INSTANCES)
+  expect(lit()).toBe("Vanilla")
+  press("Enter")
+  expect(picked).toHaveBeenCalledWith(1)
 })
 
 it("matches, moves and maps on its own", () => {

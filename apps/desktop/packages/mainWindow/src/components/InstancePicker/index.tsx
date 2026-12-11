@@ -83,11 +83,20 @@ export default function InstancePicker(props: {
   const [t] = useTransContext()
   const [open, setOpen] = createSignal(false)
   const [typed, setTyped] = createSignal("")
-  const [active, setActive] = createSignal(0)
+  // The lit row follows its instance, not its place, as the list changes
+  // under it. Until one is lit, the first row is; once the lit instance
+  // leaves the list, none is, and Enter picks nothing.
+  const [litId, setLitId] = createSignal<number | undefined>()
   const list = createUniqueId()
   let rows: VListHandle | undefined
 
   const found = createMemo(() => matching(props.instances(), typed()))
+  const active = createMemo(() => {
+    const id = litId()
+    if (id === undefined) return found().length > 0 ? 0 : -1
+    return found().findIndex((instance) => instance.id === id)
+  })
+  const lightFirst = () => setLitId(found()[0]?.id)
 
   const pick = (instance: PickableInstance | undefined) => {
     if (!instance) return
@@ -95,8 +104,9 @@ export default function InstancePicker(props: {
     props.onPick(instance.id)
   }
   const move = (by: number) => {
+    if (found().length === 0) return
     const next = moved(active(), by, found().length)
-    setActive(next)
+    setLitId(found()[next].id)
     rows?.scrollToIndex(next, { align: "nearest" })
   }
 
@@ -106,7 +116,7 @@ export default function InstancePicker(props: {
       onOpenChange={(next) => {
         if (next) {
           setTyped("")
-          setActive(0)
+          lightFirst()
         }
         setOpen(next)
       }}
@@ -132,13 +142,13 @@ export default function InstancePicker(props: {
             aria-expanded="true"
             aria-controls={list}
             aria-activedescendant={
-              found().length > 0 ? `${list}-${active()}` : undefined
+              active() >= 0 ? `${list}-${active()}` : undefined
             }
             placeholder={t("search:_trn_search_instances")}
             value={typed()}
             onInput={(event) => {
               setTyped(event.currentTarget.value)
-              setActive(0)
+              lightFirst()
               rows?.scrollToIndex(0)
             }}
             onKeyDown={(event) => {
@@ -188,7 +198,7 @@ export default function InstancePicker(props: {
                   class="flex cursor-pointer items-center gap-2 px-3"
                   classList={{ "bg-darkSlate-600": index() === active() }}
                   style={{ height: `${ROW}px` }}
-                  onMouseMove={() => setActive(index())}
+                  onMouseMove={() => setLitId(instance.id)}
                   onClick={() => pick(instance)}
                 >
                   <img
