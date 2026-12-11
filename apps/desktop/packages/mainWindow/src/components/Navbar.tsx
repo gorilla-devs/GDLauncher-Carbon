@@ -4,6 +4,7 @@ import { wideLogoUrl } from "@/utils/logos"
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from "@gd/ui"
 import { useGDNavigate } from "@/managers/NavigationManager"
 import AddonFailures from "./AddonFailures"
+import Notifications from "./Notifications"
 import TaskWarnings from "./TaskWarnings"
 import GameCrashes from "./GameCrashes"
 import HookRuns from "./HookRuns"
@@ -32,7 +33,7 @@ const AppNavbar = () => {
   const { isLogin, selectedValue } = useNavState()
   const metrics = () =>
     layout().nav === "compact" ? NAV_METRICS.compact : NAV_METRICS.standard
-  // The open account strip lies over the update, warning, Settings and News
+  // The open account strip lies over the update, notifications, Settings and News
   // buttons, which fade out under it and keep their place, so the search box
   // and the rest of the bar never move.
   const [stripOpen, setStripOpen] = createSignal(false)
@@ -134,6 +135,7 @@ const AppNavbar = () => {
                   <div class="i-hugeicons:download-04 text-2xl" />
                 </div>
               </Show>
+              <Notifications />
               <Tabs
                 value={selectedValue()}
                 class="h-auto w-auto flex-row items-center"

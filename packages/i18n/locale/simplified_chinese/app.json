@@ -48,6 +48,7 @@
   "_trn_update_copy_failed": "复制链接失败",
   "_trn_update_copy_failed_description": "请尝试手动复制",
   "_trn_update_pending_tooltip": "有待处理的更新",
+  "_trn_notifications": "通知",
   "_trn_shutdown_prompt.title_quit_waiting": "正在关闭 GDLauncher…",
   "_trn_shutdown_prompt.title_quit_blocked": "GDLauncher 暂时无法关闭",
   "_trn_shutdown_prompt.title_update_waiting": "正在准备安装更新…",

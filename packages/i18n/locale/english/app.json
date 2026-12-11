@@ -48,6 +48,7 @@
   "_trn_update_copy_failed": "Failed to copy link",
   "_trn_update_copy_failed_description": "Please try copying manually",
   "_trn_update_pending_tooltip": "Update pending",
+  "_trn_notifications": "Notifications",
   "_trn_shutdown_prompt.title_quit_waiting": "Closing GDLauncher…",
   "_trn_shutdown_prompt.title_quit_blocked": "GDLauncher can't close yet",
   "_trn_shutdown_prompt.title_update_waiting": "Getting ready to install the update…",

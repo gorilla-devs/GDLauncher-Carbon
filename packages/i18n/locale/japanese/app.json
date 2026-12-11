@@ -48,6 +48,7 @@
   "_trn_update_copy_failed": "リンクのコピーに失敗しました",
   "_trn_update_copy_failed_description": "手動でコピーしてください",
   "_trn_update_pending_tooltip": "アップデート保留中",
+  "_trn_notifications": "通知",
   "_trn_shutdown_prompt.title_quit_waiting": "GDLauncher を終了しています…",
   "_trn_shutdown_prompt.title_quit_blocked": "GDLauncher をまだ終了できません",
   "_trn_shutdown_prompt.title_update_waiting": "アップデートのインストールを準備しています…",

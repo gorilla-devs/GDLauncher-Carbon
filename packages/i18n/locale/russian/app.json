@@ -48,6 +48,7 @@
   "_trn_update_copy_failed": "Не удалось скопировать ссылку",
   "_trn_update_copy_failed_description": "Попробуйте скопировать вручную",
   "_trn_update_pending_tooltip": "Ожидается обновление",
+  "_trn_notifications": "Уведомления",
   "_trn_shutdown_prompt.title_quit_waiting": "Закрытие GDLauncher…",
   "_trn_shutdown_prompt.title_quit_blocked": "GDLauncher пока не может закрыться",
   "_trn_shutdown_prompt.title_update_waiting": "Подготовка к установке обновления…",

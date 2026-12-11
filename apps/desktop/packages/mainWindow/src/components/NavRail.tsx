@@ -15,6 +15,7 @@ import { hasPendingUpdate, showPendingUpdateToast } from "@/utils/updater"
 import { DecorationSlot } from "@/themes/DecorationSlot"
 import { NAV_BAND_CLIP } from "@/themes/decorations"
 import { AccountsDropdown } from "./AccountsDropdown"
+import Notifications from "./Notifications"
 import { useGlobalStore } from "./GlobalStoreContext"
 import { useNavState } from "./navState"
 
@@ -83,6 +84,7 @@ const NavRail = () => {
             </TooltipContent>
           </Tooltip>
         </Show>
+        <Notifications rail />
         <div class="flex-1" />
         <Tabs
           value={selectedValue()}
