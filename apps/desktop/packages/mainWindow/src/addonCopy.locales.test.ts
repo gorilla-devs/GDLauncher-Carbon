@@ -32,8 +32,6 @@ const KEYS: Record<string, readonly string[]> = {
     "_trn_mods_updater.success",
     "_trn_mods_updater.success_datapacks",
     "_trn_mods_updater.not_started_description",
-    "_trn_addon_failures.title",
-    "_trn_addon_failures.details",
     "_trn_addon_update_failed",
     "_trn_duplicated_mods_locked_message",
     "_trn_datapack_staging.added",

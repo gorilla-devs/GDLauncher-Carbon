@@ -19,7 +19,6 @@ const c = vi.hoisted(() => ({
   options: undefined as Record<string, unknown> | undefined,
   query: vi.fn(),
   mutation: vi.fn(),
-  openModal: vi.fn(),
   error: vi.fn(),
   dismiss: vi.fn()
 }))
@@ -33,9 +32,6 @@ vi.mock("@gd/i18n", () => ({
   }
 }))
 vi.mock("@gd/ui", () => ({ toast: { error: c.error, dismiss: c.dismiss } }))
-vi.mock("@/managers/ModalsManager", () => ({
-  useModal: () => ({ openModal: c.openModal })
-}))
 vi.mock("@/utils/rspcClient", () => ({
   rspc: {
     useContext: () => ({ client: { query: c.query, mutation: c.mutation } }),
@@ -79,7 +75,6 @@ afterEach(() => {
   document.body.textContent = ""
   c.query.mockReset()
   c.mutation.mockReset()
-  c.openModal.mockReset()
   c.error.mockReset()
   c.dismiss.mockReset()
 })
@@ -135,18 +130,12 @@ it("reads the task list when the core says it changed, not every second", () => 
   expect(c.options?.refetchInterval).toBeUndefined()
 })
 
-it("Error details opens the dialog, and closing the notice forgets the failure", async () => {
+it("closing the notice forgets the failure in the core", async () => {
   const task = failed("InstanceTaskInstallMod", { mod_name: "A" })
   c.query.mockResolvedValue({ type: "Failed", value: task })
   c.mutation.mockResolvedValue(null)
   mount([task])
-  const options = c.error.mock.lastCall![1]
-  options.action.onClick()
-  expect(c.openModal).toHaveBeenCalledWith(
-    { name: "addonFailureDetails" },
-    { task, title: c.error.mock.lastCall![0] }
-  )
-  options.onDismiss()
+  c.error.mock.lastCall![1].onDismiss()
   await vi.waitFor(() =>
     expect(c.mutation).toHaveBeenCalledWith(["vtask.dismissTask", task.id])
   )

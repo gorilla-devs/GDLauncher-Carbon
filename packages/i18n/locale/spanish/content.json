@@ -26,8 +26,6 @@
   "_trn_shader_loader_installing_loader": "Instalando cargador de shaders",
   "_trn_shader_loader_installing_shader": "Instalando tu paquete de shaders",
   "_trn_shader_loader_step_progress": "Paso {{current}} de {{total}}",
-  "_trn_addon_failures.title": "Instalaciones de complementos fallidas",
-  "_trn_addon_failures.details": "Detalles del error",
   "_trn_addons_versions.technical_info_for": "Información técnica para \"<0>{{addon_name}}</0>\"",
   "_trn_addons_versions.project_id": "ID del proyecto:",
   "_trn_addons_versions.file_name": "Nombre del archivo:",

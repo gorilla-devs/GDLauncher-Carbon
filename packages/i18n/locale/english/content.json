@@ -28,8 +28,6 @@
   "_trn_shader_loader_installing_loader": "Installing shader loader",
   "_trn_shader_loader_installing_shader": "Installing your shaderpack",
   "_trn_shader_loader_step_progress": "Step {{current}} of {{total}}",
-  "_trn_addon_failures.title": "Failed addon installs",
-  "_trn_addon_failures.details": "Error details",
   "_trn_addons_versions.technical_info_for": "Technical info for \"<0>{{addon_name}}</0>\"",
   "_trn_addons_versions.project_id": "Project Id:",
   "_trn_addons_versions.file_name": "File name:",

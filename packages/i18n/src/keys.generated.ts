@@ -465,8 +465,6 @@ export type ContentKeys =
   | "_trn_shader_loader_installing_loader"
   | "_trn_shader_loader_installing_shader"
   | "_trn_shader_loader_step_progress"
-  | "_trn_addon_failures.title"
-  | "_trn_addon_failures.details"
   | "_trn_addons_versions.technical_info_for"
   | "_trn_addons_versions.project_id"
   | "_trn_addons_versions.file_name"

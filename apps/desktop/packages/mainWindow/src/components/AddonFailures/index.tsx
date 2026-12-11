@@ -4,7 +4,6 @@ import { useTransContext } from "@gd/i18n"
 import { getTaskTranslationKey } from "@gd/i18n/helpers"
 import { rspc } from "@/utils/rspcClient"
 import { taskTranslationOptions } from "@/utils/taskTranslation"
-import { useModal } from "@/managers/ModalsManager"
 import { addonInstallFailure } from "@/components/ModDownloadButton/addonInstallScope"
 import { acknowledgeCapturedFailure, retainedAddonFailures } from "./controller"
 import { serveAddonFailures, tellAddonFailure, wasTold } from "./notice"
@@ -21,7 +20,6 @@ const NAMED_BY_ADDON = ["InstanceTaskInstallMod", "InstanceTaskStageDatapack"]
 export default function AddonFailures() {
   const ctx = rspc.useContext()
   const [t] = useTransContext()
-  const modals = useModal()
   // No polling: the core invalidates this list whenever a task starts,
   // changes, fails or is dismissed, and the client re-reads it after a
   // reconnect.
@@ -31,8 +29,6 @@ export default function AddonFailures() {
 
   onCleanup(
     serveAddonFailures({
-      openDetails: (task, title) =>
-        modals?.openModal({ name: "addonFailureDetails" }, { task, title }),
       forget: (id) =>
         void acknowledgeCapturedFailure(
           id,

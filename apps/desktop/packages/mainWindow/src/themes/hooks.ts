@@ -413,7 +413,6 @@ export const MODAL_IDS: readonly string[] = [
   "confirm-instance-deletion",
   "repair-modpack",
   "kept-pack-files",
-  "addon-failure-details",
   "confirm-batch-instance-deletion",
   "confirm-server-deletion",
   "confirm-batch-server-deletion",

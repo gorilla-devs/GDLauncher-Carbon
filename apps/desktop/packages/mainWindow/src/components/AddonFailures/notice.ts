@@ -1,12 +1,10 @@
 import type { FETask, FETaskOutcome } from "@gd/core_module/bindings"
 import { toast } from "@gd/ui"
-import { i18n } from "@gd/i18n"
 import { refusalText } from "../../utils/refusalText"
 
-/** What only the always-mounted shell can do for a notice: open the details
- *  dialog and tell the core the player is done with the failure. */
+/** What only the always-mounted shell can do for a notice: tell the core the
+ *  player is done with the failure. */
 export interface AddonFailureShell {
-  openDetails: (task: FETask, title: string) => void
   forget: (taskId: number) => void
 }
 
@@ -46,16 +44,12 @@ export function tellAddonFailure(task: FETask, title: string) {
     id: noticeId(task.id),
     duration: Infinity,
     description: failureReasons(task).join("\n"),
-    action: {
-      label: i18n.t("content:_trn_addon_failures.details"),
-      onClick: () => shell?.openDetails(task, title)
-    },
     onDismiss: () => forgetAddonFailure(task.id)
   })
 }
 
-/** The player is done with a failure: its notice closed or its details
- *  dialog closed. It is not told again. */
+/** The player is done with a failure: its notice closed. It is not told
+ *  again. */
 export function forgetAddonFailure(taskId: number) {
   if (forgotten.has(taskId)) return
   forgotten.add(taskId)

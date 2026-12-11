@@ -27,8 +27,6 @@
   "_trn_shader_loader_installing_loader": "Установка загрузчика шейдеров",
   "_trn_shader_loader_installing_shader": "Установка вашего шейдерпака",
   "_trn_shader_loader_step_progress": "Шаг {{current}} из {{total}}",
-  "_trn_addon_failures.title": "Неудачные установки дополнений",
-  "_trn_addon_failures.details": "Подробности ошибки",
   "_trn_addons_versions.technical_info_for": "Техническая информация для «<0>{{addon_name}}</0>»",
   "_trn_addons_versions.project_id": "ID проекта:",
   "_trn_addons_versions.file_name": "Имя файла:",

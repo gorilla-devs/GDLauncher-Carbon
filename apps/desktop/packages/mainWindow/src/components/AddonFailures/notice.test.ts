@@ -29,12 +29,11 @@ const failed = (display = "Checksum mismatch") =>
     }
   }) as any
 
-const shell = { openDetails: vi.fn(), forget: vi.fn() }
+const shell = { forget: vi.fn() }
 const stop = serveAddonFailures(shell)
 afterEach(() => {
   c.error.mockReset()
   c.dismiss.mockReset()
-  shell.openDetails.mockReset()
   shell.forget.mockReset()
 })
 
@@ -60,13 +59,9 @@ it("closing the notice forgets the failure", () => {
   expect(shell.forget).toHaveBeenCalledWith(task.id)
 })
 
-it("Error details opens that failure's details", () => {
-  const task = failed()
-  tellAddonFailure(task, "A installation failed")
-  expect(lastOptions().action.label).toBe("content:_trn_addon_failures.details")
-  lastOptions().action.onClick()
-  expect(shell.openDetails).toHaveBeenCalledWith(task, "A installation failed")
-  expect(shell.forget).not.toHaveBeenCalled()
+it("the notice offers no details: its reason is all there is to read", () => {
+  tellAddonFailure(failed(), "A installation failed")
+  expect(lastOptions().action).toBeUndefined()
 })
 
 it("the page's words replace the shell's on the same notice", () => {

@@ -25,8 +25,6 @@
   "_trn_shader_loader_installing_loader": "正在安装光影加载器",
   "_trn_shader_loader_installing_shader": "正在安装您的光影包",
   "_trn_shader_loader_step_progress": "第 {{current}} 步，共 {{total}} 步",
-  "_trn_addon_failures.title": "安装失败的附加组件",
-  "_trn_addon_failures.details": "错误详情",
   "_trn_addons_versions.technical_info_for": "“<0>{{addon_name}}</0>”的技术信息",
   "_trn_addons_versions.project_id": "项目 ID：",
   "_trn_addons_versions.file_name": "文件名：",
