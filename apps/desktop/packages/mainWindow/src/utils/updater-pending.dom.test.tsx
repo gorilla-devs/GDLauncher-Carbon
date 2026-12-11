@@ -170,7 +170,6 @@ it("void install owns admission until a late error, then retry and a new positiv
   })
   expect((await f.controller.check("beta")).status).toBe("checking")
   await flush()
-  expect(f.presentation().type).toBe("loading")
   f.events["download-progress"]({ percent: 45 })
   await flush()
   expect(f.controller.getState().progress).toBe(45)
@@ -178,8 +177,8 @@ it("void install owns admission until a late error, then retry and a new positiv
   expect(ownsDownloadedUpdate(f.updater, info("3.0.0"))).toBe(true)
   expect(f.controller.getState().readyUpdate?.version).toBe("3.0.0")
   expect(f.controller.getState().readyUpdate?.id).not.toBe(tokenA)
-  expect(f.presentation()).toMatchObject({ type: "success", closeButton: true })
-  await f.presentation().action.onClick()
+  f.expectRestartNoticeAlone()
+  await f.controller.install(f.controller.getState().readyUpdate!.id)
   await flush()
   expect(f.installer).toHaveBeenCalledTimes(3)
 })
@@ -343,7 +342,8 @@ it("failed dispatched install keeps admission until its exposed native download 
   await f.controller.check("beta")
   await f.complete(info("3.0.0"))
   expect(f.controller.getState().readyUpdate?.version).toBe("3.0.0")
-  expect(f.presentation().type).toBe("success")
+  // Before the restart Install Now cannot help: the restart notice stays alone.
+  f.expectRestartNoticeAlone()
 })
 it.each(["synchronous", "later"])(
   "%s failed queued native install retires only its completion callback before a successor",
@@ -376,7 +376,7 @@ it.each(["synchronous", "later"])(
     expect(normalCompletion).toHaveBeenCalledTimes(1)
     expect(obsoleteInstall).not.toHaveBeenCalled()
     expect(f.controller.getState().readyUpdate?.version).toBe("3.0.0")
-    expect(f.presentation().type).toBe("success")
+    f.expectRestartNoticeAlone()
   }
 )
 it("owned native listener disposal is idempotent and preserves baseline/error/unrelated listeners and installer arguments", () => {
@@ -456,7 +456,8 @@ it("a thrown dispatch retains admission until its known native download callback
   await f.controller.check("beta")
   await f.complete(info("3.0.0"))
   expect(f.controller.getState().readyUpdate?.version).toBe("3.0.0")
-  expect(f.presentation().type).toBe("success")
+  // Before the restart Install Now cannot help: the restart notice stays alone.
+  f.expectRestartNoticeAlone()
 })
 it("manual ready reopen preserves a pending install presentation, and a real error then asks for a restart", async () => {
   const f = await fixture()
@@ -667,7 +668,7 @@ it("a repeat on macOS waits on a fresh native preparation and leaves no old watc
   })
   expect(counts()).toEqual(settled)
 })
-it("an update whose install failed is announced again when a later check downloads it", async () => {
+it("an update a check downloads after an install that stopped the core leaves the restart notice alone", async () => {
   const f = await fixture(),
     token = f.controller.getState().readyUpdate!.id
   await f.presentation().action.onClick()
@@ -681,7 +682,8 @@ it("an update whose install failed is announced again when a later check downloa
   const ready = f.controller.getState().readyUpdate!
   expect(ready.version).toBe("2.0.0")
   expect(ready.id).not.toBe(token)
-  expect(f.presentation().type).toBe("success")
+  // Install Now cannot help before the restart, which offers it again.
+  f.expectRestartNoticeAlone()
 })
 it("the ready notice mentions no password where the system asks for none", async () => {
   const f = await fixture()

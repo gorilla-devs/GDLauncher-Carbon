@@ -202,6 +202,11 @@ function installationFailure(message: string, captured: InstallPresentation) {
   return true
 }
 export function showPendingUpdateToast() {
+  // With the core stopped no update can be installed: the restart is the way.
+  if (restartNeeded) {
+    showRestartRequired()
+    return
+  }
   const captured = pendingReady
   if (!captured || installingPresentation?.id === captured.id) return
   const install = async (press?: unknown) => {
@@ -327,6 +332,9 @@ const updateCapability = (async () => {
 })()
 
 let lastUpdateRevision = -1
+/** The core was stopped for an install that failed: until GDLauncher
+ *  restarts, the restart notice stands in for every update notice. */
+let restartNeeded = false
 const receiveUpdateState = (stateData: UpdateStateData) => {
   if (
     !Number.isSafeInteger(stateData.revision) ||
@@ -335,6 +343,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
     return
   lastUpdateRevision = stateData.revision
   lastUpdatePhase = stateData.state
+  restartNeeded = !!stateData.restartRequired
   const previousReadyId = pendingReady?.id
   pendingReady = stateData.readyUpdate ?? undefined
   setPendingUpdateOlder(!!pendingReady?.older)
@@ -410,7 +419,11 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
       setDownloadingVersion(version)
       setDownloadProgress(stateData.progress)
 
-      if (stateData.state === "downloading" && supportsAutoUpdate()) {
+      if (
+        stateData.state === "downloading" &&
+        supportsAutoUpdate() &&
+        !restartNeeded
+      ) {
         // Add class to suppress animation on updates (not initial creation)
         const isUpdate = isShowingDownloadToast
         isShowingDownloadToast = true
@@ -477,7 +490,9 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
         // A later check downloads the update that is already ready again,
         // under the same id. Its notice was shown, and perhaps closed with
         // Later; the badge and a check the player asks for bring it back.
-        if (previousReadyId !== pendingReady!.id) showPendingUpdateToast()
+        // With the core stopped the restart notice already says what helps.
+        if (restartNeeded) updateNotice.close()
+        else if (previousReadyId !== pendingReady!.id) showPendingUpdateToast()
       }
       break
 
@@ -622,6 +637,18 @@ void updateCapability
   })
   .catch(() => {})
 
+/** The check made at startup and every 30 minutes. None runs while the core
+ *  is stopped: nothing it finds can be installed before the restart, and the
+ *  restart checks again. */
+export function automaticCheck(channel: FEReleaseChannel) {
+  if (restartNeeded) return
+  try {
+    window.checkForUpdates(channel)
+  } catch (error) {
+    console.error("Failed to trigger automatic update check:", error)
+  }
+}
+
 export const checkForUpdates = async () => {
   const settings = rspc.createQuery(() => ({
     queryKey: ["settings.getSettings"]
@@ -633,20 +660,9 @@ export const checkForUpdates = async () => {
     if (!channel) return
     lastReleaseChannel = channel
 
-    try {
-      window.checkForUpdates(channel)
-    } catch (error) {
-      console.error("Failed to trigger automatic update check:", error)
-    }
-
+    automaticCheck(channel)
     const updateCheckInterval = setInterval(
-      () => {
-        try {
-          window.checkForUpdates(channel)
-        } catch (error) {
-          console.error("Failed to trigger periodic update check:", error)
-        }
-      },
+      () => automaticCheck(channel),
       60 * 30 * 1000
     )
     onCleanup(() => {

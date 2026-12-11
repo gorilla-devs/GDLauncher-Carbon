@@ -287,6 +287,46 @@ it("after the core stopped, a check the player asks for brings the restart notic
     description: "app:_trn_update_restart_required_description"
   })
 })
+async function stoppedCore() {
+  const f = await fixture()
+  f.install.mockImplementation(() =>
+    f.events.error(Error("Native adapter rejected"))
+  )
+  await f.ready().action!.onClick()
+  await flush()
+  expect(f.controller.getState().restartRequired).toBe(true)
+  return f
+}
+it("after the core stopped, the automatic check does not run and Install Now does not come back", async () => {
+  const f = await stoppedCore()
+  renderer!.automaticCheck("stable")
+  await flush()
+  expect(f.checks).not.toHaveBeenCalled()
+  expect(f.shown("updater-downloading")).toBeUndefined()
+  expect(f.shown("updater-checking")).toMatchObject({
+    description: "app:_trn_update_restart_required_description"
+  })
+})
+it("after the core stopped, the update icon shows the restart notice instead of Install Now", async () => {
+  const f = await stoppedCore()
+  toast.dismiss(f.shown("updater-checking").id)
+  await flush()
+  renderer!.showPendingUpdateToast()
+  await flush()
+  expect(f.shown("updater-downloading")).toBeUndefined()
+  expect(f.shown("updater-checking")).toMatchObject({
+    type: "error",
+    description: "app:_trn_update_restart_required_description"
+  })
+})
+it("after the core stopped, a download that finishes does not offer Install Now", async () => {
+  const f = await stoppedCore()
+  await f.download("2.0.1")
+  expect(f.shown("updater-downloading")).toBeUndefined()
+  expect(f.shown("updater-checking")).toMatchObject({
+    description: "app:_trn_update_restart_required_description"
+  })
+})
 it("an install refused before anything stopped does not ask for a restart", async () => {
   const f = await fixture()
   f.eligible = false
