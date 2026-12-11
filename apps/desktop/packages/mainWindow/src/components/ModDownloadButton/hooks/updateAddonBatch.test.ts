@@ -85,6 +85,30 @@ const runningTask = {
   value: { progress: { type: "Known", value: 0.5 } } as FETask
 } as const
 
+it("hands a failed update's task to the caller, so its notice can show the details", async () => {
+  const failed = {
+    id: 9,
+    progress: {
+      type: "Failed",
+      value: { cause: [{ display: "Required library failed" }] }
+    }
+  } as FETask
+  const tasks: (FETask | undefined)[] = []
+  await updateAddonBatch(
+    [1, 2],
+    async (id) => {
+      if (id === 2) throw new Error("refused")
+      return id
+    },
+    async () => ({ type: "Failed", value: failed }),
+    () => true,
+    (_, __, task) => tasks.push(task),
+    undefined,
+    { concurrency: 1 }
+  )
+  expect(tasks).toEqual([failed, undefined])
+})
+
 it("sends a few updates at once and the next one as soon as one finishes", async () => {
   const accepted: number[] = []
   const settled: number[] = []

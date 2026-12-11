@@ -165,9 +165,13 @@ it("long Running never completes at the old two second boundary, then later Fail
   terminal = true
   await vi.advanceTimersByTimeAsync(500)
   await settle()
-  expect(toast.error).toHaveBeenCalledWith("Failed to update a.jar", {
-    description: "synthetic later failure"
-  })
+  expect(toast.error).toHaveBeenCalledWith(
+    "Failed to update a.jar",
+    expect.objectContaining({
+      description: "synthetic later failure",
+      duration: Infinity
+    })
+  )
   expect(refetch).toHaveBeenCalledTimes(1)
   expect(toast.success).not.toHaveBeenCalled()
 })

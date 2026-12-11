@@ -119,7 +119,7 @@ it("dismissal failure prevents acceptance of another shader attempt", async () =
   ).rejects.toThrow("dismiss failed")
   expect(retry).not.toHaveBeenCalled()
 })
-it("explicit panel dismissal targets the selected failure, leaving other failures inspectable", async () => {
+it("forgetting one failure leaves the others", async () => {
   let snapshot = [task(1), task(2)]
   await acknowledgeCapturedFailure(
     1,

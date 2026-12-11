@@ -1,4 +1,5 @@
 import { Progress, toast, Spinner } from "@gd/ui"
+import { tellAttemptFailure } from "@/components/AddonFailures/notice"
 import { ModalProps, useModalStackEntry } from ".."
 import ModalLayout from "../ModalLayout"
 import { Trans, useTransContext } from "@gd/i18n"
@@ -52,7 +53,7 @@ const ModsUpdater = (props: ModalProps) => {
     }
     waiters.clear()
     // Closing the dialog stops the batch: updates already sent finish in the
-    // core (a failure shows under the navbar's failed installs), the rest
+    // core (a failure shows as a notice), the rest
     // never start. Say how many, since their update badges are the only
     // other sign.
     const notStarted = captured.mods.length - started
@@ -83,16 +84,17 @@ const ModsUpdater = (props: ModalProps) => {
         }),
       (id) => ctx.client.query(["vtask.getTaskOutcome", id]),
       () => !isDestroyed(),
-      (mod, error) => {
+      (mod, error, task) => {
         if (isDestroyed()) return
         setRunning((list) => list.filter((item) => item !== mod))
         if (error !== undefined)
-          toast.error(
+          tellAttemptFailure(
+            task && { type: "Failed", value: task },
             t("content:_trn_mods_updater.update_failed", {
               name: mod.filename,
               interpolation: { escapeValue: false }
             }),
-            { description: error }
+            error
           )
         setModsUpdated((prev) => prev + 1)
       },

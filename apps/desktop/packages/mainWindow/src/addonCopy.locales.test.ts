@@ -32,15 +32,8 @@ const KEYS: Record<string, readonly string[]> = {
     "_trn_mods_updater.success",
     "_trn_mods_updater.success_datapacks",
     "_trn_mods_updater.not_started_description",
-    "_trn_addon_failures.button",
     "_trn_addon_failures.title",
-    "_trn_addon_failures.refresh_failed",
-    "_trn_addon_failures.empty",
     "_trn_addon_failures.details",
-    "_trn_addon_failures.dismiss_failed",
-    "_trn_addon_failures.dismiss",
-    "_trn_addon_failures.dismiss_all",
-    "_trn_addon_failures.dismiss_all_failed",
     "_trn_addon_update_failed",
     "_trn_duplicated_mods_locked_message",
     "_trn_datapack_staging.added",
@@ -273,15 +266,6 @@ describe("addon and account copy is translated", () => {
       expect(
         bundle(language, "tasks")._trn_server_task_install_mod
       ).not.toMatch(/\{\{\s*mod_name\s*\}\}/)
-    }
-  )
-
-  it.each(LANGUAGES)(
-    "%s labels removing a failure differently from closing the panel",
-    (language) => {
-      expect(
-        bundle(language, "content")["_trn_addon_failures.dismiss"]
-      ).not.toBe(bundle(language, "general")._trn_close)
     }
   )
 

@@ -130,6 +130,11 @@ const getDefaultModals = (t: TypedTFunction) => ({
     component: lazy(() => import("./modals/KeptPackFiles")),
     title: () => t("modals:_trn_kept_files")
   },
+  addonFailureDetails: {
+    component: lazy(() => import("./modals/AddonFailureDetails")),
+    // The dialog sets the failure's own title.
+    title: () => t("content:_trn_addon_failures.title")
+  },
   confirmBatchInstanceDeletion: {
     component: lazy(() => import("./modals/ConfirmBatchInstanceDeletion")),
     title: () => t("modals:_trn_confirm_batch_instance_deletion")

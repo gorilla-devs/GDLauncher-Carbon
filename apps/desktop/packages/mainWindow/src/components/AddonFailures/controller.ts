@@ -1,6 +1,7 @@
 import type { FETask, FETaskOutcome } from "@gd/core_module/bindings"
 
-// The manager retains details across navigation. No UI close action dismisses.
+// The core keeps a failure until the player is done with it: its notice or
+// its details dialog closed, or a retry.
 export function retainedAddonFailures(tasks: readonly FETask[]): FETask[] {
   return tasks.filter(
     (task) =>
@@ -25,25 +26,6 @@ export async function acknowledgeCapturedFailure(
   if (outcome.type !== "Failed")
     throw new Error("This attempt is not a retained failure")
   await dismiss(taskId)
-}
-
-/** Removes each listed failure in turn. One that cannot be removed does not
- * keep the others in the list; resolves to how many could not be removed. */
-export async function acknowledgeCapturedFailures(
-  taskIds: readonly number[],
-  read: (id: number) => Promise<FETaskOutcome>,
-  dismiss: (id: number) => Promise<unknown>
-): Promise<number> {
-  let failed = 0
-  for (const id of taskIds) {
-    try {
-      await acknowledgeCapturedFailure(id, read, dismiss)
-    } catch (error) {
-      console.error("Failed to dismiss addon failure:", error)
-      failed++
-    }
-  }
-  return failed
 }
 
 /** Retry is explicit acknowledgement of the captured failed attempt, before

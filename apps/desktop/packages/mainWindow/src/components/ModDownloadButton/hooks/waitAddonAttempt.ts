@@ -1,4 +1,4 @@
-import type { FETaskOutcome } from "@gd/core_module/bindings"
+import type { FETask, FETaskOutcome } from "@gd/core_module/bindings"
 import { addonOutcomeText } from "./resolveTaskPoll"
 import { refusalText } from "../../../utils/refusalText"
 
@@ -12,7 +12,7 @@ export async function waitAddonAttempt(
     new Promise((resolve) => setTimeout(resolve, 500))
 ): Promise<
   | { kind: "completed" }
-  | { kind: "failed"; message: string }
+  | { kind: "failed"; message: string; task?: FETask }
   | { kind: "abandoned" }
 > {
   while (current()) {
@@ -42,7 +42,8 @@ export async function waitAddonAttempt(
           kind: "failed",
           message:
             refusalText(cause?.code, cause?.data, cause?.display) ||
-            addonOutcomeText("content:_trn_addon_update_failed")
+            addonOutcomeText("content:_trn_addon_update_failed"),
+          task: outcome.value
         }
       }
     } catch {

@@ -1616,12 +1616,10 @@ it("a copy whose end cannot be read says the copy failed and reads the lists aga
   expect(io.toastError).toHaveBeenCalledExactlyOnceWith(
     "instances:_trn_duplicate_failed(Home (copy))"
   )
-  // Nothing to dismiss: the core no longer holds the task.
-  expect(io.mutate["vtask.dismissTask"]).not.toHaveBeenCalled()
   expect(io.refetchWorlds).toHaveBeenCalled()
 })
 
-it("a failed copy shows its refusal once and is dismissed", async () => {
+it("a failed copy is told once with its refusal, until the player closes it", async () => {
   vi.useFakeTimers()
   let root!: HTMLElement
   try {
@@ -1635,9 +1633,12 @@ it("a failed copy shows its refusal once and is dismissed", async () => {
   }
   await flush()
   expect(io.toastError).toHaveBeenCalledExactlyOnceWith(
-    "content:_trn_worlds.refusal.changed_while_copied"
+    "instances:_trn_duplicate_failed(Home (copy))",
+    expect.objectContaining({
+      description: "content:_trn_worlds.refusal.changed_while_copied",
+      duration: Infinity
+    })
   )
-  expect(io.mutate["vtask.dismissTask"]).toHaveBeenCalledExactlyOnceWith(7)
   expect(io.refetchWorlds).toHaveBeenCalled()
   // The query still answering the copy does not tell it again.
   expect(one(root, "world-copy")).toBeNull()
@@ -1658,18 +1659,19 @@ it("a failed copy of its own start is told without a running poll", async () => 
   await flush()
   await flush()
   expect(io.toastError).toHaveBeenCalledExactlyOnceWith(
-    "content:_trn_worlds.refusal.changed_while_copied"
+    "instances:_trn_duplicate_failed(Home (copy))",
+    expect.objectContaining({
+      description: "content:_trn_worlds.refusal.changed_while_copied"
+    })
   )
-  expect(io.mutate["vtask.dismissTask"]).toHaveBeenCalledExactlyOnceWith(7)
 })
 
-it("a copy that failed before the tab saw it run is left to the failures panel", async () => {
+it("a copy that failed before the tab saw it run is left to the shell's notice", async () => {
   copyOutcome(copyFailed("WORLD_CHANGED_WHILE_COPIED"))
   const root = mount([world("Home", [])], { copy: COPY })
   await flush()
   await flush()
   expect(io.toastError).not.toHaveBeenCalled()
-  expect(io.mutate["vtask.dismissTask"]).not.toHaveBeenCalled()
   expect(io.refetchWorlds).toHaveBeenCalled()
   expect(one(root, "world-copy")).toBeNull()
 })
@@ -1694,7 +1696,6 @@ it("a cancelled copy shows nothing", async () => {
   expect(one(root, "world-copy")).toBeNull()
   expect(io.toastError).not.toHaveBeenCalled()
   expect(io.toastSuccess).not.toHaveBeenCalled()
-  expect(io.mutate["vtask.dismissTask"]).not.toHaveBeenCalled()
   expect(title(root)).toBe("Home")
 })
 

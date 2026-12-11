@@ -105,7 +105,10 @@ it("a world install that failed is told in the player's language and has that in
   expect(state.error.mock.calls).toEqual([
     [
       "notifications:_trn_addon_install_failed",
-      { description: "content:_trn_worlds.refusal.world_changed" }
+      expect.objectContaining({
+        description: "content:_trn_worlds.refusal.world_changed",
+        duration: Infinity
+      })
     ]
   ])
   expect(state.invalidate.mock.calls).toEqual([

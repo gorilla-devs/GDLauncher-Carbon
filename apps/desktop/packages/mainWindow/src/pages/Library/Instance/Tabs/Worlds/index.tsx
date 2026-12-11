@@ -26,6 +26,7 @@ import {
   addonOutcomeText,
   resolveTaskPoll
 } from "@/components/ModDownloadButton/hooks/resolveTaskPoll"
+import { tellAttemptFailure } from "@/components/AddonFailures/notice"
 import useInstanceData from "../../instance.data"
 import { useAddonMutations } from "../Addons/hooks/useAddonMutations"
 import WorldsSidebar from "./WorldsSidebar"
@@ -97,9 +98,6 @@ const Worlds = () => {
   }))
   const cancelWorldCopy = rspc.createMutation(() => ({
     mutationKey: ["instance.cancelWorldCopy"]
-  }))
-  const dismissTask = rspc.createMutation(() => ({
-    mutationKey: ["vtask.dismissTask"]
   }))
 
   // A played world shows its changes: its map is read again with the lists,
@@ -297,9 +295,11 @@ const Worlds = () => {
           ])
           const { action } = resolveTaskPoll(outcome, null, false)
           if (action.kind === "failed")
-            toast.error(addonOutcomeText("content:_trn_addon_update_failed"), {
-              description: action.message
-            })
+            tellAttemptFailure(
+              outcome,
+              addonOutcomeText("content:_trn_addon_update_failed"),
+              action.message
+            )
           if (
             action.kind === "failed" ||
             action.kind === "completed" ||
@@ -559,15 +559,16 @@ const Worlds = () => {
           void refetchAll()
           return
         }
-        toast.error(
-          (failed && action.message) ||
-            t("instances:_trn_duplicate_failed", {
-              name: copy.name,
-              interpolation: { escapeValue: false }
-            })
+        // A failed copy stays told until the player closes it, which
+        // forgets it; an unreadable end leaves nothing to forget.
+        tellAttemptFailure(
+          outcome,
+          t("instances:_trn_duplicate_failed", {
+            name: copy.name,
+            interpolation: { escapeValue: false }
+          }),
+          ""
         )
-        // Told here, so the failures panel does not list it again.
-        if (failed) dismissTask.mutate(task)
         void refetchAll()
         return
       }

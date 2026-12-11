@@ -3,6 +3,7 @@ import {
   addonOutcomeText,
   resolveTaskPoll
 } from "@/components/ModDownloadButton/hooks/resolveTaskPoll"
+import { tellAttemptFailure } from "../../../../../../components/AddonFailures/notice"
 import { useParams } from "@solidjs/router"
 import { allowDeleteForGood, queryClient, rspc } from "@/utils/rspcClient"
 import {
@@ -217,15 +218,14 @@ export const useAddonMutations = (
             action.kind === "dismissed"
           ) {
             if (action.kind === "failed")
-              toast.error(
+              tellAttemptFailure(
+                task,
                 addonOutcomeText("content:_trn_addon_update_failed"),
-                {
-                  description: action.message
-                }
+                action.message
               )
             optimisticUpdates.stopUpdatingMod(modId)
             await refetchAddons()
-            return // Retained failures remain inspectable from the navbar.
+            return
           }
         } catch {
           /* A read failure cannot certify completion. */

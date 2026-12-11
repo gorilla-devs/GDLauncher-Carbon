@@ -1,4 +1,4 @@
-import type { FETaskOutcome } from "@gd/core_module/bindings"
+import type { FETask, FETaskOutcome } from "@gd/core_module/bindings"
 import { extractErrorDisplay } from "../../../utils/rspcErrorText"
 import { waitAddonAttempt } from "./waitAddonAttempt"
 
@@ -12,7 +12,8 @@ export async function updateAddonBatch<T>(
   accept: (item: T) => Promise<number>,
   read: (taskId: number) => Promise<FETaskOutcome | null>,
   current: () => boolean,
-  settled: (item: T, error?: string) => void,
+  /** `task` is the failed task, when the update got that far. */
+  settled: (item: T, error?: string, task?: FETask) => void,
   wait?: () => Promise<void>,
   options: {
     concurrency?: number
@@ -37,6 +38,7 @@ export async function updateAddonBatch<T>(
       const item = items[next++]
       options.started?.(item)
       let error: string | undefined
+      let failedTask: FETask | undefined
       try {
         const taskId = await accept(item)
         const outcome = await waitAddonAttempt(taskId, read, current, wait)
@@ -44,7 +46,10 @@ export async function updateAddonBatch<T>(
           abandoned = true
           return
         }
-        if (outcome.kind === "failed") error = outcome.message
+        if (outcome.kind === "failed") {
+          error = outcome.message
+          failedTask = outcome.task
+        }
       } catch (cause) {
         // The core's sentence, not the rspc payload with its backtrace.
         error = extractErrorDisplay(cause)
@@ -55,7 +60,7 @@ export async function updateAddonBatch<T>(
       }
       if (error !== undefined) failed++
       completed++
-      settled(item, error)
+      settled(item, error, failedTask)
     }
   }
   const workers = Math.max(

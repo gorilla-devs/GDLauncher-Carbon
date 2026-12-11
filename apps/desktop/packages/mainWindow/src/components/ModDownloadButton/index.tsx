@@ -26,6 +26,7 @@ import { useModInstallation } from "./hooks/useModInstallation"
 import { useInstanceSearch } from "./hooks/useInstanceSearch"
 import { useTaskProgress } from "./hooks/useTaskProgress"
 import { resolveTaskPoll } from "./hooks/resolveTaskPoll"
+import { tellAttemptFailure } from "../AddonFailures/notice"
 import { InstanceDropdown } from "./components/InstanceDropdown"
 import { InstallButton } from "./components/InstallButton"
 import { InstallPlacesStep } from "./components/InstallPlacesStep"
@@ -305,12 +306,13 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
     if (action.kind === "progress") {
       setProgress(action.percent)
     } else if (action.kind === "failed") {
-      toast.error(
+      tellAttemptFailure(
+        task?.data,
         addonInstallFailure(
           t,
           accepted.title || t("notifications:_trn_addon_fallback_name")
         ),
-        action.message ? { description: action.message } : undefined
+        action.message
       )
       refreshWorldsAfter(action.code, ctx.queryClient, accepted.instanceId)
       batch(() => {

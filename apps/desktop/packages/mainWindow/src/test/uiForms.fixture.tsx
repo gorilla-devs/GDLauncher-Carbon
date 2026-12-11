@@ -75,7 +75,8 @@ export const toast = {
   success: vi.fn(),
   error: vi.fn(),
   info: vi.fn(),
-  warning: vi.fn()
+  warning: vi.fn(),
+  dismiss: vi.fn()
 }
 const Tab = createContext<any>()
 export const Tabs = (p: any) => {

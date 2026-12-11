@@ -1,4 +1,5 @@
 import { retryCapturedAddonFailure } from "@/components/AddonFailures/controller"
+import { quietAddonFailure } from "@/components/AddonFailures/notice"
 import { resolveTaskPoll } from "@/components/ModDownloadButton/hooks/resolveTaskPoll"
 import { Button, Progress, Spinner } from "@gd/ui"
 import { Trans, useTransContext } from "@gd/i18n"
@@ -108,6 +109,8 @@ const Installing = (props: StepProps) => {
       if (destroyed()) return
       if (outcome.type === "Running" || outcome.type === "Failed")
         setCurrentTask(outcome.value)
+      // This dialog shows the failure and offers the retry: no notice.
+      if (outcome.type === "Failed") quietAddonFailure(taskId)
       const { action } = resolveTaskPoll(outcome, null, false)
       if (action.kind === "completed") {
         if (activeStage) activeStage.succeeded = true

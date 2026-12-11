@@ -9,6 +9,7 @@ import {
 import { resolveTaskPoll } from "./resolveTaskPoll"
 import { refreshWorldsAfter } from "../../../utils/refusalText"
 import type { InstanceInstallTask } from "./useModInstallation"
+import { tellAttemptFailure } from "../../AddonFailures/notice"
 
 export const useTaskProgress = (
   instanceTasks: Accessor<Map<number, InstanceInstallTask>>,
@@ -46,12 +47,13 @@ export const useTaskProgress = (
             const { action } = resolveTaskPoll(task, null, true)
             if (action.kind === "failed") {
               clearInstanceLoadingState(instanceId)
-              toast.error(
+              tellAttemptFailure(
+                task,
                 addonInstallFailure(t, title),
-                action.message ? { description: action.message } : undefined
+                action.message
               )
               refreshWorldsAfter(action.code, ctx.queryClient, instanceId)
-              return // Toast delivery does not acknowledge or dismiss Failed.
+              return // Closing its notice forgets the failure.
             }
             if (action.kind === "dismissed") {
               clearInstanceLoadingState(instanceId)

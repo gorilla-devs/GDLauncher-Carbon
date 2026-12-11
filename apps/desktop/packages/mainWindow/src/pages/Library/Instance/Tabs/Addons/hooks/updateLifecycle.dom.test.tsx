@@ -132,7 +132,10 @@ test("asynchronous failure retires only its own row, reports once and preserves 
   expect(data.addonsStore.find((row) => row.id === "b")?.has_update).toBe(false)
   expect(control.error).toHaveBeenCalledExactlyOnceWith(
     "content:_trn_addon_update_failed",
-    { description: "Synthetic failure" }
+    expect.objectContaining({
+      description: "Synthetic failure",
+      duration: Infinity
+    })
   )
   expect(control.refetch).toHaveBeenCalledOnce()
 })

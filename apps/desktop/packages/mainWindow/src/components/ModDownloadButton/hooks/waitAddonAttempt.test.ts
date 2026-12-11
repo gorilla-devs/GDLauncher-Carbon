@@ -47,7 +47,7 @@ describe("captured addon attempt", () => {
         async () => ({ type: "Failed", value: failed }),
         () => true
       )
-    ).toEqual({ kind: "failed", message: "Checksum mismatch" })
+    ).toEqual({ kind: "failed", message: "Checksum mismatch", task: failed })
   })
   it("does not report a completed old attempt into a changed view", async () => {
     let current = true
@@ -106,5 +106,9 @@ it("words a failed attempt from the code of its refusal", async () => {
       async () => ({ type: "Failed", value: refused }),
       () => true
     )
-  ).toEqual({ kind: "failed", message: "content:_trn_worlds.busy" })
+  ).toEqual({
+    kind: "failed",
+    message: "content:_trn_worlds.busy",
+    task: refused
+  })
 })
