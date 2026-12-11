@@ -128,7 +128,7 @@ pub async fn process_minecraft(
                     anyhow::bail!("Fabric version is empty");
                 }
 
-                let fabric_version = crate::managers::minecraft::fabric::replace_template(
+                let fabric_version = crate::managers::minecraft::fabric::loader_profile(
                     &crate::managers::minecraft::fabric::get_version(
                         &app.db,
                         &app.reqwest_client,
@@ -138,6 +138,7 @@ pub async fn process_minecraft(
                     .await?,
                     &version.release,
                     &dummy_string,
+                    version_info.minecraft_arguments.as_deref(),
                 );
 
                 version_info =
