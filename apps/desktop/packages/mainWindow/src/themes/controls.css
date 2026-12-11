@@ -146,3 +146,11 @@
 :where([data-gdl~="account-menu.button"]:focus-visible) {
   outline-offset: -2px;
 }
+
+/* Notices at the left start right of the rail, not over its buttons. The rail
+   width is 0 under a top bar. Somoto's own rule is in `:where()`. */
+[data-gdl~="toast-region"] [data-somoto-toaster][data-x-position="left"] {
+  left: calc(
+    max(var(--offset), env(safe-area-inset-left)) + var(--gdl-rail-width, 0px)
+  );
+}
