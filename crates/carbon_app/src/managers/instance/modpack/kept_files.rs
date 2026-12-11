@@ -296,7 +296,50 @@ impl ManagerRef<'_, InstanceManager> {
             crate::api::keys::instance::INSTANCE_MODS,
             Some(instance_id.0.into()),
         );
+        self.app.invalidate(
+            crate::api::keys::instance::GET_KEPT_PACK_FILES,
+            Some(instance_id.0.into()),
+        );
         Ok(results)
+    }
+
+    /// The kept files whose pack copy the last update set aside and which
+    /// still wait to be taken, read from the instance folder so the list can
+    /// be opened again after its notice is gone.
+    pub async fn kept_pack_files(self, instance_id: InstanceId) -> anyhow::Result<Vec<String>> {
+        let (shortpath, _) = self.current_config(instance_id).await?;
+        let root = self
+            .app
+            .settings_manager()
+            .runtime_path
+            .get_instances()
+            .get_instance_path(&shortpath)
+            .get_root();
+        let aside = root.join(SET_ASIDE);
+        if !aside.is_dir() {
+            return Ok(Vec::new());
+        }
+        let Some(record) = packinfo::Installed::read(&root).await?.usable() else {
+            return Ok(Vec::new());
+        };
+        let mut files = Vec::new();
+        for (key, hashes) in &record.files {
+            let path = key.trim_start_matches('/');
+            let Ok(copy) = secure_path_join(&aside, path) else {
+                continue;
+            };
+            if !is_plain_file(&copy) {
+                continue;
+            }
+            if hash_file_sha512(&copy)
+                .await
+                .is_ok_and(|hash| hash == hashes.sha512)
+            {
+                files.push(path.to_owned());
+            }
+        }
+        files.sort();
+        Ok(files)
     }
 
     /// Where the player's copy of the kept file `path` is, to show it in the

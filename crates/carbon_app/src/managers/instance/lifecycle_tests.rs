@@ -11034,6 +11034,43 @@ async fn kept_files_set_aside(root: &Path, files: &[(&str, &str)]) -> anyhow::Re
     Ok(())
 }
 
+/// The kept files still waiting are read from the folder the update left,
+/// so the list can be opened again after its notice is gone.
+#[tokio::test]
+async fn the_kept_files_still_waiting_are_listed_from_the_instance_folder() -> anyhow::Result<()> {
+    let app = crate::setup_managers_for_test().await;
+    let (id, root) = kept_files_installed(&app, "kept-list").await?;
+    assert!(app.instance_manager().kept_pack_files(id).await?.is_empty());
+    kept_files_set_aside(
+        &root,
+        &[
+            ("config/changed.cfg", "v1"),
+            ("config/same.cfg", "same"),
+            // Not what the installed record names for it.
+            ("config/untouched.cfg", "tampered"),
+            ("mods/user.jar", "not a pack file"),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        app.instance_manager().kept_pack_files(id).await?,
+        vec![
+            "config/changed.cfg".to_owned(),
+            "config/same.cfg".to_owned()
+        ]
+    );
+    let results = app
+        .instance_manager()
+        .use_pack_versions(id, vec!["config/changed.cfg".into()])
+        .await?;
+    assert!(results[0].1.is_ok(), "{:?}", results[0].1);
+    assert_eq!(
+        app.instance_manager().kept_pack_files(id).await?,
+        vec!["config/same.cfg".to_owned()]
+    );
+    Ok(())
+}
+
 /// The player takes the modpack's version of the files they pick: each
 /// replaces the player's copy, which goes to the Recycle Bin, and nothing
 /// else in the instance changes. A file the launcher can't vouch for is

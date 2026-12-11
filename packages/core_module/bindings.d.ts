@@ -31,6 +31,7 @@ export type Procedures = {
         { key: "instance.getGameCrashes", input: never, result: FEGameCrash[] } | 
         { key: "instance.getHookRuns", input: never, result: FEHookRun[] } | 
         { key: "instance.getInstallTurn", input: never, result: InstallTurnHolder | null } | 
+        { key: "instance.getKeptPackFiles", input: FEInstanceId, result: string[] } | 
         { key: "instance.getPendingSetup", input: FEInstanceId, result: PendingSetupStatus } | 
         { key: "instance.getRepairPreview", input: RepairPreviewArgs, result: FERepairPreview } | 
         { key: "instance.getShareEntries", input: FEInstanceId, result: FEShareEntry[] } | 

@@ -132,6 +132,7 @@ keys! {
         ACKNOWLEDGE_GAME_CRASH                     = "acknowledgeGameCrash";
         LEAVE_QUEUE                                = "leaveQueue";
         KEPT_FILE_LOCATION                         = "keptFileLocation";
+        GET_KEPT_PACK_FILES                        = "getKeptPackFiles";
         CHECK_PACK_ORIGIN                           = "checkPackOrigin";
         LOAD_ICON_URL                               = "loadIconUrl";
         DELETE_GROUP                                = "deleteGroup";

@@ -25,6 +25,7 @@ import { useModal } from "@/managers/ModalsManager"
 import useSearchContext from "@/components/SearchInputContext"
 import JavaArgumentsHint from "@/components/Java/JavaArgumentsHint"
 import InstanceJavaSelect from "./InstanceJavaSelect"
+import KeptFiles from "./KeptFiles"
 
 const Settings = () => {
   const [t] = useTransContext()
@@ -273,6 +274,10 @@ const Settings = () => {
               <Trans key="instances:_trn_instance_settings.change_modpack_version" />
             </Button>
           </div>
+          <KeptFiles
+            instanceId={parseInt(params.id, 10)}
+            instanceName={routeData.instanceDetails.data?.name}
+          />
         </div>
       </Show>
       <Row>

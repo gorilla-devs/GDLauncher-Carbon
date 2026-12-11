@@ -10,7 +10,8 @@ import { remaining, splitPath } from "./files"
 
 /** The files a modpack update kept as the player has them although the new
  * version changed them too, with the one way to take the modpack's instead.
- * Opened from the notice the update leaves; `data.files` is its list. */
+ * Opened from the notice the update leaves and from the instance settings;
+ * `data.files` is its list. */
 const KeptPackFiles = (props: ModalProps) => {
   const [t] = useTransContext()
   const modalsContext = useModal()

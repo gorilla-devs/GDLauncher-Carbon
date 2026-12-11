@@ -1863,6 +1863,7 @@ async fn finish_session_commit(
     session.save(root, &owner).await?;
     finish_promoted_staging(&root.join(".setup/staging"), &root.join(".setup")).await?;
     app.invalidate(GET_MODPACK_INFO, Some(owner.instance_id.into()));
+    app.invalidate(GET_KEPT_PACK_FILES, Some(owner.instance_id.into()));
     Ok(())
 }
 

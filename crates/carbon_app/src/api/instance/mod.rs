@@ -234,6 +234,12 @@ pub(super) fn mount() -> RouterBuilder<App> {
                 .await
         }
 
+        // The kept files whose pack copy still waits, for the instance's
+        // settings after the update's notice is gone.
+        query GET_KEPT_PACK_FILES[app, id: FEInstanceId] {
+            app.instance_manager().kept_pack_files(id.into()).await
+        }
+
         query GET_REPAIR_PREVIEW[app, args: RepairPreviewArgs] {
             app.instance_manager()
                 .repair_preview(args.instance.into())
