@@ -75,7 +75,24 @@ it("a launcher database over 2 GB shows the icon; its list names the size and cl
   expect(list()).toBeNull()
 })
 
-it("the list ends left of the ad column, under the icon", async () => {
+it("the list opens left of the icon, level with its top", async () => {
+  c.sizes = { gdlauncher: 2.5 * GB, minecraft: 0 }
+  c.ad.shouldShow = false
+  await mount()
+  vi.spyOn(window, "innerWidth", "get").mockReturnValue(1600)
+  vi.spyOn(icon()!, "getBoundingClientRect").mockReturnValue({
+    left: 1171,
+    right: 1201,
+    top: 15,
+    bottom: 45
+  } as DOMRect)
+  icon()!.click()
+  expect(list()!.style.right).toBe("437px")
+  expect(list()!.style.top).toBe("15px")
+  c.ad.shouldShow = true
+})
+
+it("beside the icon, the list still ends left of the ad column", async () => {
   c.sizes = { gdlauncher: 2.5 * GB, minecraft: 0 }
   await mount()
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(1600)
@@ -86,9 +103,9 @@ it("the list ends left of the ad column, under the icon", async () => {
     bottom: 45
   } as DOMRect)
   icon()!.click()
-  // The ad column starts at 1600 - 440 = 1160; the list keeps 12 px from it.
-  expect(list()!.style.right).toBe("452px")
-  expect(list()!.style.top).toBe("53px")
+  // The ad column starts at 1600 - 440 = 1160; the list keeps 8 px from it.
+  expect(list()!.style.right).toBe("448px")
+  expect(list()!.style.top).toBe("15px")
 })
 
 it("in the rail, the list opens beside the icon", async () => {

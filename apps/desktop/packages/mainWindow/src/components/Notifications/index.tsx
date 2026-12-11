@@ -74,16 +74,16 @@ export default function Notifications(props: { rail?: boolean }) {
     if (props.rail) {
       setPlace({ left: `${box.right + 8}px`, top: `${box.top}px` })
     } else {
-      // Nothing draws over the ad column: a list under an icon above it ends
-      // just left of the column.
+      // Left of the icon, level with its top. Nothing draws over the ad
+      // column, so the list never reaches into it.
       const adStart =
         adSize.shouldShow && !adSize.besideNavbar
-          ? window.innerWidth - adSize.width - 12
+          ? window.innerWidth - adSize.width - 8
           : window.innerWidth
-      const right = Math.min(box.right, adStart)
+      const right = Math.min(box.left - 8, adStart)
       setPlace({
         right: `${window.innerWidth - right}px`,
-        top: `${box.bottom + 8}px`
+        top: `${box.top}px`
       })
     }
     setOpen(true)
