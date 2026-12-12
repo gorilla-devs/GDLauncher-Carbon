@@ -459,7 +459,7 @@ impl OwnedPartial {
     // Call only once every handle and pending IO on this new file has settled.
     // Leftovers are removed only by discard_leftovers.
     async fn cleanup_error(&self, original: DownloadError) -> DownloadError {
-        match tokio::fs::remove_file(&self.path).await {
+        match remove_partial(&self.path).await {
             Ok(()) => original,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => original,
             Err(cleanup) => {
@@ -647,9 +647,8 @@ async fn owned_partial(
     Ok(owned)
 }
 
-/// How long the last step of a download waits before each new try while
-/// another program holds its new file, about five seconds in all.
-const PUBLISH_BUSY_DELAYS: [std::time::Duration; 10] = {
+/// About five seconds in all for a scanner to release a download.
+const FILE_BUSY_DELAYS: [std::time::Duration; 10] = {
     use std::time::Duration;
     [
         Duration::from_millis(20),
@@ -666,10 +665,34 @@ const PUBLISH_BUSY_DELAYS: [std::time::Duration; 10] = {
 };
 
 /// ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION on Windows: some virus
-/// scanners and backup agents open each new file for a moment without delete
-/// sharing, which refuses its rename. Test builds accept the codes everywhere.
+/// scanners and backup agents briefly deny writes and deletes on new files.
+/// Test builds accept the codes everywhere.
 fn held_open(error: &std::io::Error) -> bool {
     (cfg!(windows) || cfg!(test)) && matches!(error.raw_os_error(), Some(5 | 32))
+}
+
+async fn retry_while_held<T, F: Future<Output = Result<T, DownloadError>>>(
+    options: &DownloadOptions,
+    mut attempt: impl FnMut() -> F,
+) -> Result<T, DownloadError> {
+    let mut result = attempt().await;
+    for delay in FILE_BUSY_DELAYS {
+        match &result {
+            Err(DownloadError::IOError(e) | DownloadError::CannotMoveFile(e, ..))
+                if held_open(e) =>
+            {
+                tracing::debug!(?e, "Download file is busy, retrying shortly");
+            }
+            _ => break,
+        }
+        tokio::select! {
+            biased;
+            _ = options.cancel_token.cancelled() => return Err(DownloadError::Cancelled),
+            _ = tokio::time::sleep(delay) => {}
+        }
+        result = attempt().await;
+    }
+    result
 }
 
 async fn publish_owned(
@@ -680,29 +703,8 @@ async fn publish_owned(
 ) -> Result<(), DownloadError> {
     #[cfg(test)]
     options.pause_partial(PartialStage::Publishing).await;
-    // Waits while another program holds the new file. The sleep is outside the
-    // file boundary so other downloads publish meanwhile; a refusal that lasts is
-    // returned.
-    let mut delays = PUBLISH_BUSY_DELAYS.iter();
-    loop {
-        match publish_once(part, download, options).await {
-            Err(DownloadError::CannotMoveFile(error, from, to)) if held_open(&error) => {
-                let Some(delay) = delays.next() else {
-                    return Err(DownloadError::CannotMoveFile(error, from, to));
-                };
-                tracing::debug!(
-                    ?error,
-                    "{to} is held by another program, publishing it again shortly"
-                );
-                tokio::select! {
-                    biased;
-                    _ = options.cancel_token.cancelled() => return Err(DownloadError::Cancelled),
-                    _ = tokio::time::sleep(*delay) => {}
-                }
-            }
-            outcome => break outcome?,
-        }
-    }
+    // Each attempt releases FILE_BOUNDARY before waiting.
+    retry_while_held(options, || publish_once(part, download, options)).await?;
     // The destination now holds verified bytes, so every leftover of an earlier
     // interrupted download of it is spent.
     discard_leftovers(leftovers).await;
@@ -715,7 +717,7 @@ async fn publish_once(
     download: &Downloadable,
     options: &DownloadOptions,
 ) -> Result<(), DownloadError> {
-    let _boundary = tokio::select! {
+    let boundary = tokio::select! {
         biased;
         _ = options.cancel_token.cancelled() => return Err(DownloadError::Cancelled),
         guard = FILE_BOUNDARY.lock() => guard,
@@ -733,7 +735,12 @@ async fn publish_once(
     .await;
     check_cancel(options)?;
     if current.is_ok() {
-        remove_file(part).await?;
+        // Only our private file remains to be removed. Other downloads
+        // can publish while we wait for a scanner to release it.
+        drop(boundary);
+        remove_partial(part)
+            .await
+            .map_err(|e| DownloadError::CannotRemoveFile(e.to_string()))?;
     } else {
         publish(part, &download.path, options)?;
     }
@@ -1539,11 +1546,17 @@ async fn _download_file(
     Ok(())
 }
 
-async fn remove_file(path: &Path) -> Result<(), DownloadError> {
-    tokio::fs::remove_file(path).await.map_err(|e| {
-        error!("Failed to remove file: {:?}", e);
-        DownloadError::CannotRemoveFile(e.to_string())
-    })
+// Cleanup still runs after cancellation, so it waits independently of the token.
+async fn remove_partial(path: &Path) -> std::io::Result<()> {
+    let mut result = tokio::fs::remove_file(path).await;
+    for delay in FILE_BUSY_DELAYS {
+        if !result.as_ref().is_err_and(held_open) {
+            break;
+        }
+        tokio::time::sleep(delay).await;
+        result = tokio::fs::remove_file(path).await;
+    }
+    result
 }
 
 async fn prepare_download(
@@ -1578,14 +1591,14 @@ async fn prepare_download(
 
     tokio::fs::create_dir_all(parent_dir).await?;
 
-    let mut file = File::options()
-        .create(true)
+    let mut open = File::options();
+    open.create(true)
         .write(!should_resume)
         .truncate(force_overwrite)
         .append(should_resume)
-        .read(should_resume)
-        .open(&part_file_path)
-        .await?;
+        .read(should_resume);
+    let mut file =
+        retry_while_held(options, || async { Ok(open.open(part_file_path).await?) }).await?;
 
     let prepared = async {
         #[cfg(test)]

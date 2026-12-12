@@ -893,7 +893,7 @@ async fn snapshot_error_cleans_new_partial() {
     let file = verified("http://127.0.0.1:1/never-requested".into(), &path);
     let owner = tokio::spawn(async move { download_multiple(&[file], opts).await });
     pause.entered.notified().await;
-    std::fs::set_permissions(&original, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&original, std::fs::Permissions::from_mode(0o000)).unwrap();
     assert!(
         std::fs::File::open(&original).is_err(),
         "fixture must deny the actual read"
@@ -1243,7 +1243,7 @@ async fn a_download_waits_out_a_scanner_holding_its_new_file() {
     assert!(!publish_refusals::pending(&path));
 
     let held = dir.path().join("held.jar");
-    publish_refusals::refuse(&held, 32, PUBLISH_BUSY_DELAYS.len() + 1);
+    publish_refusals::refuse(&held, 32, FILE_BUSY_DELAYS.len() + 1);
     let (url, arrived, release, fixture) = held_response(OK).await;
     let file = verified(url, &held);
     let owner =
@@ -1276,4 +1276,86 @@ async fn a_download_refused_for_another_reason_is_not_tried_again() {
     fixture.await.unwrap();
     owner.await.unwrap().unwrap_err();
     assert!(publish_refusals::pending(&path), "tried once only");
+}
+
+#[cfg(windows)]
+fn hold_for_reading(path: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::File::options()
+        .read(true)
+        .share_mode(1) // FILE_SHARE_READ
+        .open(path)
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_scanner_can_hold_a_partial_before_it_is_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = verified("unused".into(), &dir.path().join("artifact.jar"));
+    let opts = options(CancellationToken::new());
+    let partial = owned_partial(&file, &opts).await.unwrap();
+    let scanner = hold_for_reading(&partial.path);
+    let total = AtomicU64::new(0);
+    let processed = AtomicU64::new(0);
+    let count = AtomicU64::new(0);
+    let size = AtomicU64::new(0);
+    let prepare = prepare_download(
+        &file,
+        &partial.path,
+        false,
+        &total,
+        &processed,
+        &count,
+        &size,
+        1,
+        None,
+        &opts,
+    );
+    tokio::pin!(prepare);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut prepare)
+            .await
+            .is_err()
+    );
+    drop(scanner);
+    let (_, handle, _, _, resumed) = prepare.await.unwrap();
+    assert!(!resumed);
+    drop(handle.into_std().await);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_scanner_can_hold_a_partial_during_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = verified("unused".into(), &dir.path().join("artifact.jar"));
+    let opts = options(CancellationToken::new());
+    let partial = owned_partial(&file, &opts).await.unwrap();
+    let scanner = hold_for_reading(&partial.path);
+    let cleanup = partial.cleanup_error(DownloadError::Cancelled);
+    tokio::pin!(cleanup);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut cleanup)
+            .await
+            .is_err()
+    );
+    drop(scanner);
+    assert!(matches!(cleanup.await, DownloadError::Cancelled));
+    assert!(!partial.path.exists());
+}
+
+#[tokio::test]
+async fn cancelling_a_busy_reopen_stops_before_another_attempt() {
+    let opts = options(CancellationToken::new());
+    let mut attempts = 0;
+    let result = retry_while_held(&opts, || {
+        attempts += 1;
+        opts.cancel_token.cancel();
+        std::future::ready(Err::<(), _>(DownloadError::IOError(
+            std::io::Error::from_raw_os_error(32),
+        )))
+    })
+    .await;
+    assert!(matches!(result, Err(DownloadError::Cancelled)));
+    assert_eq!(attempts, 1);
 }
