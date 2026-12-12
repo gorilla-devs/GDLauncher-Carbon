@@ -206,9 +206,15 @@ pub fn known_issues_for_build(
         .collect()
 }
 
+/// Tells Java to skip a `-XX` setting it does not know instead of refusing to
+/// start, so a typo in the feed, or a setting only some Java versions have,
+/// cannot stop every game on a flagged Java. Java reads it wherever it stands.
+const SKIP_UNKNOWN_SETTINGS: &str = "-XX:+IgnoreUnrecognizedVMOptions";
+
 /// JVM args that mitigate the advisories affecting a Java, deduplicated with
-/// first-seen order kept. An unparsable version or arch yields nothing, so a
-/// mitigation is never applied on a guess.
+/// first-seen order kept, led by [`SKIP_UNKNOWN_SETTINGS`] when there are any.
+/// An unparsable version or arch yields nothing, so a mitigation is never
+/// applied on a guess.
 pub fn mitigation_args(
     version: &str,
     arch: &str,
@@ -221,7 +227,7 @@ pub fn mitigation_args(
         return Vec::new();
     };
 
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::from([SKIP_UNKNOWN_SETTINGS.to_string()]);
     let mut ids = Vec::new();
     let mut args = Vec::new();
 
@@ -239,6 +245,7 @@ pub fn mitigation_args(
 
     if !args.is_empty() {
         tracing::info!("Applying Java advisory mitigations {ids:?} for {version_str}");
+        args.insert(0, SKIP_UNKNOWN_SETTINGS.to_string());
     }
 
     args
@@ -795,7 +802,10 @@ mod tests {
 
         assert_eq!(
             mitigation_args("17.0.20.1", "x86_64", &advisories, &cpu),
-            vec!["-XX:-UseBASE64Intrinsics".to_string()]
+            vec![
+                "-XX:+IgnoreUnrecognizedVMOptions".to_string(),
+                "-XX:-UseBASE64Intrinsics".to_string()
+            ]
         );
         assert!(mitigation_args("17.0.21.1", "x86_64", &advisories, &cpu).is_empty());
         assert!(mitigation_args("17.0.20.1", "arm64", &advisories, &cpu).is_empty());
@@ -910,8 +920,32 @@ mod tests {
         assert_eq!(
             mitigation_args("17.0.20.1", "x86_64", &advisories, &FakeCpu { vbmi: true }),
             vec![
+                "-XX:+IgnoreUnrecognizedVMOptions".to_string(),
                 "-XX:-UseBASE64Intrinsics".to_string(),
                 "-Dfoo=1".to_string()
+            ]
+        );
+    }
+
+    /// A `-XX` setting the player's Java does not know, from a typo in the feed
+    /// or a setting only some Java versions have, must not stop every game on
+    /// that Java, so Java is told to skip such settings; it is said once, also
+    /// when the feed says it too.
+    #[test]
+    fn mitigation_args_tell_java_to_skip_settings_it_does_not_know() {
+        let mut advisories = feed().advisories;
+        advisories[0].mitigation_jvm_args = vec![
+            "-XX:+NoSuchOptionGdl".into(),
+            "-XX:+IgnoreUnrecognizedVMOptions".into(),
+            "-XX:-UseBASE64Intrinsics".into(),
+        ];
+
+        assert_eq!(
+            mitigation_args("17.0.20.1", "x86_64", &advisories, &FakeCpu { vbmi: true }),
+            vec![
+                "-XX:+IgnoreUnrecognizedVMOptions".to_string(),
+                "-XX:+NoSuchOptionGdl".to_string(),
+                "-XX:-UseBASE64Intrinsics".to_string()
             ]
         );
     }
