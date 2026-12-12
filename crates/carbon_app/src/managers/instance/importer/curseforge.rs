@@ -16,10 +16,9 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{info, trace, warn};
 
-/// The app writes a relocated modding folder into its own `settings.json`, but it
-/// is closed source and the key is undocumented, so every absolute path in that
-/// file is tried and only one that really holds an `Instances` directory is
-/// accepted. A wrong guess therefore costs nothing and falls back to the default.
+/// The app writes a relocated modding folder into its `settings.json` under an
+/// undocumented key, so every absolute path in that file is tried and the first
+/// that holds an `Instances` directory wins.
 async fn instances_dir_from_settings() -> Option<PathBuf> {
     let basedirs = directories::BaseDirs::new()?;
     let settings_files = dedup_paths(vec![
@@ -519,7 +518,7 @@ mod scan_tests {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("Synthetic");
         std::fs::create_dir(&root).unwrap();
-        // Malformed recognized metadata remains a named Invalid row, not absence.
+        // Malformed metadata gives a named Invalid row, not a missing one.
         let config = root.join("minecraftinstance.json");
         std::fs::write(&config, b"invalid synthetic metadata").unwrap();
         for path in [root.clone(), config] {
@@ -654,8 +653,8 @@ mod entry_failure_tests {
     use super::super::ImportEntry;
     use super::*;
 
-    /// One minecraftinstance.json that cannot be read (here: not UTF-8) used to
-    /// stop the scan and hide every instance after it; now it is its own row.
+    /// A minecraftinstance.json that cannot be read (here: not UTF-8) gets its
+    /// own row and does not hide the instances after it.
     #[tokio::test]
     async fn an_unreadable_config_gets_its_own_row_and_the_scan_goes_on() {
         let t = tempfile::tempdir().unwrap();

@@ -233,8 +233,8 @@ it("the click that ends a confirmed hold is claimed once, and a later click is n
   expect(h.claimsClick()).toBe(false)
   press(h)
   vi.advanceTimersByTime(300)
-  // The control changing under the press (it loses focus, say) is not the
-  // press ending: the mouse is still down.
+  // A blur during the press (the control changing) does not end it: the
+  // mouse is still down.
   h.handlers.onBlur()
   vi.advanceTimersByTime(800)
   // Letting go now is the click to claim.
@@ -286,8 +286,8 @@ it("a Button that stops being held when it confirms does not click on release", 
   pointer(button, "pointerdown")
   vi.advanceTimersByTime(HOLD_TO_CONFIRM_MS)
   expect(button.textContent).toBe("Play")
-  // Turning into Play can cost the button its focus while the mouse is
-  // still down; it comes up later, on what is now Play.
+  // Turning into Play can blur the button while the mouse is still down; it
+  // comes up later on Play.
   button.dispatchEvent(new FocusEvent("blur"))
   vi.advanceTimersByTime(700)
   pointer(button, "pointerup")

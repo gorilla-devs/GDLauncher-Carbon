@@ -23,8 +23,8 @@ pub enum AssetsError {
     QueryError(#[from] DbError),
 }
 
-// Asset identities use the existing cross-platform relative-path authority. Index
-// IDs are one component: a slash would name another cache/mapping namespace.
+// Index ids go through the same relative-path check as asset keys, and are one component: a
+// slash would name another cache or mapping folder.
 fn validate_index_id(id: &str) -> anyhow::Result<()> {
     crate::managers::server::world::validate_relative(id).context("Unsafe asset index ID")?;
     anyhow::ensure!(
@@ -40,17 +40,12 @@ fn validate_objects(index: &AssetsIndex) -> anyhow::Result<()> {
     }
     Ok(())
 }
-/// The first folder strictly between `root` and the last component of
-/// `relative` that is a symlink or junction. `root` and everything above it
-/// are never inspected: users link `assets`, `assets/indexes`,
-/// `assets/virtual` or their instances folder to share files with another
-/// launcher or move them to another drive, and 2.0.40 followed those links,
-/// as Prism and the vanilla launcher do. The last component is not inspected
-/// either: publication renames over it, which replaces a link rather than
-/// writing through it. std's `is_symlink` is true on Windows only for
-/// name-surrogate reparse points (symlinks, junctions, mount points), so
-/// WOF-compressed, deduplicated and cloud placeholder files pass. These
-/// checks do not claim immunity to concurrent path replacement.
+/// The first folder strictly between `root` and the last component of `relative` that is a
+/// symlink or junction. `root` and above are not inspected: users link `assets` or its folders
+/// to share them with another launcher or move them to another drive, as Prism and the vanilla
+/// launcher allow. The last component is not inspected either: the rename into place replaces
+/// a link there. On Windows `is_symlink` is true only for symlinks, junctions and mount
+/// points, so compressed, deduplicated and cloud placeholder files pass.
 fn linked_folder_below(root: &Path, relative: &Path) -> std::io::Result<Option<PathBuf>> {
     let mut path = root.to_path_buf();
     let mut components = relative.components().peekable();
@@ -68,13 +63,10 @@ fn linked_folder_below(root: &Path, relative: &Path) -> std::io::Result<Option<P
     }
     Ok(None)
 }
-/// Where the asset index key `key` lands inside the mapping folder `root`.
-/// Keys are always validated lexically. `owned` is set for the virtual mapping,
-/// which the launcher repairs by replacing files and prunes by deleting
-/// leftovers, so a linked folder below its root is refused: following it would
-/// replace or delete files outside the launcher's folder. The pre-1.6 resources
-/// mapping only adds missing files and never replaces or deletes, so it
-/// follows links like 2.0.40 did.
+/// Where the asset index key `key` lands inside the mapping folder `root`. `owned` is set for
+/// the virtual mapping, which the launcher repairs and prunes, so a linked folder below its
+/// root is refused: following it would replace or delete files elsewhere. The pre-1.6
+/// resources mapping only adds missing files, so it follows links.
 fn mapping_destination(root: &Path, key: &str, owned: bool) -> anyhow::Result<PathBuf> {
     crate::managers::server::world::validate_relative(key)
         .with_context(|| format!("Unsafe asset object destination: {key}"))?;
@@ -99,7 +91,7 @@ async fn publish_index(
     expected_size: u64,
 ) -> anyhow::Result<()> {
     validate_index_id(id)?;
-    // A linked assets or indexes folder is followed, as in 2.0.40.
+    // A linked assets or indexes folder is followed.
     let path = root.join(format!("{id}.json"));
     let file_ok = match std::fs::metadata(&path) {
         Ok(metadata) => metadata.is_file() && metadata.len() == expected_size,
@@ -115,7 +107,7 @@ async fn publish_index(
         tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
             let mut staged = crate::util::publish::temp_in(&root)?;
             std::io::Write::write_all(&mut staged, &bytes)?;
-            // tempfile creates owner-only files; 2.0.40 wrote indexes 0644.
+            // tempfile creates owner-only files; indexes are readable by everyone (0644).
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -309,8 +301,8 @@ async fn reconstruct_mappings(
     validate_index_id(index_id)?;
     validate_objects(&assets_index)?;
     let index_id = index_id.to_owned();
-    // Retain publication/cleanup ownership inside the blocking worker, including
-    // after requester cancellation. All mapping producers use this same gate.
+    // On a blocking thread, so the write and cleanup finish even if the caller goes away. Every
+    // mapping writer takes this lock.
     tokio::task::spawn_blocking(move || {
         static MAPPING_PUBLICATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = MAPPING_PUBLICATION
@@ -324,8 +316,8 @@ async fn reconstruct_mappings(
         } else {
             return Ok(());
         };
-        // Validate the complete set before creating directories, replacing files
-        // or deleting stale entries. Rejecting one key must not partially publish.
+        // Every key is checked before anything is created, replaced or deleted, so one bad key
+        // leaves the mapping untouched.
         for path in assets_index.objects.keys() {
             mapping_destination(&target_path, path, owned)?;
         }
@@ -359,9 +351,8 @@ async fn reconstruct_mappings(
             let mut input = std::fs::File::open(&source)?;
             std::io::copy(&mut input, &mut staged)?;
             std::io::Write::flush(&mut staged)?;
-            // tempfile creates owner-only files; 2.0.40 copied each object
-            // with its own mode (usually 0644), which an assets folder shared
-            // with another OS account relies on.
+            // tempfile creates owner-only files; each mapped file keeps its object's mode (usually 0644),
+            // which an assets folder shared with another OS account needs.
             #[cfg(unix)]
             staged
                 .as_file()
@@ -639,8 +630,7 @@ mod tests {
                 initial.unwrap_or(good)
             };
             assert_eq!(std::fs::read(&destination).unwrap(), expected);
-            // A mapping file written here keeps the object's mode, as in
-            // 2.0.40, instead of tempfile's owner-only 0600.
+            // A mapping file written here keeps the object's mode instead of tempfile's owner-only 0600.
             #[cfg(unix)]
             if virtual_mapping || initial.is_none() {
                 use std::os::unix::fs::PermissionsExt;
@@ -853,11 +843,9 @@ mod tests {
         hash
     }
 
-    /// Play on a 1.7.10-style (virtual) and a modern version when the user has
-    /// linked `linked` (relative to the data folder) to a folder elsewhere, as
-    /// people do to share assets with another launcher or move them to another
-    /// drive. 2.0.40 followed such links; every Play must keep working and the
-    /// files must land in the link target.
+    /// Play on a 1.7.10-style (virtual) and a modern version when the user has linked `linked`
+    /// (relative to the data folder) to a folder elsewhere: every Play works and the files land in
+    /// the link target.
     async fn assert_launches_through_link(link_dir: fn(&Path, &Path), linked: &str) {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
@@ -968,9 +956,8 @@ mod tests {
         );
     }
 
-    /// The resources mapping only adds missing files, so a folder the user
-    /// linked inside `resources` is followed, as in 2.0.40, and their files in
-    /// it are never replaced.
+    /// The resources mapping only adds missing files, so a folder the user linked inside
+    /// `resources` is followed, and their files in it are never replaced.
     #[cfg(unix)]
     #[tokio::test]
     async fn linked_folder_inside_resources_gets_missing_files_only() {
@@ -1063,7 +1050,7 @@ mod tests {
         );
     }
 
-    /// The one refusal left says which link is in the way and how to clear it.
+    /// A refusal says which link is in the way and how to clear it.
     #[cfg(unix)]
     #[tokio::test]
     async fn linked_folder_below_virtual_mapping_names_the_way_out() {
@@ -1091,10 +1078,9 @@ mod tests {
         assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
     }
 
-    /// Leftover cleanup in the virtual mapping logs and keeps what it cannot
-    /// classify instead of failing the launch: a linked folder no index key
-    /// passes through stays, and a leftover with a non-UTF-8 name is removed
-    /// as 2.0.40 did.
+    /// Leftover cleanup in the virtual mapping logs and keeps what it cannot classify instead of
+    /// failing the launch: a linked folder no index key passes through stays, and a leftover with
+    /// a non-UTF-8 name is removed.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn virtual_leftover_cleanup_never_fails_the_launch() {

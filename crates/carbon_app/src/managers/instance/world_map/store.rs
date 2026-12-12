@@ -290,12 +290,10 @@ fn write_new(folder: &Path, name: &str, png: &[u8]) -> io::Result<()> {
     written
 }
 
-/// Every file below `folder` with its size and when it was last used. Links are not
-/// followed.
 /// Removes `folder` when it is a link (on Windows also a junction), never what it points
 /// at: the store and Clean Up Cache delete what is in their folders, and through a link
 /// that would be another folder's files. The store makes a real folder again on its next
-/// piece. Anything else is left as it is.
+/// piece.
 pub(crate) fn unlink_store_folder(folder: &Path) {
     let Ok(meta) = fs::symlink_metadata(folder) else {
         return;
@@ -308,6 +306,8 @@ pub(crate) fn unlink_store_folder(folder: &Path) {
     }
 }
 
+/// Every file below `folder` with its size and when it was last used. Links are not
+/// followed.
 fn pieces_below(folder: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
     let mut found = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
@@ -448,7 +448,7 @@ mod tests {
                 .put(&key("World", x, "aa11"), &piece(x as u8))
                 .unwrap();
         }
-        // Used again: now the most recently used.
+        // Used again, so it is the most recently used.
         assert_eq!(store.get(&key("World", 0, "aa11")), Some(piece(0)));
         for x in 3..5 {
             store
@@ -715,8 +715,7 @@ mod tests {
             && outside.join("inner").join("x").exists()
     }
 
-    /// An instance's folder that is a link: the Worlds tab's clean-up removed
-    /// everything behind it not named after a world.
+    /// An instance folder that is a link is removed, and nothing behind it is touched.
     #[cfg(unix)]
     #[test]
     fn a_linked_instance_folder_is_removed_without_following_it() {
@@ -737,8 +736,8 @@ mod tests {
         assert!(untouched(&outside));
     }
 
-    /// The store's own folder that is a link: dropping old pieces over the
-    /// limit removed the oldest files behind it.
+    /// A store folder that is a link is removed before old pieces are dropped, and nothing
+    /// behind it is touched.
     #[cfg(unix)]
     #[test]
     fn a_linked_store_folder_is_removed_without_following_it() {
@@ -756,8 +755,7 @@ mod tests {
         assert_eq!(store.get(&key("A", 2, "aa11")), Some(piece(3)));
     }
 
-    /// Clean Up Cache empties `world_maps`: through a link it emptied the
-    /// folder behind it.
+    /// A store folder that is a link is removed before Clean Up Cache empties it.
     #[cfg(unix)]
     #[test]
     fn a_linked_store_folder_is_unlinked_before_a_clean_up() {

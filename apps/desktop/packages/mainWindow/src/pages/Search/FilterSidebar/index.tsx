@@ -31,9 +31,7 @@ function ExpandedPanel(props: {
   onResetFilters: () => void
   onCollapse: () => void
   hasActiveFilters: boolean
-  /** True only for the docked panel instance — see the two call sites
-   *  below and `PlatformFilter`'s own `testAnchors` doc comment for why
-   *  this exists: `ExpandedPanel` is mounted twice at once. */
+  /** True only for the docked panel (see `PlatformFilter`'s `testAnchors`). */
   testAnchors?: boolean
 }) {
   const searchContext = useSearchContext()

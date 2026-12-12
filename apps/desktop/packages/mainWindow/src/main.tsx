@@ -130,7 +130,7 @@ render(() => {
     }
   })
 
-  // Names a long database update on the loading screen.
+  // Shows a long database update on the loading screen.
   const loadingStep = createLoadingStep()
   window.listenToCoreModuleStep((_, step) => loadingStep.accept(step))
   window.getCoreModuleStep().then((step) => {

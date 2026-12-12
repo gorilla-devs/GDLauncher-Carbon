@@ -35,8 +35,8 @@ export const useTaskProgress = (
       const current = () =>
         !disposed && instanceTasks().get(instanceId)?.taskId === taskId
       void (async () => {
-        // Direct queries start AFTER this captured attempt was accepted. A stale
-        // cached getTasks list from before acceptance cannot certify completion.
+        // Query directly after acceptance: a cached task list from before
+        // cannot prove completion.
         while (current()) {
           try {
             const task = await ctx.client.query([
@@ -70,7 +70,7 @@ export const useTaskProgress = (
               return
             }
           } catch {
-            /* A failed read is not a completed installation; retry. */
+            /* A failed read is not a finished install; retry. */
           }
           await new Promise((resolve) => setTimeout(resolve, 500))
         }

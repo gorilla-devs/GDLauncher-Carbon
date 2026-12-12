@@ -612,15 +612,14 @@ mod test {
     }
 }
 
-// This is the same artifact qualification used by the archive producer. Keeping
-// selection independent of App startup permits controlled archive tests.
+// Whether a mod can be linked in the archive. Takes no App, so tests can call it.
 async fn select_linked_mod(
     basepath: &std::path::Path,
     mods_filter: &mut HashMap<String, Option<ExportEntry>>,
     row: mfcdb::MrExportRow,
 ) -> anyhow::Result<Option<(PathBuf, mfcdb::MrExportRow)>> {
-    // Match the downloader's parsed absolute-host and HTTP(S) acceptance, but
-    // retain the original string: normalizing a signed URL can invalidate it.
+    // Accept what the downloader accepts (an absolute HTTP(S) URL with a host)
+    // but keep the original string: normalizing a signed URL can break it.
     let usable_url = row.mr_file_url.as_deref().is_some_and(|url| {
         reqwest::Url::parse(url)
             .is_ok_and(|parsed| parsed.has_host() && matches!(parsed.scheme(), "http" | "https"))

@@ -20,17 +20,16 @@ interface GameSession<W> {
   closeState?: "pending" | "closed" | "canceled"
   exited?: boolean
 }
-/** What the user has running that a quit, restart or update stops as it
- *  begins: the core's `_SHUTDOWN_STOPS_` record. */
+/** The core's `_SHUTDOWN_STOPS_` record: what a quit would stop. */
 export interface ShutdownStops {
   servers: boolean
   installs: boolean
 }
-/** Why a close was held for the warning, sent with "showAppCloseWarning". */
+/** Sent with "showAppCloseWarning". */
 export interface CloseReasons extends ShutdownStops {
   game: boolean
 }
-/** Aggregate snapshots never apply launch actions, particularly for adopted games. */
+/** Snapshots never apply launch actions, so adopted games keep theirs. */
 export class LauncherLifecycle<W extends LauncherWindow> {
   private revision = -1
   private stopsRevision = -1
@@ -43,9 +42,8 @@ export class LauncherLifecycle<W extends LauncherWindow> {
   private closeEvent: { defaultPrevented?: boolean } | null = null
   private quitting = false
   /**
-   * A quit is under way and its window is hidden until it finishes or comes
-   * back with a prompt. Unlike `quitting`, the close warning and the
-   * hide-on-close stay as they are, as the quit may still be given up.
+   * A quit is under way with its window hidden. Unlike `quitting`, the close
+   * warning and hide-on-close still apply, as the quit may be given up.
    */
   private quitPending = false
   /** Renderers whose App has mounted the close-warning listener. */
@@ -67,22 +65,13 @@ export class LauncherLifecycle<W extends LauncherWindow> {
     this.stopsRevision = -1
     this.stopped = { servers: false, installs: false }
   }
-  /** The core process exited. It can no longer report a game's exit, so
-   *  nothing it reported may keep arming the close warning or keep the
-   *  launcher alive without a window; records it printed before exiting
-   *  that are read afterwards are ignored.
-   *
-   *  Returns whether its Close Window games were what kept the launcher from
-   *  quitting once windowless. A window may still be open (a relaunch during
-   *  the game), so callers must check for one before quitting. When none is,
-   *  'window-all-closed' already deferred the quit for those games and does
-   *  not run again, so the caller makes that decision.
-   *
-   *  A window hidden for a Hide Window game was waiting for that game's
-   *  exit to be shown again. Nothing reports it now, so the window comes
-   *  back here instead of staying hidden with the launcher running unseen.
-   *  Not while GDLauncher is `leaving` (a quit, restart or update is under
-   *  way): a quit hides the window on purpose. */
+  /**
+   * The core exited, so nothing it reported may keep the close warning armed
+   * or the launcher alive. Returns whether its Close Window games kept the
+   * launcher from quitting: 'window-all-closed' does not run again, so the
+   * caller decides (after checking no window is open). A window hidden for a
+   * Hide Window game is shown again, unless GDLauncher is `leaving`.
+   */
   endCore(session = this.coreSession, leaving = false): boolean {
     if (session !== this.coreSession) return false
     const keptAlive = this.keepAliveWithoutWindows()
@@ -111,12 +100,9 @@ export class LauncherLifecycle<W extends LauncherWindow> {
   get gameRunning() {
     return this.running.size > 0
   }
-  /** What a quit, restart or update would stop right now. */
   get stops(): ShutdownStops {
     return { ...this.stopped }
   }
-  /** The core's `_SHUTDOWN_STOPS_` record: whether a local server is running
-   *  and whether a download or install is in progress. */
   shutdownStops(payload: string, session = this.coreSession) {
     if (session !== this.coreSession || this.coreEnded) return
     try {
@@ -148,7 +134,7 @@ export class LauncherLifecycle<W extends LauncherWindow> {
       this.revision = value.revision
       this.running = new Set(value.instances)
     } catch {
-      /* Malformed notifications cannot change current authority. */
+      /* A malformed notification changes nothing. */
     }
   }
   event(payload: string, session = this.coreSession) {
@@ -198,13 +184,10 @@ export class LauncherLifecycle<W extends LauncherWindow> {
       const session = this.sessions.get(key)
       if (!session) return
       session.exited = true
-      // Accepted closure and matching exit can arrive in either order. Keep
-      // this captured purpose until actual closed (or cancellation) settles it.
+      // Closure and exit can arrive in either order: wait for the close to settle.
       if (session.closeState === "pending") return
       this.sessions.delete(key)
-      // A game that exits during a quit does not bring the launcher back:
-      // the quit shows its own window if it needs the user, and Keep
-      // GDLauncher open shows it again.
+      // During a quit a game's exit does not bring the window back.
       if (this.quitting || this.quitPending) return
       if (session.action === "closeWindow") {
         if (session.closeState === "canceled") return
@@ -223,10 +206,8 @@ export class LauncherLifecycle<W extends LauncherWindow> {
     }
   }
   /**
-   * Holds the close for the warning while a game runs, and while closing
-   * `window` would quit GDLauncher and so stop a local server or cancel an
-   * install: it is the last window (`otherWindows` is 0) and no Close Window
-   * game keeps the launcher running without one.
+   * Holds the close for the warning while a game runs, or while closing the
+   * last window would quit and stop a local server or cancel an install.
    */
   close(
     window: W,
@@ -246,22 +227,17 @@ export class LauncherLifecycle<W extends LauncherWindow> {
       installs: quits && this.stopped.installs
     }
     if (!reasons.game && !reasons.servers && !reasons.installs) return
-    // Only a mounted App can show the warning. Before it mounts (intro,
-    // loading, the startup error screen) or after its document is replaced,
-    // holding the close would make X silently do nothing, so the close goes
-    // ahead as it did before adopted games counted as running.
+    // Only a mounted App can show the warning. Before that (intro, startup
+    // error screen) holding the close would make X do nothing.
     const contents = window.webContents
     if (!this.warningReceivers.has(contents)) return
     event.preventDefault()
     contents.send("showAppCloseWarning", reasons)
   }
   /**
-   * Whether a close that went ahead (the warning did not hold it) would quit
-   * GDLauncher: it is not a Close Window launch, no quit was approved yet,
-   * `window` is the last window and no Close Window game keeps the launcher
-   * running without one. The caller then hides the window instead of
-   * letting it be destroyed and quits, so a quit that cannot finish still
-   * has a window to explain why in and to come back to.
+   * Whether a close that went ahead would quit GDLauncher. The caller then
+   * hides the window instead, so a quit that cannot finish has a window to
+   * explain why and to come back to.
    */
   quitsOnClose(
     window: W,
@@ -276,13 +252,10 @@ export class LauncherLifecycle<W extends LauncherWindow> {
       !this.keepAliveWithoutWindows()
     )
   }
-  /** Records whether `contents`' App currently listens for the close warning.
-   *
-   *  Keyed by WebContents, not by document. A reload or crash withdraws the
-   *  old App's acknowledgement (did-navigate, render-process-gone) and the
-   *  new App sends its own once it mounts. An old document never withdraws
-   *  after that: the renderer does not dispose App when its page unloads, so
-   *  App's cleanup only runs while its own document is current. */
+  /**
+   * Keyed by WebContents: a reload or crash withdraws the old App's flag and
+   * the new App sets its own once mounted.
+   */
   warningReceiver(contents: object, ready: boolean) {
     if (ready) this.warningReceivers.add(contents)
     else this.warningReceivers.delete(contents)
@@ -302,10 +275,8 @@ export class LauncherLifecycle<W extends LauncherWindow> {
         reopen = true
       }
     }
-    // The user closed the window shown while a Close Window game ran (a
-    // relaunch, or the reopen for another game). That closes the launcher:
-    // those games stop waiting to reopen it, so it quits like any other
-    // close instead of running unseen and popping back when a game exits.
+    // Closing the window shown while a Close Window game ran closes the
+    // launcher: those games no longer reopen it when they exit.
     if (wasCurrent && !launchClose)
       for (const [key, session] of this.sessions)
         if (session.closeState === "closed") this.sessions.delete(key)
@@ -340,11 +311,9 @@ export class LauncherLifecycle<W extends LauncherWindow> {
     this.quitting = true
     this.io.quit()
   }
-  /** A quit started and hid the window; see `quitPending`. */
   quitStarted() {
     this.quitPending = true
   }
-  /** The quit was given up (Keep GDLauncher open): the launcher stays. */
   quitFailed() {
     this.quitting = false
     this.quitPending = false
@@ -354,15 +323,9 @@ export class LauncherLifecycle<W extends LauncherWindow> {
   }
 }
 /**
- * The windows that mean GDLauncher still has a window: its own, shown or
- * hidden, and any other window the user can see.
- *
- * ow-electron opens hidden 1x1 windows of its own: the Overwolf consent
- * window for about 10 s after every start outside the EU, and on Windows the
- * package manager's for the whole session. They show nothing,
- * 'window-all-closed' already ignores them and they close when GDLauncher
- * quits, so they must not keep a close from quitting or a launcher without a
- * window running.
+ * GDLauncher's own windows and any other visible window. ow-electron's hidden
+ * 1x1 windows (Overwolf consent, the Windows package manager) do not count:
+ * they must not keep a close from quitting.
  */
 export function userWindows<
   W extends { isDestroyed(): boolean; isVisible(): boolean }
@@ -372,16 +335,10 @@ export function userWindows<
   )
 }
 /**
- * Body of the main window's 'closed' listener.
- *
- * Electron marks a window destroyed before it emits 'closed', so inside the
- * listener every getter of the window, `webContents` included, throws "Object
- * has been destroyed". Only the window's identity may be used here, and
- * `contents` must be the WebContents captured when the window was created.
- *
- * Per-window state is released first, and only when the closed window is the
- * current one, so a window that `lifecycle.closed` reopens starts clean and a
- * replacement that already exists keeps its own state.
+ * Body of the main window's 'closed' listener. Electron marks the window
+ * destroyed before 'closed', so its getters throw: use only its identity and
+ * the `contents` captured at creation. State is released only when it is the
+ * current window, so a replacement keeps its own.
  */
 export function mainWindowClosed<W, C>(
   window: W,
@@ -398,8 +355,7 @@ export function mainWindowClosed<W, C>(
   try {
     io.lifecycle.closed(window)
   } finally {
-    // A window reopened above has already rebound the queue to its own
-    // contents; closing the old sender is then a no-op.
+    // A no-op when a reopened window already rebound the queue.
     io.protocol.close(contents)
   }
 }

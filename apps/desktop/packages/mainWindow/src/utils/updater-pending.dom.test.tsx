@@ -325,8 +325,9 @@ it("failed dispatched install keeps admission until its exposed native download 
   await f.presentation().action.onClick()
   await flush()
   expect(f.installer).toHaveBeenCalledTimes(1)
-  // The outer downloaded event permits native dispatch before this Mac-style
-  // promise settles; an error must fence its later error callback and retry.
+  // The outer downloaded event lets the native install start before this
+  // Mac-style promise settles; a later error must not reach its error
+  // callback, and the install can be retried.
   f.events.error(Error("Native forwarding error"))
   await flush()
   f.expectRestartNoticeAlone()

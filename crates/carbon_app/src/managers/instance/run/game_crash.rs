@@ -1,11 +1,6 @@
-//! Telling the player that the game crashed or did not start.
-//!
-//! The launcher sees how every game it started ends. An exit with an error
-//! is not enough to call a crash, though: a game ended from the Task Manager
-//! exits with an error too, and so does one the system ends for lack of
-//! memory, and neither can be told from the other. A notice is raised only
-//! when the exit also carries a sign that the game itself failed (see
-//! [`classify`]), so that it is never raised for something the player did.
+//! Telling the player that the game crashed or did not start. An error exit
+//! alone is not a crash (ending the game from the Task Manager gives one too),
+//! so a notice needs a sign that the game itself failed (see [`classify`]).
 
 use crate::domain::instance::InstanceId;
 use std::collections::VecDeque;

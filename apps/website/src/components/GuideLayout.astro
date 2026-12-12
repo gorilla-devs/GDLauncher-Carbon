@@ -19,7 +19,7 @@ interface Props {
   keywords?: string
   lastUpdated?: string
   /** Optional HowTo schema. Pass an array of steps to emit it. */
-  /** Render the selected procedure visibly; existing guides opt out by default. */
+  /** Shows the steps on the page; off unless a guide asks for it. */
   showSteps?: boolean
   howTo?: {
     steps: Array<{ name: string; text: string }>

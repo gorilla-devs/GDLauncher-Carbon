@@ -158,9 +158,8 @@ describe("verifyClientJar", () => {
     const jarPath = await writeClientJar(runtimePath, "1.20.1", content)
     const expectedSha1 = sha1(content)
 
-    // Flip a single byte to corrupt the jar without changing its size —
-    // this is the "strongest" corruption case: a bit-for-bit-almost-correct
-    // file that must still be caught.
+    // Flip a single byte: the size stays the same, and the check must still
+    // catch it.
     const corrupted = Buffer.from(content)
     corrupted[0] ^= 0xff
     await fs.writeFile(jarPath, corrupted)
@@ -227,10 +226,8 @@ describe("verifyAssetIndex — modern layout", () => {
       '{"objects": {"a.png": {"hash": "abc'
     )
 
-    // A parse error must surface as a VerifyResult problem, consistent with
-    // the rest of the module's never-throw contract — not propagate as a
-    // raw exception that would abort an entire matrix run instead of
-    // reporting a clean per-version problem list.
+    // A parse error is reported as a problem, never thrown, so one bad version
+    // does not abort the whole matrix run.
     await expect(
       verifyAssetIndex(
         runtimePath,
@@ -248,10 +245,7 @@ describe("verifyAssetIndex — modern layout", () => {
   })
 
   it('reports a missing "objects" key as distinct from an empty map', async () => {
-    // A partial write cut off before `objects` was ever serialized — the
-    // single most likely shape of asset-index corruption in practice — must
-    // not fall through a `?? {}` into trivially verifying clean because
-    // "every referenced object exists" is vacuously true over zero objects.
+    // A write cut off before `objects` must not verify clean as an empty map.
     await writeAssetIndex(runtimePath, "no-objects-key-index", {
       virtual: false
     })
@@ -296,12 +290,8 @@ describe("verifyAssetIndex — modern layout", () => {
   })
 
   it("reports a null or hash-less object entry as a problem, not a thrown exception", async () => {
-    // A per-entry counterpart to the "invalid JSON"/"no objects key" tests
-    // above: the file parses and `objects` is a real map, but one entry
-    // inside it is corrupt. `entry.hash.slice(0, 2)` on either shape below
-    // would throw a TypeError out of `mapConcurrent` without the guard this
-    // pins, aborting the whole call instead of reporting a clean per-object
-    // problem list — the same never-throw contract, one level deeper.
+    // The file parses and `objects` is a map, but one entry is corrupt. It
+    // must be reported as a problem, not thrown.
     const content = Buffer.from("valid asset bytes")
     const hash = sha1(content)
     await writeAssetObject(runtimePath, hash, content)
@@ -329,8 +319,7 @@ describe("verifyAssetIndex — modern layout", () => {
     )
     expect(result.problems.some((p) => p.includes("null-entry.ogg"))).toBe(true)
     expect(result.problems.some((p) => p.includes("no-hash.ogg"))).toBe(true)
-    // The one well-formed entry alongside the malformed ones is still
-    // checked normally and does not itself become a problem.
+    // The well-formed entry beside them is still checked and passes.
     expect(result.problems.some((p) => p.includes("valid.ogg"))).toBe(false)
   })
 
@@ -358,8 +347,7 @@ describe("verifyAssetIndex — modern layout", () => {
   })
 
   it("reports a sampled object whose content does not match its content-addressed name", async () => {
-    // Small tree (below the sample-size threshold) so every object is
-    // guaranteed to be part of the sample, keeping this deterministic.
+    // Below the sample size, so every object is checked.
     const entries = await buildModernTree("corrupt-object-index", 4)
     const corruptedName = Object.keys(entries)[0]
     const corruptedHash = entries[corruptedName].hash
@@ -370,9 +358,8 @@ describe("verifyAssetIndex — modern layout", () => {
       corruptedHash.slice(0, 2),
       corruptedHash
     )
-    // Overwrite the object's bytes in place, so the path is still named
-    // after the original (now wrong) hash — a genuine content-address
-    // mismatch, not a missing file.
+    // Overwrite the bytes in place, so the file is still named after the old
+    // hash: a content mismatch, not a missing file.
     await fs.writeFile(objectPath, Buffer.from("tampered bytes"))
 
     const result = await verifyAssetIndex(
@@ -386,11 +373,8 @@ describe("verifyAssetIndex — modern layout", () => {
   })
 
   it("samples deterministically: two runs over the same tree flag the same problems", async () => {
-    // A tree well past the hash-sample size, with a single corrupted object
-    // whose name sorts into the middle of the key space. If sampling used
-    // wall-clock time or an unseeded PRNG instead of a pure function of the
-    // sorted key set, the two runs below would disagree on whether the
-    // corrupted object was even sampled.
+    // A tree past the sample size with one corrupted object in the middle of
+    // the key space. Both runs must sample the same objects.
     const entries = await buildModernTree("determinism-index", 60)
     const corruptedName = Object.keys(entries)[30]
     const corruptedHash = entries[corruptedName].hash
@@ -414,13 +398,8 @@ describe("verifyAssetIndex — modern layout", () => {
       expectedIndexSha1.get("determinism-index")
     )
 
-    // `toEqual` alone cannot tell "deterministically samples the right
-    // objects" from "deterministically samples nothing": a `sampleKeys`
-    // striding branch that degenerated to returning `[]` would make both
-    // runs come back clean and equal, and this test would stay green. The
-    // corruption must actually be found, on top of being found the same way
-    // twice, for this to exercise the striding branch at all rather than
-    // just its stability.
+    // Both runs coming back clean would also be equal, so require that the
+    // corruption is found.
     expect(first.ok).toBe(false)
     expect(first.problems.some((p) => p.includes(corruptedName))).toBe(true)
     expect(first).toEqual(second)
@@ -454,11 +433,8 @@ describe("verifyAssetIndex — legacy/virtual layout", () => {
   })
 
   it("does not false-positive on a legacy tree by expecting content-addressed objects", async () => {
-    // The precise trap: a verifier that only understands the modern layout
-    // reports every legacy asset as "missing" because it looks under
-    // assets/objects/<hash prefix>/<hash> instead of
-    // assets/virtual/<indexId>/<real name>, even though the file is present
-    // and correct.
+    // Legacy assets live under assets/virtual/<indexId>/<name>, not under
+    // assets/objects; a modern-only check would call each one missing.
     const content = Buffer.from("legacy sound bytes")
     const hash = sha1(content)
     await writeVirtualAsset(
@@ -484,7 +460,7 @@ describe("verifyAssetIndex — legacy/virtual layout", () => {
   it("reports a missing object in a legacy tree at its virtual path", async () => {
     const content = Buffer.from("legacy sound bytes")
     const hash = sha1(content)
-    // Deliberately do not write the virtual asset file.
+    // Leave the virtual asset file out.
     await writeAssetIndex(runtimePath, "legacy-missing", {
       virtual: true,
       objects: { "sound/random/click.ogg": { hash, size: content.length } }

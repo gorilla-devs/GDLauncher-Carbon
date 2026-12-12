@@ -1,6 +1,7 @@
-//! Profile verification continuation. Lock order: active enrollment → status, then
-//! (without a status guard) bounded account publication. Provider work is outside
-//! both locks; the active read guard linearizes local publication against Cancel.
+//! Resumes an enrollment by verifying the Minecraft profile. Lock order: active
+//! enrollment, then status, then (with no status lock held) the account save.
+//! Provider calls run outside both locks; holding the active enrollment read
+//! lock while saving orders the save against Cancel.
 use super::{EnrollmentStatus, EnrollmentTask, ResumeEnrollmentError, api};
 use anyhow::{anyhow, bail};
 use std::future::Future;
@@ -76,7 +77,7 @@ where
             invalidate();
             return Ok(ProfileVerificationOutcome::LoginRequired);
         }
-        // Includes propagation 404, connectivity, throttling, server and parse failures.
+        // A profile not yet visible (404), network, throttling, server or parse failures.
         _ => {
             *enrollment.status.write().await = retry();
             invalidate();
@@ -439,8 +440,8 @@ mod tests {
             })
         };
         ready.await.unwrap();
-        // The response has already completed. Cancel must wait for this bounded
-        // publication, not retire ownership between persistence and selection.
+        // The response has completed. Cancel must wait for the save to finish,
+        // not end the enrollment between saving and selecting the account.
         let mut cancellation = Box::pin(active.write());
         assert!(
             tokio::time::timeout(Duration::from_millis(30), &mut cancellation)

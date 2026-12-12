@@ -842,13 +842,10 @@ pub(crate) fn java_folder_key(binary: &str, os: JavaOs) -> Option<String> {
     }
 }
 
-/// What the games starting or running and the running servers may run on:
-/// each game's Java resolved as a launch does it (`versions` is the version
-/// data, read beforehand since it may wait on the network), plus the Java
-/// its launch started on, which it keeps when its instance moves meanwhile;
-/// each server's Java. A game adopted from an earlier session whose Java the
-/// process table didn't tell may run on any of them, and so may anything
-/// before the startup scan has adopted those games.
+/// What the games starting or running and the running servers may run on: each game's Java
+/// resolved as a launch does it, plus the Java its launch started on (`versions` is read
+/// beforehand since it may wait on the network). Any Java counts while a game adopted from an
+/// earlier session has no known Java, or before the startup scan has adopted those games.
 pub(crate) async fn running_javas(
     app: &App,
     versions: Option<&MinecraftVersionProfiles>,
@@ -912,12 +909,9 @@ pub(crate) async fn running_javas(
     Ok(running)
 }
 
-/// The games starting or running, by instance id, each with the Java its
-/// process runs on when this session knows it: the one its launch started
-/// on, or the one adoption read, matched by folder as [`running_javas`]
-/// does. It keeps that Java when its instance moves to another. `None`
-/// while the game is starting, and for a game adopted without its Java: its
-/// instance's Java stands in.
+/// The games starting or running, by instance id, each with the Java its process runs on
+/// when this session knows it (from its launch or from adoption). `None` while the game is
+/// starting, and for a game adopted without its Java: its instance's Java stands in.
 pub(crate) fn active_games(
     app: &App,
     instances: &[InstanceJava],
@@ -1349,10 +1343,8 @@ mod tests {
         );
     }
 
-    /// Before a launch on a Java that doesn't fit, the fix moves the
-    /// instance as the crash fix would: Automatic when it has a Java, else an
-    /// installed Java that fits, else Automatic's download. Never onto a Java
-    /// that doesn't fit, however new.
+    /// The fix before a launch moves the instance as the crash fix would, and never onto a
+    /// Java that doesn't fit, however new.
     #[tokio::test]
     async fn a_mismatch_is_fixed_with_a_java_that_fits() {
         let app = test_app(vec![

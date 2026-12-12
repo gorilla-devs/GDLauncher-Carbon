@@ -22,10 +22,9 @@ import { useNavState } from "./navState"
 const ICON_BUTTON =
   "flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 transition-colors duration-100 ease-spring hover:bg-darkSlate-700"
 
-// The rail layout's nav: a 64 px column of icons along the window's left edge.
-// It has no room for the search box, so the search pages show it in a strip
-// above the page instead (withAds.tsx). Like the top bar, it clips to its own
-// band, and its tooltips and menu open to the right, away from the ad column.
+// The rail layout's nav: a 64 px icon column on the left. Search pages show
+// the search box in a strip above the page instead (withAds.tsx). Tooltips and
+// menus open to the right, away from the ad column.
 const NavRail = () => {
   const navigator = useGDNavigate()
   const globalStore = useGlobalStore()
@@ -95,8 +94,7 @@ const NavRail = () => {
             <Show when={selectedValue()}>
               <TabsIndicator />
             </Show>
-            {/* The tab is the tooltip's trigger, so keyboard focus on it
-                opens the tooltip too. */}
+            {/* The tab is the tooltip trigger, so keyboard focus opens it too. */}
             <Tooltip placement="right">
               <TooltipTrigger
                 as={TabsTrigger}
@@ -138,8 +136,8 @@ const NavRail = () => {
             />
           </Show>
         </div>
-        {/* Not isolated, like the top bar: the slot stays in the nav's own
-            stacking order, under the content column's effects. */}
+        {/* Not isolated, like the top bar, so the slot stays under the
+            content column's effects. */}
         <DecorationSlot anchor="nav" class="!z-0" />
       </nav>
     </Show>

@@ -15,7 +15,7 @@ interface Props {
 }
 
 const SingleCheckBox = (props: Props) => {
-  // The session and backend index identify equal filenames across source roots.
+  // Session and backend ids tell apart equal filenames from different folders.
   const uniqueId = () => props.selectionId || props.filename || props.title
 
   const isInvalid = () => props.invalidReason !== undefined
@@ -51,8 +51,7 @@ const SingleCheckBox = (props: Props) => {
             : "bg-darkSlate-800 outline outline-1 outline-transparent hover:outline-darkSlate-500 cursor-pointer"
       }`}
       onClick={(e) => {
-        // The checkbox toggles itself, from a press or from Space, whose
-        // click still bubbles up to here.
+        // The checkbox toggles itself; its click (also from Space) bubbles here.
         if (checkboxArea?.contains(e.target as Node)) return
         handleChange(!isSelected())
       }}

@@ -4,8 +4,8 @@ import type { GameResolution } from "@gd/core_module/bindings"
 type Resolution = GameResolution | null
 type Owner = object
 
-// Resolution alone owns this publication queue. Captured user saves survive
-// navigation, but only the current page may reconcile its editable draft.
+// Resolution saves run one after another. A save survives navigation, but
+// only the current page updates its editable draft.
 let publication: Promise<void> = Promise.resolve()
 let revision = 0
 let dirty = false

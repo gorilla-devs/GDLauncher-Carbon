@@ -14,9 +14,8 @@ export interface E2EMainStart {
   process: MainProcessIdentity
 }
 
-/** Called by the actual main bootstrap before default/snapshot path selection
- * and before electron-log initialization. Released builds use their lazy default.
- */
+/** Sets the user data folder before the data path is chosen and electron-log
+ * starts. Only e2e builds take a given folder. */
 export function initializeMainUserData(options: {
   e2eBuild: boolean
   e2eUserData?: string
@@ -40,9 +39,8 @@ export function initializeMainUserData(options: {
   return { userDataPath, existed }
 }
 
-/** E2E-only evidence; it does not participate in production runtime admission.
- * A fresh generation is written on each main startup, including app.relaunch.
- */
+/** Records this main process start for the e2e tests, relaunches included.
+ * Returns null outside e2e builds. */
 export function publishE2EMainStart(options: {
   e2eBuild: boolean
   runId?: string

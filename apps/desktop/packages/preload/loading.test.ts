@@ -82,7 +82,7 @@ const UPDATE = "check-updates-btn"
 const DISCORD = "discord-btn"
 const RESET = "reset-db-btn"
 
-// Every row of the spec's table reaches the DOM.
+// Every kind of failure reaches the DOM with its title and buttons.
 it.each([
   [
     "core",

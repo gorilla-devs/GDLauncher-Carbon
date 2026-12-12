@@ -78,8 +78,7 @@ test("visibleMajors hides non-Minecraft majors and tolerates a missing 16", () =
 })
 
 test("without the catalog, the majors come from Minecraft's data", () => {
-  // The download server is unreachable: the select still lists the Javas
-  // Minecraft uses.
+  // The download server is unreachable: list the Javas Minecraft uses.
   expect(visibleMajors(undefined, mc, false)).toEqual([25, 21, 16, 8])
   expect(visibleMajors(undefined, mc, true)).toEqual([25, 21, 16, 8])
   expect(defaultMajor(undefined, mc, 21)).toBe(21)

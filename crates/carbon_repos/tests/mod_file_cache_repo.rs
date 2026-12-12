@@ -8,9 +8,8 @@ fn migrated_db() -> (tempfile::TempDir, Connection) {
     let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
     let (m, _n) = carbon_repos::get_migrations();
     m.to_latest(&mut conn).unwrap();
-    // Mirror production (db_exec opens connections without enabling FK — that is
-    // Plan 3). The migration files leave `foreign_keys=ON`, so turn it back off
-    // to match the runtime and to seed cache rows without full parent chains.
+    // The migrations leave `foreign_keys=ON`; turn it off to seed cache rows
+    // without their parent rows.
     conn.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
     (dir, conn)
 }
@@ -108,7 +107,8 @@ fn upsert_inserts_then_conflict_preserves_id_and_refreshes_freshness() {
     assert_eq!(row.enabled, true);
     assert_eq!(row.last_updated_at, ts(1000).0);
 
-    // Conflict on (instanceId, addonType, filename): row keeps its id, other cols + freshness update.
+    // Conflict on (instanceId, addonType, filename): the row keeps its id and
+    // the other columns update.
     insert_metadata(&conn, "meta-2", 222, b"s512b", b"s1b", None, None);
     mfc::upsert_mod_file_cache_conn(
         &wg(&mut conn),
@@ -136,7 +136,7 @@ fn upsert_inserts_then_conflict_preserves_id_and_refreshes_freshness() {
         "freshness column refreshed"
     );
 
-    // Exactly one row for this instance.
+    // One row for this instance.
     assert_eq!(
         mfc::get_mod_files_by_instance_conn(&wg(&mut conn), 7)
             .unwrap()
@@ -318,7 +318,7 @@ fn deletes_scope_correctly() {
 fn full_row_decodes_populated_and_bare_metadata() {
     let (_d, mut conn) = migrated_db();
 
-    // Fully-populated: metadata + local image + cf(+image w/ data) + mr(+image w/ data).
+    // Metadata, local image, and both platform rows with image data.
     insert_metadata(&conn, "full", 111, b"S512", b"S1", Some("jei"), Some("JEI"));
     conn.execute(
         "INSERT INTO LocalModImageCache (metadataId, data) VALUES ('full', X'0102')",
@@ -600,7 +600,7 @@ fn stale_cf_logo_selects_only_uptodate_zero() {
     assert_eq!(rows[0].metadata_id, "m");
     assert_eq!(rows[0].url, "the-url");
 
-    // mark up to date -> no longer selected
+    // marked up to date -> not selected
     conn.execute(
         "UPDATE CurseForgeModImageCache SET upToDate = 1 WHERE metadataId = 'm'",
         [],
@@ -1047,12 +1047,9 @@ fn instance_mod_exists_by_mr_project_matches_scope() {
 
 // --- export joins -----------------------------------------------------------
 //
-// The three archive exporters build their manifests from these rows, and a
-// drift here does not fail: it emits a modpack with mods missing or
-// misattributed, which the author only discovers after sharing it. The
-// properties the exporters depend on are that a file with no metadata is
-// dropped, a file whose platform cache is absent still comes back (so it can be
-// bundled as an override instead), and no join ever duplicates a file.
+// The archive exporters build their manifests from these rows: a file with no
+// metadata is dropped, a file with no platform cache still comes back (to be
+// bundled as an override), and no join duplicates a file.
 
 /// A file plus its metadata, and optionally each platform's cache row.
 fn seed_export_file(
@@ -1065,9 +1062,8 @@ fn seed_export_file(
     with_mr: bool,
 ) {
     insert_metadata(conn, metadata_id, 7, b"sha512", b"sha1", None, None);
-    // CurseForgeModCache is UNIQUE on (projectId, fileId) and ModrinthModCache
-    // on its own ids, so each file needs its own; `cf_project` identifies the
-    // file across both platforms.
+    // Both platform caches are unique on their ids, so each file needs its
+    // own; `cf_project` identifies the file on both platforms.
     if with_cf {
         insert_cf(
             conn,
@@ -1110,9 +1106,8 @@ fn seed_export_file(
 fn export_joins_drop_files_whose_metadata_is_missing() {
     let (_d, mut conn) = migrated_db();
     seed_export_file(&mut conn, 1, "kept.jar", "m1", 500, true, true);
-    // A cache row pointing at metadata that is not there: the inner join drops
-    // it, matching the `Some(metadata) else continue` the exporters had.
-    // Deliberately model historical FK-off corruption, bypassing the now-guarded writer.
+    // A cache row pointing at missing metadata (left by older versions that
+    // wrote without foreign keys): the inner join drops it.
     conn.execute("INSERT INTO ModFileCache(id,instanceId,filename,filesize,enabled,addonType,metadataId) VALUES ('dead',1,'orphan.jar',1,1,'mods','does_not_exist')", []).unwrap();
 
     for names in [
@@ -1138,8 +1133,8 @@ fn export_joins_drop_files_whose_metadata_is_missing() {
 
 #[test]
 fn export_joins_keep_files_with_no_platform_cache() {
-    // Such a file is not resolvable from a platform and must be bundled into
-    // the archive's overrides instead, so it has to reach the exporter at all.
+    // Such a file goes into the archive's overrides, so it must still reach
+    // the exporter.
     let (_d, mut conn) = migrated_db();
     seed_export_file(&mut conn, 1, "local.jar", "m1", 500, false, false);
 
@@ -1180,9 +1175,8 @@ fn export_joins_carry_platform_ids_and_hashes_through() {
 
 #[test]
 fn export_joins_never_duplicate_a_file() {
-    // Both platform caches are keyed by metadataId as a primary key, so neither
-    // left join can multiply a row. Pinned because a manifest built from
-    // duplicated rows would list the same mod twice.
+    // Both platform caches have metadataId as primary key, so neither left
+    // join can duplicate a row (which would list the mod twice).
     let (_d, mut conn) = migrated_db();
     seed_export_file(&mut conn, 1, "a.jar", "m1", 500, true, true);
     seed_export_file(&mut conn, 1, "b.jar", "m2", 600, true, true);

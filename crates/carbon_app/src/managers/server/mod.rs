@@ -45,11 +45,9 @@ pub(crate) mod world;
 const MAX_PATH: usize = if cfg!(windows) { 260 } else { 4096 };
 const ILLEGAL_CHARS: &[char] = &['/', ':', '\\', '<', '>', '*', '|', '"', '?', '^'];
 
-/// Auto-restart tuning for a server that keeps crashing right after boot (bad
-/// heap args, a corrupted world, etc). Both the per-attempt delay and the
-/// total attempt count are bounded, so a server that crashes instantly can
-/// never spin the JVM in a tight loop: the delay doubles per consecutive fast
-/// crash up to a ceiling, and auto-restart gives up entirely past a cap.
+/// Auto-restart limits for a server that keeps crashing right after boot (bad
+/// heap args, a corrupted world): the delay doubles per consecutive fast
+/// crash up to a ceiling, and auto-restart gives up past a cap.
 const CRASH_RESTART_BASE_DELAY_SECS: u64 = 3;
 const CRASH_RESTART_MAX_DELAY_SECS: u64 = 5 * 60;
 const CRASH_RESTART_MAX_ATTEMPTS: u32 = 6;
@@ -59,9 +57,6 @@ const CRASH_RESTART_HEALTHY_UPTIME_SECS: i64 = 60;
 /// How long `finalize_run` lets a confirmed exit's last console lines land.
 const SERVER_LOG_DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Backoff delay before auto-restarting a crashed server, doubling per
-/// consecutive fast crash and capped so it can never grow unbounded (the
-/// exponent is clamped before the shift, so this never overflows).
 /// How the launcher's last console line of a run begins: it ends with the
 /// process's exit status.
 pub(crate) const SERVER_EXIT_LINE: &str = "[GDLauncher] Server process exited: ";
@@ -109,15 +104,13 @@ fn crash_restart_delay(attempts: u32) -> std::time::Duration {
     std::time::Duration::from_secs(backoff_secs.min(CRASH_RESTART_MAX_DELAY_SECS))
 }
 
-/// Strips control characters (notably newlines) from a single-line console
-/// command, so an operator-supplied field embedded in one — a ban reason, an
-/// IP — can't smuggle in extra newline-separated console commands.
+/// Strips control characters (newlines in particular) from a single-line
+/// console command, so a field embedded in one (a ban reason, an IP) cannot
+/// add more commands.
 fn sanitize_console_command(command: &str) -> String {
     command.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// Picks the directory an installed addon belongs in.
-///
 fn ensure_server_files_available(state: &ServerState) -> anyhow::Result<()> {
     // A server holding a marker from an earlier session passes here: the
     // marker check that follows (`refuse_unowned_marker`) removes it if its
@@ -177,18 +170,11 @@ const ADDON_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 
 /// How often a waiting addon installation looks at the server's state again.
 const ADDON_WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// A server reads `.jar` mods from `mods/` and `.zip` datapacks from
-/// the selected world's `datapacks/`, and `cache_server_local` scans those two
-/// extensions in those two directories — a `.jar` under `datapacks/` or a
-/// `.zip` under `mods/` is both dead to the server and invisible to that scan,
-/// so it can't be listed or removed from the UI.
-///
-/// That scan is what makes the extension the whole decision here. The
-/// platform's project type can't improve on it: a datapack project's
-/// loader-packaged `.jar` version is a mod and belongs in `mods/`, and routing
-/// any `.zip` anywhere but `datapacks/` would hide it. Deciding by type
-/// instead would only be safe if the scanner inspected file contents too, which
-/// it doesn't.
+/// A server reads `.jar` mods from `mods/` and `.zip` datapacks from the
+/// selected world's `datapacks/`, and `cache_server_local` scans only those, so
+/// the extension alone decides the folder. Deciding by project type would hide
+/// files: a datapack project's loader `.jar` is a mod, and a `.zip` anywhere
+/// but `datapacks/` would never be listed.
 fn server_addon_dir(
     server_path: &ServerPath,
     filename: &str,
@@ -204,11 +190,8 @@ fn server_addon_dir(
 }
 
 /// Narrows a CurseForge file search by the server's modloader, but only when
-/// the project is a mod.
-///
-/// A datapack is published without loader tags, so filtering its files by a
-/// loader matches none of them and the search reports the addon as having no
-/// version compatible with the server.
+/// the project is a mod: datapack files carry no loader tags, so a loader
+/// filter would match none of them.
 fn curseforge_modloader_filter(
     class_id: Option<&carbon_platforms::curseforge::ClassId>,
     server_modloader: Option<&str>,
@@ -244,9 +227,8 @@ fn modrinth_loader_filter(
     server_modloader.map(|loader| vec![loader.to_string()])
 }
 
-/// Resolves the server port, defaulting when unset, and rejects a value outside
-/// the valid TCP range so an out-of-range port fails here with a clear message
-/// rather than as an opaque JVM bind error at launch.
+/// Resolves the server port, defaulting when unset, and rejects a value
+/// outside the TCP range here instead of as a JVM bind error at launch.
 fn resolve_server_port(port: Option<i32>) -> anyhow::Result<i32> {
     let port = port.unwrap_or(25565);
     if !(1..=65535).contains(&port) {
@@ -256,9 +238,7 @@ fn resolve_server_port(port: Option<i32>) -> anyhow::Result<i32> {
 }
 
 /// Validates a `server-port` value from a `server.properties` patch against
-/// the same range `resolve_server_port` enforces, so a bad value is rejected
-/// before any DB/file write instead of surfacing later as an opaque JVM bind
-/// error.
+/// the range `resolve_server_port` enforces, before any DB or file write.
 fn validate_server_port_patch(value: &str) -> anyhow::Result<i32> {
     let parsed: i32 = value
         .parse()
@@ -323,10 +303,9 @@ pub struct ServerData {
 pub struct ServerManager {
     pub(crate) servers: RwLock<HashMap<ServerId, ServerData>>,
     server_op_locks: Arc<DashMap<ServerId, Arc<Mutex<()>>>>,
-    /// One addon installation per server at a time, in the order they were
-    /// asked for (tokio's mutex is fair), so each plans against what the one
-    /// before it published. A second Install waits behind the first instead
-    /// of being refused.
+    /// One addon installation per server at a time, in the order asked for
+    /// (tokio's mutex is fair), so each plans against what the one before it
+    /// published.
     addon_installations: Arc<DashMap<ServerId, Arc<Mutex<()>>>>,
     server_logs: RwLock<HashMap<ServerLogId, watch::Sender<Vec<String>>>>,
     log_counter: Mutex<i32>,
@@ -419,16 +398,15 @@ impl ServerManager {
     }
 
     /// Whether `id`'s auto-restart has given up after repeated fast crashes
-    /// without a healthy run. Cleared the moment the server is next started
-    /// manually — see `ManagerRef<ServerManager>::start_server`.
+    /// without a healthy run. Cleared when the server is next started manually
+    /// (see `ManagerRef<ServerManager>::start_server`).
     pub fn is_auto_restart_abandoned(&self, id: ServerId) -> bool {
         self.crash_restart_abandoned.contains_key(&id)
     }
 
-    /// Records a crash for `id` and returns the updated consecutive
-    /// fast-crash count plus whether auto-restart has now given up. A prior
-    /// run lasting at least `CRASH_RESTART_HEALTHY_UPTIME_SECS` (`healthy`)
-    /// resets the streak instead of continuing it. Hitting
+    /// Records a crash for `id` and returns the consecutive fast-crash count and
+    /// whether auto-restart has given up. A previous run of at least
+    /// `CRASH_RESTART_HEALTHY_UPTIME_SECS` (`healthy`) resets the count; reaching
     /// `CRASH_RESTART_MAX_ATTEMPTS` marks the server abandoned.
     fn record_crash_restart_attempt(&self, id: ServerId, healthy: bool) -> (u32, bool) {
         let attempts = {
@@ -481,7 +459,7 @@ impl ServerManager {
     fn get_provider(&self) -> Box<dyn ServerProvider> {
         Box::new(LocalServerProvider)
     }
-    /// The stable gate serializing lifecycle and file changes of one server.
+    /// The gate serializing lifecycle and file changes of one server.
     fn op_lock(&self, id: ServerId) -> Arc<Mutex<()>> {
         self.server_op_locks
             .entry(id)
@@ -497,19 +475,16 @@ impl ServerManager {
             .clone()
     }
 
-    /// Drain captured runs concurrently without holding gates needed by finalizers.
+    /// Drains captured runs concurrently, without holding gates the finalizers need.
     pub async fn shutdown_running(&self) -> anyhow::Result<()> {
         self.shutdown_running_for(&ShutdownDrain::default()).await
     }
     /// [`Self::shutdown_running`] for a quit, restart or update `request`.
     ///
-    /// Servers that run now are asked to stop at once, before anything else
-    /// is waited for, so one still saving when the user stops the launcher
-    /// anyway already got 'stop' and finishes on its own. Starts that were
-    /// already under way are joined through their gates and asked to stop
-    /// next. Once the request is cancelled or replaced, servers that have not
-    /// been asked yet are left running, and so is any started afterwards;
-    /// those already asked still finish stopping.
+    /// Running servers are asked to stop first, so one still saving when the
+    /// user quits anyway already got 'stop' and finishes on its own. Starts
+    /// under way are joined through their gates and asked next. Once the
+    /// request is cancelled or replaced, servers not yet asked keep running.
     pub async fn shutdown_running_for(&self, request: &ShutdownDrain) -> anyhow::Result<()> {
         let running = self.ask_to_stop(request, &HashSet::new()).await;
         let asked: HashSet<_> = running
@@ -517,8 +492,8 @@ impl ServerManager {
             .map(|(_, handle)| handle.generation)
             .collect();
         let started = async {
-            // Freeze has already closed final spawn admission. Join
-            // queued/preparing starts; no gate is held while waiting for exit.
+            // New spawns are already closed. Wait for queued or preparing
+            // starts; no gate is held while waiting for exit.
             let gates: Vec<_> = self
                 .server_op_locks
                 .iter()
@@ -536,8 +511,8 @@ impl ServerManager {
     }
     /// Marks every run with a handle, other than those in `skip`, Stopping and
     /// returns it for draining, unless `request` was cancelled. Checked under
-    /// the lock that publishes handles: a server started after a cancel can
-    /// only publish its handle once this has returned.
+    /// the lock that registers handles, so a server started after a cancel
+    /// can only register its handle once this has returned.
     async fn ask_to_stop(
         &self,
         request: &ShutdownDrain,
@@ -812,11 +787,10 @@ impl crate::error::FeErrorCode for RecoveredServerError {
 /// it, on every desktop the launcher runs on.
 const PROCESS_TOOLS: &str = "Task Manager, Activity Monitor or System Monitor";
 
-/// Reads and classifies the marker under `root`. A marker whose process
-/// ended, or whose PID is now held by another process (not Java, another
-/// creation time on Windows and macOS, another boot/ticks identity on
-/// Linux), is removed and the lifecycle forgets it. One that cannot be read
-/// stays byte for byte: it is relocation evidence until the user clears it.
+/// Reads and classifies the marker under `root`. A marker whose process ended,
+/// or whose PID another process now holds (not Java, or another creation time
+/// or boot identity), is removed. One that cannot be read is kept as it is
+/// until the user clears it.
 async fn classify_marker(
     lifecycle: &super::runtime_lifecycle::RuntimeLifecycle,
     root: &std::path::Path,
@@ -870,8 +844,6 @@ async fn classify_marker(
     }
 }
 
-/// [`classify_marker`] for server `id`, shown on it while it is idle so
-/// the page and tile follow what the check found. Caller holds its gate.
 /// Whether a server in `state` has a JVM, so the Java it runs on is in use.
 fn uses_a_java(state: &ServerState) -> bool {
     matches!(
@@ -944,8 +916,8 @@ fn signal_recovered(
 ) -> anyhow::Result<Signalled> {
     match lifecycle.marker_status(record) {
         orphan_pid::IdentityStatus::GoneOrReused => return Ok(Signalled::Gone),
-        // The record no longer verifies: the page shows it as unverified,
-        // with its way out.
+        // The record does not verify any more: the page shows it as
+        // unverified, with its way out.
         orphan_pid::IdentityStatus::Unknown => {
             return Err(RecoveredServerError {
                 kind: RecoveredMarkerKind::Unverified,
@@ -991,13 +963,11 @@ async fn recovered_gone_within(
     }
 }
 
-/// Stops a server JVM an earlier session left running. Its console is gone,
-/// so on macOS and Linux it gets SIGTERM, which runs Minecraft's shutdown
-/// hook (the worlds are saved, then it exits), and SIGKILL only when it is
-/// still running after `grace`. Windows has no such request for a process
-/// without a console of its own, so there it is ended right away; the
-/// launcher asks the user to confirm that first. The PID's identity is
-/// checked again right before each signal.
+/// Stops a server JVM an earlier session left running. Its console is gone, so
+/// on macOS and Linux it gets SIGTERM (Minecraft's shutdown hook saves the
+/// worlds) and SIGKILL only if still running after `grace`. Windows has no
+/// such request for a process without its own console, so it is ended at once
+/// after the user confirms. The PID is checked again before each signal.
 async fn stop_recovered_process(
     lifecycle: &super::runtime_lifecycle::RuntimeLifecycle,
     record: orphan_pid::ProcessRecord,
@@ -1062,14 +1032,10 @@ impl ManagerRef<'_, ServerManager> {
             db_servers = server_repo::get_all_servers(&self.app.db).await?;
         }
 
-        // Before any server is registered in memory, check its marker
-        // against the live process table: a JVM from a session the core
-        // didn't shut down cleanly (crash, force-quit, Windows
-        // TerminateProcess) is otherwise invisible here and keeps holding
-        // its port. A quit, restart or update that began first only skips
-        // this check, which leaves every marker in place and refuses a move
-        // of the runtime folder; the list below still loads, and Start
-        // checks the marker again.
+        // Before any server is registered, check its marker against the live
+        // process table: a JVM from a session that did not shut down cleanly
+        // keeps holding its port. A quit, restart or update that began first
+        // skips this check; markers stay, and Start checks them again.
         let mut recovered = HashMap::new();
         match self.app.runtime_lifecycle.admit("server ownership scan") {
             Ok(_runtime_activity) => match self
@@ -1231,13 +1197,11 @@ impl ManagerRef<'_, ServerManager> {
         }
     }
 
-    /// Writes the `server.json` of every server whose file is missing or no
-    /// longer matches its row: servers created by a build without it
-    /// (2.0.40, also after a reset there), edits made there, and writes that
-    /// failed earlier. It has to run before a user can go back to 2.0.40, or
-    /// a reset there leaves nothing to restore the servers from, so startup
-    /// runs it before the instance scan, and a quit that already began does
-    /// not stop it. It only needs the rows, never the servers in memory.
+    /// Writes the `server.json` of every server whose file is missing or does
+    /// not match its row (servers made or edited by builds without records,
+    /// earlier failed writes). An older build can reset the database, so this
+    /// runs at startup before the instance scan and a quit does not stop it.
+    /// It only needs the rows.
     pub(crate) async fn backfill_server_records(self) {
         let Some(_runtime_activity) = self.admit_record_write("server record backfill") else {
             info!("Server records not checked: the data folder is being moved");
@@ -1338,13 +1302,9 @@ impl ManagerRef<'_, ServerManager> {
     }
 
     /// What a `server.json` write runs under: an activity, so a move of the
-    /// data folder cannot begin while it writes. A quit, restart or update
-    /// that already began admits nothing new, but it never moves the data
-    /// folder, so the write still goes ahead then (`Some(None)`) and a short
-    /// session leaves its records behind; the temporary file it renames into
-    /// place means a process that ends mid-write leaves the old record. Only
-    /// a move of the data folder skips the write (`None`); the next start's
-    /// backfill writes it in the new place.
+    /// data folder cannot begin meanwhile. During a quit, restart or update
+    /// the write still goes ahead (`Some(None)`); only a move of the data
+    /// folder skips it (`None`), and the next start's backfill writes it there.
     fn admit_record_write(
         self,
         owner: &'static str,
@@ -1391,14 +1351,10 @@ impl ManagerRef<'_, ServerManager> {
     }
 
     /// Notices when a server from an earlier session ends without the
-    /// launcher's help: it exited, crashed, was stopped in-game or ended in
-    /// Task Manager, or (unverified) the process its record names ended.
-    /// That server then reads Stopped and its marker and every record of it
-    /// are removed, as Start would; without this its page would say it
-    /// still hosts the world and offer only Stop or Force stop for a process
-    /// that is gone. Like the watcher of adopted games, it runs only while
-    /// such a server is left (`watched_while_recovered`) and ends on its own
-    /// once none is.
+    /// launcher (exited, crashed, stopped in-game or in Task Manager, or the
+    /// process an unverified record names ended), then shows it Stopped and
+    /// removes its marker and records, as Start would. Runs only while such a
+    /// server is left (`watched_while_recovered`).
     pub(crate) fn watch_recovered_servers(self) {
         if self.recovered_watcher.swap(true, Ordering::SeqCst) {
             return;
@@ -1475,11 +1431,10 @@ impl ManagerRef<'_, ServerManager> {
         }
     }
 
-    /// Removes every marker whose process ended or whose PID another
-    /// process now holds, as 2.0.40 did, and returns the state of each
-    /// server whose marker stays: running from a previous session, or
-    /// unverified. Nothing is signalled here. 2.0.40 killed a recovered JVM
-    /// without letting it save; stopping it is now the user's choice.
+    /// Removes every marker whose process ended or whose PID another process
+    /// now holds, and returns the state of each server whose marker stays:
+    /// running from a previous session, or unverified. Nothing is signalled
+    /// here; stopping such a server is the user's choice.
     async fn clean_up_orphaned_servers(
         self,
         db_servers: &[server_repo::ServerRow],
@@ -1546,11 +1501,10 @@ impl ManagerRef<'_, ServerManager> {
 
     /// The server gate for an addon installation on server `id` (`name`, for
     /// messages), once its files may change: an installation, start or stop
-    /// of the server under way is waited for, without holding the gate,
-    /// instead of refused, so an addon picked meanwhile is installed once it
-    /// has ended. 2.0.40 wrote the addon at once whatever the server did. A
-    /// marker from an earlier session is checked as for every other addon
-    /// change. Gives up after [`ADDON_WAIT_LIMIT`], or when `cancel` fires.
+    /// under way is waited for without holding the gate, so an addon picked
+    /// meanwhile is installed once it has ended. A marker from an earlier
+    /// session is checked as for every addon change. Gives up after
+    /// [`ADDON_WAIT_LIMIT`], or when `cancel` fires.
     pub(crate) async fn addon_gate(
         self,
         id: ServerId,
@@ -2154,9 +2108,8 @@ impl ManagerRef<'_, ServerManager> {
             },
         );
 
-        // Download and save the modpack icon before spawning (small thumbnail, won't block).
-        // Reuse the instance downloader so the caller-supplied URL is scheme-checked
-        // and the body is size-capped.
+        // Download and save the modpack icon before spawning (a small thumbnail).
+        // The instance downloader checks the URL scheme and caps the body size.
         if let Some(ref url) = icon_url {
             match self.app.instance_manager().download_icon(url.clone()).await {
                 Ok((_, bytes)) => {
@@ -2290,9 +2243,8 @@ impl ManagerRef<'_, ServerManager> {
                 if let Some(ml_type) = &pack_result.modloader_type {
                     let ml_version = pack_result.modloader_version.as_deref();
 
-                    // Most server packs arrive with the loader already unpacked.
-                    // Reuse it rather than re-downloading and re-running the
-                    // installer over the top of it.
+                    // Most server packs arrive with the loader already unpacked;
+                    // reuse it instead of running the installer over it.
                     let existing = modloader_install::existing_install_launch_config(
                         &server_path,
                         ml_type,
@@ -2310,10 +2262,9 @@ impl ManagerRef<'_, ServerManager> {
                             config
                         }
                         None => {
-                            // Not pre-installed, so we have to run the installer —
-                            // which needs an exact version. Failing here is much
-                            // better than booting a vanilla server that modded
-                            // clients cannot join.
+                            // Not preinstalled, so the installer must run, and it
+                            // needs an exact version. Failing beats booting a
+                            // vanilla server modded clients cannot join.
                             let ml_version = ml_version.ok_or_else(|| {
                                 anyhow!(
                                     "Server pack requires {} but ships neither an installed copy nor a version to install",
@@ -2554,9 +2505,8 @@ impl ManagerRef<'_, ServerManager> {
         Ok(task_id)
     }
 
-    /// Stores what a server pack set, its game version and loader and the
-    /// port its properties ended on, then rewrites the server's
-    /// `server.json` to match whatever of it was committed. `port` is the
+    /// Stores the game version, loader and final port a server pack set, then
+    /// rewrites `server.json` to match what was committed. `port` is the
     /// properties step, run once the version is stored.
     async fn store_pack_result(
         self,
@@ -2602,13 +2552,10 @@ impl ManagerRef<'_, ServerManager> {
         let lock = self.get_op_lock(id);
         let _guard = lock.lock().await;
 
-        // Block on states where deleting now would race a background writer.
-        // `Running` is handled below (stop it, then proceed) rather than
-        // rejected here. `Deleting` is deliberately NOT rejected: it only
-        // shows up on a server whose own earlier `delete_server` call already
-        // deleted the DB row before failing (e.g. mid-`remove_dir_all`), and
-        // rejecting it here would turn that failure into a permanently stuck
-        // state instead of one the caller can retry by calling delete again.
+        // Refuse states where deleting would race a background writer.
+        // `Running` is stopped below instead. `Deleting` is allowed: it only
+        // appears on a server whose earlier delete removed the row and then
+        // failed, and refusing it would leave the server stuck.
         {
             let servers = self.servers.read().await;
             let server = servers
@@ -2700,23 +2647,21 @@ impl ManagerRef<'_, ServerManager> {
         };
 
         if through_recycle_bin {
-            // The folder goes first and whole, its record with it, so one
-            // the Recycle Bin refuses stays a server, and one taken back out
-            // of the Recycle Bin is listed again on the next start. The
-            // record lock is not held: emptying a large folder into the
-            // Recycle Bin can take long, and a record written meanwhile
-            // only lands in the folder that is leaving.
+            // The folder goes first and whole, its record with it, so one the
+            // Recycle Bin refuses stays a server and one restored from it is
+            // listed on the next start. The record lock is not held: moving a
+            // large folder can take long, and a record written meanwhile only
+            // lands in the folder that is leaving.
             if let Err(error) = crate::util::recycle_bin::move_to_recycle_bin(root.clone()).await {
                 return Err(not_deleted(error).await);
             }
             server_repo::delete_server_tx(&self.app.db, id.0).await?;
         } else {
             {
-                // The record goes before the row. With it gone, a folder the
-                // removal below leaves half deleted (a file Windows keeps
-                // locked) is never restored as a server on the next start.
-                // Under the record lock, so a settings write that read the
-                // row first cannot bring the file back.
+                // The record goes before the row, so a folder left half deleted
+                // (a file Windows keeps locked) is never restored as a server.
+                // Under the record lock, so a settings write that read the row
+                // first cannot bring the file back.
                 let _records = self.record_lock.lock().await;
                 if let Err(error) = remove_server_record(&root).await {
                     return Err(not_deleted(error).await);
@@ -2734,13 +2679,13 @@ impl ManagerRef<'_, ServerManager> {
         }
 
         // Remove from memory, including the server's log-broadcast channel
-        // (keyed by its last log id) so it isn't leaked for the session.
+        // (keyed by its last log id) so it is not leaked.
         let removed = self.servers.write().await.remove(&id);
         self.stop_requested.remove(&id);
         if let Some(log_id) = removed.and_then(|server| server.last_log_id) {
             self.server_logs.write().await.remove(&log_id);
         }
-        // Gates remain stable for all holders/waiters throughout the manager lifetime.
+        // The gates stay for the manager's lifetime, for all holders and waiters.
         self.crash_restart_state.remove(&id);
         self.crash_restart_abandoned.remove(&id);
 
@@ -2750,12 +2695,10 @@ impl ManagerRef<'_, ServerManager> {
         Ok(())
     }
 
-    /// Starts `id` manually. Always gets a fresh auto-restart cycle: past
-    /// crash history — including a prior "gave up" state — no longer applies
-    /// once the user has taken over, fulfilling the give-up log's "until it
-    /// is started manually" promise. The auto-restart watcher's own retries
-    /// call `start_server_impl` directly so a retry doesn't erase the streak
-    /// it's the one accumulating.
+    /// Starts `id` manually, with a fresh auto-restart cycle: earlier crashes
+    /// and a "gave up" state are cleared once the user takes over. The
+    /// auto-restart watcher calls `start_server_impl` directly so its retries
+    /// keep the count.
     pub async fn start_server(self, id: ServerId) -> anyhow::Result<()> {
         self.start_server_impl(id, None).await
     }
@@ -2974,8 +2917,8 @@ impl ManagerRef<'_, ServerManager> {
         self.app.invalidate(GET_SERVER_DETAILS, None);
 
         // Spawn a watcher for unexpected exits (crash/normal exit not triggered by stop/kill).
-        // If auto_restart is enabled, restart the server automatically with a capped,
-        // backing-off retry so a server that crashes instantly cannot tight-loop.
+        // If auto_restart is enabled, restart the server with a capped backoff
+        // so a server that crashes instantly cannot loop tightly.
         let app = self.app.clone();
         tokio::spawn(async move {
             if exited.wait_confirmed().await.is_err() {
@@ -3032,9 +2975,8 @@ impl ManagerRef<'_, ServerManager> {
                 return;
             }
 
-            // A run lasting at least CRASH_RESTART_HEALTHY_UPTIME_SECS resets the
-            // attempt count — this crash starts a fresh sequence rather than
-            // continuing a tight loop.
+            // A run of at least CRASH_RESTART_HEALTHY_UPTIME_SECS resets the
+            // attempt count, so this crash starts a fresh sequence.
             let healthy = uptime >= chrono::Duration::seconds(CRASH_RESTART_HEALTHY_UPTIME_SECS);
             let Some((attempts, abandoned)) = app
                 .server_manager
@@ -3051,8 +2993,8 @@ impl ManagerRef<'_, ServerManager> {
                     attempts - 1,
                     CRASH_RESTART_HEALTHY_UPTIME_SECS
                 );
-                // Surfaces `auto_restart_abandoned` to the frontend now,
-                // rather than waiting for the next unrelated invalidation.
+                // Shows `auto_restart_abandoned` in the frontend now, not at the
+                // next unrelated invalidation.
                 app.invalidate(GET_ALL_SERVERS, None);
                 app.invalidate(GET_SERVER_DETAILS, None);
                 return;
@@ -3064,19 +3006,17 @@ impl ManagerRef<'_, ServerManager> {
                 id.0, delay, attempts, CRASH_RESTART_MAX_ATTEMPTS
             );
             tokio::time::sleep(delay).await;
-            // ManagerRef's future is not Send, so we use a oneshot to
-            // bridge into a context where we can call start_server_impl.
+            // ManagerRef's future is not Send, so a oneshot bridges into a
+            // context that can call start_server_impl.
             let (tx, rx) = tokio::sync::oneshot::channel::<anyhow::Result<()>>();
             let app2 = app.clone();
-            // Captured here, on a runtime thread: the handle lives in a
-            // thread-local that a freshly spawned OS thread does not inherit,
-            // so resolving it inside the closure below would panic instead.
+            // Captured on a runtime thread: the handle is thread-local, so a new
+            // OS thread cannot resolve it inside the closure below.
             let rt = tokio::runtime::Handle::current();
-            // This inner task owns the Arc and can create a ManagerRef locally.
-            // Calls `start_server_impl` directly (bypassing the public
-            // `start_server`'s crash-state reset) — this retry is the one
-            // accumulating the streak `record_crash_restart_attempt` tracks,
-            // so it must not erase it on every attempt.
+            // This inner task owns the Arc and creates a ManagerRef locally. It
+            // calls `start_server_impl` directly, skipping `start_server`'s
+            // crash-state reset, so the count kept by
+            // `record_crash_restart_attempt` survives each attempt.
             std::thread::spawn(move || {
                 let result = rt.block_on(app2.server_manager().start_server_impl(id, Some(log_id)));
                 let _ = tx.send(result);
@@ -3179,12 +3119,10 @@ impl ManagerRef<'_, ServerManager> {
     }
 
     /// Stops the JVM an earlier session left running for server `id`, after
-    /// checking again that the marker still names it. On macOS and Linux
-    /// the server saves and exits on SIGTERM and is killed only if it is
-    /// still running after the same 30 s an ordinary Stop allows; on
-    /// Windows it is ended right away, which the launcher has the user
-    /// confirm. Once it is gone its marker and every record of it are
-    /// removed, so it can be started, changed or deleted again.
+    /// checking the marker still names it. On macOS and Linux it gets SIGTERM
+    /// and is killed only after the 30 s an ordinary Stop allows; on Windows it
+    /// is ended at once, after the user confirms. Its marker and records are
+    /// then removed so it can be started, changed or deleted again.
     pub async fn stop_recovered_server(self, id: ServerId) -> anyhow::Result<()> {
         let root = self.server_root(id).await?;
         let lock = self.get_op_lock(id);
@@ -3455,9 +3393,7 @@ impl ManagerRef<'_, ServerManager> {
             updates.into_iter().collect();
 
         // Reject an out-of-range `server-port` before touching the DB or the
-        // file — the same range `resolve_server_port` enforces at launch, so
-        // a bad value is rejected here rather than surfacing later as an
-        // opaque JVM bind error.
+        // file, with the same range `resolve_server_port` enforces at launch.
         if let Some(port) = btree_updates.get("server-port") {
             validate_server_port_patch(port)?;
         }
@@ -3478,9 +3414,8 @@ impl ManagerRef<'_, ServerManager> {
             let updated = properties::update_properties(&existing, &btree_updates);
             tokio::fs::write(&props_path, &updated).await?;
         } else {
-            // Create new file, routed through the same sanitizer as the
-            // update-existing-file path so a raw newline in a value can't
-            // inject an extra property line.
+            // Create a new file through the same sanitizer as an update, so a
+            // raw newline in a value cannot inject a property line.
             let content = properties::update_properties("", &btree_updates);
             tokio::fs::write(&props_path, &content).await?;
         }
@@ -3605,9 +3540,8 @@ impl ManagerRef<'_, ServerManager> {
     /// Send a console command if the server is running (best-effort)
     pub async fn send_console_if_running(self, id: ServerId, command: String) {
         if self.is_server_running(id).await {
-            // Structured console commands are single-line; an operator-supplied
-            // field (ban reason, IP) with an embedded newline would otherwise
-            // inject additional console commands.
+            // Console commands are single-line; a field (ban reason, IP) with
+            // an embedded newline would otherwise add more commands.
             let command = sanitize_console_command(&command);
             let _ = self.send_console_command(id, command).await;
         }
@@ -3910,11 +3844,9 @@ impl ManagerRef<'_, ServerManager> {
             .1
     }
 
-    /// Deletes server addon files as one step: with "Deletion through
-    /// Recycle Bin" on, the whole selection goes there in one request. Each
-    /// addon has its own result, in the order asked, so one that cannot be
-    /// deleted does not hide what happened to the others. An addon asked for
-    /// twice is deleted once.
+    /// Deletes server addon files as one step: with "Deletion through Recycle
+    /// Bin" on, the whole selection goes there in one request. Each addon gets
+    /// its own result, in the order asked; one asked twice is deleted once.
     pub async fn delete_server_addons(
         self,
         id: ServerId,
@@ -4465,10 +4397,8 @@ impl ManagerRef<'_, ServerManager> {
             if let Some(target_lib_pos) = target_library_pos {
                 if start_library_pos != Some(target_lib_pos) {
                     let sid = server_id.0;
-                    // Two shifts run in one writer dispatch so no other write
-                    // interleaves; they run in ONE transaction —
-                    // all-or-nothing: a failure rolls the whole group back and readers
-                    // never observe an intermediate state. `_conn` forms on the tx guard.
+                    // Both shifts run in one transaction on the writer, so they
+                    // apply together or not at all.
                     self.app
                         .db
                         .write(move |mut conn| {
@@ -4494,10 +4424,8 @@ impl ManagerRef<'_, ServerManager> {
         // If moving FROM default group, shift library positions to fill the gap
         if start_group == default_group_id && target_group != default_group_id {
             if let Some(start_lib_pos) = start_library_pos {
-                // Two shifts run in one writer dispatch so no other write
-                // interleaves; they run in ONE transaction —
-                // all-or-nothing: a failure rolls the whole group back and readers
-                // never observe an intermediate state. `_conn` forms on the tx guard.
+                // Both shifts run in one transaction on the writer, so they
+                // apply together or not at all.
                 self.app
                     .db
                     .write(move |mut conn| {
@@ -4643,10 +4571,8 @@ impl ManagerRef<'_, ServerManager> {
         if start_pos < target_pos {
             // Moving forward: shift items in (start, target] down by 1
             let target_upper = target_pos - 1;
-            // Three writes run in one writer dispatch so no other write
-            // interleaves; they run in ONE transaction —
-            // all-or-nothing: a failure rolls the whole group back and readers
-            // never observe an intermediate state. `_conn` forms on the tx guard.
+            // The three writes run in one transaction on the writer, so they
+            // apply together or not at all.
             self.app
                 .db
                 .write(move |mut conn| {
@@ -4673,10 +4599,8 @@ impl ManagerRef<'_, ServerManager> {
                 .await?;
         } else {
             // Moving backward: shift items in [target, start) up by 1
-            // Three writes run in one writer dispatch so no other write
-            // interleaves; they run in ONE transaction —
-            // all-or-nothing: a failure rolls the whole group back and readers
-            // never observe an intermediate state. `_conn` forms on the tx guard.
+            // The three writes run in one transaction on the writer, so they
+            // apply together or not at all.
             self.app
                 .db
                 .write(move |mut conn| {
@@ -4702,11 +4626,8 @@ impl ManagerRef<'_, ServerManager> {
         let all_groups =
             server_repo::get_server_groups_with_library_position_ordered(&self.app.db).await?;
 
-        // Interleaved app logic: restamp every group's index from the ordered
-        // in-memory list. Runs in one writer dispatch, so no other write
-        // interleaves; they run in ONE transaction —
-        // all-or-nothing: a failure rolls the whole group back and readers
-        // never observe an intermediate state. `_conn` forms on the tx guard.
+        // Restamp every group's index from the ordered in-memory list, in one
+        // transaction on the writer.
         self.app
             .db
             .write(move |mut conn| {
@@ -4797,11 +4718,7 @@ impl ManagerRef<'_, ServerManager> {
         // (the server shift is scoped to the default group), then create the
         // group at the target position.
         let default_id = default_group_id.0;
-        // Interleaved app logic: shift existing items up then insert the new
-        // group at the freed position. Runs in one writer dispatch, so no other
-        // write interleaves; they run in ONE transaction —
-        // all-or-nothing: a failure rolls the whole group back and readers
-        // never observe an intermediate state. `_conn` forms on the tx guard.
+        // Shift and insert in one transaction on the writer.
         let group_id = self
             .app
             .db
@@ -4974,8 +4891,8 @@ impl ManagerRef<'_, ServerManager> {
         if !members.is_empty() {
             let default_group = self.get_default_group().await?;
 
-            // The repository allocates separate destination index/root positions
-            // in the move/delete transaction while this index lock remains held.
+            // The repository assigns the moved servers their new positions in
+            // the same transaction, while the index lock is held.
             let default_id = default_group.0;
             server_repo::delete_server_group_tx(&self.app.db, group_id, default_id).await?;
             // Its servers are in the default group now.
@@ -5050,7 +4967,7 @@ fn remove_record_advice(kind: std::io::ErrorKind) -> &'static str {
     }
 }
 
-// Runs only the settings DB publication; lifecycle ownership remains in the manager.
+// Writes only the settings to the DB; the lifecycle stays with the manager.
 async fn persist_server_settings(
     db: &carbon_repos::db_exec::Db,
     update: ServerSettingsUpdate,
@@ -5063,9 +4980,8 @@ async fn persist_server_settings(
     patch.auto_restart = update.auto_restart;
     let server_id = update.server_id.0;
     db.write(move |conn| {
-        // Read and validate on the same serialized writer as publication.
-        // Partial updates must see earlier queued updates, never a read-pool
-        // snapshot of the heap before those updates were applied.
+        // Read and validate on the writer, so a partial update sees earlier
+        // queued updates and not an older read-pool snapshot.
         let current = server_repo::get_server_conn(&conn, server_id)?.ok_or_else(|| {
             carbon_repos::db_error::DbError::Conversion("Server not found".into())
         })?;
@@ -5094,12 +5010,10 @@ mod helper_tests;
 mod tests {
     use super::*;
 
-    /// The auto-restart watcher bridges into `start_server` by moving a runtime
-    /// handle onto a dedicated OS thread, because the `ManagerRef` future is not
-    /// `Send`. Resolving the handle on that thread instead would panic — tokio
-    /// keeps it in a thread-local that `std::thread::spawn` does not inherit —
-    /// and the panic surfaces only as a dropped oneshot, so the restart silently
-    /// never happens.
+    /// The auto-restart watcher hands a runtime handle to a dedicated OS thread
+    /// because the `ManagerRef` future is not `Send`. Resolving the handle on
+    /// that thread would panic (it is thread-local), which only shows as a
+    /// dropped oneshot and no restart.
     #[tokio::test]
     async fn runtime_handle_bridges_onto_a_plain_os_thread() {
         let (tx, rx) = tokio::sync::oneshot::channel::<u32>();
@@ -5135,9 +5049,8 @@ mod tests {
 
     #[test]
     fn validate_server_port_patch_rejects_out_of_range_and_non_numeric() {
-        // A `server-port` patch outside the TCP range must be rejected before
-        // `update_server_properties` ever reaches the DB/file write — not
-        // surfaced later as an opaque JVM bind error.
+        // A `server-port` patch outside the TCP range is rejected before
+        // `update_server_properties` writes the DB or the file.
         assert!(validate_server_port_patch("70000").is_err());
         assert!(validate_server_port_patch("0").is_err());
         assert!(validate_server_port_patch("-1").is_err());
@@ -5171,8 +5084,8 @@ mod tests {
         let server_path = ServerPath::new(root.path().to_path_buf());
 
         // `cache_server_local` scans `mods/` for `*.jar` and `datapacks/` for
-        // `*.zip`, so the destination has to match the extension or the
-        // installed file is invisible to that scan — unlistable, unremovable.
+        // `*.zip`, so the destination follows the extension or the file could
+        // not be listed or removed.
         assert_eq!(
             server_addon_dir(&server_path, "cool-datapack.zip").unwrap(),
             server_path.get_datapacks_path()
@@ -5182,17 +5095,15 @@ mod tests {
             server_path.get_mods_path()
         );
 
-        // A datapack project's loader-packaged version is a `.jar`, so it lands
-        // in `mods/` where a loader can find it. The project's type doesn't
-        // enter into it — only what the scan will see does.
+        // A datapack project's loader version is a `.jar`, so it goes to
+        // `mods/`; the project's type does not matter.
         assert_eq!(
             server_addon_dir(&server_path, "cool-datapack-fabric.jar").unwrap(),
             server_path.get_mods_path()
         );
 
-        // A CurseForge/Modrinth-supplied filename's extension case is not
-        // guaranteed — an uppercase `.ZIP` must still route to `datapacks/`,
-        // matching the scan's now case-insensitive extension check.
+        // A platform filename's extension case varies: an uppercase `.ZIP`
+        // still goes to `datapacks/`, as the scan's extension check ignores case.
         assert_eq!(
             server_addon_dir(&server_path, "Pack.ZIP").unwrap(),
             server_path.get_datapacks_path()
@@ -5243,16 +5154,15 @@ mod tests {
         assert_eq!(crash_restart_delay(3), std::time::Duration::from_secs(12));
         assert_eq!(crash_restart_delay(4), std::time::Duration::from_secs(24));
 
-        // Eventually reaches the configured ceiling (well past MAX_ATTEMPTS,
-        // which is what actually stops the retries in practice — see
-        // `crash_restart_delay_never_zero` for the overflow-safety guarantee).
+        // Reaches the ceiling (well past MAX_ATTEMPTS, which is what stops the
+        // retries; see `crash_restart_delay_never_zero` for overflow).
         assert_eq!(
             crash_restart_delay(20),
             std::time::Duration::from_secs(CRASH_RESTART_MAX_DELAY_SECS)
         );
 
-        // A pathologically large attempt count must not overflow the shift or
-        // wrap the delay back down — it just stays at the ceiling.
+        // A huge attempt count must not overflow the shift or wrap the delay;
+        // it stays at the ceiling.
         assert_eq!(
             crash_restart_delay(u32::MAX),
             std::time::Duration::from_secs(CRASH_RESTART_MAX_DELAY_SECS)
@@ -5261,8 +5171,8 @@ mod tests {
 
     #[test]
     fn crash_restart_delay_never_zero() {
-        // attempts is always >= 1 in practice (incremented before use), but
-        // guard the boundary explicitly: no delay would defeat the backoff.
+        // attempts is always >= 1 (incremented before use), but a zero delay
+        // would defeat the backoff, so check the boundary.
         assert!(crash_restart_delay(1) > std::time::Duration::ZERO);
     }
 
@@ -5271,24 +5181,23 @@ mod tests {
         let manager = ServerManager::new();
         let id = ServerId(1);
 
-        // CRASH_RESTART_MAX_ATTEMPTS consecutive fast (unhealthy) crashes are
-        // still within budget — auto-restart keeps retrying.
+        // CRASH_RESTART_MAX_ATTEMPTS consecutive fast crashes are still within
+        // budget: auto-restart keeps retrying.
         for _ in 0..CRASH_RESTART_MAX_ATTEMPTS {
             let (_, abandoned) = manager.record_crash_restart_attempt(id, false);
             assert!(!abandoned);
         }
         assert!(!manager.is_auto_restart_abandoned(id));
 
-        // One more fast crash past the cap — the seventh in a row — gives up
-        // and marks the server abandoned.
+        // One more fast crash past the cap (the seventh in a row) gives up and
+        // marks the server abandoned.
         let (attempts, abandoned) = manager.record_crash_restart_attempt(id, false);
         assert_eq!(attempts, CRASH_RESTART_MAX_ATTEMPTS + 1);
         assert!(abandoned);
         assert!(manager.is_auto_restart_abandoned(id));
 
-        // A manual start (the public `start_server`'s reset step) clears both
-        // the streak and the abandoned flag, handing the server one fresh
-        // retry cycle instead of staying permanently given up.
+        // A manual start (the reset in `start_server`) clears both the count
+        // and the abandoned flag.
         manager.crash_restart_state.remove(&id);
         manager.crash_restart_abandoned.remove(&id);
 
@@ -5298,10 +5207,8 @@ mod tests {
         assert!(!abandoned);
     }
 
-    // Pure decision logic (`reconcile_pid`, `is_live_java_process`,
-    // `PidReconcileAction`) and pidfile read/write/remove lifecycle tests
-    // now live in `managers::orphan_pid`, which both this manager and
-    // `InstanceManager` share.
+    // The pidfile decision logic and lifecycle tests are in
+    // `managers::orphan_pid`, shared with `InstanceManager`.
 
     #[test]
     fn pack_install_ownership_blocks_addon_and_properties_publication() {
@@ -5596,12 +5503,10 @@ mod tests {
         (data, stdin_rx, kill_rx, exited_tx)
     }
 
-    /// A quit while another server's gate is held (its addon scan, its
-    /// deletion, its start) still asks every running server to stop at once,
-    /// so one that is saving when the user picks Quit now already got 'stop'.
-    /// Once the user keeps GDLauncher open instead, the drain still waiting
-    /// on that gate leaves alone every server it has not asked yet, including
-    /// one started after the cancel.
+    /// A quit while another server's gate is held (an addon scan, a deletion,
+    /// a start) still asks every running server to stop at once. When the user
+    /// keeps GDLauncher open instead, the drain leaves alone every server it
+    /// has not asked yet, including one started after the cancel.
     #[tokio::test]
     async fn a_quit_asks_running_servers_first_and_a_cancelled_one_asks_no_more() {
         use crate::managers::runtime_lifecycle::{RuntimeLifecycle, ShutdownPurpose};
@@ -5660,8 +5565,8 @@ mod tests {
         assert!(servers[&ServerId(3)].handle.is_some());
     }
 
-    /// A start that was under way when the quit began publishes its server
-    /// once its gate is free; the drain asks that one to stop as well.
+    /// A start under way when the quit began registers its server once its
+    /// gate is free, and the drain asks that one to stop as well.
     #[tokio::test]
     async fn a_start_under_way_is_asked_to_stop_once_its_gate_is_free() {
         let manager = Arc::new(ServerManager::new());
@@ -5721,9 +5626,9 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_running_finalizes_a_server_whose_supervisor_already_published_its_exit() {
-        // Between the supervisor publishing the exit (and closing the stdin
-        // and kill channels) and the exit watcher clearing the handle, a quit
-        // must finalize the run rather than fail with "exit Unknown".
+        // Between the supervisor sending the exit (closing stdin and kill) and
+        // the exit watcher clearing the handle, a quit finalizes the run
+        // instead of failing with "exit Unknown".
         let manager = ServerManager::new();
         let mut data = running_server_with_handle();
         let handle = data.handle.as_mut().unwrap();
@@ -5765,8 +5670,8 @@ mod tests {
             },
         );
 
-        // Must return promptly (well within the 3s bound) when nothing is
-        // running, and must not panic on a `None` handle.
+        // Returns promptly (well within the 3s bound) when nothing is running,
+        // and does not panic on a `None` handle.
         tokio::time::timeout(
             std::time::Duration::from_secs(1),
             manager.shutdown_running(),
@@ -5793,8 +5698,8 @@ mod tests {
         let (kill_tx, _kill_rx) = mpsc::channel::<()>(1);
         let (stdin_tx, _stdin_rx) = mpsc::channel::<String>(1);
         let (exited_tx, exited) = provider::exit_signal();
-        // Leak the far ends so the channels stay open — and the process stays
-        // un-exited — for the test's lifetime.
+        // Leak the far ends so the channels stay open, and the process
+        // un-exited, for the test's lifetime.
         std::mem::forget(_kill_rx);
         std::mem::forget(_stdin_rx);
         std::mem::forget(exited_tx);
@@ -5829,9 +5734,8 @@ mod tests {
             .await
             .insert(ServerId(1), running_server_with_handle());
 
-        // The handle is still present (the JVM hasn't exited). The whole point
-        // of the fix is that the caller must NOT proceed to delete files yet, so
-        // the wait must still be pending — the outer timeout must elapse.
+        // The handle is still present (the JVM has not exited), so the caller
+        // must not delete files yet: the wait stays pending past the timeout.
         let result = tokio::time::timeout(
             std::time::Duration::from_millis(300),
             manager.wait_for_process_exit(ServerId(1), std::time::Duration::from_secs(30)),
@@ -5870,8 +5774,8 @@ mod tests {
             .await
             .insert(ServerId(1), running_server_with_handle());
 
-        // The handle never clears; the call must still return, bounded by its
-        // own timeout rather than blocking the delete forever.
+        // The handle never clears; the call still returns, bounded by its own
+        // timeout, instead of blocking the delete forever.
         tokio::time::timeout(
             std::time::Duration::from_secs(2),
             manager.wait_for_process_exit(ServerId(1), std::time::Duration::from_millis(300)),
@@ -5880,11 +5784,9 @@ mod tests {
         .expect("must be bounded by its own timeout");
     }
 
-    /// A .gdl_server.pid left empty by a crash used to fail the startup
-    /// ownership check, which refused every quit and update install for the
-    /// session. Every server still loads, the one with the marker as
-    /// unverified, the marker is kept for a move to refuse on, and quitting
-    /// goes through.
+    /// An empty .gdl_server.pid left by a crash: every server still loads, the
+    /// one with the marker as unverified, the marker is kept so a move refuses,
+    /// and quitting goes through.
     #[tokio::test]
     async fn an_empty_server_marker_still_loads_every_server_and_quit_commits() {
         use crate::managers::runtime_lifecycle::{RuntimeBlockerKind, ShutdownPurpose};
@@ -5955,10 +5857,9 @@ mod tests {
         assert_eq!(tokio::fs::read(&marker).await.unwrap(), b"");
     }
 
-    /// A quit, restart or update that began during startup, before the
-    /// server check got its turn, used to leave the server list empty for
-    /// the rest of the session. The check is skipped, its markers stay, a
-    /// move is refused, and every server is still listed.
+    /// A quit, restart or update that begins during startup, before the server
+    /// check runs: the check is skipped, its markers stay, a move is refused,
+    /// and every server is still listed.
     #[tokio::test]
     async fn servers_still_load_when_a_quit_began_before_their_check() {
         use crate::managers::runtime_lifecycle::{RuntimeBlockerKind, ShutdownPurpose};
@@ -6024,10 +5925,9 @@ mod tests {
     }
 }
 
-/// Markers left by an earlier session: a stale one is removed as 2.0.40 did,
-/// a server still running from that session can be stopped from the
-/// launcher, and one that cannot be verified can be cleared, all without
-/// restarting the launcher.
+/// Markers left by an earlier session: a stale one is removed, a server still
+/// running from that session can be stopped from the launcher, and one that
+/// cannot be verified can be cleared, all without restarting the launcher.
 #[cfg(test)]
 mod stale_marker_tests {
     use super::*;
@@ -6286,9 +6186,9 @@ mod stale_marker_tests {
             .store(60 * 60 * 1000, Ordering::Relaxed);
     }
 
-    /// A 2.0.40 two-line marker whose PID a process other than Java holds
-    /// now (here the test itself) was removed at startup by 2.0.40. It is
-    /// again, and the server starts and deletes without a restart.
+    /// A two-line marker from older versions whose PID a process other than
+    /// Java now holds (here the test itself) is removed at startup, and the
+    /// server starts and deletes without a restart.
     #[tokio::test]
     async fn a_two_line_marker_on_a_reused_pid_is_removed_and_the_server_starts_and_deletes() {
         let env = crate::setup_managers_for_test().await;
@@ -6321,12 +6221,10 @@ mod stale_marker_tests {
         assert!(!root.exists());
     }
 
-    /// The server JVM an earlier session left running is shown as running
-    /// from that session instead of Stopped. Start and Delete say to stop it
-    /// first; Stop checks it is still that JVM, stops it (SIGTERM on macOS
-    /// and Linux, the Force stop kill on Windows), and removes its marker,
-    /// the copy kept of it and the move blocker, so Start works without a
-    /// restart.
+    /// A server JVM an earlier session left running shows as running from that
+    /// session. Start and Delete say to stop it first; Stop checks it is still
+    /// that JVM, stops it (SIGTERM on macOS and Linux, a kill on Windows) and
+    /// removes its marker and the move blocker, so Start works without a restart.
     #[tokio::test]
     async fn a_server_left_running_is_recovered_and_stop_lets_it_start_again() {
         let env = crate::setup_managers_for_test().await;
@@ -6406,10 +6304,8 @@ mod stale_marker_tests {
     }
 
     /// A server folder copied by hand while its server runs carries the
-    /// server's marker. The copy was shown running too, and Stop on it
-    /// stopped the original's server (on Windows killed it). The server runs
-    /// in the original's folder, so only the original is recovered, and the
-    /// copy loses the marker.
+    /// server's marker. The server runs in the original's folder, so only the
+    /// original is recovered and the copy loses the marker.
     #[tokio::test]
     async fn a_server_marker_copied_with_its_folder_is_left_to_the_original() {
         let env = crate::setup_managers_for_test().await;
@@ -6441,12 +6337,10 @@ mod stale_marker_tests {
         assert!(!jvm.exited());
     }
 
-    /// The JVM an earlier session left running exited after the launcher
-    /// loaded it as running from that session, and before the user clicked
-    /// Stop another process took its PID (here the test itself, with its
-    /// real identity). Stop must leave that process alone: it finds the
-    /// marker no longer names this server, removes it, and the server reads
-    /// Stopped. Had Stop signalled the PID, this test run would have ended.
+    /// The JVM an earlier session left running exited after loading, and
+    /// another process took its PID (here the test itself) before Stop. Stop
+    /// leaves that process alone: the marker no longer names this server, so
+    /// it is removed and the server reads Stopped.
     #[tokio::test]
     async fn stop_leaves_alone_a_process_that_took_over_the_pid_after_load() {
         let env = crate::setup_managers_for_test().await;
@@ -6533,11 +6427,9 @@ mod stale_marker_tests {
         assert!(jvm.exits().await);
     }
 
-    /// A server from an earlier session whose JVM exits on its own (it
-    /// crashed, was stopped in-game or ended in Task Manager) reads Stopped
-    /// again within a few seconds, with no action from the user: its marker,
-    /// the copy kept of it and the move blocker go, and the watcher ends
-    /// once no such server is left.
+    /// A server from an earlier session whose JVM exits on its own reads
+    /// Stopped within a few seconds with no action from the user: its marker
+    /// and the move blocker go, and the watcher ends once no such server is left.
     #[tokio::test]
     async fn a_recovered_server_whose_jvm_exits_on_its_own_reads_stopped_by_itself() {
         let env = crate::setup_managers_for_test().await;
@@ -6594,10 +6486,9 @@ mod stale_marker_tests {
         );
     }
 
-    /// A marker truncated by a power loss is kept byte for byte and refuses
-    /// a move. The server shows it as unverified, and the user can clear it
-    /// from the server page, after which the server starts and a move no
-    /// longer lists it.
+    /// A marker truncated by a power loss is kept as it is and refuses a move.
+    /// The server shows it as unverified, and once the user clears it from the
+    /// server page the server starts and a move does not list it.
     #[tokio::test]
     async fn an_unreadable_marker_is_kept_until_the_user_clears_it() {
         let env = crate::setup_managers_for_test().await;
@@ -6658,11 +6549,9 @@ mod stale_marker_tests {
         ));
     }
 
-    /// The move dialog tells the user to delete a record that cannot be
-    /// read once nothing from that session runs. The server page follows
-    /// within one check, without a Clear record warning about a process
-    /// that is no longer recorded. While the file stays, its state and bytes
-    /// stay too.
+    /// The move dialog tells the user to delete a record that cannot be read.
+    /// The server page follows within one check, without a Clear record
+    /// warning; while the file stays, its state and bytes stay too.
     #[tokio::test]
     async fn deleting_an_unreadable_marker_by_hand_reads_stopped_within_one_check() {
         let env = crate::setup_managers_for_test().await;
@@ -6903,10 +6792,9 @@ mod link_repair_tests {
     }
 
     /// Repair of a modpack server whose world is on another drive, whose
-    /// `mods/` and one library are links to files shared with other servers,
-    /// and with a stray link under backups goes ahead, as on 2.0.40: the
-    /// linked `mods/` is removed as a link (the pack is installed into a new
-    /// folder), and nothing any link points to is touched.
+    /// `mods/` and one library are links shared with other servers, and with a
+    /// stray link under backups goes ahead: the linked `mods/` is removed as a
+    /// link (the pack goes into a new folder), and no link target is touched.
     #[tokio::test]
     async fn repair_goes_ahead_with_links_and_keeps_what_they_point_to() {
         let app = crate::setup_managers_for_test().await;

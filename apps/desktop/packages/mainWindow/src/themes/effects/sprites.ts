@@ -14,14 +14,11 @@ export const spriteKind = (url: string): SpriteKind =>
   fileName(url).toLowerCase().endsWith(".svg") ? "vector" : "raster"
 
 /**
- * Draws a decoded image into a canvas of the raster size, always through a
- * canvas: createImageBitmap on an SVG with only a viewBox succeeds with a
- * transparent bitmap. A vector source is drawn straight at that size: it
- * gains nothing from steps, and an SVG may declare a huge width. A raster
- * source much larger than the target is halved in steps first, so the final
- * draw never skips over more than 2x of it and stays smooth (one jump from
- * 4000 px to 28 px aliases); its first step is at most SPRITE_MAX_STEP px on
- * the long side, so a huge picture can't ask for a huge canvas.
+ * Draws a decoded image into a canvas of the raster size. Always through a
+ * canvas: createImageBitmap on an SVG with only a viewBox gives a transparent
+ * bitmap. A vector is drawn straight at that size. A much larger raster is
+ * halved in steps first (one jump from 4000 px to 28 px aliases), the first
+ * step at most SPRITE_MAX_STEP px on the long side.
  */
 export function drawSprite(
   source: CanvasImageSource,

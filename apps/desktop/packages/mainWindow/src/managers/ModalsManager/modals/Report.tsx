@@ -134,7 +134,7 @@ const Report = (props: ModalProps) => {
 
   const showTypeSelector = () => !data()?.defaultReportType
 
-  // The server refuses a report from an account whose email is not verified.
+  // The server refuses reports from accounts with an unverified email.
   const globalStore = useGlobalStore()
   const needsVerification = () =>
     gdlAccountAccess(globalStore.gdlAccount.data) === "unverified"

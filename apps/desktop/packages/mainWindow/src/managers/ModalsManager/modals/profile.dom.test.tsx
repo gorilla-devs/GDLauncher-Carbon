@@ -470,9 +470,8 @@ it.each(["null", "mismatch", "lost"])(
   }
 )
 
-// solid-query replaces `data` wholesale on every refetch (structuralSharing is
-// off and no reconcile is set), so these tests replace `data` too instead of
-// merging into `data.value`.
+// solid-query replaces `data` on every refetch (no structural sharing), so
+// these tests replace it too instead of merging.
 const refetchProfile = (id = "A", over: Record<string, unknown> = {}) => {
   setStore("gdlAccount", {
     data: { status: "valid", value: { ...user(id), ...over } }
@@ -644,8 +643,8 @@ it("edit-profile Retry keeps the lock when the keyed check now names another acc
   expect(c.refetch).toHaveBeenCalledWith("A")
   expect(root.textContent).toContain("gdl_account_unavailable")
   expectLocked(root)
-  // A second Retry whose answer arrives after the displayed profile became B
-  // as well must not admit B into a form typed for A.
+  // A second Retry answered after the shown profile also became B must not
+  // let B into a form typed for A.
   const wait = deferred()
   c.refetch.mockReturnValueOnce(wait.promise)
   button(root, "general:_trn_retry").click()

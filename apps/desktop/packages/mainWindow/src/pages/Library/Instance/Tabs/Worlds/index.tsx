@@ -41,7 +41,7 @@ import { worldLabel } from "@/utils/worldLabel"
 
 const noop = () => {}
 
-/** A map's facts with the key (instance and folder) they were read for. */
+/** A map with the instance and folder it was read for. */
 type ReadFor = FEWorldMap & { readFor: string | undefined }
 
 const Worlds = () => {
@@ -53,7 +53,7 @@ const Worlds = () => {
   const routeData = useInstanceData()
   const instanceId = () => parseInt(params.id, 10)
 
-  // Its failure is shown in the list, with a retry, not as a toast.
+  // Failures show in the list with a retry, not as a toast.
   const worlds = rspc.createQuery(() => ({
     queryKey: ["instance.getWorlds", instanceId()],
     meta: LOCAL_ERROR_TOAST
@@ -64,7 +64,6 @@ const Worlds = () => {
   const settings = rspc.createQuery(() => ({
     queryKey: ["settings.getSettings"]
   }))
-  // The core reads it again when a copy starts and when it ends.
   const worldCopy = rspc.createQuery(() => ({
     queryKey: ["instance.getWorldCopy", instanceId()]
   }))
@@ -73,7 +72,7 @@ const Worlds = () => {
   const prioritizeCache = rspc.createMutation(() => ({
     mutationKey: ["instance.prioritizeInstanceCache"]
   }))
-  // Again when the tab moves to another instance: it stays mounted.
+  // The tab stays mounted when the instance changes.
   createEffect(
     on(instanceId, (id) => {
       if (!isNaN(id)) prioritizeCache.mutate(id)
@@ -102,16 +101,15 @@ const Worlds = () => {
     mutationKey: ["instance.cancelWorldCopy"]
   }))
 
-  // A played world shows its changes: its map is read again with the lists,
-  // unless the selection moved meanwhile, which reads the new world's map.
+  // A played world's map is read again with the lists, unless the selection
+  // moved meanwhile.
   const refetchAll = async () => {
     const mapBefore = mapKey()
     await Promise.all([worlds.refetch(), instanceMods.refetch()])
     if (mapWanted() && mapKey() === mapBefore) void worldMap.refetch()
   }
 
-  // A world is still a row of the addon list in the core: deleting it goes
-  // through the Addons tab's deletion, with its confirmation.
+  // Worlds are addon rows in the core, so deletion goes through the Addons flow.
   const addonMutations = useAddonMutations(
     refetchAll,
     {
@@ -126,11 +124,9 @@ const Worlds = () => {
     noop
   )
 
-  // Kept by name, so a refetch keeps the world shown while it exists; the
-  // first world stands in when nothing is chosen or the choice is gone.
+  // Kept by name so refetches keep the selection; falls back to the first world.
   const [selectedName, setSelectedName] = createSignal<string>()
-  // A renamed world, while the lists are read again: the selection names
-  // the old folder until they list the new one.
+  // During a rename, until the lists show the new folder.
   const [following, setFollowing] = createSignal<{ from: string; to: string }>()
   createEffect(
     on(
@@ -158,15 +154,12 @@ const Worlds = () => {
   const worldRow = (world: FEWorld) =>
     (instanceMods.data ?? []).find((row) => row.id === world.addon_id)
 
-  // The map of the selected readable world. A world keeps its map while it
-  // stays selected, through a rename the tab made; another world or
-  // instance starts a map of its own.
+  // A world keeps its map while selected, also through a rename.
   let mapCount = 0
   const mapSession = createMemo<
     { id: number; instance: number; world: string } | undefined
   >((previous) => {
     const world = selected()
-    // A world the launcher cannot read has no map.
     if (typeof world?.identity !== "string") return undefined
     const instance = instanceId()
     if (previous?.instance === instance) {
@@ -182,8 +175,7 @@ const Worlds = () => {
     const session = mapSession()
     return session && `${session.instance}/${session.world}`
   }
-  // It lists the world's region files, so it waits for the panel to be on
-  // screen; once seen, the world's map stays read.
+  // Reading lists region files, so wait until the panel is on screen once.
   const [mapOnScreen, setMapOnScreen] = createSignal(false)
   const [mapSeen, setMapSeen] = createSignal<number>()
   createEffect(() => {
@@ -200,15 +192,14 @@ const Worlds = () => {
         { instance_id: instanceId(), world: mapSession()?.world ?? "" }
       ],
       enabled: mapWanted(),
-      // Each answer carries the key it was read for, so facts of one world
-      // are never taken for another's, whatever the timing.
+      // Tag each answer with its key so one world's facts never show for another.
       select: (map: FEWorldMap): FEWorldMap => {
         const owned: ReadFor = { ...map, readFor: key }
         return owned
       }
     }
   })
-  // The game changes the world it plays: the map is read again when it ends.
+  // Playing changes the world: read the map again when the game ends.
   createEffect(
     on(
       () => routeData.instanceDetails.data?.state?.state === "running",
@@ -217,9 +208,8 @@ const Worlds = () => {
       }
     )
   )
-  // Right after its key changes the query can still answer the previous
-  // key's facts: they are shown only under the key they were read for. A
-  // renamed world shows its last facts until the new folder's arrive.
+  // Right after a key change the query can still hold the previous key's
+  // answer, so show facts only under their own key.
   const mapShown = createMemo<{ id: number; map: FEWorldMap } | undefined>(
     (previous) => {
       const id = mapId()
@@ -238,7 +228,6 @@ const Worlds = () => {
     id: number
     dimension: string
   }>()
-  /** The player's choice, else the player's dimension, else the first. */
   const mapDimension = () => {
     const ids = mapFacts()?.dimensions.map((d) => d.id) ?? []
     const chosen = chosenDimension()
@@ -247,7 +236,7 @@ const Worlds = () => {
     const player = mapFacts()?.player?.dimension
     return player && ids.includes(player) ? player : ids[0]
   }
-  // Another world, or no map to fill with, gives the tab back.
+  // Another world, or nothing to map, gives the tab back.
   createEffect(on(mapId, () => setMapFilled(false), { defer: true }))
   createEffect(() => {
     if (!mapFacts()?.dimensions.length || mapFacts()?.unmappable)
@@ -285,7 +274,7 @@ const Worlds = () => {
   })
   const isCurrent = (id: number) => !disposed && instanceId() === id
 
-  /** Waits for an update task to end, and says so when it failed. */
+  /** Waits for an update task to end and reports a failure. */
   const waitForTask = (taskId: number, id: number) =>
     new Promise<void>((resolve) => {
       const poll = async () => {
@@ -309,7 +298,7 @@ const Worlds = () => {
           )
             return resolve()
         } catch {
-          /* A read failure cannot certify completion. */
+          /* A failed read does not mean it finished. */
         }
         if (!isCurrent(id)) return resolve()
         const timer = setTimeout(() => {
@@ -342,7 +331,6 @@ const Worlds = () => {
 
   const updateEverywhereFrom = async (pack: FEWorldDatapack) => {
     const id = instanceId()
-    // Every world copy that is about to be updated shows as pending.
     const copies = worldList()
       .flatMap((world) => world.datapacks)
       .filter(
@@ -369,8 +357,7 @@ const Worlds = () => {
   }
 
   const remove = (pack: FEWorldDatapack): Promise<void> | undefined => {
-    // As for any addon: only a pack that would be gone for good asks first.
-    // A folder is the user's own, and no platform holds an unknown zip.
+    // Like any addon, only a pack that would be gone for good asks first.
     const question = [
       {
         name: pack.filename,
@@ -403,12 +390,9 @@ const Worlds = () => {
     }
   }
 
-  /** Throws when the core refused, so the name field stays open; the global
-   *  handler shows the refusal. */
+  /** Throws on refusal so the name field stays open. */
   const rename = async (world: FEWorld, name: string) => {
-    // The field closes when the world cannot be read, so this is only a
-    // request made in the instant before. Changes blocked reach the core,
-    // which refuses them with its own message.
+    // The field closes for unreadable worlds; this only catches a race.
     if (world.identity === null) throw new Error("The world cannot be read")
     const id = instanceId()
     const folder = await renameWorld.mutateAsync({
@@ -418,8 +402,7 @@ const Worlds = () => {
       name
     })
     if (!isCurrent(id)) return
-    // The folder follows the name, so the selection follows the folder,
-    // unless the player chose another world meanwhile.
+    // Follow the renamed folder, unless the player picked another world.
     const follow =
       selected()?.name === world.name
         ? { from: world.name, to: folder }
@@ -438,8 +421,7 @@ const Worlds = () => {
     }
   }
 
-  // Each copy task is followed once, by the instance that started it; an
-  // ended one is never followed again, even while the query still names it.
+  // Each copy task is followed once, by the instance that started it.
   const followedCopies = new Set<number>()
   const [endedCopies, setEndedCopies] = createSignal<ReadonlySet<number>>(
     new Set()
@@ -448,8 +430,7 @@ const Worlds = () => {
     task: number
     percent: number
   }>()
-  // A duplicate asked for and not reported by the query yet: from the click
-  // until the core refuses it, or until its task is named or has ended.
+  // A requested copy not yet reported by the query.
   const [starting, setStarting] = createSignal<{
     id: number
     source: string
@@ -463,7 +444,6 @@ const Worlds = () => {
     if (task !== undefined) untrack(() => endStarting(task))
   })
 
-  /** The copy this instance is making, until its task is seen to end. */
   // Nothing to choose from: the tab says so across its whole width.
   const noWorlds = () =>
     !worlds.isLoading &&
@@ -475,7 +455,6 @@ const Worlds = () => {
     const copy = worldCopy.data
     return copy && !endedCopies().has(copy.task) ? copy : undefined
   }
-  /** The folder of the world being copied, from the click on. */
   const copySource = () => {
     const start = starting()
     return (
@@ -498,9 +477,10 @@ const Worlds = () => {
     if (copy) setSelectedName(copy.name)
   }
 
-  /** Follows a copy's task until it ends: its percent while it runs, the
-   *  copy selected when it is done, its failure told once. `started` is a
-   *  copy this tab asked for. */
+  /**
+   * Follows a copy's task: progress while it runs, selects the copy when done,
+   * reports a failure once. `started`: this tab asked for it.
+   */
   const followCopy = (
     task: number,
     id: number,
@@ -509,15 +489,14 @@ const Worlds = () => {
   ) => {
     if (followedCopies.has(task) || endedCopies().has(task)) return
     followedCopies.add(task)
-    // A failure that came while the tab was closed is the failures panel's
-    // to tell: the tab tells only that of a copy it saw run.
+    // Failures while the tab was closed belong to the failures panel.
     let seenRunning = started
-    // The copy is published only at its end, so the list read now lacks it.
+    // The copy appears only at its end, so the current list lacks it.
     const folders = () =>
       worlds.data && new Set(worlds.data.map((world) => world.name))
     let before = folders()
     let lastProgress: Progress | null = null
-    // Left for another instance: followed again when the tab shows it.
+    // Followed again when the tab shows that instance.
     const leave = () => {
       followedCopies.delete(task)
       endStarting(task)
@@ -533,7 +512,7 @@ const Worlds = () => {
       try {
         outcome = await ctx.client.query(["vtask.getTaskOutcome", task])
       } catch {
-        /* A read failure cannot tell the copy's end: read it again. */
+        /* Read again. */
       }
       if (!isCurrent(id)) return leave()
       const result = resolveTaskPoll(outcome, lastProgress, false)
@@ -544,8 +523,7 @@ const Worlds = () => {
       if (action.kind === "progress")
         setCopyPercent({ task, percent: action.percent })
       else if (action.kind === "completed") {
-        // Its row gives way to the copy once the list holds it. As for a
-        // rename, a world the player chose meanwhile keeps the selection.
+        // Select the copy, unless the player picked another world meanwhile.
         try {
           await refetchAll()
           if (isCurrent(id) && selected()?.name === copy.source)
@@ -555,21 +533,19 @@ const Worlds = () => {
         }
         return
       } else if (action.kind === "dismissed") {
-        // Cancelled: nothing was kept and there is nothing to say.
+        // Cancelled: nothing to say.
         end()
         void refetchAll()
         return
       } else if (action.kind === "failed") {
         end()
-        // The refusal of a real failure; an end that cannot be read (the
-        // core restarted) is no addon change, so it is told as a copy.
+        // An end that cannot be read (core restarted) is reported as a copy failure.
         const failed = outcome?.type === "Failed"
         if (failed && !seenRunning) {
           void refetchAll()
           return
         }
-        // A failed copy stays told until the player closes it, which
-        // forgets it; an unreadable end leaves nothing to forget.
+        // Stays until the player closes it.
         tellAttemptFailure(
           outcome,
           t("instances:_trn_duplicate_failed", {
@@ -590,21 +566,20 @@ const Worlds = () => {
     void poll()
   }
 
-  // A copy started elsewhere, or before the tab opened, is followed too.
+  // Also follow copies started elsewhere or before the tab opened.
   createEffect(() => {
     const copy = worldCopy.data
     if (copy) untrack(() => followCopy(copy.task, instanceId(), copy))
   })
 
-  /** The copy's name within the core's 64 characters: the label is
-   *  shortened, never the pattern around it, wherever a language puts it. */
+  /** Fits the core's 64 character limit by shortening the label, not the pattern. */
   const copyName = (label: string) => {
     const named = (name: string) =>
       t("content:_trn_worlds.copy_name", {
         name,
         interpolation: { escapeValue: false }
       })
-    // Counted as the core counts: by code points, so no emoji is split.
+    // Code points, as the core counts, so no emoji is split.
     const room = 64 - Array.from(named("")).length
     const kept = Array.from(label)
       .slice(0, Math.max(room, 0))
@@ -632,7 +607,6 @@ const Worlds = () => {
           followCopy(task, id, { source: world.name, name }, true)
         } else setStarting(undefined)
       }
-      // Already named by the query: it holds the world from now on.
       if (worldCopy.data?.task === task) endStarting(task)
     } catch {
       if (starting() === start) setStarting(undefined)
@@ -642,9 +616,10 @@ const Worlds = () => {
 
   const worldParam = (world: FEWorld) => encodeURIComponent(world.name)
 
-  /** Opens the versions of what `source` names on its platform, asking
-   *  which one when both know it. With `world`, a version picked there goes
-   *  into that world. */
+  /**
+   * Opens the versions of `source`, asking which platform when both know it.
+   * With `world`, the picked version goes into that world.
+   */
   const openVersions = (
     name: string,
     source: Pick<Mod, "curseforge" | "modrinth">,
@@ -672,8 +647,7 @@ const Worlds = () => {
   const switchVersion = (world: FEWorld, pack: FEWorldDatapack) =>
     openVersions(pack.name ?? pack.filename, pack, world)
 
-  // A press on any Delete of the tab waits out the one before it: the
-  // world or pack shown next takes the place of the one that went.
+  // Each Delete waits for the previous one, since rows shift into its place.
   const deletes = createDeleteGuard()
 
   const deleteWorld = (world: FEWorld) => {
@@ -732,7 +706,7 @@ const Worlds = () => {
             runningCopy() && {
               source: runningCopy()!.source,
               name: runningCopy()!.name,
-              // Copied files are still synced and published after 100%.
+              // Copied files are still synced after 100%.
               percent:
                 copyPercent()?.task === runningCopy()!.task
                   ? Math.min(copyPercent()!.percent, 99)
@@ -771,8 +745,7 @@ const Worlds = () => {
                 },
                 updateWorld: (row) => {
                   if (blocked() || copySource() === world().name) return
-                  // Its failure is told by the global handler; the arrow comes
-                  // back after the refetch.
+                  // The global handler reports failures; the arrow returns after the refetch.
                   addonMutations.handleUpdateMod(row).catch(noop)
                 },
                 addDatapacks: () =>
@@ -784,7 +757,7 @@ const Worlds = () => {
                     { name: "modDetails" },
                     { mod: row, instanceId: instanceId() }
                   ),
-                // Another version of a downloaded world is a save of its own.
+                // Another version of a downloaded world is saved as a new world.
                 switchWorldVersion: (row) =>
                   openVersions(row.metadata?.name || row.filename, row),
                 openInApp: (platform) =>

@@ -378,10 +378,7 @@ interface DockAvatarProps {
   libraryMode: LibraryMode
 }
 
-/**
- * The translated name of every server status shown in the dock's tooltip,
- * so none shows the core's raw English status.
- */
+/** Translated server statuses for the dock's tooltip. */
 const serverStatusKeys = {
   running: "instances:_trn_server_status_running",
   starting: "instances:_trn_server_status_starting",
@@ -458,10 +455,8 @@ function DockAvatar(props: DockAvatarProps) {
 
   const serverStatus = () => server()?.state.status
   const isServerRunning = () => serverStatus() === "running"
-  // Left behind by an earlier session: its JVM still runs, or a record of
-  // it cannot be verified. The dock's main action does what the server's
-  // tile does: Stop, or the dialog that confirms a Force stop or clearing
-  // the record.
+  // Left by an earlier session (JVM still running, or record unverified). The
+  // main action matches the tile: Stop, or the Force stop / clear record dialog.
   const isServerRecoveredRunning = () => serverStatus() === "recoveredRunning"
   const isServerRecoveredUnverified = () =>
     serverStatus() === "recoveredUnverified"
@@ -522,8 +517,7 @@ function DockAvatar(props: DockAvatarProps) {
       : instanceState() === "deleting"
   const isLoading = () => isQueued() || isPreparing() || launching()
   const queue = useInstallQueue(() => props.instanceId, isQueued)
-  // instance.json missing or broken: it can't run or be edited, only opened,
-  // unfavorited or deleted.
+  // instance.json missing or broken: it can only be opened, unfavorited or deleted.
   const isInvalid = () =>
     !isServerMode() && instance()?.status.status === "invalid"
   const isBusy = () =>
@@ -575,8 +569,8 @@ function DockAvatar(props: DockAvatarProps) {
     launch(props.instanceId)
   }
 
-  // Stop closes a running game at once, so it is held, not clicked. A
-  // server's Stop asks the server to shut down, and stays a click.
+  // Stop closes a running game at once, so it is held. A server's Stop asks
+  // it to shut down and stays a click.
   const stopIsHeld = () => !isServerMode() && isRunning()
   const stopHold = createHoldToConfirm({
     onConfirm: () => handlePlay(),
@@ -897,7 +891,7 @@ function DockAvatar(props: DockAvatarProps) {
                       <div class="h-3 w-3 rounded-full bg-green-500 animate-pulse shadow-lg shadow-green-500/50" />
                     </div>
                   </Show>
-                  {/* Running from an earlier session: the colour its page uses */}
+                  {/* Running from an earlier session, in its page's colour */}
                   <Show when={isServerRecoveredRunning()}>
                     <div class="absolute -top-0.5 -right-0.5">
                       <div class="h-3 w-3 rounded-full bg-yellow-400 shadow-lg shadow-yellow-400/50" />
@@ -935,8 +929,7 @@ function DockAvatar(props: DockAvatarProps) {
                         !isServerRecoveredUnverified()
                     }}
                     onClick={(e) => {
-                      // Letting go after holding Stop is a click too, on
-                      // what is Play by then.
+                      // Releasing a held Stop also clicks what is now Play.
                       if (stopHold.claimsClick() || stopIsHeld()) {
                         e.stopPropagation()
                         return

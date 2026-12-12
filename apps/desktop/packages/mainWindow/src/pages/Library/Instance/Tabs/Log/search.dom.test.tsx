@@ -244,7 +244,7 @@ test("a session that leaves the list is deselected, without a spinner left behin
   Socket.sockets.at(-1)!.message("a past line")
   expect(root.textContent).toContain("a past line")
   const sockets = Socket.sockets.length
-  // Its file was rotated away: the core lists it no more.
+  // Its file was rotated away, so the core no longer lists it.
   setEntries([{ id: 1, active: false }])
   await flush()
   expect(c.sidebar.selectedLog).toBeUndefined()

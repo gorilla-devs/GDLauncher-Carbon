@@ -170,8 +170,8 @@ async fn extraction_budget_is_cumulative_across_layers() {
     let target = InstancePath::new(dir.path().join("staging"));
     archive(&path, serde_json::json!([]), true);
     let (tx, _rx) = tokio::sync::watch::channel(ProgressState::Idle);
-    // Common entries consume 19 bytes. Client shared is 13: each layer fits 20
-    // independently, but together they must refuse before finishing extraction.
+    // The common entries take 19 bytes and the client ones 13: each fits a budget of 20 alone,
+    // but together they are refused before extraction finishes.
     let error = prepare_mrpack(&path, &target, false, None, tx, 20, None)
         .await
         .unwrap_err();
@@ -182,8 +182,8 @@ async fn extraction_budget_is_cumulative_across_layers() {
     );
 }
 
-// The observer reads the actual watch channel after every production send, before
-// extraction can coalesce another update. It belongs only to this invocation.
+// Reads the progress channel after every send, before extraction can merge another update.
+// Only this call sees it.
 async fn progress_samples(order: &str, skip: bool, budget: u64) -> Vec<(u64, u64)> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("progress.mrpack");

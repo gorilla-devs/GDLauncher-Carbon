@@ -2,9 +2,10 @@ import type { FETask, FETaskOutcome } from "@gd/core_module/bindings"
 import { extractErrorDisplay } from "../../../utils/rspcErrorText"
 import { waitAddonAttempt } from "./waitAddonAttempt"
 
-/** How many updates of a batch run at once. The core takes several updates of
- * one instance at a time (as 2.0.40's overlapping downloads did); a few keep a
- * long batch quick without sending every lookup and download at once. */
+/**
+ * Updates run at once per batch. The core accepts several per instance; a few
+ * keep long batches quick without flooding lookups and downloads.
+ */
 export const ADDON_UPDATE_CONCURRENCY = 4
 
 export async function updateAddonBatch<T>(
@@ -12,13 +13,12 @@ export async function updateAddonBatch<T>(
   accept: (item: T) => Promise<number>,
   read: (taskId: number) => Promise<FETaskOutcome | null>,
   current: () => boolean,
-  /** `task` is the failed task, when the update got that far. */
+  /** `task`: the failed task, if the update got that far. */
   settled: (item: T, error?: string, task?: FETask) => void,
   wait?: () => Promise<void>,
   options: {
     concurrency?: number
-    /** Called as an update is sent, before its outcome is known. Updates that
-     * never get here never ran. */
+    /** Called when an update is sent. Updates never sent never ran. */
     started?: (item: T) => void
   } = {}
 ) {
@@ -26,9 +26,8 @@ export async function updateAddonBatch<T>(
   let completed = 0
   let abandoned = false
   let next = 0
-  // Each worker sends one update and waits for its own outcome before taking
-  // the next, so at most `concurrency` are in flight and every outcome is
-  // still reported by name.
+  // Each worker sends one update and waits for its outcome, so at most
+  // `concurrency` run and every outcome is reported by name.
   const worker = async () => {
     while (next < items.length) {
       if (!current()) {
@@ -51,7 +50,7 @@ export async function updateAddonBatch<T>(
           failedTask = outcome.task
         }
       } catch (cause) {
-        // The core's sentence, not the rspc payload with its backtrace.
+        // The core's text, not the rspc payload with its backtrace.
         error = extractErrorDisplay(cause)
       }
       if (!current()) {

@@ -50,10 +50,9 @@ pub async fn is_memory_warning_dismissed(db: &carbon_repos::db_exec::Db) -> anyh
     Ok(pref.map(|p| p.value == "true").unwrap_or(false))
 }
 
-/// Returns true if the user has permanently dismissed the confirmation shown
-/// before deleting a world addon. Worlds are the only addon whose deletion
-/// destroys user data irrecoverably, which is why this confirmation exists at
-/// all and why it is not asked for every addon type.
+/// Returns true if the user has turned off the confirmation shown before
+/// deleting a world. A world is the only addon whose deletion loses the
+/// player's own data, so only worlds ask.
 pub async fn is_world_deletion_warning_dismissed(
     db: &carbon_repos::db_exec::Db,
 ) -> anyhow::Result<bool> {

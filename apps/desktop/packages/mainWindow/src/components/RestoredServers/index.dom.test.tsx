@@ -71,8 +71,8 @@ it("tells the user once how many servers came back, then acknowledges", async ()
     "server.acknowledgeRestoredServers"
   ])
 
-  // A refetch that still reads the same count before the acknowledgement
-  // lands does not repeat the toast; the acknowledged 0 ends it.
+  // A refetch with the same count before the acknowledgement lands does not
+  // repeat the toast; the acknowledged 0 ends it.
   setData(2)
   await flush()
   setData(0)

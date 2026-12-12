@@ -95,8 +95,8 @@ pub(super) fn mount() -> axum::Router<App> {
             Ok::<_, Refusal>(Json(serde_json::json!({ "requestId": request.request_id })))
         }))
         .route("/shutdown", post(|State(app): State<App>, Json(request): Json<Request>| async move {
-            // Admission is already frozen and all external owners were absent.
-            // No games are killed. Electron must observe actual core exit after this ACK.
+            // Admission is already frozen and nothing outside the core holds
+            // it. No game is killed; Electron waits for the core to exit after this answer.
             if let Some(purpose) = request.purpose {
                 app.runtime_lifecycle.commit_prepared_shutdown(&request.request_id, purpose).map_err(conflict)?;
             } else {
@@ -338,8 +338,8 @@ mod tests {
         deletion.finish();
     }
 
-    /// Relocation can no longer reach the freezing shutdown path, and the
-    /// rejected request leaves admission open.
+    /// Relocation cannot reach the freezing shutdown path, and a refused
+    /// request leaves admission open.
     #[tokio::test]
     async fn prepare_shutdown_rejects_relocation_purpose_without_freezing() {
         let env = crate::setup_managers_for_test().await;

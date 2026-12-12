@@ -158,14 +158,10 @@ async fn settled(app: &crate::managers::App, id: ServerId) -> ServerState {
     .expect("the install did not end")
 }
 
-/// Two servers, one plain and one from a modpack, as a build without
-/// records (2.0.40) left them: rows only, written here straight into the
-/// database. The next start's backfill writes their records, and the
-/// launcher's own actions then edit them and move the pack into a named
-/// folder. The database is then lost: a fresh one starts on the same
-/// servers folder. Both come back with their settings, folder and pack link,
-/// in the library, and the user is told once. The tests below check each
-/// action's own record write, and servers created by this build.
+/// Two servers, one plain and one from a modpack, with rows only, as builds
+/// without records left them. After the backfill and some edits the database
+/// is lost; on a fresh one both come back with settings, folder and pack link,
+/// and the user is told once.
 #[tokio::test]
 async fn servers_come_back_with_their_settings_folder_and_pack_on_a_fresh_database() {
     let before = crate::setup_managers_for_test().await;
@@ -275,10 +271,9 @@ async fn servers_come_back_with_their_settings_folder_and_pack_on_a_fresh_databa
     assert_eq!(fresh.server_manager().restored_server_count(), 0);
 }
 
-/// A server folder the user copied by hand comes back as a separate server
-/// in its own folder, named after that folder too so the library never
-/// shows two servers that look the same, and a stale or broken record of a
-/// server that still has its row is rewritten from the row, which wins.
+/// A server folder copied by hand comes back as a separate server named after
+/// its folder, and a stale or broken record of a server that still has its
+/// row is rewritten from the row.
 #[tokio::test]
 async fn a_copied_folder_is_a_second_server_and_the_row_wins_over_a_stale_record() {
     let env = crate::setup_managers_for_test().await;
@@ -425,9 +420,8 @@ async fn a_server_whose_folder_could_not_be_removed_does_not_come_back() {
 }
 
 /// When even the record cannot be removed, nothing is deleted, the server
-/// stays usable with a failed install's error still on its tile, and the
-/// error says why and what to do. Once the file can be removed the same
-/// delete goes through.
+/// stays usable with its install error on the tile, and the error says what
+/// to do. Once the file can be removed the same delete goes through.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_record_that_cannot_be_removed_stops_the_delete_before_anything_is_lost() {
@@ -775,9 +769,8 @@ async fn each_settings_change_rewrites_the_record_right_away() {
     assert!(!on_disk().await.favorite);
 }
 
-/// A quit that begins while the first start of this build is still busy
-/// does not stop the backfill: every server keeps a record to come back
-/// from after going back to 2.0.40 and resetting there.
+/// A quit that begins during the first start's backfill does not stop it:
+/// every server still gets a record.
 #[tokio::test]
 async fn the_backfill_still_writes_the_records_once_a_quit_began() {
     let env = crate::setup_managers_for_test().await;
@@ -815,11 +808,9 @@ async fn the_backfill_writes_nothing_while_the_data_folder_moves() {
     assert!(record_on_disk(&root).await.is_some());
 }
 
-/// A data folder on a macOS network share refuses std's F_FULLFSYNC (the SMB
-/// client answers ENOTSUP), so a record flushed that way was never written
-/// there and a reset brought none of its servers back. Records are flushed
-/// through `util::durable`, which falls back to the plain fsync such a share
-/// supports. The test stands in for that share on every platform.
+/// A data folder on a macOS network share refuses F_FULLFSYNC (ENOTSUP), so
+/// records are flushed through `util::durable`, which falls back to a plain
+/// fsync. The test stands in for such a share on every platform.
 #[cfg(unix)]
 #[tokio::test]
 async fn records_are_written_where_the_drive_refuses_a_full_flush() {
@@ -837,9 +828,8 @@ async fn records_are_written_where_the_drive_refuses_a_full_flush() {
     assert!(syncs.synced(&record_path(&root)), "settings change");
 }
 
-/// With "Deletion through Recycle Bin" on, which it is by default, a deleted
-/// server's folder is moved there whole instead of erased: the world is
-/// still in it, and so is the record, so a folder taken back out of the
+/// With "Deletion through Recycle Bin" on (the default), a deleted server's
+/// folder is moved there whole, record included, so a folder restored from the
 /// Recycle Bin is a server again on the next start.
 #[tokio::test]
 async fn a_deleted_server_goes_to_the_recycle_bin_and_comes_back_when_restored() {
@@ -877,10 +867,9 @@ async fn a_deleted_server_goes_to_the_recycle_bin_and_comes_back_when_restored()
     assert!(root.join("server").join("world.dat").exists());
 }
 
-/// A Recycle Bin that refuses the folder (a drive without one, a folder the
-/// user may not move) deletes nothing: the server stays listed and usable
-/// with a failed install's error still on its tile, the error says what to
-/// do, and the same delete goes through once the setting is off.
+/// A Recycle Bin that refuses the folder deletes nothing: the server stays
+/// listed and usable, the error says what to do, and the same delete goes
+/// through once the setting is off.
 #[tokio::test]
 async fn a_recycle_bin_that_refuses_the_folder_leaves_the_server_as_it_was() {
     let env = crate::setup_managers_for_test().await;

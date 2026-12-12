@@ -38,7 +38,7 @@ interface VersionTarget {
   id?: number
   name?: string
   iconRevision?: string | number | null
-  /** The instance's world the addon installs into, for a data pack. */
+  /** The world a data pack installs into. */
   world?: string
 }
 
@@ -62,8 +62,7 @@ export interface VersionRowTypeData {
   status: string
   mainThumbnail?: string
   serverPackFileId?: string | null
-  /** Modrinth only: whether the version is a data pack build rather than a
-   *  mod jar of the same project. */
+  /** Modrinth only: a data pack build rather than a mod jar. */
   datapackBuild?: boolean
 }
 
@@ -79,14 +78,14 @@ interface InfiniteQueryType {
   targetError: unknown
   retryTarget: () => Promise<void>
   defaults: TargetScope | undefined
-  /** The target's own filters while they are what the list is filtered by,
-   *  so an empty list can say what it was filtered by. Undefined when
-   *  nothing filters it or the user chose the filters (Override). */
+  /**
+   * The target's filters while they apply, so an empty list can name them.
+   * Undefined when nothing filters or Override is on.
+   */
   targetFilters: TargetScope | undefined
   overrideEnabled: boolean
   setOverrideEnabled: (enabled: boolean) => void
-  /** Turns Override on and clears both filters: the way out of a list the
-   *  target's filters left empty. */
+  /** Turns Override on and clears both filters. */
   showAllVersions: () => void
   setQuery: (_newValue: Partial<VersionsQuery>) => void
   allRows: () => VersionRowTypeData[]
@@ -100,9 +99,9 @@ interface Props {
   modId: string
   initialQuery?: Partial<VersionsQuery>
   addonType?: FEUnifiedSearchType
-  /** The loaders the addon's project declares, once its page has loaded. */
+  /** Loaders the project declares, once loaded. */
   supportedModloaders?: readonly string[]
-  /** The Minecraft versions the addon's project declares, once loaded. */
+  /** Game versions the project declares, once loaded. */
   supportedGameVersions?: readonly string[]
 }
 
@@ -124,8 +123,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
   const searchContext = useSearchContext()
   const [ref, setRef] = createSignal<VirtualizerHandle | null>(null)
 
-  /** The target scope this page's versions must be filtered by, once known.
-   *  Gates the query below — see `enabled`. */
+  /** The scope the list is filtered by, once known. Gates the query. */
   const [scope, setScope] = createSignal<TargetScope | undefined>(undefined)
   const [defaults, setDefaults] = createSignal<TargetScope>()
   const [targetDetails, setTargetDetails] = createSignal<VersionTarget>()
@@ -137,8 +135,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
   let resolutionIdentity: string | undefined
   let selectedTarget: string | undefined
   let defaultsResetPending = false
-  /** What the current resolution read off its target, so the defaults can
-   *  follow the addon's declared support when it arrives later. */
+  /** What the last resolution read, so defaults can follow late addon support. */
   let settled:
     | {
         owner: number
@@ -180,10 +177,8 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
       serverId,
       mode,
       key,
-      // Only what changes the scope. The addon's type arrives with its
-      // project after the target resolves, and an undefined-to-"mod" change
-      // must not resolve the target again and fetch the list a second time.
-      // A page without a target is unscoped whatever the type.
+      // Only what changes the scope: the addon type arrives later with the
+      // project and must not trigger a second resolution and fetch.
       identity: JSON.stringify([
         key,
         props.modId,
@@ -192,7 +187,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
       ])
     }
   })
-  // Known once the project is: only it says whether it has data pack builds.
+  // Known once the project is, which says whether it has data pack builds.
   const world = createMemo(() =>
     worldTargetName(
       selection().instanceId,
@@ -201,8 +196,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
       searchContext?.searchQuery().projectType
     )
   )
-  // The addon type of the search the page was opened from: only a data pack
-  // search lists the data pack builds of a project that is more than one.
+  // Only a data pack search lists the data pack builds of a mixed project.
   const searched = () => searchContext?.searchQuery().projectType
   const targetReady = () =>
     active &&
@@ -218,13 +212,13 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
   })
 
   const infiniteQuery = createInfiniteQuery(() => {
-    // The key and every continuation use one immutable request snapshot.
+    // The key and every page use one frozen request.
     const modId = props.modId
     const modplatform = props.modplatform
     const pageSize = versionsQuery.pageSize
     const filters = scope()
     return {
-      // Target/default and deliberate filter scopes have distinct cache entries.
+      // Default and user-chosen filters get separate cache entries.
       queryKey: [
         "modplatforms.versions",
         modId,
@@ -335,7 +329,6 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
       initialPageParam: 0,
       getNextPageParam: (lastPage, _allPages) => {
         if (modplatform === "modrinth") {
-          // Modrinth returns all versions in a single request, no pagination
           return null
         }
 
@@ -345,7 +338,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
 
         return (hasNextPage && index + pageSize) || null
       },
-      // Resolve the current target before exposing an installable version list.
+      // Wait for the target before showing an installable list.
       enabled: !!modId && targetReady() && filters !== undefined
     }
   })
@@ -380,18 +373,18 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
     searchContext?.setSelectedServerId(serverId)
     if (!retry && identity === resolutionIdentity) return Promise.resolve()
     const targetChanged = selectedTarget !== key
-    // The selected target owes restoration across superseding lookups.
+    // Defaults are restored even if this lookup is superseded.
     if (targetChanged) defaultsResetPending = true
     selectedTarget = key
     resolutionIdentity = identity
     const owner = ++generation
     return untrack(async () => {
-      // A new target must not retain an installable old list while resolving.
+      // Do not keep the old target's list while resolving.
       setSettledGeneration(0)
       setScope(undefined)
       setTargetDetails(undefined)
       setTargetError(undefined)
-      // Even an unsettled visit to another target retires deliberate filters.
+      // Leaving the target drops user filters, even if it never settles.
       if (targetChanged) setOverrideEnabled(false)
       const applyScope = (
         facts: TargetFacts,
@@ -428,7 +421,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
             name: details?.name,
             iconRevision: details?.iconRevision
           })
-          // User overrides survive repeat resolution of the same defaults.
+          // User filters survive re-resolving the same defaults.
           setScope(
             Object.freeze({
               modLoaderType: versionsQuery.modLoaderType,
@@ -436,7 +429,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
             })
           )
           defaultsResetPending = false
-          // Admission is published only after current defaults and filters.
+          // Only after defaults and filters are set.
           setSettledGeneration(owner)
         })
       }
@@ -447,8 +440,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
         )
       try {
         if (target.kind === "none" || mode === "none") {
-          // Nothing to scope by: no target, or a modpack, which installs as
-          // a new instance or server whatever is selected.
+          // No target, or a modpack, which installs as a new target.
           applyScope({})
         } else if (instanceId !== undefined) {
           const details = await rspcContext.client.query([
@@ -456,9 +448,8 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
             instanceId
           ])
           if (!details) throw unreadable()
-          // A game version that is not known yet (a modpack whose first
-          // install did not finish) filters nothing, as in 2.0.40. Retry
-          // could not produce one.
+          // A modpack whose first install did not finish has no game version
+          // yet: filter nothing.
           applyScope(
             {
               loader: details.modloaders[0]?.type_,
@@ -487,8 +478,8 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
           identity !== selection().identity
         )
           return
-        // A known target whose defaults failed to resolve cannot authorize
-        // an unfiltered list. Its existing error UI owns the retry instead.
+        // A known target without defaults must not show an unfiltered list;
+        // its error UI offers the retry.
         setTargetError(error)
       }
     })
@@ -498,11 +489,9 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
     void resolveTarget()
   })
 
-  // The addon's declared loaders and game versions arrive with its project,
-  // usually after the target resolved, and with them whether a world in the
-  // link is its target. Settle the defaults they change for the same target
-  // without resolving it again: an unchanged scope keeps its list and its
-  // single request.
+  // The addon's declared support arrives with its project, usually after the
+  // target resolved. Update the defaults without resolving again; an
+  // unchanged scope keeps its list.
   createEffect(
     on(
       [support, world, searched],
@@ -525,7 +514,7 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
         )
         const previous = defaults()
         if (previous && sameScope(previous, next)) return
-        // Changed defaults replace the filters, as a new resolution does.
+        // Changed defaults replace the filters.
         batch(() => {
           setVersionsQuery(next)
           setOverrideEnabled(last.kind === "none")
@@ -553,10 +542,8 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
       return versionsQuery
     },
     get isLoading() {
-      // An unresolved scope means the query is deliberately not running yet
-      // (see `enabled`). Reporting "not loading" there would flash
-      // "no versions found" over a list that is about to arrive — the
-      // Versions tab picks its skeleton off exactly this flag.
+      // The query waits for the scope; reporting "not loading" then would
+      // flash "no versions found" in the Versions tab.
       return (
         !targetError() &&
         (!targetReady() || scope() === undefined || infiniteQuery.isLoading)
@@ -605,8 +592,8 @@ const InfiniteScrollVersionsQueryWrapper = (props: Props) => {
       return targetReady() && overrideEnabled()
     },
     get setQuery() {
-      // Capture authority when a caller obtains its handler. A retained handler
-      // from a pending/previous target cannot acquire a later target's authority.
+      // Bound to the target current when the handler is taken, so an old
+      // handler cannot change a later target's filters.
       const owner = settledGeneration(),
         identity = selection().identity
       return (newValue: Partial<VersionsQuery>) => {

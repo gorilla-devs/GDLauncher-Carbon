@@ -28,8 +28,7 @@ pub enum WorldRefusal {
     /// The world holds another entry under the data pack's file name.
     #[error("This world already contains that datapack filename; existing content was retained")]
     NameTaken { filename: String },
-    /// The row asked for is not one of the instance's world data packs
-    /// (any more).
+    /// The row asked for is no longer one of the instance's world data packs.
     #[error("This data pack is no longer in the world. Refresh the world list and try again")]
     PackGone,
     /// What is on disk is not the entry the world list showed.
@@ -347,7 +346,7 @@ mod tests {
         assert_eq!(causes[0]["code"], "DATAPACK_NAME_TAKEN");
         assert_eq!(causes[0]["data"], json!({ "filename": "pack.zip" }));
 
-        // An error without a code is the line alone, as before.
+        // An error without a code is the line alone.
         let plain = flattened(&anyhow::anyhow!("disk full").context("Could not publish"));
         let causes = sent(&plain);
         assert_eq!(causes[0]["display"], "Could not publish: disk full");

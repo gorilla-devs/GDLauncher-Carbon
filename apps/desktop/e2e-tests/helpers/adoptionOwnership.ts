@@ -34,7 +34,7 @@ export async function leaveOwnedGameRunning<A, T>(
   await deps.verifySurvival(game)
   return game
 }
-/** Bound the entire close adapter; only its confirmed return authorizes deletion. */
+/** Times out the whole close; only a close that returns allows deletion. */
 async function confirmedClose<A>(
   app: A,
   close: (app: A) => Promise<void>,

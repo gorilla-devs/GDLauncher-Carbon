@@ -41,8 +41,8 @@ const modrinthHybrid = {
 }
 const curseforgeDatapack = { type: "datapack", loaders: [] }
 const plainMod = { type: "mod", loaders: ["fabric"] }
-// Modrinth types these "mod" too, and no mod loader runs them. They are data
-// packs only where data packs are what is searched.
+// Modrinth types these "mod" too, but no loader runs them: data packs only in
+// a data pack search.
 const resourceAndDataPack = { type: "mod", loaders: ["datapack", "minecraft"] }
 const pluginAndDataPack = {
   type: "mod",
@@ -59,8 +59,7 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-/** The instances the picker lists for `addon` in a search showing `searched`
- *  (none: outside a search). */
+/** Instances the picker lists for `addon` in a search for `searched` (none: no search). */
 function listed(addon: () => any, searched?: () => string | undefined) {
   let names: () => string[] = () => []
   const context = searched

@@ -1,4 +1,4 @@
-//! Serialized local account publication. No provider operations belong under this gate.
+//! One lock for saving accounts locally. No provider call runs under it.
 use super::*;
 use carbon_repos::db_exec::Db;
 #[derive(Default)]
@@ -210,8 +210,8 @@ impl Publication {
         }
         Ok(())
     }
-    /// Progress callbacks and terminal callbacks use the exact same admitted task.
-    /// No refresh-map/status guard is retained across database publication.
+    /// Progress and final callbacks act only on the task named by `ticket`.
+    /// No refresh map or status lock is held while the account is saved.
     pub async fn complete_refresh(
         &self,
         db: &Db,
@@ -287,7 +287,7 @@ impl Publication {
             Err(_) => state.schedule.failed(&ticket.uuid, Instant::now()),
             _ => {}
         }
-        // Removal only follows the matched task, while retaining publication ownership.
+        // Remove only the matched task, still under the gate.
         state.refreshing.remove(&ticket.uuid);
         invalidate(None);
         result
@@ -712,12 +712,8 @@ pub(super) mod publication_tests {
             }
         }
     }
-    /// Microsoft renewed the sign-in, and Xbox or Minecraft then refused
-    /// the account (an Xbox code, the game not owned, no game profile). The
-    /// saved sign-in is still good: it is kept, so the account works again
-    /// without a new sign-in once the refusal is lifted, and the refresh is
-    /// tried again only once an hour so a lasting refusal is not asked about
-    /// every few minutes.
+    /// Microsoft renewed the sign-in and Xbox or Minecraft refused the account:
+    /// the sign-in is kept and the refresh waits an hour before trying again.
     #[tokio::test]
     async fn a_refusal_by_xbox_or_minecraft_keeps_the_saved_sign_in() {
         use crate::managers::account::api::XboxError;

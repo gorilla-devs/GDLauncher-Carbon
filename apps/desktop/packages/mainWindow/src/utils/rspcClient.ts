@@ -167,10 +167,9 @@ function showDedupedErrorToast(display: string, source: "query" | "mutation") {
 // Global error handler shared by every query and mutation cache entry
 // ---------------------------------------------------------------------------
 
-// How this handler presents each coded cause in GLOBALLY_PRESENTED. Keyed by
-// that table; with the refusals worded below, a code is presented here
-// exactly when a mutation's own failure toast (mutationErrorToast.ts) stays
-// quiet for it.
+// How this handler presents each coded cause in GLOBALLY_PRESENTED. With the
+// refusals worded below, these are the codes a mutation's own failure toast
+// (mutationErrorToast.ts) stays quiet for.
 const globalPresenters: Record<
   GloballyPresentedCode,
   (
@@ -277,13 +276,10 @@ function logRspcError(error: Error, parsed: ParsedRspcError | undefined) {
   console.error("RSPC error:", error)
 }
 
-// Exported for unit testing (see rspcClient.test.ts) — not meant to be
-// called from application code, which reaches this only through the
-// QueryCache/MutationCache `onError` wiring below. `localToast` is set for a
-// mutation that shows its own failure toast (see mutationErrorToast.ts): the
-// plain cause is then left to that toast, and only the codes this handler
-// presents itself are handled here. `input` is what a refused mutation was
-// sent with, and `sendAgain` sends it once more as it was.
+// Exported for tests; app code reaches it through the cache `onError` wiring
+// below. `localToast` marks a mutation with its own failure toast
+// (mutationErrorToast.ts): only the codes presented here are handled then.
+// `input` is what a refused mutation was sent with; `sendAgain` resends it.
 export function handleGlobalError(
   error: Error,
   source: "query" | "mutation",
@@ -296,9 +292,7 @@ export function handleGlobalError(
   const errorCode = errorCause?.code
 
   // A theme error is an author's typo, not a bug: one warning with the
-  // detail, no backtrace, no toast (the theme code shows its own translated
-  // one). Nothing picks up a renderer console.error today; theme errors stay
-  // off it so a future renderer SDK or console capture won't count them.
+  // detail, no backtrace and no toast (the theme code shows its own).
   if (errorCode?.startsWith("THEME_")) {
     console.warn("Theme error:", errorCause?.display ?? error.message)
     return
@@ -323,9 +317,7 @@ export function handleGlobalError(
     return
   }
 
-  // Already confirmed by the checks below — read the value straight off
-  // `parsed` instead of re-running `extractErrorDisplay` (which would just
-  // re-parse `error.message` a second time for the same result).
+  // The checks above parsed the error already, so read the text off `parsed`.
   const display = parsed.cause?.[0]?.display ?? parsed.display
   if (display) {
     showDedupedErrorToast(display, source)
@@ -585,8 +577,8 @@ export default function initRspc(_port: number, _apiToken: string) {
       if (refreshRunning || disposed || !connected) return
       refreshRunning = true
       try {
-        // An open during a previous refresh queues one newest-gap follow-up.
-        // A disconnected owner waits for the next successful open.
+        // A reconnect during a refresh queues one more refresh after it.
+        // While disconnected, the next successful open catches up instead.
         while (refreshPending && connected && !disposed) {
           refreshPending = false
           try {

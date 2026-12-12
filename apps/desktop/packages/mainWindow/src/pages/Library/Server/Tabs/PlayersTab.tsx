@@ -35,7 +35,7 @@ const PlayersTab = () => {
   const params = useParams<{ id: string }>()
   const serverId = () => parseInt(params.id, 10)
   const routeData = useServerData()
-  // A running server gives a new operator its own level and takes no other.
+  // A running server gives a new operator its own level only.
   const isRunning = () =>
     routeData.serverDetails.data?.state?.status === "running"
 
@@ -66,7 +66,7 @@ const PlayersTab = () => {
     queryKey: ["server.getBannedIps", serverId()]
   }))
 
-  // The list counts only while the server's own `white-list` property is on.
+  // The list applies only while the `white-list` property is on.
   const propertiesQuery = rspc.createQuery(() => ({
     queryKey: ["server.getServerProperties", serverId()]
   }))
@@ -115,7 +115,7 @@ const PlayersTab = () => {
         enabled
       })
     } finally {
-      // Also after a refusal: the switch shows what the server has.
+      // Also after a refusal, so the switch shows the server's value.
       propertiesQuery.refetch()
     }
   }
@@ -451,7 +451,7 @@ interface PlayerListProps {
 }
 
 const PlayerList = (props: PlayerListProps) => {
-  // The player below moves up under the pointer once one is removed.
+  // Rows move up under the pointer after a removal.
   const removals = createDeleteGuard()
   const remove = removals.press((id: string) => props.onRemove(id))
   return (

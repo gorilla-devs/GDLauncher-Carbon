@@ -54,7 +54,7 @@ describe("a Windows copy the installer installed", () => {
   })
   it("is not one unpacked from the ZIP, which has no uninstaller", async () => {
     expect(await installedOnWindows(await program())).toBe(false)
-    // Another program's uninstaller in the same folder is not this one's.
+    // Another program's uninstaller in the same folder does not count.
     expect(await installedOnWindows(await program("Uninstall Other.exe"))).toBe(
       false
     )

@@ -9,10 +9,7 @@ interface Data {
   returnPath?: string
 }
 
-/**
- * The path without the `m[n]` entries that name the open modals: all of them
- * are closed on the way to the sign-in page, so none is open on the return.
- */
+/** Drops the `m[n]` modal params, since all modals close on the way to sign-in. */
 function withoutModalParams(path: string): string {
   const [pathname, search = ""] = path.split("?")
   const params = new URLSearchParams(search)
@@ -34,8 +31,7 @@ function RequiresGdlAccountModal(props: ModalProps) {
     navigator.navigate(
       `/?addGdlAccount=true&returnTo=${encodeURIComponent(returnTo)}`
     )
-    // The page under the dialogs is being left for the sign-in page, so a
-    // dialog this one was opened from must not stay open over it.
+    // Leaving for the sign-in page, so no dialog may stay open over it.
     modalsContext?.closeAllModals()
   }
 

@@ -1,47 +1,21 @@
-//! Publishes complete private files at their final path.
+//! Puts complete private files at their final path, covering what tempfile's
+//! rename-based persist misses:
 //!
-//! Every publication in the core goes through here, so three gaps in
-//! tempfile's rename-based persist are handled in one place:
-//!
-//! - Windows: tempfile passes plain paths to `SetFileAttributesW` and
-//!   `MoveFileExW`. The core has no `longPathAware` manifest, so those calls
-//!   stop at MAX_PATH (259 characters), while std, which 2.0.40 used for
-//!   these moves, adds the `\\?\` prefix itself. [`long_path`] does the same
-//!   before tempfile sees a path.
-//! - Volumes without a no-replace rename: on macOS `renameatx_np(RENAME_EXCL)`
-//!   returns ENOTSUP on exFAT, FAT, NTFS, SMB and NFS, and tempfile only
-//!   falls back on EINVAL/ENOSYS; on Linux tempfile's hard-link fallback
-//!   fails with EPERM or ENOSYS where links are missing too (vboxsf, older
-//!   FUSE). [`persist_noclobber`] and [`move_noclobber`] then check the
+//! - Windows long paths: tempfile passes plain paths to `SetFileAttributesW`
+//!   and `MoveFileExW`, which stop at MAX_PATH without a `longPathAware`
+//!   manifest. [`long_path`] adds the `\\?\` prefix first, as std does.
+//! - Volumes without a no-replace rename (macOS `RENAME_EXCL` gives ENOTSUP on
+//!   exFAT, FAT, NTFS, SMB and NFS; Linux vboxsf and older FUSE have no hard
+//!   links either): [`persist_noclobber`] and [`move_noclobber`] check the
 //!   destination, hard-link, and as a last resort rename.
-//! - Moves across volumes (an instances or mods folder junctioned or linked
-//!   to another drive): [`move_noclobber`] copies into a private file next to
-//!   the destination and publishes that copy without replacing anything.
-//!   Async callers use [`move_noclobber_async`] and
-//!   [`persist_noclobber_async`], which keep that copy off the runtime.
-//!   The copy gets its source's mode, except on a volume that decides modes
-//!   itself (all files owned by one fixed account, or no modes at all);
-//!   callers that make their own private copies use [`copy_mode`] for that.
-//! - Windows file attributes: tempfile's persist marks the file it moves
-//!   NORMAL first, and TEMPORARY again when the move fails. That suits the
-//!   private files it created, but not a user's file, so [`move_noclobber`]
-//!   and [`rename_noclobber`] call `MoveFileExW` themselves there, which
-//!   leaves attributes alone as 2.0.40's renames did. A replacing persist
-//!   refused with Access denied (a destination another program holds open
-//!   with delete sharing, such as a scanner) gets std's rename, which retries
-//!   with POSIX semantics.
-//! - Windows folder renames: a folder can't be renamed while a file in it is
-//!   open, and antivirus or the indexer opens freshly written files for a
-//!   moment, so [`rename_dir`] and [`rename_dir_noclobber`] retry that
-//!   refusal briefly.
-//! - Windows file moves: some virus scanners and backup agents open each
-//!   new or renamed file for a moment without delete sharing, which refuses
-//!   its move. [`move_new_file_noclobber`], [`rename_new_file_noclobber`]
-//!   and [`persist_new_file_noclobber`] wait that out for about five
-//!   seconds, sleeping between tries.
-//!
-//! Callers keep their original paths for records, comparisons and messages;
-//! only the paths handed to tempfile change form.
+//! - Moves across volumes: [`move_noclobber`] copies into a private file next
+//!   to the destination and publishes that (see [`copy_mode`]).
+//! - Windows file attributes: tempfile marks the file NORMAL, and TEMPORARY
+//!   again on failure, so [`move_noclobber`] and [`rename_noclobber`] call
+//!   `MoveFileExW` themselves to leave a user's file alone.
+//! - Windows scanners and indexers briefly open new files: folder renames
+//!   ([`rename_dir`], [`rename_dir_noclobber`]) and new file moves
+//!   ([`move_new_file_noclobber`] and friends) retry for a few seconds.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -53,12 +27,11 @@ const TEMP_NAME_ROOM: usize = 16;
 
 /// `path` in a form that tempfile's raw Win32 calls accept past MAX_PATH.
 ///
-/// On Windows a path of 248 UTF-16 units or more (std's own threshold) is
-/// made absolute with `GetFullPathNameW`, which turns `/` into `\`, resolves
-/// `.` and `..` and strips trailing dots and spaces, and then gets the `\\?\`
-/// (or `\\?\UNC\`) prefix. Shorter and already verbatim paths come back
-/// unchanged, so they behave exactly as before. Other platforms always get
-/// `path` back unchanged.
+/// On Windows a path of 248 UTF-16 units or more (std's threshold) is made
+/// absolute with `GetFullPathNameW` (which turns `/` into `\`, resolves `.`
+/// and `..` and strips trailing dots and spaces) and gets the `\\?\` or
+/// `\\?\UNC\` prefix. Shorter and verbatim paths, and every path on other
+/// platforms, come back unchanged.
 pub fn long_path(path: &Path) -> PathBuf {
     long_path_with_room(path, 0)
 }
@@ -226,12 +199,11 @@ fn replace(path: TempPath, destination: &Path) -> Result<(), Failed> {
 #[cfg(windows)]
 const ACCESS_DENIED: i32 = 5;
 
-/// A replacing `MoveFileExW` refused with Access denied, as it is when the
-/// destination is open in another program that allows deleting it (a
-/// scanner or the indexer): std's rename retries that with POSIX semantics,
-/// which replaces such a file. tempfile marked the private file TEMPORARY
-/// again when its move failed, so that goes first; a published record is an
-/// ordinary file. Any failure here reports the original refusal.
+/// A replacing `MoveFileExW` refused with Access denied, as when another
+/// program has the destination open with delete sharing (a scanner, the
+/// indexer): std's rename retries with POSIX semantics, which can replace it.
+/// The TEMPORARY attribute tempfile set on failure is cleared first. Any
+/// failure here reports the original refusal.
 #[cfg(windows)]
 fn replace_posix(path: TempPath, destination: &Path, denied: io::Error) -> Result<(), Failed> {
     if win::set_normal(&path).is_err() {
@@ -387,12 +359,10 @@ pub fn persist_new_file_noclobber(file: NamedTempFile, destination: &Path) -> io
 /// Renames a folder the setup owns (`.setup`, its staging or a download in
 /// progress, a retired or replacement setup), as `tokio::fs::rename` does.
 ///
-/// Windows refuses to rename a folder while a file anywhere in it is open,
-/// and antivirus or the search indexer opens freshly written files for a
-/// moment. A refusal there (Access denied, or a sharing violation) is tried
-/// again for about two seconds, so a scan doesn't fail a setup or, before
-/// its record is saved, cost a whole download. A refusal that lasts is
-/// reported as it was. Other platforms rename once.
+/// Windows refuses to rename a folder while a file in it is open, and
+/// antivirus or the indexer opens new files for a moment, so that refusal is
+/// retried for about two seconds before it is reported. Other platforms
+/// rename once.
 pub async fn rename_dir(from: &Path, to: &Path) -> io::Result<()> {
     let (from, to) = (from.to_owned(), to.to_owned());
     retry_while_busy(
@@ -480,18 +450,14 @@ fn no_replace(path: TempPath, destination: &Path) -> Result<(), Failed> {
     Err((error, path))
 }
 
-/// Errors that mean the volume cannot publish without replacing, rather than
-/// that this publication is refused:
+/// Errors that mean the volume cannot move without replacing, rather than that
+/// this move is refused:
 /// - ENOTSUP or EOPNOTSUPP (45 and 102 on Apple platforms, both 95 on
 ///   Linux): macOS `renameatx_np(RENAME_EXCL)` on exFAT, FAT, NTFS, SMB, NFS;
-/// - EPERM, ENOSYS or EINVAL: tempfile already turned the EINVAL of an
-///   unsupported `renameat2(RENAME_NOREPLACE)` into a hard link, and the
-///   volume has no hard links either (vboxsf answers EPERM, FUSE without a
-///   link handler ENOSYS).
+/// - EPERM, ENOSYS or EINVAL: no `renameat2(RENAME_NOREPLACE)` and no hard
+///   links either (vboxsf answers EPERM, FUSE without a link handler ENOSYS).
 ///
-/// [`link_or_rename`] still refuses an occupied destination first, and a
-/// real permission problem fails its overwriting rename the same way, so
-/// treating these as a missing capability never replaces anything.
+/// [`link_or_rename`] still refuses an occupied destination first.
 #[cfg(unix)]
 fn no_replace_unsupported(error: &io::Error) -> bool {
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -505,10 +471,9 @@ fn no_replace_unsupported(error: &io::Error) -> bool {
 
 pub(crate) use carbon_rt_path::crosses_devices;
 
-/// No-replace publication on a volume that cannot rename without replacing.
-/// Callers hold the instance gate (natives their cache mutex), so only
-/// outside writers can race the existence check; 2.0.40's plain rename
-/// accepted the same race.
+/// No-replace move on a volume that cannot rename without replacing. Callers
+/// hold the instance gate (natives their cache mutex), so only outside writers
+/// can race the existence check.
 #[cfg(unix)]
 fn link_or_rename(path: TempPath, destination: &Path) -> Result<(), Failed> {
     if destination.symlink_metadata().is_ok() {
@@ -584,13 +549,11 @@ fn copy_noclobber(source: &Path, destination: &Path, cross_device: io::Error) ->
 
 /// Gives a private copy (`file`, to be published at `destination`) its
 /// source's mode, as a rename would keep it. A volume whose files all belong
-/// to one fixed account (FAT, exFAT or an SMB share mounted without `uid=`,
-/// a VirtualBox shared folder) refuses this with EPERM even on a file just
-/// created, because the caller does not own it; volumes without modes
-/// answer ENOTSUP or EOPNOTSUPP. On those volumes the mount decides every
-/// file's mode, so the copy is published with that mode, as 2.0.40 wrote
-/// addons and pack files there without changing any mode. Any other failure
-/// is returned, and the caller drops the copy.
+/// to one fixed account (FAT, exFAT, an SMB share mounted without `uid=`, a
+/// VirtualBox shared folder) refuses this with EPERM, and volumes without
+/// modes answer ENOTSUP or EOPNOTSUPP; there the mount decides the mode and
+/// the copy keeps it. Any other failure is returned, and the caller drops the
+/// copy.
 #[cfg(unix)]
 pub(crate) fn copy_mode(
     file: &std::fs::File,
@@ -923,9 +886,8 @@ mod tests {
     }
 
     /// Linux volumes with neither RENAME_NOREPLACE nor hard links (vboxsf,
-    /// older FUSE, some network mounts): tempfile reports its hard link's
-    /// EPERM or ENOSYS. 2.0.40's plain rename worked there, so publication
-    /// does too, and still never replaces.
+    /// older FUSE, some network mounts): tempfile reports its hard link's EPERM
+    /// or ENOSYS, and the move still works without replacing anything.
     #[cfg(unix)]
     #[test]
     fn volumes_without_links_still_publish_without_replacing() {
@@ -1032,10 +994,9 @@ mod tests {
         assert!(leftovers(&mods).is_empty());
     }
 
-    /// A move onto a macOS network share, which refuses std's F_FULLFSYNC,
-    /// still lands: the copy is synced through `util::durable`, which falls
-    /// back to the plain fsync the share supports. The test stands in for
-    /// that share on every platform.
+    /// A move onto a macOS network share, which refuses F_FULLFSYNC, still
+    /// lands: `util::durable` falls back to a plain fsync. The test stands in
+    /// for that share on every platform.
     #[cfg(unix)]
     #[test]
     fn cross_device_move_lands_on_a_drive_that_refuses_a_full_flush() {
@@ -1055,11 +1016,10 @@ mod tests {
         assert!(leftovers(tmp.path()).is_empty());
     }
 
-    /// A drive whose files all belong to one fixed account (FAT, exFAT or an
-    /// SMB share mounted without `uid=`) refuses to change the mode of a copy
-    /// with EPERM, and a drive without modes answers ENOTSUP or EOPNOTSUPP.
-    /// The copy lands anyway with the mode the drive gives it, as 2.0.40's
-    /// downloads into such a folder did.
+    /// A drive whose files all belong to one fixed account (FAT, exFAT, an SMB
+    /// share mounted without `uid=`) refuses to change a copy's mode with
+    /// EPERM, and a drive without modes answers ENOTSUP or EOPNOTSUPP. The copy
+    /// lands anyway with the mode the drive gives it.
     #[cfg(unix)]
     #[test]
     fn cross_device_move_lands_on_a_drive_that_keeps_its_own_modes() {
@@ -1261,9 +1221,9 @@ mod tests {
         assert!(leftovers(tmp.path()).is_empty());
     }
 
-    /// A folder that antivirus holds busy for a moment is renamed once it
-    /// lets go; one held for longer than about two seconds fails as before,
-    /// and any other failure fails at once.
+    /// A folder antivirus holds busy for a moment is renamed once it lets go;
+    /// one held longer than about two seconds fails, and any other failure
+    /// fails at once.
     #[tokio::test(start_paused = true)]
     async fn rename_dir_waits_out_a_busy_folder() {
         use super::fault::SHARING_VIOLATION;
@@ -1375,10 +1335,9 @@ mod tests {
         assert!(from.join("other").is_dir());
     }
 
-    /// A new file a scanner holds for a moment is moved once it lets go,
-    /// from async code and from the blocking pool; one held for longer than
-    /// about five seconds fails as before, and an occupied destination is
-    /// answered at once.
+    /// A new file a scanner holds for a moment is moved once it lets go, from
+    /// async code and from the blocking pool; one held longer than about five
+    /// seconds fails, and an occupied destination is answered at once.
     #[tokio::test(start_paused = true)]
     async fn a_new_file_held_for_a_moment_is_moved_once_let_go() {
         use super::fault::SHARING_VIOLATION;

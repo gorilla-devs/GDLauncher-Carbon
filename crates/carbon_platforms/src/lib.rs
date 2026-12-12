@@ -35,9 +35,8 @@ impl TryFrom<i32> for ModChannel {
     type Error = anyhow::Error;
 
     fn try_from(value: i32) -> Result<Self, Self::Error> {
-        // Must invert `ModChannel::from(..) as i32` (the cache's stored form), so
-        // this maps the enum discriminants directly rather than indexing `all()`,
-        // whose display order (stable-first) is the reverse of the discriminants.
+        // Inverts `ModChannel::from(..) as i32` (the cache's stored form), so this
+        // maps discriminants directly; `all()` lists them in the reverse order.
         match value {
             x if x == Self::Alpha as i32 => Ok(Self::Alpha),
             x if x == Self::Beta as i32 => Ok(Self::Beta),
@@ -275,10 +274,9 @@ mod test {
     fn mod_channel_i32_round_trips_by_discriminant() {
         use super::ModChannel;
 
-        // The metadata cache persists a channel as `ModChannel::from(..) as i32`
-        // and reads it back with `ModChannel::try_from`. Decoding must invert the
-        // stored discriminant, otherwise a stable release reads back as alpha (and
-        // vice-versa) and the update gate mis-classifies it.
+        // The metadata cache stores `ModChannel::from(..) as i32` and reads it back
+        // with `ModChannel::try_from`. A wrong mapping would read stable as alpha
+        // and confuse the update check.
         for channel in [ModChannel::Alpha, ModChannel::Beta, ModChannel::Stable] {
             let stored = channel as i32;
             assert_eq!(

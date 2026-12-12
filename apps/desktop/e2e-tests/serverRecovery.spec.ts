@@ -1,32 +1,8 @@
 /**
- * Server process markers an earlier session left behind never lock a server.
- *
- * `.gdl_server.pid` records the JVM of a running server. A crash, a power
- * loss, a forced reboot or (on Windows) closing 2.0.40 with a server up
- * leaves it behind. The core used to keep it for as long as any process held
- * that PID, show the server as Stopped and refuse Start, Delete, Repair and
- * every edit with "restart the launcher", which did not help.
- *
- * 1. **Reused PID.** A marker whose PID now belongs to a process that is not
- *    Java (here the test runner itself) is removed at startup, as 2.0.40
- *    did, and Start goes ahead: it reaches the EULA dialog of the unprepared
- *    server instead of a refusal.
- * 2. **Left running (Linux).** A marker naming a live JVM (a copy of `sleep`
- *    named `java`, with the exact boot/ticks identity the core records) shows
- *    the server as running from a previous session, says the console is
- *    unavailable, and Stop ends that process and clears the marker, so the
- *    server reads Stopped again without a restart. On Windows the same Stop
- *    is a confirmed Force stop and on macOS the identity is an epoch start
- *    time; the core's unit and integration tests cover both rules.
- * 3. **Ends on its own (Linux).** The same server whose JVM then exits
- *    without the launcher (stopped in-game, a crash, Task Manager) reads
- *    Stopped again within seconds and its marker is gone, with no click.
- *
- * Servers are seeded straight into `gdl_conf.db` between two launches: the
- * first launch logs in and creates the database, the second one finds the
- * server and its marker, as an upgrade would.
- *
- * Own harness per test: each closes and relaunches the app.
+ * A `.gdl_server.pid` left by an earlier session never locks a server: a
+ * marker for a non-Java PID is removed at startup; on Linux a marker naming a
+ * live JVM shows the server running, Stop ends it, and its own exit reads
+ * Stopped.
  */
 
 import { spawn, type ChildProcess } from "node:child_process"
@@ -52,7 +28,7 @@ import { isPidAlive } from "./helpers/processes.js"
 const SERVER_PID_FILE = ".gdl_server.pid"
 const STOP_TIMEOUT = 45_000
 
-/** Anchors on the server page (`pages/Library/Server`). */
+/** Test ids on the server page (`pages/Library/Server`). */
 const SERVER_IDS = {
   statusBadge: "server-status-badge",
   mainAction: "server-main-action",
@@ -183,7 +159,7 @@ test.describe("server markers left by an earlier session", () => {
       await firstLaunch(harness, launchOpts)
 
       const { id, root } = seedServer(harness.runtimePath, "e2e-reused-pid")
-      // Alive and not Java: the test runner. 2.0.40 wrote two lines.
+      // Alive and not Java: the test runner. A 2.0.40 marker has two lines.
       const marker = path.join(root, SERVER_PID_FILE)
       fs.writeFileSync(marker, `${process.pid}\n1600000000`)
 

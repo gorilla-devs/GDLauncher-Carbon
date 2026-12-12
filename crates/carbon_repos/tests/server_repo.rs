@@ -4,9 +4,8 @@ use carbon_repos::repos::server::{self as s, IndexShift, ServerPatch};
 use chrono::{TimeZone, Utc};
 use rusqlite::Connection;
 
-/// Migrates a fresh tempfile, then opens the async `Db` pool over it. The server
-/// repo's transaction fns are write-pool wrappers, so the suite drives the real
-/// pool and its read/write wrappers.
+/// Migrates a fresh temp file and opens the async `Db` pool over it, as the
+/// server repo's transaction functions need the real write pool.
 async fn migrated_db() -> (tempfile::TempDir, Db) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("t.db");
@@ -162,7 +161,7 @@ async fn shift_library_positions_scoped_to_group() {
     for p in 0..5 {
         ids.push(seed_server(&db, &format!("n{p}"), &format!("sp{p}"), p, def, Some(p)).await);
     }
-    // a server in `other` with a lib pos in the shifted range must NOT move
+    // a server in `other` with a library position in the shifted range stays
     let other_srv = seed_server(&db, "o", "spo", 0, other, Some(2)).await;
 
     let affected = db
@@ -472,7 +471,7 @@ async fn group_by_name_and_default_first_ordering() {
     );
 }
 
-// Production migrated transactions, durable coordinates and refusal.
+// Transactions on a migrated database: positions after reopening, and refusals.
 #[tokio::test]
 async fn unlink_prepend_and_sparse_coordinates_survive_reopen() {
     for (root_indices, root_positions, source_indices, first_index, first_position) in [
@@ -575,8 +574,8 @@ async fn unlink_prepend_and_sparse_coordinates_survive_reopen() {
             .await
             .unwrap();
         assert_eq!(violations, 0);
-        // Optional owned artifact compares these actual committed rows with
-        // the existing TS folders-first renderer, not a mirrored SQL model.
+        // Optionally writes these rows out so the TS folders-first renderer
+        // can be checked against them.
         if first_position == 501 {
             if let Ok(path) = std::env::var("SERVER_PROJECTION_FIXTURE") {
                 let groups = s::get_all_server_groups(&db).await.unwrap();

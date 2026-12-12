@@ -1,18 +1,17 @@
-//! Per-attempt planning and semantic publication order, separate from IO settlement.
+//! One install attempt: the files it put in place and their order, and the
+//! commit or rollback at its end.
 use super::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
-/// The install graphs running on each instance. Two that run at once may
-/// each come to rely on a dependency the other published and has not
-/// committed yet (the second one plans after the first published it, or finds
-/// it in place), so a late failure of one must not remove it.
+/// The install graphs running on each instance. Two that run at once may rely
+/// on a dependency the other put in place and has not committed yet, so a late
+/// failure of one must not remove it.
 #[derive(Debug, Default)]
 pub(crate) struct LiveGraphs(std::sync::Mutex<HashMap<InstanceId, Vec<LiveGraph>>>);
 
-/// A registered graph: alive while the graph itself is (its admission or a
-/// worker still runs), and its overlap flag.
+/// A registered graph, alive while the graph itself is, and its overlap flag.
 #[derive(Debug)]
 struct LiveGraph {
     alive: std::sync::Weak<()>,
@@ -65,8 +64,7 @@ pub(super) struct InstallGraph {
     pub plan: Mutex<Option<planning::Plan>>,
     pub requirements: Mutex<Vec<(String, Arc<Mutex<BoxedResourceInstaller>>)>>,
     /// Set once another graph ran on the instance at the same time as this
-    /// one (see [`LiveGraphs`]). Its rollback then keeps the dependencies it
-    /// published.
+    /// one (see [`LiveGraphs`]). Its rollback then keeps its dependencies.
     pub overlapped: Arc<AtomicBool>,
     /// Held only here: the graph counts as running while it lives.
     alive: Arc<()>,
@@ -225,7 +223,7 @@ impl InstallGraph {
             }
         }
         let receipts = self.receipts.lock().unwrap().clone();
-        // Validate every receipt before releasing ANY recovery authority.
+        // Check every receipt before giving up any way to roll back.
         for slot in &receipts {
             if let Some(receipt) = slot.lock().await.as_ref() {
                 receipt.validate_commit().await?;
@@ -237,8 +235,8 @@ impl InstallGraph {
                 committed.push(receipt);
             }
         }
-        // The verified graph is now committed. Cleanup failure retains coherent
-        // installed bytes; it must not partly roll back a committed graph.
+        // The graph is committed. A failed cleanup keeps the installed files;
+        // it must not partly roll back a committed graph.
         for receipt in committed {
             receipt.commit().await?;
         }

@@ -5,8 +5,10 @@ import { rspc } from "@/utils/rspcClient"
 import { useGDNavigate } from "@/managers/NavigationManager"
 import { describeGameCrash } from "./describe"
 
-/** Shell-level: says that a game crashed or did not start, wherever the
- * player is in the app, with the way to that instance's log. */
+/**
+ * Says that a game crashed or did not start, wherever the player is, with a
+ * link to that instance's log.
+ */
 export default function GameCrashes() {
   const ctx = rspc.useContext()
   const navigator = useGDNavigate()

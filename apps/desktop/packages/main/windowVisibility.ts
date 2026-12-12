@@ -1,8 +1,7 @@
 import type { BrowserWindow } from "electron"
 
-// Tells the page when its window can't be seen, so theme motion can pause.
-// `document.visibilityState` doesn't always change on minimise, so the page
-// combines it with what main sends here.
+// Tells the page when its window is hidden, so theme motion can pause.
+// `document.visibilityState` does not always change on minimise.
 export function forwardWindowVisibility(
   win: Pick<BrowserWindow, "on" | "isVisible" | "isMinimized">,
   send: (visible: boolean) => void

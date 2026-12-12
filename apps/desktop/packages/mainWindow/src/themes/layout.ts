@@ -92,7 +92,7 @@ export const NAV_METRICS = {
   rail: { width: 64 }
 } as const
 
-/** Where main puts the ad view's top (its NAVBAR_HEIGHT; a test pins them). */
+/** Where main puts the ad view's top (its NAVBAR_HEIGHT; a test keeps them equal). */
 export const AD_TOP = 60
 
 /** The width the nav takes at the window's left edge. */

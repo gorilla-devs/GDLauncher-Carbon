@@ -13,18 +13,9 @@ pub mod skin;
 pub mod version_meta;
 pub mod world_datapack_cache;
 
-/// Every registered `QueryCheck` across every repo module above — the single
-/// shared source of truth for "every query the checker must validate".
-///
-/// Callers that need the full set (the in-process checker tests in
-/// `tests/query_checker.rs`, and `src/bin/compat_probe.rs`'s cross-version
-/// harness entrypoint) call this instead of each hand-maintaining their own
-/// copy of this module list: two independently-maintained lists are two
-/// places a newly added repo module can be forgotten, silently escaping the
-/// checker. `tests/module_registration.rs` mechanically asserts this
-/// function's source still extends every module declared above, so even a
-/// forgotten `all.extend(...)` line here — the one remaining place a module
-/// could still be missed — fails the build rather than passing silently.
+/// Every registered `QueryCheck` across the repo modules above, used by the
+/// checker tests and by `compat_probe`. `tests/module_registration.rs` checks
+/// that this extends every module declared here.
 pub fn all_queries() -> Vec<crate::registry::QueryCheck> {
     let mut all: Vec<crate::registry::QueryCheck> = Vec::new();
     all.extend(account::all_queries());

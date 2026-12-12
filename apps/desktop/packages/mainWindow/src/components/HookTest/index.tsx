@@ -15,13 +15,13 @@ import InstancePicker, {
 import { LOCAL_ERROR_TOAST } from "@/utils/mutationErrorToast"
 import { extractErrorDisplay } from "@/utils/rspcErrorText"
 
-/** Seconds with one decimal, as "6.2". */
+/** Seconds with one decimal, e.g. "6.2". */
 export const seconds = (millis: number) => (millis / 1000).toFixed(1)
 
-/** How many lines of what a test printed its notice shows: the last ones. */
+/** Lines of test output shown in the notice. */
 const SHOWN_LINES = 8
 
-/** The last lines of `text`, without the empty line a final newline leaves. */
+/** Ignores the empty line a final newline leaves. */
 export function lastLines(text: string, count = SHOWN_LINES): string {
   const lines = text.replace(/\n+$/, "").split("\n")
   return lines.slice(-count).join("\n")
@@ -33,9 +33,8 @@ const TITLE: Record<FEHookKind, NamespacedTranslationKey> = {
 }
 
 /**
- * The notice each hook's last test left, by its id. A new test puts it away
- * and tells itself in a notice of its own: one reused would keep the last
- * result under the spinner, and would stay behind any notice shown since.
+ * Each hook's last test notice. A new test dismisses it and shows its own,
+ * since a reused one would sit behind notices shown since.
  */
 const shown = new Map<FEHookKind, string>()
 let tests = 0
@@ -56,10 +55,7 @@ const Outcome = (props: { verdict: string; test: FEHookTest | null }) => (
   </div>
 )
 
-/**
- * The button's word, as wide as the wider of its two words, so the row keeps
- * its widths when Test turns into Stop.
- */
+/** Sized to the wider of its two words, so Test and Stop keep the row width. */
 const Word = (props: { shown: string; other: string }) => (
   <span class="grid">
     <span class="col-start-1 row-start-1">{props.shown}</span>
@@ -69,7 +65,7 @@ const Word = (props: { shown: string; other: string }) => (
   </span>
 )
 
-/** Test as the button that opens the list of instances to test in. */
+/** Test as a menu trigger listing instances to test in. */
 const MenuButton = (trigger: { children?: JSX.Element }) => (
   <Button
     {...trigger}
@@ -82,17 +78,10 @@ const MenuButton = (trigger: { children?: JSX.Element }) => (
 )
 
 /**
- * A hook's command box with a way to try it: Test runs what the box holds
- * now, in the game folder of `instance`, without starting the game. While it
- * runs, the button stops it. How it went is a notice, as for a hook that
- * runs around a game, so nothing on the page moves: it shows while the test
- * runs and turns into how it ended, with the last lines the script printed.
- * A test that was stopped only takes its notice away.
- *
- * `children` is the command box. A hook of one instance is tested in it
- * (`instance`). A launcher-wide hook has none of its own, so it gives the
- * instances it can be tried in (`choices`), and Test asks which one only
- * when it is pressed: nothing about testing shows before that.
+ * A hook's command box with a Test button that runs the current command in
+ * `instance`'s game folder without starting the game (and Stop while it runs).
+ * The result is a notice with the last output lines. A launcher-wide hook
+ * passes `choices` instead, and Test asks which instance when pressed.
  */
 export default function HookTest(props: {
   instance?: Accessor<number | undefined>
@@ -113,14 +102,14 @@ export default function HookTest(props: {
   }))
 
   onCleanup(() => {
-    // A test left running would outlive the page that shows it.
+    // A running test would outlive the page.
     const instance = running()
     if (instance !== null) {
       stopMutation.mutate({ instance, kind: props.kind })
     }
   })
 
-  /** What to tell of a test, or nothing for one the player stopped. */
+  /** Null when the player stopped the test. */
   const verdict = (done: FEHookTest): { ok: boolean; text: string } | null => {
     switch (done.outcome.type) {
       case "Finished":
@@ -175,7 +164,7 @@ export default function HookTest(props: {
         toast.success(title, {
           id,
           description,
-          // Something to read stays until closed.
+          // Output stays until closed.
           duration: printed ? Infinity : 6000
         })
       } else {

@@ -9,16 +9,15 @@ import { rspc } from "@/utils/rspcClient"
 export interface RecoveredServerProcessData {
   id: number
   name: string
-  /** Only the actions that need the user's confirmation open this dialog. */
+  /** Only these actions need confirmation. */
   action: "forceStop" | "clearRecord"
   processId: number | null
 }
 
 /**
- * Confirms what a server left behind by an earlier session of the launcher
- * needs: ending its JVM at once on Windows, where it cannot be asked to save
- * first, or clearing a record the core cannot verify. Errors reach the user
- * through the global toast and leave the dialog open to try again.
+ * Confirms an action on a server left by an earlier session: ending its JVM
+ * at once on Windows (it cannot be asked to save), or clearing a record the
+ * core cannot verify. Errors show in the global toast; the dialog stays open.
  */
 function RecoveredServerProcess(props: ModalProps) {
   const [t] = useTransContext()

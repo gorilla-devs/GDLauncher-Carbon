@@ -36,7 +36,7 @@ export const createSelectColumn = (config: SelectColumnConfig) => {
     },
     cell: (props) => (
       <div
-        // Shown on hover, and while the keyboard is on it.
+        // Shown on hover and while keyboard-focused.
         class={`ease-spring transition-opacity duration-100 has-[:focus-visible]:opacity-100 ${
           props.row.getIsSelected()
             ? "opacity-100"
@@ -51,7 +51,7 @@ export const createSelectColumn = (config: SelectColumnConfig) => {
           indeterminate={props.row.getIsSomeSelected()}
           aria-label={t("content:_trn_a11y_select_addon", {
             name: config.getDisplayName(props.row.original),
-            // A name, not HTML: "Xaero's Minimap" stays as it is.
+            // Not escaped: "Xaero's Minimap" stays as written.
             interpolation: { escapeValue: false }
           })}
           onChange={(value) => props.row.toggleSelected(!!value)}

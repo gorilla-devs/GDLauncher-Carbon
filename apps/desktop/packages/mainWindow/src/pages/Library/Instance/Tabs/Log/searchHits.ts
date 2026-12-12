@@ -1,18 +1,12 @@
 import type { FESearchResult } from "@gd/core_module/bindings"
 
-/** The hits of one log row, and where the first of them stands among all hits. */
+/** A log row's hits, and the index of its first hit among all hits. */
 export interface RowHits {
   first: number
   results: FESearchResult[]
 }
 
-/**
- * The hits of a search by the row they are in.
- *
- * The core answers with the hits in the order of the log, so the hits of a
- * row stand together. Each row on screen looks its own hits up here, where
- * it used to go through the whole list of hits to find them.
- */
+/** Groups hits by row. The core returns hits in log order, so a row's hits are adjacent. */
 export function groupHitsByRow(
   results: FESearchResult[] | undefined
 ): Map<number, RowHits> {

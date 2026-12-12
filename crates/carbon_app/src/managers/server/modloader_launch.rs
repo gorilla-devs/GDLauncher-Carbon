@@ -22,13 +22,10 @@ pub async fn get_launch_config(server_path: &ServerPath) -> Result<LaunchConfig>
 }
 
 /// Read the launch config, re-deriving it from what is installed on disk when
-/// it names nothing to launch but the server is configured for a modloader.
+/// it names nothing to launch but the server uses a modloader.
 ///
-/// Servers installed before the loader argument-file lookup was corrected hold
-/// a config whose launch fields are all null. That file parses cleanly, so the
-/// launch path would otherwise keep starting a modded server vanilla, and a
-/// server not created from a modpack has no reinstall path to repair it. A
-/// re-derived config is written back so the lookup happens once.
+/// Older servers can hold a config whose launch fields are all null, which
+/// would start a modded server vanilla. The derived config is written back.
 pub async fn resolve_launch_config(
     server_path: &ServerPath,
     modloader_type: Option<&str>,
@@ -46,8 +43,8 @@ pub async fn resolve_launch_config(
         return Ok(stored);
     };
 
-    // No installed loader to derive from: keep the stored config so a genuinely
-    // broken install still surfaces as one instead of being papered over.
+    // No installed loader to derive from: keep the stored config so a broken
+    // install still shows as broken.
     let Some(derived) = super::modloader_install::existing_install_launch_config(
         server_path,
         loader,
@@ -98,9 +95,8 @@ mod tests {
 
     #[tokio::test]
     async fn rederives_a_config_that_carries_no_launch_override() {
-        // A server created before the args-file lookup was fixed has NeoForge
-        // installed on disk but a config naming nothing to launch, which parses
-        // cleanly and therefore starts the server vanilla.
+        // NeoForge is installed on disk but the config names nothing to launch,
+        // which would start the server vanilla.
         let dir = tempfile::tempdir().unwrap();
         let server_path = server_with_data(&dir);
         write_neoforge_install(&server_path.get_data_path(), "21.1.77");
@@ -120,7 +116,7 @@ mod tests {
 
     #[tokio::test]
     async fn rederived_config_is_persisted() {
-        // Healing must stick, so the cost is paid once rather than every launch.
+        // The derived config is saved, so this runs once rather than every launch.
         let dir = tempfile::tempdir().unwrap();
         let server_path = server_with_data(&dir);
         write_neoforge_install(&server_path.get_data_path(), "21.1.77");
@@ -175,8 +171,8 @@ mod tests {
 
     #[tokio::test]
     async fn leaves_config_alone_when_nothing_is_installed() {
-        // Nothing on disk to derive from: keep the stored config rather than
-        // inventing one, so a genuinely broken install still reports as such.
+        // Nothing on disk to derive from: keep the stored config so a broken
+        // install still reports as broken.
         let dir = tempfile::tempdir().unwrap();
         let server_path = server_with_data(&dir);
         save_launch_config(&server_path, &LaunchConfig::vanilla())

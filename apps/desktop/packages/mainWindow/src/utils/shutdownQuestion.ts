@@ -1,11 +1,7 @@
 /**
  * The question asked before GDLauncher quits, restarts or installs an update
- * while that would stop a local server or cancel a download or install.
- *
- * A quit from the window's close button is held by main, which sends the
- * reasons with the close warning. A restart or an update install starts in
- * the page, so the page asks main first (`window.shutdownStops`), and the
- * modal manager shows the question when there is something to say.
+ * while that would stop a local server or cancel a download or install. For a
+ * restart or update the page asks main first (`window.shutdownStops`).
  */
 export type ShutdownQuestionAction = "quit" | "restart" | "update"
 

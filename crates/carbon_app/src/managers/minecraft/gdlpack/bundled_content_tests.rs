@@ -97,8 +97,8 @@ fn bundled_budget_missing_decode_and_eligibility_are_distinct() {
             .to_string()
             .contains("Decoding")
     );
-    // No unresolved members means no fallback archive access, as after complete
-    // platform resolution (the preparation caller also skips the entire block).
+    // With no unresolved files the archive is never opened, as after a complete platform
+    // resolution.
     assert!(
         find_bundled_files(&dir.path().join("absent"), "overrides", None, &[])
             .unwrap()

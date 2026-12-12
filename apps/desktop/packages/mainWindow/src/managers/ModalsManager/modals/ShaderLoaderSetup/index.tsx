@@ -33,9 +33,8 @@ export interface StepProps {
   setStep: (step: WizardStep) => void
   setInstallPlan: (plan: InstallPlan) => void
   installPlan: () => InstallPlan
-  // Signals completion exactly once. Steps call this instead of
-  // `data.onComplete` directly so the owner's loading state is always cleared,
-  // including when the modal is dismissed via Escape or a backdrop click.
+  // Signals completion once. Steps call this rather than `data.onComplete`, so
+  // the owner's loading state clears even on Escape or a backdrop click.
   complete: (taskId: number | null) => void
   markUnresolvedRequest: () => void
 }
@@ -121,15 +120,13 @@ const ShaderLoaderSetup = (props: ModalProps) => {
   const data = (): ShaderLoaderSetupData => props?.data
   const onComplete = data().onComplete
 
-  // Wrapper that tracks when installation step is entered
   const setStepTracked = (step: WizardStep) => {
     if (step === "installing") setInstallStarted(true)
     setCurrentStep(step)
   }
 
-  // Notify the owner exactly once, whatever closes the modal. A backdrop click
-  // or Escape unmounts this component without running the Cancel/Install
-  // handlers, so onCleanup is what guarantees the owner's loading state clears.
+  // Notify the owner once, however the modal closes: Escape and backdrop
+  // clicks skip the Cancel and Install handlers, so onCleanup covers them.
   let completed = false
   const complete = (taskId: number | null) => {
     if (completed) return

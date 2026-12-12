@@ -268,9 +268,8 @@ fn selected_source_down_keeps_the_row_and_falls_back_to_the_hash_caches() {
                 1
             );
             std::fs::write(root.path().join("sentinel.jar"), b"healthy shared artifact").unwrap();
-            // A source the hash caches do not mirror (version 2) is dropped
-            // with its columns like any other: the older build reads identity
-            // from the hash caches, as 2.0.40 did.
+            // A source the hash caches do not hold (version 2) is dropped with
+            // its columns: the older build reads identity from the hash caches.
             assert_eq!(
                 older().open(&mut conn, &path).unwrap(),
                 OpenVerdict::Downgraded,
@@ -534,8 +533,7 @@ fn identity(conn: &mut Connection) -> (Option<i32>, Option<i32>, Option<String>,
 
 /// A copy installed from one platform is still known to the other: the
 /// recorded source (the version the user picked) overrides only its own
-/// platform, and the other keeps the identity its cache matched by hash, as
-/// 2.0.40 returned it.
+/// platform, and the other keeps the identity its cache matched by hash.
 #[test]
 fn recorded_source_overrides_only_its_own_platform() {
     for (platform, project, version, expected) in [
@@ -611,8 +609,8 @@ fn source_for_other_bytes_falls_back_to_the_hash_caches() {
 }
 
 /// A row 2.0.40 wrote or a scan found records no source: both platforms'
-/// ids come from the hash caches, as before; a copy no platform knows has
-/// none. The jar's loader mod id is returned either way.
+/// ids come from the hash caches, and a copy no platform knows has none. The
+/// jar's loader mod id is returned either way.
 #[test]
 fn row_without_a_source_keeps_the_hash_identity_and_mod_id() {
     let root = tempfile::tempdir().unwrap();

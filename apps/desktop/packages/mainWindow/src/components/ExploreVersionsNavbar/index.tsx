@@ -100,7 +100,7 @@ const ExploreVersionsNavbar = (props: Props) => {
           )
         ]
     const current = infiniteQuery.query.modLoaderType
-    // Keep a target default visible even when the addon has no matching files.
+    // Keep a target default listed even when the addon has no matching files.
     return current && !options.includes(current)
       ? [...options, current]
       : options

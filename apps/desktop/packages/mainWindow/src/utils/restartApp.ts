@@ -2,12 +2,9 @@ import { createSignal } from "solid-js"
 
 /**
  * Settings > Restart app, one restart at a time. A restart can take a while
- * (a local server saving, with the shutdown prompt on screen), and a second
- * click meanwhile would be refused as a second runtime operation and shown
- * as a failed restart while the first one carries on. So the button is
- * disabled while `restarting()`, and a click then does nothing. `failed`
- * is told only about a restart that failed outright; keeping GDLauncher
- * open simply enables the button again.
+ * (a local server saving), and a second click would be refused as a second
+ * runtime operation and shown as a failure, so the button is disabled while
+ * `restarting()`. `failed` hears only of a restart that failed outright.
  */
 export function createRestart(
   relaunch: () => Promise<unknown>,

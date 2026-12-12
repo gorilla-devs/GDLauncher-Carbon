@@ -42,10 +42,8 @@ const asQuestion = (targets: AddonDeletionTarget[]) =>
     downloadable: target.downloadable
   }))
 
-// The folder held the addon twice (`x.jar` beside `x.jar.disabled`, listed
-// as one row), and Delete removed only the copy the row showed. The row comes
-// back showing the copy left, so say why instead of looking like a failed
-// delete. Toasts render text, so file names are not HTML-escaped.
+// The folder had `x.jar` beside `x.jar.disabled` (one row) and only the shown
+// copy was deleted, so explain why the row comes back. Toasts render text.
 const announceKeptCopy = (kept: FEKeptAddonCopy | null | undefined) => {
   if (!kept) return
   toast.info(
@@ -88,11 +86,8 @@ export const useAddonMutations = (
   const whereDeleted = () =>
     deletionTarget(settings.data?.deletionThroughRecycleBin)
 
-  // `worldWarningDismissed.data` is `undefined` until the query resolves, so
-  // reading it raw conflates "still loading" with "not dismissed" — a user
-  // who dismissed the warning previously and deletes a world quickly after
-  // mount (before the query settles) would still see the confirmation
-  // dialog they already opted out of.
+  // The query is `undefined` until it resolves, so read it explicitly rather
+  // than treat "loading" as "not dismissed".
   const isWorldWarningDismissed = () =>
     resolveBooleanPreference(worldWarningDismissed, () =>
       queryClient
@@ -101,11 +96,7 @@ export const useAddonMutations = (
           queryFn: () =>
             ctx.client.query(["settings.getWorldDeletionWarningDismissed"])
         })
-        // A rejected fetch must not read as "dismissed" — that would silently
-        // skip the confirmation dialog and delete a world with no prompt.
-        // Failing toward `false` instead means the worst case on error is an
-        // extra confirmation the user already opted out of, never a silent
-        // deletion.
+        // On error, ask again rather than delete a world without a prompt.
         .catch(() => false)
     )
 
@@ -193,9 +184,7 @@ export const useAddonMutations = (
     optimisticUpdates.optimisticUpdateAddon(modId)
 
     try {
-      // Until the task exists this path logs nothing on either side, so an
-      // update that stalls cannot say whether the request ever left or was
-      // accepted. Ids only: the e2e copies this console into the CI job log.
+      // Logs ids only, so a stalled update shows whether the request was sent.
       console.info(
         `[addons] updateMod sent: instance ${instanceId}, mod ${modId}`
       )
@@ -228,7 +217,7 @@ export const useAddonMutations = (
             return
           }
         } catch {
-          /* A read failure cannot certify completion. */
+          /* A failed read does not mean it finished. */
         }
         if (!isCurrentUpdate()) return
         const timer = setTimeout(() => {
@@ -280,10 +269,9 @@ export const useAddonMutations = (
     }
   }
 
-  /** `label` is what the confirmation calls a world; its row only knows the
-   *  folder name. */
+  /** `label`: what the confirmation calls a world (the row only has the folder). */
   const handleDeleteMod = async (mod: ModType, label?: string) => {
-    // Preferences and confirmation can outlive the current route or row.
+    // Preferences and confirmation can outlive the route or row.
     const instanceId = parseInt(params.id, 10)
     const target = snapshotDeletionTarget(mod)
     if (
@@ -299,8 +287,7 @@ export const useAddonMutations = (
       )
       return
     }
-    // A world asks through its own dialog above, or not at all once the
-    // user chose "Don't ask me again".
+    // A world asks through its own dialog above, unless "Don't ask me again".
     if (
       !requiresDeletionConfirmation(target.addon_type) &&
       asksBeforeDeletingAddons(asQuestion([target]), whereDeleted())
@@ -329,15 +316,14 @@ export const useAddonMutations = (
     }
 
     try {
-      // One request for the whole selection: with the Recycle Bin on, the
-      // files go there together.
+      // One request, so with the Recycle Bin on the files go there together.
       const deleted = await deleteModsMutation.mutateAsync({
         instance_id: instanceId,
         mod_ids: selectedIds
       })
       deleted.forEach((addon) => announceKeptCopy(addon.kept))
       const failed = deleted.filter((addon) => addon.error)
-      // What a full disk kept out of the Recycle Bin can be deleted for good.
+      // What did not fit in a full Recycle Bin can be deleted for good.
       const binFull = failed.filter(
         (addon) => addon.error_code === RECYCLE_BIN_FULL
       )
@@ -371,7 +357,7 @@ export const useAddonMutations = (
       )
       if (isCurrentInstance(instanceId)) {
         await refetchAddons()
-        // What could not be deleted is still there: show it again.
+        // Show again what could not be deleted.
         if (failed.length > 0) optimisticUpdates.rollbackToServerState()
       }
     } catch (error) {
@@ -382,7 +368,7 @@ export const useAddonMutations = (
     }
   }
 
-  // Worlds are not listed in the Addons tab, so a selection holds none.
+  // Worlds are not in the Addons tab, so a selection holds none.
   const handleDeleteSelected = async (selectedMods: ModType[]) => {
     const instanceId = parseInt(params.id, 10)
     const targets = selectedMods.map(snapshotDeletionTarget)

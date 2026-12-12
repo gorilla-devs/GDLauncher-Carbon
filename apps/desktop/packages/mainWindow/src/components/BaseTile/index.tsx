@@ -24,7 +24,7 @@ import { layout } from "@/themes/layout"
 export interface BaseTileProps {
   // Identity
   name: string
-  // Stable id of the item, so theme decorations can pick a variant per tile
+  // Stable id, so theme decorations can pick a variant per tile.
   decorationKey: string
 
   // Sizing
@@ -39,14 +39,13 @@ export interface BaseTileProps {
   isRunning: boolean
   isBusy: boolean // Starting/stopping (server only, false for instance)
   /**
-   * Server only: left behind by an earlier session. Its border glows in the
-   * colour its page's badge uses (yellow: still running, orange: an
-   * unverified record) instead of the green of a run this launcher owns.
+   * Server only: left by an earlier session. The border glows like its page's
+   * badge (yellow: still running, orange: unverified record).
    */
   glowTone?: "yellow" | "orange"
   isDeleting: boolean
   isInvalid?: boolean // Instance only
-  /** Instance only: the invalid file is in a format only a newer launcher reads. */
+  /** Instance only: the file needs a newer launcher. */
   needsNewerVersion?: boolean
   isFavorite?: boolean
   isNew?: boolean // Shows the NEW badge (instance only)
@@ -83,10 +82,7 @@ export interface BaseTileProps {
   // Play button
   onPlay?: (e?: MouseEvent) => void
   playButtonContent: JSX.Element
-  /**
-   * When set, the Stop of a running tile must be held to act (see
-   * `createHoldToConfirm`); a click only shows this hint in its place.
-   */
+  /** When set, Stop must be held (`createHoldToConfirm`); a click shows this hint. */
   holdToStopHint?: string
 
   // Glow border extra class (e.g., "instance-tile-new")
@@ -98,9 +94,8 @@ export interface BaseTileProps {
 
   // Waiting/deleting spinner text
   waitingText?: JSX.Element
-  /** What it waits for, under the waiting text. */
   waitingDetail?: JSX.Element
-  /** Takes the tile out of the queue it waits in; shown where Play sits. */
+  /** Leaves the queue; shown where Play sits. */
   onLeaveWaiting?: () => void
   leaveWaitingLabel?: string
   deletingText?: JSX.Element
@@ -206,8 +201,7 @@ const BaseTile = (props: BaseTileProps) => {
     >
       <Tooltip open={props.failError ? undefined : false} placement="top">
         <TooltipTrigger>
-          {/* The frame rounds and clips the picture. It, the picture box, the
-              picture and the layers over it are rounded by `--gdl-tile-radius`. */}
+          {/* The frame rounds and clips the picture, using `--gdl-tile-radius`. */}
           <div
             data-gdl="library.tile.frame"
             class="relative box-border overflow-hidden p-[2px]"
@@ -542,8 +536,7 @@ const BaseTile = (props: BaseTileProps) => {
                   }
                   onClick={(e) => {
                     e.stopPropagation()
-                    // Letting go after holding Stop is a click too, on what
-                    // is Play by then: it must not start the game again.
+                    // Releasing a held Stop also clicks what is now Play: ignore it.
                     if (stopHold.claimsClick() || stopIsHeld()) return
                     props.onPlay?.(e)
                   }}
@@ -578,7 +571,7 @@ const BaseTile = (props: BaseTileProps) => {
                 </div>
               </Show>
 
-              {/* Info overlay (a caption theme puts it under the picture) */}
+              {/* Info overlay (caption themes put it under the picture) */}
               <Show when={!isCaption()}>
                 <div
                   data-gdl="library.tile.shade"
@@ -663,7 +656,7 @@ const BaseTile = (props: BaseTileProps) => {
           </div>
         </TooltipContent>
       </Tooltip>
-      {/* As wide as the tile's column, so a long name can't spill over */}
+      {/* As wide as the tile's column, so a long name cannot spill over */}
       <Show when={isCaption()}>
         <div
           data-gdl="library.tile.caption"

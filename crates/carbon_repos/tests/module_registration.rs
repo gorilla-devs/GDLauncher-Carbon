@@ -1,22 +1,6 @@
-//! Mechanical completeness fences for cross-module query registration (spec
-//! L9).
-//!
-//! Two independent places used to hand-maintain their own copy of the 13-repo-
-//! module list (`tests/query_checker.rs` and `src/bin/compat_probe.rs`), and a
-//! new repo module added to `src/repos/mod.rs` without also updating both
-//! copies would silently escape the checker — nothing failed, the module's
-//! queries were just never validated. Both call sites now delegate to
-//! `carbon_repos::repos::all_queries()`, a single shared aggregator, which
-//! closes most of the gap by construction (one list instead of two). But the
-//! aggregator itself could still forget to `extend` a newly added module, so
-//! this file mechanically compares its source against `repos/mod.rs`'s own
-//! root module declarations — the one remaining place a module could be missed.
-//!
-//! It also asserts `compat_probe.rs`'s `probe_check` runs every checker rule
-//! shaped `(conn: &Connection, queries: &[QueryCheck]) -> Vec<String>` that
-//! `checker.rs` exports, so a new schema-validating rule added there is
-//! mechanically forced into the cross-version probe too, not just the
-//! in-process test suite.
+//! Checks that `repos::all_queries()` collects the queries of every module
+//! declared in `repos/mod.rs`, and that `compat_probe.rs`'s `probe_check` runs
+//! every `(conn, queries)` rule in `checker.rs`.
 
 use std::collections::BTreeSet;
 
@@ -51,9 +35,8 @@ fn unparen(mut expr: &syn::Expr) -> &syn::Expr {
     }
 }
 
-/// Direct `all.extend(module::all_queries())` statements in the root aggregator.
-/// Nested items, other functions/receivers, comments and strings cannot register modules.
-/// This is a structural census, not a proof of arbitrary control-flow execution.
+/// Modules named by a direct `all.extend(module::all_queries())` statement in
+/// the root `all_queries`. Nested items, comments and strings do not count.
 fn aggregated_repo_modules(src: &str) -> BTreeSet<String> {
     let file = syn::parse_file(src).expect("invalid repository Rust source");
     let mut functions = file.items.iter().filter_map(|item| match item {
@@ -125,8 +108,7 @@ fn all_queries_aggregates_every_declared_repo_module() {
     );
 }
 
-/// A planted-failure proof that the comparison above is not vacuous: feeding
-/// it a `declared` set the `aggregated` set doesn't cover must disagree.
+/// The comparison above flags a declared module that is not aggregated.
 #[test]
 fn module_set_comparison_flags_a_missing_module() {
     let declared: BTreeSet<String> = ["account", "instance", "server"]
@@ -144,11 +126,9 @@ fn module_set_comparison_flags_a_missing_module() {
     );
 }
 
-/// Every `checker.rs` rule shaped exactly `(conn: &Connection, queries:
-/// &[QueryCheck]) -> Vec<String>` — the schema-validating rules `compat_probe`
-/// exists to run. `check_handwritten_sql` (`files: &[(String, String)]`) is a
-/// source-file lint, not a registered-query-against-schema check, and is
-/// deliberately excluded by not matching this signature.
+/// Signature of the `checker.rs` rules that check queries against a schema,
+/// which `compat_probe` must run. Source-file lints such as
+/// `check_handwritten_sql` have a different signature.
 const QUERY_SCHEMA_CHECKER_SIGNATURE: &str =
     "(conn: &Connection, queries: &[QueryCheck]) -> Vec<String>";
 
@@ -169,13 +149,8 @@ fn query_schema_checker_names() -> BTreeSet<String> {
     names
 }
 
-/// Drops everything from `//` onward on each line (a `//` inside a string
-/// literal never occurs in these two source files, so this plain-text
-/// approximation of "not a comment" is exact here). Without this, commenting
-/// out a call site (`//violations.extend(check_x(&conn, ...));`) would still
-/// satisfy a raw substring search over the whole file — the call's *text*
-/// survives even though it no longer executes — silently defeating the
-/// "is this rule actually called" check below.
+/// Drops everything from `//` onward on each line, so a commented-out call
+/// does not count as a call. These source files have no `//` in strings.
 fn strip_line_comments(src: &str) -> String {
     src.lines()
         .map(|line| line.split("//").next().unwrap_or(""))
@@ -211,9 +186,7 @@ fn compat_probe_runs_every_query_schema_checker_rule() {
     );
 }
 
-/// A planted-failure proof that the checker-rule scan above is not vacuous,
-/// and specifically that a *commented-out* call site is caught rather than
-/// matched as if it still executed.
+/// The scan above flags a missing rule, including a commented-out call.
 #[test]
 fn checker_rule_scan_flags_a_rule_missing_from_a_caller() {
     let names: BTreeSet<String> = ["check_module", "check_manifests"]

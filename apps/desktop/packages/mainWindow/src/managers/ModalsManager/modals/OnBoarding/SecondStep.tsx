@@ -21,8 +21,7 @@ const SecondStep = (props: Props) => {
 
   return (
     <div class="lg:w-160 box-border flex h-full flex-col justify-between">
-      {/* Narrow enough to stay clear of the cubes on the right
-          of the background. */}
+      {/* Narrow enough to stay clear of the cubes on the background's right. */}
       <div class="lg:w-[30rem]">
         <RowsContainer>
           <Row>

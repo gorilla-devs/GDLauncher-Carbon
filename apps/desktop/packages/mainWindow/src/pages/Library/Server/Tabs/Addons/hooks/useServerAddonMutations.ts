@@ -92,14 +92,12 @@ export const useServerAddonMutations = (
   const performDeleteMod = async (target: number, addon: ServerAddon) => {
     const current = () => serverId() === target
     if (current()) {
-      // Deselect the addon being deleted
       setRowSelection((prev) => {
         const next = { ...prev }
         delete next[addon.id]
         return next
       })
 
-      // Optimistic update
       optimisticUpdates.optimisticDeleteAddon(addon.id)
     }
 
@@ -116,7 +114,7 @@ export const useServerAddonMutations = (
   }
 
   const handleDeleteMod = async (addon: ServerAddon) => {
-    // The server and addon shown when the question was asked.
+    // The server and addon shown when asked.
     const target = serverId()
     const snapshot = { ...addon }
     if (asksBeforeDeletingAddons(asQuestion([snapshot]), whereDeleted())) {
@@ -139,22 +137,19 @@ export const useServerAddonMutations = (
     const current = () => serverId() === target
     const selectedIds = selectedAddons.map((addon) => addon.id)
     if (current()) {
-      // Clear selection
       setRowSelection({})
 
-      // Optimistic update
       optimisticUpdates.optimisticDeleteAddons(selectedIds)
     }
 
     try {
-      // One request for the whole selection: with the Recycle Bin on, the
-      // files go there together.
+      // One request, so with the Recycle Bin on the files go there together.
       const deleted = await deleteAddonsMutation.mutateAsync({
         serverId: target,
         addonIds: selectedIds
       })
       const failed = deleted.filter((addon) => addon.error)
-      // What a full disk kept out of the Recycle Bin can be deleted for good.
+      // What did not fit in a full Recycle Bin can be deleted for good.
       const binFull = failed.filter(
         (addon) => addon.errorCode === RECYCLE_BIN_FULL
       )
@@ -184,7 +179,7 @@ export const useServerAddonMutations = (
       )
       if (current()) {
         await refetchAddons()
-        // What could not be deleted is still there: show it again.
+        // Show again what could not be deleted.
         if (failed.length > 0) optimisticUpdates.rollbackToServerState()
       }
     } catch (error) {
@@ -214,11 +209,8 @@ export const useServerAddonMutations = (
   }
 
   const gotoSearchPage = () => {
-    // Reuses serverAllowedAddonTypes() — the same rule allowedAddonTypes()
-    // in utils/platformSearch.ts applies for its server branch — so the
-    // default tab can't drift from what the search page itself allows:
-    // ["mod", "datapack"] (modded) or ["datapack"] (vanilla). "shader" is
-    // never a valid tab for a server.
+    // Same rule as allowedAddonTypes() in utils/platformSearch.ts: mods and
+    // datapacks on modded servers, datapacks on vanilla, never shaders.
     const target = serverAllowedAddonTypes(
       !!serverDetails.data?.modloaderType
     )[0]

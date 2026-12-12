@@ -7,7 +7,7 @@ const ThemedPatternSVG = () => {
 
   onMount(() => {
     try {
-      // The SVG is imported at build time (works in dev and production).
+      // Imported at build time.
       const svgElement = themedPatternSvg(patternSvgRaw)
       if (svgElement && containerRef) {
         containerRef.appendChild(svgElement)

@@ -169,7 +169,7 @@ test.each(["icon", "create", "prepare"])(
     submit().dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
     )
-    // A direct event bypass cannot change the accepted name/group after upload.
+    // Input events after submitting cannot change the name or group sent.
     input(root, 0, "Later draft")
     gate.resolve(stage === "icon" ? { ok: true } : 7)
     await settle()

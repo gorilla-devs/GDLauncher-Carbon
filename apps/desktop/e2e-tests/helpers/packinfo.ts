@@ -1,20 +1,7 @@
 /**
- * Reads `packinfo.json` — the modpack pipeline's own record of which files
- * the pack owns and what they hashed to when it installed them.
- *
- * Written by `packinfo::scan_dir`
- * (`crates/carbon_app/src/managers/instance/modpack/packinfo/scan.rs`) from a
- * scan of the staging tree, and read back by `process_modpack_staging` on the
- * next version change to decide, file by file, what may be replaced.
- * `classifyPackinfo` below computes exactly the partition that code will
- * compute, which is what lets a test predict an upgrade's decisions instead
- * of merely observing them.
- *
- * Layout, which is easy to get wrong: the file lives at the instance
- * **root**, its keys are relative to `<root>/instance` and carry a leading
- * slash, and the scanner strips a trailing `.disabled` before recording a
- * key — so a disabled pack mod is tracked under its enabled name and sits on
- * disk under the suffixed one.
+ * Reads `packinfo.json` at the instance root: the files the modpack owns and
+ * their hashes at install. Keys are relative to `<root>/instance` with a
+ * leading slash; a disabled pack mod is keyed by its enabled name.
  */
 
 import { createHash } from "node:crypto"
@@ -33,10 +20,10 @@ export interface PackinfoStatus {
   /** On disk, md5 still equal to what the pack recorded. Only these are
    *  eligible for replacement or deletion by the next version change. */
   pristine: string[]
-  /** On disk, md5 differs — `SkipReplaceReason::ModifiedByUser`. */
+  /** On disk, md5 differs (`SkipReplaceReason::ModifiedByUser`). */
   modified: string[]
-  /** Not on disk under either its own name or `<name>.disabled` —
-   *  `SkipReplaceReason::DeletedByUser`. */
+  /** Not on disk under its own name or `<name>.disabled`
+   *  (`SkipReplaceReason::DeletedByUser`). */
   missing: string[]
 }
 
@@ -97,7 +84,7 @@ export async function classifyPackinfo(
   return status
 }
 
-/** Independently hash retained pristine bytes, checking the already captured tree. */
+/** Hashes the files of a captured tree, after checking they still match it. */
 export async function capturePristinePackinfo(
   instanceRoot: string,
   tree: import("./instanceTree.js").Tree
@@ -119,9 +106,8 @@ export async function capturePristinePackinfo(
   }
   return out
 }
-/** Exact target records for pristine fixtures only; ordinary edited updates
- * deliberately preserve bytes that differ from the target record.
- */
+/** For untouched fixtures only: an update keeps edited files, whose bytes
+ *  differ from the target record. */
 export function verifyPristinePackinfo(
   actual: Packinfo,
   target: Packinfo,

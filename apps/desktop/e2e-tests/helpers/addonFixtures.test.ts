@@ -3,9 +3,8 @@ import path from "node:path"
 import { ADDON_FIXTURES, ADDON_FOLDER, addonDir } from "./addonFixtures.js"
 
 describe("ADDON_FOLDER", () => {
-  // Mirrors AddonType::get_folder_path (domain/instance/mod.rs). The two
-  // mismatches are the whole point of pinning this: `shaders` lives in
-  // `shaderpacks/`, and `worlds` lives in `saves/`.
+  // Mirrors AddonType::get_folder_path: `shaders` live in `shaderpacks/` and
+  // `worlds` in `saves/`.
   it("maps every type to its real on-disk folder", () => {
     expect(ADDON_FOLDER).toEqual({
       resourcepacks: "resourcepacks",
@@ -25,22 +24,16 @@ describe("ADDON_FIXTURES", () => {
     expect(ADDON_FIXTURES).toHaveLength(6)
   })
 
-  // Modrinth has no world project type — FEUnifiedSearchType::World maps to
-  // ProjectType::Unknown (api/modplatforms/responses.rs).
+  // Modrinth has no world project type (FEUnifiedSearchType::World maps to
+  // ProjectType::Unknown).
   it("has worlds on CurseForge only", () => {
     const worlds = ADDON_FIXTURES.filter((f) => f.addonType === "worlds")
     expect(worlds).toHaveLength(1)
     expect(worlds[0].platform).toBe("curseforge")
   })
 
-  // Modrinth's search facet associates plenty of content with the datapack
-  // content type, but a live census (see `ADDON_FIXTURES`'s own doc
-  // comment) found zero of those 4,801 projects have the literal
-  // `project_type` value "datapack" — the ecosystem files this content as
-  // "mod" plus a datapack loader instead, which installs into `mods/` via
-  // ModrinthModInstaller::get_install_path, not `datapacks/`. So datapacks
-  // are CurseForge-only, the same shape as worlds above, for a different
-  // reason.
+  // Modrinth projects with datapack content are filed as "mod" with a
+  // datapack loader and install into `mods/`, so datapacks are CurseForge-only.
   it("has datapacks on CurseForge only", () => {
     const datapacks = ADDON_FIXTURES.filter((f) => f.addonType === "datapacks")
     expect(datapacks).toHaveLength(1)

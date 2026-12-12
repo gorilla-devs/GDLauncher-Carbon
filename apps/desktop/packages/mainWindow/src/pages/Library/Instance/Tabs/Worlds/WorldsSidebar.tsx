@@ -14,7 +14,7 @@ import { worldNames } from "@/utils/worldLabel"
 
 /** A world being duplicated, shown after the world it copies. */
 export interface WorldsSidebarCopy {
-  /** The folder name of the world being copied. */
+  /** Folder name of the world being copied. */
   source: string
   /** The copy's in-game name. */
   name: string
@@ -33,7 +33,7 @@ export interface WorldsSidebarProps {
   copy?: WorldsSidebarCopy
 }
 
-/** The copy is not a world yet: it cannot be selected, only cancelled. */
+/** The copy is not a world yet: it can only be cancelled. */
 const CopyRow = (props: { copy: WorldsSidebarCopy }) => {
   const [t] = useTransContext()
   return (
@@ -77,7 +77,7 @@ const CopyRow = (props: { copy: WorldsSidebarCopy }) => {
 
 const WorldsSidebar = (props: WorldsSidebarProps) => {
   const names = () => worldNames(props.worlds)
-  // Shown last when its world is not listed, so a running copy never hides.
+  // Shown last when its world is not listed, so a running copy is never hidden.
   const copyOf = (name: string) =>
     props.copy?.source === name ? props.copy : undefined
   const unplacedCopy = () =>
@@ -185,7 +185,7 @@ const WorldsSidebar = (props: WorldsSidebarProps) => {
   )
 }
 
-/** In place of the worlds column and the world, when there is no world. */
+/** Replaces the worlds column and the world when there is none. */
 export function WorldsNone() {
   return (
     <div

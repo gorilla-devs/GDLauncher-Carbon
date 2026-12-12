@@ -11,14 +11,11 @@ const WHITELIST_PROPERTY: &str = "white-list";
 const SERVER_SAVE_POLL: Duration = Duration::from_millis(50);
 
 impl ManagerRef<'_, ServerManager> {
-    /// Makes the whitelist count, or stop counting.
+    /// Turns the server's `white-list` property on or off.
     ///
-    /// The list itself changes nothing until the server's `white-list`
-    /// property is on. A stopped server reads the property when it starts.
-    /// A running one is told on its console, so no restart is needed; it
-    /// then saves its properties as it holds them in memory, which would
-    /// drop what was changed in the file since it started. Those changes are
-    /// put back, with the property as asked.
+    /// A stopped server reads it when it starts. A running one is told on its
+    /// console and then saves the properties it holds in memory, so edits made
+    /// to the file since it started are put back afterwards.
     pub async fn set_whitelist_enabled(self, id: ServerId, enabled: bool) -> anyhow::Result<()> {
         let mut updates = HashMap::new();
         if self.is_server_running(id).await {
@@ -145,9 +142,8 @@ mod tests {
         );
     }
 
-    /// A running server is told, and saves its properties as it holds them
-    /// in memory. What was changed in the file since it started (here the
-    /// description) is still there afterwards.
+    /// A running server is told; edits made to its file since it started (here
+    /// the description) survive its save.
     #[tokio::test]
     async fn a_running_server_is_told_and_keeps_what_was_changed_in_its_file() {
         let env = crate::setup_managers_for_test().await;

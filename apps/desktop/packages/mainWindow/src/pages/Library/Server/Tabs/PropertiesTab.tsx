@@ -44,7 +44,7 @@ const GROUP_TRANSLATION_KEYS: Record<string, NamespacedTranslationKey> = {
 
 const PropertiesTab = () => {
   const params = useParams<{ id: string }>()
-  // A draft and every pending acknowledgement belong to one query identity.
+  // Keyed by server, so a draft and pending saves belong to one server.
   return (
     <Show when={parseInt(params.id, 10)} keyed>
       {(id) => <PropertiesEditor serverId={id} />}
@@ -137,8 +137,7 @@ const PropertiesEditor = (props: { serverId: number }) => {
         properties: changes
       })
       if (!active) return
-      // isPending covers only the mutation. Editing stays locked until this
-      // authoritative query acknowledgement also finishes successfully.
+      // Editing stays locked until the refetch after the save also succeeds.
       const result = await propertiesQuery.refetch()
       if (!active) return
       if (result.isError) throw result.error
@@ -154,8 +153,7 @@ const PropertiesEditor = (props: { serverId: number }) => {
 
   const handleReset = () => {
     if (saving() || !active) return
-    // Reset to the last acknowledged baseline, retaining unsolicited data
-    // outside a dirty draft until the operator finishes or resets that draft.
+    // Back to the last saved values.
     setProperties({ ...originalProperties() })
     setDirty(false)
   }

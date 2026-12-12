@@ -179,7 +179,7 @@ describe("sound wiring", () => {
       theme: all
     })
     expect(t.banks).toHaveLength(1)
-    // CustomizeTheme's setQueryData, a refetch, Task 5's tile size pick
+    // CustomizeTheme's setQueryData, a refetch, a tile size pick
     t.setPrefs({ sounds: true, effects: false, tileSizeChosen: false })
     t.setPrefs({ sounds: true, effects: false, tileSizeChosen: true })
     t.setPrefs({ sounds: true, effects: false, tileSizeChosen: true })

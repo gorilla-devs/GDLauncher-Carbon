@@ -1,31 +1,8 @@
-//! Derived migration metadata: `kind` and lossiness.
-//!
-//! [`crate::downgen`] generates the `down.sql` and flags the rename /
-//! DML touchpoints. This module derives — never trusts — the two remaining
-//! metadata fields a migration carries, so a declaration in `get_migrations()`
-//! that disagrees with what the engine actually attests is a CI failure:
-//!
-//! - **`kind`** ([`derive_kind`]): `Additive` iff the migration only adds
-//!   objects an older binary ignores, runs no DML on pre-existing tables, and
-//!   introduces no constraint capable of rejecting an old binary's writes (a
-//!   new `UNIQUE` index on an existing table, a `NOT NULL` column added to one,
-//!   a new trigger on one, a table rebuild). Anything else is `Breaking`.
-//!   Kind is derived from the schema diff plus SQLite's own authorizer
-//!   (reusing [`crate::downgen::detect_dml_on_existing_tables`]), never from
-//!   SQL-text parsing.
-//!
-//! - **lossiness** ([`DataDown`], [`seeded_lost_fields`]): a fixed-seed
-//!   boundary-value generator fills every table of the *before* schema `S(n-1)`
-//!   in foreign-key-topological order, then applies `up` then the stored
-//!   `down` and compares the old-schema-visible projection field by field. Any
-//!   field whose value did not survive the round-trip is *lost*; the declared
-//!   `data_down` must name exactly that set (`full` for none) — an undeclared
-//!   lost field and a declared-but-actually-preserved field both fail, in both
-//!   directions.
-//!
-//! Every schema comparison here routes through [`crate::schema_dump`]'s
-//! normalizer, the single canonical form the snapshot test and the runtime
-//! down-run verification also use.
+//! Derived migration metadata, checked against `get_migrations()` in CI:
+//! - `kind` ([`derive_kind`]): `Additive` if an older binary can ignore the
+//!   migration and none of its writes can be rejected; otherwise `Breaking`;
+//! - lossiness ([`seeded_lost_fields`]): seeded rows go through `up` and `down`,
+//!   and `data_down` must name the fields lost.
 
 use crate::compat::MigrationKind;
 use crate::db_error::{DbError, DbResult};
@@ -67,7 +44,7 @@ struct Idx {
     table: String,
     unique: bool,
     origin: String,
-    /// Complete stored explicit-index semantics, including expressions and predicates.
+    /// Full stored DDL of an explicit index, including expressions and predicates.
     ddl: Option<String>,
 }
 
@@ -106,10 +83,8 @@ fn read_columns(conn: &Connection, table: &str) -> DbResult<Vec<Col>> {
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Every user index across all user tables, keyed by index name. Uses
-/// `PRAGMA index_list` so implicit unique/primary-key indexes (whose
-/// `sqlite_master.sql` is `NULL`) are included with their `unique`/`origin`
-/// attested by the engine.
+/// Every user index, keyed by name. `PRAGMA index_list` includes the implicit
+/// unique and primary-key indexes, whose `sqlite_master.sql` is `NULL`.
 fn read_indexes(
     conn: &Connection,
     tables: &BTreeMap<String, Tbl>,
@@ -175,18 +150,16 @@ fn quote(ident: &str) -> String {
 // Kind derivation
 // ------------------------------------------------------------------------
 
-/// The derived kind plus the concrete reasons a migration is `Breaking` (empty
-/// when `Additive`). The reasons drive readable CI failures and the generator's
-/// printout.
+/// The derived kind plus the reasons a migration is `Breaking` (empty when
+/// `Additive`), for CI failures and the generator's output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KindDerivation {
     pub kind: MigrationKind,
     pub reasons: Vec<String>,
 }
 
-/// Derives whether an older binary may overlay `up` (applied after `prev_ups`)
-/// or must down-run past it. See the module docs for the rule; the returned
-/// kind is [`KindDerivation::kind`].
+/// Derives whether an older binary may run on the schema after `up` (applied
+/// after `prev_ups`) or must undo it. See the module docs for the rule.
 pub fn derive_kind(prev_ups: &[&str], up: &str) -> DbResult<MigrationKind> {
     Ok(derive_kind_explained(prev_ups, up)?.kind)
 }
@@ -200,15 +173,12 @@ struct RestrictingFk {
 }
 
 /// Keeps actions that can reject an old parent delete. SET NULL and SET DEFAULT
-/// can violate child constraints or reference a missing default parent, so they
-/// are conservatively breaking even when some nullable schemas permit deletion.
-/// CASCADE retains the existing additive policy.
+/// can break child constraints or point at a missing default parent, so they
+/// count as breaking. CASCADE stays additive.
 ///
-/// `ON UPDATE` is deliberately not consulted. It restricts updates to the
-/// *referenced key*, which here is always a synthetic primary key the app never
-/// rewrites, and SQLite reports an omitted clause as `NO ACTION` — so treating
-/// it as breaking would classify nearly every foreign key that way and route
-/// routine migrations down the down-run path for a write nothing performs.
+/// `ON UPDATE` is not read: it only restricts updates to the referenced key,
+/// always a synthetic primary key the app never rewrites, and SQLite reports an
+/// omitted clause as `NO ACTION`, which would make nearly every FK breaking.
 fn read_restricting_fks(conn: &Connection, table: &str) -> DbResult<Vec<RestrictingFk>> {
     let mut stmt = conn.prepare(&format!("PRAGMA foreign_key_list({})", quote(table)))?;
     let rows = stmt
@@ -285,9 +255,9 @@ pub fn derive_kind_explained(prev_ups: &[&str], up: &str) -> DbResult<KindDeriva
                 ));
             }
         }
-        // Any table-level change beyond plain column additions (a new CHECK /
-        // UNIQUE / FK constraint or a full rebuild) is caught structurally:
-        // reconstruct the new DDL by ADD COLUMN alone and compare.
+        // Any table-level change beyond plain column additions (a new CHECK,
+        // UNIQUE or FK constraint, or a rebuild): rebuild the new DDL by
+        // ADD COLUMN alone and compare.
         if normalize_ddl(&old_tbl.ddl) != normalize_ddl(&new_tbl.ddl)
             && !is_pure_column_add(prev_ups, name, old_tbl, new_tbl)?
         {
@@ -297,21 +267,9 @@ pub fn derive_kind_explained(prev_ups: &[&str], up: &str) -> DbResult<KindDeriva
         }
     }
 
-    // --- foreign keys introduced by brand-new tables ---
-    // A new table is invisible to an old binary, but a foreign key it declares
-    // against a pre-existing parent is not: a restricting action makes the
-    // engine reject the old binary's delete or key update on that parent. The
-    // loop above only walks `old_tables`, so this is the one constraint class a
-    // wholly-new object can impose on the old schema.
-    //
-    // `PRAGMA foreign_key_list` reports the parent exactly as written in the
-    // `REFERENCES` clause, which need not match the referenced table's own
-    // declared case (`REFERENCES instance(id)` against a table declared
-    // `Instance`). SQLite identifiers are ASCII-case-insensitive — and SQLite
-    // itself refuses two tables whose names differ only by case — so folding
-    // both sides here cannot conflate genuinely distinct tables; it only stops
-    // a same-table reference from being missed. Also reused by the trigger
-    // check below, which has the identical hazard against `tbl_name`.
+    // --- foreign keys introduced by new tables ---
+    // A restricting foreign key on a new table rejects an old binary's delete
+    // of the parent. Table names compare ASCII-case-insensitively, as in SQLite.
     let old_table_names_ci: BTreeSet<String> =
         old_tables.keys().map(|n| n.to_ascii_lowercase()).collect();
     for name in new_tables.keys() {
@@ -352,10 +310,8 @@ pub fn derive_kind_explained(prev_ups: &[&str], up: &str) -> DbResult<KindDeriva
         }
     }
     for (name, (tbl, _)) in &new_trg {
-        // `sqlite_master.tbl_name` for a trigger is its `ON` clause's
-        // spelling verbatim, not resolved to the table's declared case —
-        // the same hazard as the FK-parent check above, so it folds through
-        // the same `old_table_names_ci` lookup.
+        // A trigger's `tbl_name` is its `ON` clause as written, so it folds
+        // through `old_table_names_ci` like the FK check above.
         if !old_trg.contains_key(name) && old_table_names_ci.contains(&tbl.to_ascii_lowercase()) {
             reasons.push(format!(
                 "new trigger `{name}` on pre-existing table `{tbl}`"
@@ -363,7 +319,7 @@ pub fn derive_kind_explained(prev_ups: &[&str], up: &str) -> DbResult<KindDeriva
         }
     }
 
-    // --- DML on pre-existing tables (engine-attested) ---
+    // --- DML on pre-existing tables (from the authorizer) ---
     for op in detect_dml_on_existing_tables(prev_ups, up)? {
         reasons.push(format!("DML on a pre-existing table: {op}"));
     }
@@ -376,12 +332,10 @@ pub fn derive_kind_explained(prev_ups: &[&str], up: &str) -> DbResult<KindDeriva
     Ok(KindDerivation { kind, reasons })
 }
 
-/// True when the only difference between `old_tbl` and `new_tbl` is appended
-/// columns: applying `ALTER TABLE … ADD COLUMN` (reconstructed from the new
-/// pragma column list) to the old schema reproduces the new table's DDL
-/// exactly. A hidden `CHECK`/`UNIQUE` clause or a rebuild makes the
-/// reconstruction diverge (or the `ALTER` fail), so this returns false and the
-/// caller classifies the migration `Breaking`.
+/// True when `new_tbl` differs from `old_tbl` only by appended columns:
+/// `ALTER TABLE … ADD COLUMN` for the new columns, run on the old schema,
+/// reproduces the new DDL. A hidden `CHECK`/`UNIQUE` or a rebuild breaks
+/// that, so the caller calls the migration `Breaking`.
 fn is_pure_column_add(
     prev_ups: &[&str],
     table: &str,
@@ -425,10 +379,8 @@ fn is_pure_column_add(
 }
 
 /// Compares two table DDLs through the shared whitespace normalizer, ignoring
-/// identifier double-quoting. The reconstruction quotes every added column name
-/// (`"age"`) while a hand-written `ALTER TABLE ADD COLUMN age …` may not, so the
-/// pure-column-add check must treat `"age"` and `age` as the same identifier;
-/// single-quoted string defaults are unaffected since they use single quotes.
+/// double quotes: the rebuilt DDL quotes added column names (`"age"`) where a
+/// hand-written `ADD COLUMN age` may not. String defaults use single quotes.
 fn ddl_eq_ignoring_identifier_quotes(a: &str, b: &str) -> bool {
     normalize_ddl(a).replace('"', "") == normalize_ddl(b).replace('"', "")
 }
@@ -519,9 +471,8 @@ pub enum VerifyError {
         derived: MigrationKind,
         reasons: Vec<String>,
     },
-    /// The declared `data_down` does not match the fields the seeded round-trip
-    /// proved lost. `missing` = lost but undeclared; `stale` = declared but
-    /// preserved.
+    /// The declared `data_down` does not match the fields the seeded round trip
+    /// found lost. `missing` = lost but undeclared; `stale` = declared but kept.
     DataDownMismatch {
         declared: BTreeSet<String>,
         actual: BTreeSet<String>,
@@ -576,9 +527,8 @@ impl From<DbError> for VerifyError {
     }
 }
 
-/// Verifies a migration's declared `kind` equals the derived kind (both
-/// directions). Called by the CI walk over `get_migrations()` and by the
-/// planted-failure self-tests.
+/// Verifies a migration's declared `kind` equals the derived kind. Called by
+/// the CI walk over `get_migrations()` and by the self-tests.
 pub fn verify_kind(
     prev_ups: &[&str],
     up: &str,
@@ -597,8 +547,8 @@ pub fn verify_kind(
     }
 }
 
-/// Verifies a migration's declared `data_down` names exactly the fields the
-/// seeded round-trip proves the stored `down` fails to restore.
+/// Verifies a migration's declared `data_down` names the fields the seeded
+/// round trip shows the stored `down` does not restore.
 pub fn verify_data_down(
     prev_ups: &[&str],
     up: &str,
@@ -629,14 +579,13 @@ pub fn verify_data_down(
 // Seeded boundary-value round-trip
 // ------------------------------------------------------------------------
 
-/// Seeds every table of `S(n-1)` with deterministic boundary-value rows in
-/// foreign-key-topological order, applies `up` then `down`, and returns the set
-/// of `Table.column` fields whose value did not survive the round-trip.
+/// Seeds every table of `S(n-1)` with fixed boundary-value rows in foreign-key
+/// order, runs `up` then `down`, and returns the `Table.column` fields whose
+/// value did not survive.
 ///
-/// A field is *lost* when, for some seeded row (matched by primary key), the
-/// value visible under the old schema after `up`+`down` differs from what was
-/// seeded — or the row/table is gone entirely (including primary-key fields).
-/// An empty result attests only these bounded seeds, not every possible database.
+/// A field is lost when the value of a seeded row (matched by primary key)
+/// differs afterwards, or the row or table is gone. An empty result covers only
+/// these seeds, not every possible database.
 pub fn seeded_lost_fields(prev_ups: &[&str], up: &str, down: &str) -> DbResult<BTreeSet<String>> {
     let conn = build(prev_ups)?;
     let old_tables = read_tables(&conn)?;
@@ -649,7 +598,7 @@ pub fn seeded_lost_fields(prev_ups: &[&str], up: &str, down: &str) -> DbResult<B
         inserted.insert(table.clone(), rows);
     }
 
-    // Snapshot the seeded data (over the old schema) before mutating anything.
+    // Read the seeded data before changing anything.
     let baseline = read_all_data(&conn, &old_tables)?;
 
     // Roll forward then back on the same connection.
@@ -687,7 +636,7 @@ pub fn seeded_lost_fields(prev_ups: &[&str], up: &str, down: &str) -> DbResult<B
                     }
                 }
                 None => {
-                    // The whole seeded identity is gone: every field, including its key, is lost.
+                    // The seeded row is gone: every field, its key included, is lost.
                     for col in &tbl.cols {
                         lost.insert(format!("{table}.{}", col.name));
                     }
@@ -706,10 +655,9 @@ fn pk_column_names(tbl: &Tbl) -> Vec<String> {
     pk.into_iter().map(|c| c.name.clone()).collect()
 }
 
-/// The comparison key for a row: its primary-key values, or — when the table
-/// has no primary key — the whole row rendered in column order (so identical
-/// rows still match). Each value is type-tagged into an orderable string so the
-/// key works as a `BTreeMap` key ([`rusqlite::types::Value`] is not `Ord`).
+/// The comparison key for a row: its primary-key values, or the whole row in
+/// column order when there is no primary key. Values are type-tagged strings
+/// because [`rusqlite::types::Value`] is not `Ord`.
 fn row_key(row: &BTreeMap<String, Value>, pk_cols: &[String], tbl: &Tbl) -> Vec<String> {
     let cols: Vec<&String> = if pk_cols.is_empty() {
         tbl.cols.iter().map(|c| &c.name).collect()
@@ -721,7 +669,7 @@ fn row_key(row: &BTreeMap<String, Value>, pk_cols: &[String], tbl: &Tbl) -> Vec<
         .collect()
 }
 
-/// A stable, orderable, type-tagged encoding of a value for use as a map key.
+/// An orderable, type-tagged encoding of a value for use as a map key.
 fn encode_value(v: &Value) -> String {
     match v {
         Value::Null => "N".to_string(),
@@ -771,23 +719,16 @@ fn read_table_rows(
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Finds `key` among `map`'s keys case-insensitively (SQLite identifiers are
-/// ASCII-case-insensitive) and returns the matching canonical-cased
-/// `(key, value)` pair, or `None`. `PRAGMA foreign_key_list` reports a
-/// foreign key's parent exactly as written in the `REFERENCES` clause, which
-/// need not match the parent table's own declared case, so every
-/// pragma-derived parent name the seeder resolves against a canonically-keyed
-/// map must go through this instead of a plain `.get`/`.contains_key` — or a
-/// case-variant reference silently misses the very table its own database
-/// treats it as referencing.
+/// Finds `key` among `map`'s keys ignoring ASCII case and returns the stored
+/// `(key, value)` pair. `PRAGMA foreign_key_list` reports a parent as written
+/// in `REFERENCES`, so parent names from pragmas are looked up through this.
 fn ci_lookup<'a, V>(map: &'a BTreeMap<String, V>, key: &str) -> Option<(&'a String, &'a V)> {
     map.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))
 }
 
-/// Orders `tables` so every table sorts after all tables it references by a
-/// foreign key (parents before children). Self-references are ignored; a
-/// reference cycle falls back to name order for the tables it entangles (the
-/// seeder tolerates a best-effort order because it inserts with FKs OFF).
+/// Orders `tables` so every table comes after the tables it references
+/// (parents first). Self-references are ignored; a cycle falls back to name
+/// order, which is fine since the seeder inserts with FKs off.
 fn fk_topological_order(
     conn: &Connection,
     tables: &BTreeMap<String, Tbl>,
@@ -844,29 +785,24 @@ fn seed_table(
     inserted: &BTreeMap<String, Vec<BTreeMap<String, Value>>>,
     counter: &mut i64,
 ) -> DbResult<Vec<BTreeMap<String, Value>>> {
-    // Foreign-key groups: parent table + positionally-paired (from, to) columns.
+    // Foreign keys: parent table and paired (from, to) columns.
     let fks = read_fk_groups(conn, table)?;
-    // Columns that must be unique (primary key or any unique index member).
+    // Columns that must be unique (primary key or unique index member).
     let unique_cols = unique_column_set(conn, table, tbl)?;
 
-    // Five rows so a NOT NULL column sees every integer boundary (0, -1,
-    // i64::MAX, i64::MIN) and every string/blob boundary, plus a fifth row
-    // exercising a mixed-case ASCII string and, for DATETIME-declared columns,
-    // a TEXT-shaped datetime value; every table gets the same count, so a
-    // child in FK-topological order always finds enough distinct parent rows
-    // to key against.
+    // Five rows: every integer boundary (0, -1, i64::MAX, i64::MIN) and
+    // string or blob boundary, plus a mixed-case string and, for DATETIME
+    // columns, a TEXT datetime. Every table gets the same count, so a child
+    // always finds enough distinct parent rows.
     let rows_per_table = 5;
     let mut rows = Vec::new();
     for row_i in 0..rows_per_table {
         let mut row: BTreeMap<String, Value> = BTreeMap::new();
 
-        // Foreign-key columns first: reference a distinct parent row per row_i.
+        // Foreign-key columns first: a distinct parent row per row_i.
         for fk in &fks {
-            // `fk.parent` is `PRAGMA foreign_key_list`'s literal spelling of
-            // the `REFERENCES` clause, which may differ in case from the
-            // canonical key `inserted` is keyed by — resolve case-
-            // insensitively so a case-variant reference still finds the
-            // parent rows already seeded for it.
+            // `fk.parent` is spelled as in `REFERENCES` and may differ in
+            // case from the keys of `inserted`.
             let parent_rows = ci_lookup(inserted, &fk.parent).map(|(_, rows)| rows);
             match parent_rows.filter(|r| !r.is_empty()) {
                 Some(parent_rows) => {
@@ -877,9 +813,8 @@ fn seed_table(
                     }
                 }
                 None => {
-                    // No parent row to point at: null the reference (valid only
-                    // when all its child columns are nullable; otherwise the
-                    // insert surfaces the problem).
+                    // No parent row: null the reference. Valid only when its
+                    // columns are nullable; otherwise the insert fails.
                     for (from, _to) in fk.pairs.iter() {
                         row.insert(from.clone(), Value::Null);
                     }
@@ -919,7 +854,7 @@ fn read_fk_groups(conn: &Connection, table: &str) -> DbResult<Vec<FkGroup>> {
                 r.get::<_, i64>(0)?,            // id
                 r.get::<_, String>(2)?,         // parent table
                 r.get::<_, String>(3)?,         // from
-                r.get::<_, Option<String>>(4)?, // to (null => parent PK, but our schema names it)
+                r.get::<_, Option<String>>(4)?, // to (null means the parent's primary key)
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -930,17 +865,16 @@ fn read_fk_groups(conn: &Connection, table: &str) -> DbResult<Vec<FkGroup>> {
             parent: parent.clone(),
             pairs: Vec::new(),
         });
-        // `to` is only null when the parent is referenced by its rowid; the
-        // schema always names the referenced column, so fall back to `from`.
+        // `to` is null only for a rowid reference; the schema always names
+        // the referenced column, so fall back to `from`.
         entry.pairs.push((from.clone(), to.unwrap_or(from)));
     }
     Ok(by_id.into_values().collect())
 }
 
-/// The set of columns that must be unique in `table`: every primary-key column
-/// and every column participating in a unique index. A per-row unique value in
-/// any of these keeps the seed's primary keys and unique constraints
-/// collision-free.
+/// Columns that must be unique in `table`: primary-key columns and every
+/// column of a unique index. A distinct value per row in these keeps the seed
+/// free of collisions.
 fn unique_column_set(conn: &Connection, table: &str, tbl: &Tbl) -> DbResult<BTreeSet<String>> {
     let mut set: BTreeSet<String> = tbl
         .cols
@@ -974,9 +908,8 @@ fn unique_column_set(conn: &Connection, table: &str, tbl: &Tbl) -> DbResult<BTre
 }
 
 /// A deterministic boundary value for `col` on row `row_i`. Unique columns get
-/// a monotonically increasing value so primary keys and unique indexes never
-/// collide; other columns get affinity-appropriate boundary values, with NULL
-/// used on the second row where the column allows it.
+/// an increasing value; other columns get boundary values for their affinity,
+/// with NULL on the second row where allowed.
 fn boundary_value(col: &Col, row_i: usize, must_be_unique: bool, counter: &mut i64) -> Value {
     let affinity = type_affinity(&col.ctype);
 
@@ -990,22 +923,17 @@ fn boundary_value(col: &Col, row_i: usize, must_be_unique: bool, counter: &mut i
         };
     }
 
-    // Nullable, non-unique column: exercise NULL on the second row (the other
-    // rows still carry boundary values so the column's data survival is tested).
+    // Nullable, non-unique column: NULL on the second row, boundary values on
+    // the others.
     if !col.not_null && row_i == 1 {
         return Value::Null;
     }
 
     match affinity {
         Affinity::Integer | Affinity::Numeric => {
-            // A DATETIME-declared column's 5th row is a TEXT datetime string
-            // rather than another integer boundary: `DbDateTime` stores these
-            // as epoch-millis integers, but a TEXT-shaped datetime value is a
-            // real representation this column's declared type admits, and
-            // nothing else here ever seeds one. A future down that only
-            // handles the integer shape (e.g. an arithmetic rewrite) would
-            // otherwise pass this round-trip proof by never encountering the
-            // shape it mishandles.
+            // A DATETIME column's 5th row is a TEXT datetime. `DbDateTime`
+            // stores epoch millis, but the declared type allows text, and a down
+            // that only handles integers must not pass the round trip.
             if row_i == 4 && is_datetime_declared(&col.ctype) {
                 return Value::Text("2024-04-10 20:56:05".to_string());
             }
@@ -1017,12 +945,9 @@ fn boundary_value(col: &Col, row_i: usize, must_be_unique: bool, counter: &mut i
             Value::Real(choices[row_i % choices.len()])
         }
         Affinity::Text => {
-            // Empty string, unicode-nasty strings (no embedded NUL — SQLite
-            // truncates TEXT at NUL; NUL bytes are exercised in BLOB columns),
-            // and a mixed-case ASCII string: without it, every prior choice is
-            // either already lowercase or has no case at all, so a future down
-            // that silently lowercases (or uppercases) a TEXT column would
-            // falsely verify as lossless.
+            // Empty string, awkward Unicode (no NUL: SQLite cuts TEXT at NUL;
+            // BLOB columns cover it), and a mixed-case string so a down that
+            // changes case does not pass as lossless.
             let choices = [
                 "",
                 "café🔥\u{1F9FF}'\"\\—",
@@ -1071,12 +996,9 @@ fn type_affinity(ctype: &str) -> Affinity {
     }
 }
 
-/// True when `ctype`'s declared type names a DATE/TIME column, case-
-/// insensitively — the `DATETIME` columns [`crate::dbtypes::DbDateTime`]
-/// stores as epoch-millis integers, which [`type_affinity`] buckets under
-/// `Numeric` (no `INT`/`CHAR`/`CLOB`/`TEXT`/`BLOB`/`REAL`/`FLOA`/`DOUB`
-/// substring matches). Used only to pick the boundary seeder's 5th-row value
-/// for such a column; it is not a distinct [`Affinity`] variant.
+/// True when `ctype` names a DATE or TIME type, ignoring case. These are the
+/// `DATETIME` columns [`crate::dbtypes::DbDateTime`] stores as epoch millis,
+/// which [`type_affinity`] puts under `Numeric`. Only picks the 5th seed row.
 fn is_datetime_declared(ctype: &str) -> bool {
     let t = ctype.to_ascii_uppercase();
     t.contains("DATE") || t.contains("TIME")

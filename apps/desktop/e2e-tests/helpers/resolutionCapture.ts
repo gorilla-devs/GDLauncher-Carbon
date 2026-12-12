@@ -1,8 +1,9 @@
-/** Captures exact project/game/loader catalogues for resolution assertions.
- * Scoped lists prove ordering; the independent Modrinth catalogue and the
- * CurseForge game-scoped, loader-unfiltered list prove their stated axes.
- * Current queries own project and target filters; direct catalogue fetching
- * is an oracle choice, not a workaround for historical shared query keys.
+/**
+ * Captures version lists for the mod-resolution tests. The scoped list (what
+ * the app shows for the instance) is for ordering checks. The compatibility
+ * check needs versions the app filtered out: on Modrinth the full list comes
+ * straight from Modrinth's API; on CurseForge it is the app's own list for the
+ * Minecraft version with the loader filter turned off.
  */
 
 import { expect, type Page, type Response } from "@playwright/test"
@@ -15,46 +16,24 @@ import {
 import { byTestId, TEST_IDS } from "./selectors.js"
 
 export interface VersionLists {
-  /** Filtered to the instance's Minecraft version and loader, read off the
-   *  app's own `modplatforms.modrinth.getProjectVersions` response. Feeds
-   *  ordering assertions ONLY — every entry is compatible by construction,
-   *  so a compatibility assertion against this list cannot fail. */
+  /** The app's list for the instance's Minecraft version and loader. For
+   *  ordering checks only: everything in it is compatible. */
   scoped: ResolutionCandidate[]
-  /** Every version of the project, fetched directly from Modrinth's public
-   *  API rather than observed off the app (see the module doc comment for
-   *  why). This is what makes a compatibility assertion capable of failing. */
+  /** Versions without the loader filter (and on Modrinth without the Minecraft
+   *  version filter either), for compatibility checks. */
   unfiltered: ResolutionCandidate[]
 }
 
 /**
- * Present on the scoped request's URL only.
- *
- * Re-confirmed live for this task (`9s6osm5g`/Cloth Config, not `mods.ts`'s
- * `openAddonVersions` original Fabric API project). It is also the necessary
- * consequence of two source facts
- * that pin its shape independent of any one project's data: `rspcFetch`
- * (`utils/rspcClient.ts:279-296`) serialises every query as
- * `?input=<encodeURIComponent(JSON.stringify(input))>`, and
- * `InfiniteScrollVersionsQueryWrapper`'s Modrinth branch
- * (`components/InfiniteScrollVersionsQueryWrapper/index.tsx:135-143`) names
- * the field `game_versions` (plural) in the object it stringifies —
- * `encodeURIComponent` leaves alphanumeric JSON keys and dotted version
- * strings like `"1.20.1"` untouched, so `"game_version"` (singular, this
- * marker) survives as a literal substring of the encoded `"game_versions"`
- * key on every request that carries it, regardless of which project/version
- * is being queried. The unscoped fetch never sends that field at all
- * (`game_versions: versionsQuery.gameVersion ? [...] : undefined`, so the key
- * itself is dropped from the JSON when `gameVersion` is unset).
+ * Present only on the scoped request's URL: the scoped query sends
+ * `game_versions`, which the unscoped one leaves out.
  */
 const SCOPED_MARKER = "game_version"
 const CAPTURE_TIMEOUT = 30_000
 
-/** The `input` object `InfiniteScrollVersionsQueryWrapper`'s Modrinth branch
- *  serialises as `modplatforms.modrinth.getProjectVersions`'s rspc query
- *  param (`components/InfiniteScrollVersionsQueryWrapper/index.tsx:135-143`).
- *  `game_versions`/`loaders` are each omitted entirely (not merely `null`)
- *  when the corresponding `versionsQuery` field is unset, mirroring
- *  `SCOPED_MARKER`'s own doc comment above. */
+/** The `input` of `modplatforms.modrinth.getProjectVersions` as
+ *  `InfiniteScrollVersionsQueryWrapper` sends it. `game_versions` and `loaders`
+ *  are left out when unset. */
 export interface ModrinthGetProjectVersionsInput {
   project_id: string
   game_versions?: string[]
@@ -62,14 +41,8 @@ export interface ModrinthGetProjectVersionsInput {
 }
 
 /**
- * Decodes a `modplatforms.modrinth.getProjectVersions` request URL's rspc
- * `?input=` param back into the object the frontend serialised, the same
- * approach `parseCurseforgeVersionsInput` below uses for its own platform —
- * see that function's doc comment for why a raw substring match on the URL
- * is unsound (loader names can collide as substrings of one another) and
- * why decoding structurally instead closes that hole for good. Returns
- * `undefined` for a URL that isn't a well-formed `getProjectVersions` call,
- * the same convention `parseCurseforgeVersionsInput` follows.
+ * Decodes the `?input=` of a `modplatforms.modrinth.getProjectVersions` URL,
+ * like `parseCurseforgeVersionsInput`. Returns `undefined` for any other URL.
  */
 export function parseModrinthVersionsInput(
   url: string
@@ -110,36 +83,21 @@ export function parseModrinthVersionsInput(
   return value as ModrinthGetProjectVersionsInput
 }
 
-/** Modrinth's public, unauthenticated REST API — distinct from the app's own
- *  proxied `modplatforms.modrinth.*` rspc routes, which this helper also
- *  listens to (for `scoped`) elsewhere in this function. No API key: this
- *  project's own live check confirmed a plain `GET`
- *  against `/project/:id/version` returns 200 with no auth header. */
+/** Modrinth's public API, which needs no key. */
 const MODRINTH_API_BASE = "https://api.modrinth.com/v2"
 
-/** Modrinth's API guidelines ask requests to identify themselves with a
- *  descriptive User-Agent and rate-limit generic/unidentified ones — this is
- *  a direct fetch outside the app's own request pipeline, so nothing else
- *  sets one. */
+/** Modrinth's API guidelines ask clients to send a descriptive User-Agent. */
 const MODRINTH_USER_AGENT =
   "gorilla-devs/GDLauncher-Carbon-e2e-tests (+https://github.com/gorilla-devs/GDLauncher-Carbon)"
 
-/** Node's `fetch` has no request deadline of its own — a hung connection
- *  would otherwise stall until this `retries: 0` suite's 15-minute Playwright
- *  ceiling instead of failing fast with this module's own named error. */
+/** Node's `fetch` has no timeout of its own. */
 const DIRECT_FETCH_TIMEOUT_MS = 30_000
 
 /**
- * `run` drives whatever UI navigation the caller needs (typically opening
- * the addon page and its Versions tab) while this function listens for the
- * app's own scoped `modplatforms.modrinth.getProjectVersions` response —
- * via `helpers/mods.ts`'s `settleOnScopedResponses`, which also covers why
- * this waits for the matched list to settle rather than returning on the
- * first match (the scoping effect fires from behind its own
- * `getInstanceDetails` round trip and has been observed firing twice, each
- * replacing the whole virtualized row set).
- * Both lists bind to `projectId`; the app response additionally binds to
- * the exact intended Minecraft version and singleton loader.
+ * `run` opens the add-on page and its Versions tab while this waits for the
+ * app's scoped `getProjectVersions` responses to settle (see
+ * `settleOnScopedResponses`). The scoped list must match the expected
+ * Minecraft version and loader; the full list is fetched from Modrinth.
  */
 export async function captureModrinthVersions(
   page: Page,
@@ -176,10 +134,8 @@ export async function captureModrinthVersions(
   return { scoped: scopedCandidates, unfiltered: unfilteredCandidates }
 }
 
-/** Shape common to both the app's rspc-wrapped version records and
- *  Modrinth's own direct API response — the fields this helper reads are
- *  identical in both (confirmed live for the direct endpoint; the
- *  rspc-wrapped shape is already relied on by `openAddonVersions`). */
+/** The fields read from a version, the same in the app's response and in
+ *  Modrinth's API. */
 interface RawModrinthVersion {
   id: string
   date_published: string
@@ -213,27 +169,15 @@ async function toCandidatesFromAppResponse(
 }
 
 /**
- * Fetches every version Modrinth has ever published for `projectId`,
- * directly against Modrinth's own public API — see the module doc comment
- * for why this is not observed off the app's traffic. Unauthenticated: no
- * key required (confirmed live).
+ * Fetches every version of `projectId` from Modrinth's API.
  */
 async function fetchUnfilteredDirect(
   projectId: string,
   fetchImpl: typeof fetch
 ): Promise<ResolutionCandidate[]> {
   const url = `${MODRINTH_API_BASE}/project/${projectId}/version`
-  // Wrapped rather than left to propagate raw: an unwrapped `fetch` network
-  // failure (DNS, connection reset, ...) surfaces from Node's `undici` as a
-  // bare `TypeError: fetch failed` with an empty `AggregateError` cause and
-  // no call-site information at all — confirmed live —
-  // which is indistinguishable from a dozen other possible failures without
-  // this context. `AbortSignal.timeout` rejects the same fetch promise (with
-  // a `TimeoutError`/`AbortError` DOMException, not a bare hang), so it lands
-  // in this same `.catch` and comes out as this same named error rather than
-  // an unlabelled abort — this suite runs with `retries: 0`, so a hung
-  // connection must fail on its own terms, not stall until Playwright's
-  // 15-minute ceiling.
+  // A network failure or timeout rejects with a bare `TypeError: fetch
+  // failed`, so it is wrapped in an error that names the request.
   const response = await fetchImpl(url, {
     headers: { "user-agent": MODRINTH_USER_AGENT },
     signal: AbortSignal.timeout(DIRECT_FETCH_TIMEOUT_MS)
@@ -265,31 +209,15 @@ async function fetchUnfilteredDirect(
   return toCandidates(raw)
 }
 
-/** CurseForge's compatibility oracle remains game-scoped and loader-unfiltered.
- * Its authenticated catalogue is observed through the app; pagination must
- * cover the complete requested scope. This does not independently test the
- * provider's Minecraft filter against an all-game catalogue.
- */
-
-/** Present on the scoped request's URL and on the loader-unfiltered
- *  request's URL alike — both always carry a `gameVersion`. What
- *  distinguishes them is whether `modLoaderType` is also non-null (see
- *  `parseCurseforgeVersionsInput`'s callers). Unlike Modrinth's
- *  `SCOPED_MARKER`, this is not consumed via a raw substring search:
- *  CurseForge's own loader names collide as substrings of each other
- *  (`"forge"` is a substring of `"neoforge"` — confirmed live: one
- *  file's `gameVersions` can list both), so this module always decodes the
- *  rspc `?input=` query param and compares fields structurally instead. */
+/** CurseForge requests are told apart by their decoded `?input=`, not by
+ *  substring: `"forge"` is a substring of `"neoforge"`. The scoped request has
+ *  a `modLoaderType`; the loader-unfiltered one has it `null`. */
 const CF_QUERY_NAME = "modplatforms.curseforge.getModFiles"
 const CF_CAPTURE_TIMEOUT = 30_000
 const CF_SETTLE_WINDOW = 1_000
 
-/** The `query` object `InfiniteScrollVersionsQueryWrapper`'s CurseForge
- *  branch sends as part of `modplatforms.curseforge.getModFiles`'s rspc
- *  `input` — both `gameVersion` and `modLoaderType` are always present as
- *  keys (never omitted the way Modrinth's `game_versions` is), but either
- *  can hold a JSON `null`, which is what this module keys its
- *  scoped-vs-loader-unfiltered classification on. */
+/** The `input` of `modplatforms.curseforge.getModFiles`. `gameVersion` and
+ *  `modLoaderType` are always present but may be `null`. */
 interface CurseforgeGetModFilesInput {
   modId: number
   query: {
@@ -301,17 +229,8 @@ interface CurseforgeGetModFilesInput {
 }
 
 /**
- * Decodes a `modplatforms.curseforge.getModFiles` request URL's rspc
- * `?input=` param back into the object the frontend serialised, rather than
- * substring-matching the raw URL — see `CF_QUERY_NAME`'s doc comment for why
- * that matters specifically for CurseForge's loader names. Exported so a
- * caller (e.g. `modResolution.spec.ts`'s own request-scoping check) can
- * inspect the exact same parsed shape this module classifies responses by,
- * instead of re-implementing its own parsing. Returns `undefined` for a URL
- * that isn't a well-formed `getModFiles` call (any other in-flight request,
- * or a malformed one) rather than throwing — callers are expected to filter
- * on the return value, the same way a failed `Array.isArray` check would be
- * handled inline.
+ * Decodes the `?input=` of a `modplatforms.curseforge.getModFiles` URL.
+ * Returns `undefined` for any other or malformed URL.
  */
 export function parseCurseforgeVersionsInput(
   url: string
@@ -352,10 +271,7 @@ export function parseCurseforgeVersionsInput(
   return input
 }
 
-/** Shape this module reads off a `getModFiles` response's `result.data` —
- *  the pagination envelope's field names confirmed live:
- *  `{index, pageSize, resultCount, totalCount}`, siblings of the file array
- *  under `result.data`/`result.data.pagination` respectively. */
+/** The `result.data` of a `getModFiles` response. */
 interface RawCurseforgeGetModFilesResponse {
   data: RawCurseforgeFile[]
   pagination: {
@@ -368,30 +284,19 @@ interface RawCurseforgeGetModFilesResponse {
 
 interface RawCurseforgeFile {
   id: number
-  /** ISO 8601, fractional-digit width observed to vary (`.94Z`, `.75Z`,
-   *  `.247Z`, `.05Z` — trailing zeros trimmed on the wire), so this is only
-   *  ever passed to `Date.parse`, never matched against a fixed-width
-   *  regex. */
+  /** ISO 8601 with a varying number of fractional digits; only passed to
+   *  `Date.parse`. */
   fileDate: string
-  /** A **string** on the wire the frontend actually receives (`"stable"`),
-   *  despite the raw CurseForge API returning an integer — see
-   *  `curseforgeChannel`'s own doc comment in `resolution.ts` for the two
-   *  representations and why the string is the correct one to expect here. */
+  /** A string such as `"stable"` (see `curseforgeChannel`). */
   releaseType: string
-  /** Mixes Minecraft versions, Title-Case loader names, and
-   *  snapshot/side tags in one flat array — confirmed live, e.g.
-   *  `["NeoForge","1.20.1","Forge","1.20"]` (note Forge *and* NeoForge on
-   *  the same file) and `["Fabric","1.20.1","1.20","1.20-Snapshot"]`. Split
-   *  by `toCandidates` below. */
+  /** Minecraft versions, loader names and tags in one array, e.g.
+   *  `["NeoForge","1.20.1","Forge","1.20"]`. Split by
+   *  `splitCurseforgeGameVersions`. */
   gameVersions: string[]
 }
 
-/** The four loader names `ExploreVersionsNavbar.tsx`'s `SUPPORTED_MODLOADERS`
- *  offers, lowercased — used to pick loader names back out of a file's
- *  mixed `gameVersions` array. Everything in that array which isn't one of
- *  these (case-insensitively) is treated as a Minecraft version/tag instead,
- *  matching the design notes' instruction to split "loader names into
- *  `loaders`, version strings into `gameVersions`". */
+/** The loaders `SUPPORTED_MODLOADERS` offers, lowercased. Anything else in a
+ *  file's `gameVersions` counts as a Minecraft version or tag. */
 const KNOWN_CURSEFORGE_LOADERS = new Set([
   "forge",
   "fabric",
@@ -434,16 +339,10 @@ function toCurseforgeCandidates(
 }
 
 /**
- * Parses one `getModFiles` response into `ResolutionCandidate`s, enforcing
- * the mandatory pagination completeness guard first: if the envelope's
- * `pagination.totalCount` exceeds the number of file entries the response
- * actually carried, this throws naming both numbers rather than silently
- * handing back a truncated list. "Newest of what we happened to see" is not
- * "newest that exists" — a truncated list would quietly weaken every
- * assertion built on it. Note for whoever reads a failure here:
- * `install_latest_curseforge_mod` itself requests `page_size: 200`
- * (`managers/instance/mods.rs`), so a project whose filtered file count
- * exceeds 200 is a real limit of the shipped app, not merely of this test.
+ * Parses one `getModFiles` response into `ResolutionCandidate`s. Throws when
+ * `totalCount` is larger than the files returned, rather than checking against
+ * a truncated list. `install_latest_curseforge_mod` asks for 200 files, so a
+ * project above that is a limit of the app too.
  */
 async function toCandidatesFromCurseforgeResponse(
   response: Response,
@@ -485,31 +384,9 @@ async function toCandidatesFromCurseforgeResponse(
 }
 
 /**
- * Checks the "Override Filters" checkbox on the addon page's Versions tab
- * and resets the modloader selector to "All modloaders", producing a fresh
- * `getModFiles` request scoped to the instance's own Minecraft version but
- * unfiltered by loader — see this file's CurseForge module doc comment for
- * why that is the compatibility oracle this suite uses in place of a direct,
- * unauthenticated fetch.
- *
- * Two live-confirmed hazards this works around:
- * - `Checkbox` (`packages/ui/src/Checkbox/index.tsx`) renders a `<div>`
- *   holding a visually hidden (`sr-only`) native `<input type="checkbox">`,
- *   its painted box, and its children — here the "Override Filters"
- *   `<Trans>` (`ExploreVersionsNavbar.tsx`). That text is the input's
- *   accessible name, so the control is found by role and name, the way a
- *   user or a screen reader finds it, not by the navbar's layout classes
- *   (a `div > div` path broke silently when the root changed element).
- *   The click lands on the visible control, as a user's would, and the
- *   input's own `checked` state then proves that click actually turned the
- *   override on before the selector checks below rely on it. The input is
- *   disabled until the Versions tab has resolved its instance target
- *   (`InfiniteScrollVersionsQueryWrapper`'s `targetReady`), and starts
- *   unchecked: an instance-scoped page opens on that instance's filters.
- * - Both Select triggers in this navbar render as plain `<button>`s with no
- *   accessible name (`getByRole('button', {name})` matches nothing)
- *   — the game-version trigger is first, the modloader trigger second
- *   (confirmed live, this task); `.nth(1)` picks the modloader one.
+ * Ticks "Override Filters" on the Versions tab and picks "All modloaders",
+ * which requests the list without a loader filter. The selectors have no
+ * accessible name; the modloader one is second.
  */
 async function driveLoaderUnfilteredRequest(page: Page): Promise<void> {
   const overrideCheckbox = page.getByRole("checkbox", {
@@ -552,10 +429,7 @@ async function driveLoaderUnfilteredRequest(page: Page): Promise<void> {
   }).toBeEnabled()
   await modloaderTrigger.click()
 
-  // SelectItem (packages/ui/src/Select/index.tsx) renders as an <li> by
-  // default; Kobalte assigns it an "option" role. Matched on rendered text
-  // rather than a value, the same way the trigger buttons
-  // themselves must be (no useful accessible name to key on instead).
+  // A SelectItem is an <li> with the "option" role; matched by its text.
   const allModloadersOption = page
     .locator('[role="option"], li')
     .filter({ hasText: "All modloaders" })
@@ -569,15 +443,9 @@ async function driveLoaderUnfilteredRequest(page: Page): Promise<void> {
 }
 
 /**
- * `run` drives the addon page's own natural navigation (opening the addon
- * page and its Versions tab, from behind an `?instanceId=` that scopes the
- * automatic `scoped` fetch to that instance's Minecraft version/loader) —
- * the same minimal role `captureModrinthVersions`'s `run` plays. Everything
- * needed to additionally obtain the loader-unfiltered oracle
- * (`driveLoaderUnfilteredRequest`) is this function's own responsibility,
- * not the caller's — keeping the "how do we get an unfiltered list on this
- * platform" decision entirely inside this module, same as
- * `captureModrinthVersions` keeps its direct-fetch decision to itself.
+ * `run` opens the add-on page and its Versions tab (with `?instanceId=`, so the
+ * first request is scoped to the instance). This function then requests the
+ * loader-unfiltered list itself (`driveLoaderUnfilteredRequest`).
  */
 export async function captureCurseforgeVersions(
   page: Page,
@@ -599,10 +467,8 @@ export async function captureCurseforgeVersions(
     )
       return
     const { gameVersion, modLoaderType } = input.query
-    // The fully unrestricted catalogue (no gameVersion at all) — measured
-    // live at 216 entries for this project across every Minecraft version
-    // it has ever published for, truncated at the default pageSize of 20.
-    // Neither list this function produces wants that; ignore it.
+    // A request with no gameVersion lists every Minecraft version, truncated
+    // to 20; neither list wants it.
     if (gameVersion == null) return
     if (
       typeof modLoaderType === "string" &&
@@ -625,14 +491,9 @@ export async function captureCurseforgeVersions(
       }).toBeVisible({ timeout: CF_CAPTURE_TIMEOUT })
     await (deps.driveUnfiltered ?? driveLoaderUnfilteredRequest)(page)
 
-    // Settle on BOTH lists together, not just whichever fills first: the
-    // scoped effect has been observed to fire twice in a row (same
-    // reasoning as openAddonVersions/captureModrinthVersions), and the
-    // loader-unfiltered request is fired later than the scoped one (it
-    // depends on this function's own UI interaction, which only starts
-    // after run() returns) — a naive "first non-empty" read on either would
-    // risk reading the scoped bucket back before the unfiltered one has had
-    // a chance to receive anything.
+    // Wait until both lists have responses and nothing new arrived for a
+    // moment: the scoped request can fire twice, and the unfiltered one only
+    // starts after `run()`.
     const deadline = Date.now() + CF_CAPTURE_TIMEOUT
     let lastTotal = 0
     let stableSince: number | null = null
@@ -671,8 +532,7 @@ export async function captureCurseforgeVersions(
     )
   }
 
-  // Last, not first, for both — same "closest to the rendered DOM" reasoning
-  // as captureModrinthVersions/openAddonVersions.
+  // The last response of each is closest to what is rendered.
   const scopedCandidates = await toCandidatesFromCurseforgeResponse(
     scoped[scoped.length - 1],
     "scoped"

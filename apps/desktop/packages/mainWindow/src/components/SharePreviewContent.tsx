@@ -352,8 +352,7 @@ const SharePreviewContent = (props: SharePreviewContentProps) => {
                   title={t("instances:_trn_share_preview.report_button")}
                   onClick={(e) => {
                     e.stopPropagation()
-                    // The server takes reports from GDLauncher accounts
-                    // only, and the preview itself needs none.
+                    // Reports need a GDLauncher account; the preview does not.
                     if (
                       gdlAccountAccess(globalStore.gdlAccount.data) ===
                       "noAccount"

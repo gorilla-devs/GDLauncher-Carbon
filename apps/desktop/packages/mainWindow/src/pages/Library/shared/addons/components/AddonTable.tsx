@@ -235,9 +235,8 @@ export function AddonTable<T extends AddonTableItem>(
 
     // Use scrollTop signal for reactivity
     const currentScrollTop = boundedScrollTop()
-    // Rows are drawn for a whole viewport below the scroll offset, not just
-    // the body area last measured on screen: content above the table can
-    // move it without a scroll or resize, which would leave that measure stale.
+    // Draw rows for a whole viewport: content above the table can move it
+    // without a scroll or resize, leaving the last measure stale.
     const currentContainerHeight = Math.max(
       containerHeight(),
       scrollViewportHeight()
@@ -497,8 +496,7 @@ export function AddonTable<T extends AddonTableItem>(
       .map((row) => row.original)
   }
 
-  // A row the context menu or a drag-select is about to act on (`targeted`),
-  // which a drag can also be about to deselect; `selected` is the selection.
+  // A row the context menu or a drag-select is about to act on.
   const isRowTargeted = (rowId: string) =>
     (contextMenuSelection().has(rowId) && isContextMenuOpen()) ||
     previewSelection().has(rowId)
@@ -568,7 +566,7 @@ export function AddonTable<T extends AddonTableItem>(
       const scrollOffset = headerBottom - tableTop
       const newScrollTop = Math.max(0, scrollOffset)
 
-      // The document rectangle describes all content, not its client viewport.
+      // For the document element, the rect covers all content, not the viewport.
       const viewportTop =
         container === document.documentElement
           ? 0
@@ -806,15 +804,8 @@ export function AddonTable<T extends AddonTableItem>(
                     "will-change": "transform"
                   }}
                   data-row-id={row.id}
-                  // Keyed by filename rather than `row.id`: the id is a
-                  // database row id, but tests need a key that survives
-                  // enable/disable. It's already stable across that
-                  // toggle — the backend only renames the on-disk file (a
-                  // `.disabled` suffix), it never rewrites the cached
-                  // `filename` column the API serves this from (see
-                  // `managers/instance/mods.rs`'s `enable_mod` and the
-                  // `.disabled`-stripping scan in
-                  // `managers/metadata/cache/mod.rs`).
+                  // Keyed by filename, which survives enable/disable (only the
+                  // file on disk gets a `.disabled` suffix).
                   data-testid="mod-row"
                   data-mod-filename={row.original.filename}
                   onMouseDown={(e) => handleMouseDown(row.id, e)}

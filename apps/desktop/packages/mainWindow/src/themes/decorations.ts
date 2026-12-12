@@ -21,19 +21,11 @@ export const DECORATION_ANCHORS = [
 ] as const
 export type DecorationAnchor = (typeof DECORATION_ANCHORS)[number]
 
-// Slots of these anchors clip to their own anchor box. `content` is the
-// column that ends where the ad column starts, `nav` spans the whole window
-// above the ad column, and `modal` is a rounded panel. Nothing a theme draws
-// may reach the ad column. (`season-dialog` is not clipped: its cap hangs over
-// the dialog's edge. The dialog's row clips it sideways at the ad column's
-// edge instead, MODAL_ROW_CLIP.) `nav.logo` is bounded by the nav band
-// instead, see Navbar.tsx.
-//
-// `panel` is deliberately not clipped by the slot: its slot is a sibling over
-// the panel box inside `panel-frame`, which is `overflow-hidden` and has 16 px
-// of padding above the panel. So a ledge on the panel's top edge (`y` down to
-// -16px) shows exactly that much above the panel, and anything further is cut
-// by the frame.
+// Slots of these anchors clip to their own box, so nothing a theme draws
+// reaches the ad column. `season-dialog` is left out so its cap can hang over
+// the dialog (its row clips sideways instead, MODAL_ROW_CLIP), and `nav.logo`
+// is bounded by the nav band (Navbar.tsx). `panel` is left out too: its slot
+// sits in `panel-frame`, which clips it 16 px above the panel.
 const CLIPPED_ANCHORS: ReadonlySet<string> = new Set([
   "content",
   "nav",

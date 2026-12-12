@@ -1,16 +1,10 @@
 /*
- * Silent Night: only `data-gdl` hooks, the documented variables
- * `--gdl-panel-inset` and `--gdl-panel-radius` (set inline on `panel-frame`),
- * `html`, `body` and `html[data-gdl-motion]`. No utility classes.
+ * Silent Night: only `data-gdl` hooks, the documented `--gdl-panel-*`
+ * variables, `html`, `body` and `html[data-gdl-motion]`.
  *
- * Glass rule: never put `backdrop-filter` (or `filter`, `transform`,
- * `perspective`) on an element that has `position: fixed` descendants. Such a
- * property makes the element the containing block of its fixed descendants, so
- * drag-select rectangles, drag ghosts and floating bars would be offset and
- * clipped. The panel therefore draws its glass on `panel-frame::before`, a
- * pointer-less layer under the panel. The nav and the sticky bars may carry
- * the filter themselves because nothing fixed lives inside them (popovers,
- * tooltips and menus portal out to the floating root).
+ * Never put `backdrop-filter`, `filter` or `transform` on an element with
+ * `position: fixed` descendants: it becomes their containing block. So the
+ * panel's glass is drawn on `panel-frame::before`.
  */
 
 /* ---- layout shells: let the scene show through ---- */
@@ -236,7 +230,7 @@
   border-radius: inherit;
 }
 
-/* Placeholders as light as the mock's, so they read on the glass. The
+/* Light placeholders, so they read on the glass. The
    `:root` prefix lifts them above the app's own placeholder colour. */
 :root [data-gdl~="input.field"]::placeholder,
 :root [data-gdl~="nav.search"] ::placeholder {

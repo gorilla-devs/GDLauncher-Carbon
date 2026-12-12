@@ -1,7 +1,6 @@
 import { extractErrorCodeCause } from "../../../../utils/rspcErrorText"
 
-/** The check before a version change was stopped, by the Cancel button or a
- *  quit. Nothing changed, so there is nothing to report. */
+/** Stopped by Cancel or a quit: nothing changed, nothing to report. */
 export function isChangeVersionCancelled(error: unknown): boolean {
   return extractErrorCodeCause(error)?.code === "MODPACK_CHECK_CANCELLED"
 }
@@ -15,9 +14,10 @@ export type ChangeVersionRefusalText =
   | { key: "instances:_trn_change_version_gone" }
   | { key: "instances:_trn_change_version_record_damaged" }
 
-/** The translated wording of a refusal the core sends with a code (see
- *  `ChangeVersionRefusal` in imported_baseline.rs), or undefined for any other
- *  error, which is shown as the core words it. */
+/**
+ * Translated text for a coded refusal (`ChangeVersionRefusal` in
+ * imported_baseline.rs); undefined for other errors, shown as the core words them.
+ */
 export function changeVersionRefusalText(
   error: unknown
 ): ChangeVersionRefusalText | undefined {
@@ -42,9 +42,10 @@ export function changeVersionRefusalText(
   }
 }
 
-/** The version to change to: what the player selected, as long as the list
- *  offers it. The installed version is preselected, but the platform may no
- *  longer serve it, and changing to a version it doesn't serve can only fail. */
+/**
+ * The selection, as long as the list offers it: the preselected installed
+ * version may no longer be served, and changing to it would fail.
+ */
 export function offeredVersion(
   selected: string | null,
   versions: readonly { id: string }[]

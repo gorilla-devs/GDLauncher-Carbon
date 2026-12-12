@@ -15,7 +15,7 @@ const ConsoleTab = () => {
   const serverId = () => parseInt(params.id, 10)
   const details = () => routeData.serverDetails.data
   const isRunning = () => details()?.state?.status === "running"
-  // Started by an earlier session: this launcher never had its console.
+  // Started by an earlier session: this launcher has no console for it.
   const isRecoveredRunning = () =>
     details()?.state?.status === "recoveredRunning"
 

@@ -159,7 +159,7 @@ it("blocked initial close reaches deadline and retains owned runtime", async () 
           leaveOwnedGameRunning(f.owner, {
             launch: f.launch,
             prepareAndPlay: async () => {
-              // eslint-disable-next-line @typescript-eslint/only-throw-error -- deliberately throws a non-Error value
+              // eslint-disable-next-line @typescript-eslint/only-throw-error -- the test throws a non-Error value
               throw undefined
             },
             quit: async () => {},
@@ -187,7 +187,7 @@ it("log and reopened close errors do not skip independent steps or mask primary 
     await expect(
       withCleanup(
         async () => {
-          // eslint-disable-next-line @typescript-eslint/only-throw-error -- deliberately throws a non-Error value
+          // eslint-disable-next-line @typescript-eslint/only-throw-error -- the test throws a non-Error value
           throw undefined
         },
         (failed) =>
@@ -315,7 +315,7 @@ it.each([
       try {
         await withCleanup(
           async () => {
-            // eslint-disable-next-line @typescript-eslint/only-throw-error -- deliberately throws a non-Error value
+            // eslint-disable-next-line @typescript-eslint/only-throw-error -- the test throws a non-Error value
             if (scenario.bodyFails) throw primary
           },
           (failed) =>
@@ -342,7 +342,7 @@ it.each([
                   path.join(f.base, "settled"),
                   "all independent steps finished"
                 )
-                // eslint-disable-next-line @typescript-eslint/only-throw-error -- deliberately throws a non-Error value
+                // eslint-disable-next-line @typescript-eslint/only-throw-error -- the test throws a non-Error value
                 if (scenario.cleanupFails) throw secondary
                 await f.cleanup.stop(preserve)
               }

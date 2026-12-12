@@ -34,9 +34,9 @@ async function readArtifact(root: string, key: string): Promise<Buffer> {
   }
 }
 
-/** Fresh active/pristine fixture only; normal disabled-pack semantics are separate.
- * Retain every pack-owned mods JAR before confirmation, never refilter afterward.
- * Game-written logs/configs/worlds are outside this bounded preservation proof.
+/** Snapshots every pack mod JAR of a freshly installed, untouched instance
+ * before the repair is confirmed. Files the game writes (logs, configs,
+ * worlds) are not covered.
  */
 export async function captureRunningRepairProtection(
   root: string

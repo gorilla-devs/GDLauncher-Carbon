@@ -530,8 +530,8 @@ fn the_pre_downgrade_snapshot_is_scrubbed_too() {
 #[test]
 fn an_older_format_backup_is_handled() {
     let (dir, db) = temp_db();
-    // The format 2.0.40 left: every column of today's Account and settings
-    // but no record of the migrations.
+    // The 2.0.40 format: every column of today's Account and settings but
+    // no record of the migrations.
     let at_25 = first_migrations(&dir.path().join("older-25.db"), 25);
     add_account(&at_25, REMOVED);
     add_account(&at_25, KEPT);

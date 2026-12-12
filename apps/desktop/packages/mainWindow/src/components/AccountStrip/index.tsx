@@ -53,27 +53,24 @@ const StatusIcon = (props: { status: AccountStatus }) => (
   </Switch>
 )
 
-// The buttons in the strip. No outline utility: the focus ring comes from
-// themes/controls.css, which a theme can restyle. Colours, sizes and gaps are
-// per kind, never two of a kind on one button: UnoCSS orders utilities by its
-// own sort, not by class order, so the later class wouldn't win.
+// No outline utility: the focus ring comes from themes/controls.css. One
+// utility per kind per button, since UnoCSS sorts utilities its own way.
 const BASE =
   "flex h-7 shrink-0 cursor-pointer items-center rounded-md border-0 px-1.5 transition-colors hover:bg-darkSlate-600 hover:text-lightSlate-50"
 const ITEM = `${BASE} gap-2 bg-transparent text-sm text-lightSlate-500`
 const SMALL_ITEM = `${BASE} gap-2 bg-transparent text-xs text-lightSlate-500`
-// Its lighter fill is in themes/controls.css: the reset clears a button's
-// background utility.
+// Its fill is in themes/controls.css: the reset clears button backgrounds.
 const ACTIVE = `${BASE} gap-2 text-sm text-lightSlate-50`
 const FACE = `${BASE} group relative bg-transparent text-sm text-lightSlate-500`
 
-/** The top bar's account button. It opens a strip inside the top bar, never
- *  below it: the ad column under the bar is a native view no menu can draw
- *  over. The strip shows the active account by name and a few others as
- *  faces, whose names slide out on hover or focus. */
+/**
+ * The top bar's account button. It opens a strip inside the bar, since the ad
+ * column below is a native view no menu can draw over.
+ */
 export const AccountStrip = (props: {
   /** The 48 px compact top bar. */
   dense?: boolean
-  /** Told when the strip opens or closes, so the bar can make room. */
+  /** So the bar can make room. */
   onOpenChange?: (open: boolean) => void
 }) => {
   const globalStore = useGlobalStore()
@@ -86,19 +83,18 @@ export const AccountStrip = (props: {
   let content: HTMLDivElement | undefined
 
   const animated = () => animatesOpen(motion())
-  // Mounted and shown (phases.ts); `expanded` is the ask, from the click on,
-  // a frame before the strip is shown.
+  // Mounted and shown (phases.ts). `expanded` is set on click, a frame before
+  // the strip shows.
   const phases = createStripPhases({
     closeMs: () => (animated() ? STRIP_CLOSE_MS : 0)
   })
   const [expanded, setExpanded] = createSignal(false)
-  // No transitions until the first paint, so the closed width isn't animated
-  // in when the bar appears.
+  // No transitions before the first paint, so the closed width does not animate in.
   const [ready, setReady] = createSignal(false)
   onMount(() => requestAnimationFrame(() => setReady(true)))
 
-  // The button's and the strip's own widths. The strip grows from the one to
-  // the other over the bar, so nothing else in the bar moves.
+  // The strip grows from the button's width to its own over the bar, so
+  // nothing else in the bar moves.
   const [buttonWidth, setButtonWidth] = createSignal(0)
   const [contentWidth, setContentWidth] = createSignal(0)
   const measure = (el: HTMLElement, set: (width: number) => void) => {
@@ -111,8 +107,7 @@ export const AccountStrip = (props: {
     const width = phases.shown() ? contentWidth() : buttonWidth()
     return width > 0 ? `${width}px` : undefined
   }
-  /** `opening` while it opens, `closing` while it closes, none without
-   *  motion. */
+  /** "none" without motion. */
   const transition = (opening: string, closing: string) =>
     ready() && animated() ? (phases.shown() ? opening : closing) : "none"
 
@@ -133,7 +128,7 @@ export const AccountStrip = (props: {
     globalStore.gdlAccount.isError && !!globalStore.settings.data?.gdlAccountId
 
   createEffect(() => props.onOpenChange?.(phases.shown()))
-  // Gone while open (the accounts query reset): the bar shows its buttons.
+  // Unmounted while open (the accounts query reset): give the bar back.
   onCleanup(() => props.onOpenChange?.(false))
 
   const close = (returnFocus: boolean) => {
@@ -154,8 +149,8 @@ export const AccountStrip = (props: {
   const items = () =>
     content ? [...content.querySelectorAll<HTMLButtonElement>("button")] : []
 
-  // Opened with the keyboard, focus goes to the active account (or the first
-  // button); opened with a pointer, to the strip itself, so no ring shows.
+  // By keyboard, focus the active account; by pointer, the strip itself, so
+  // no ring shows.
   const openStrip = (byKeyboard: boolean) => {
     setExpanded(true)
     phases.open()
@@ -189,8 +184,7 @@ export const AccountStrip = (props: {
     list[next].focus()
   }
 
-  // While open: Esc in it, focus leaving it, or a press elsewhere closes it
-  // (behaviour.ts).
+  // While open: Esc, focus leaving or a press elsewhere closes it (behaviour.ts).
   createEffect(() => {
     if (!expanded() || !root) return
     onCleanup(watchOpenStrip(root, close))
@@ -244,10 +238,8 @@ export const AccountStrip = (props: {
         </div>
       </button>
       <Show when={phases.mounted()}>
-        {/* The pill: over the bar, from the button's right edge, so it grows
-            out of the button and shrinks back into it, covering the buttons
-            beside it; its contents sit at its right edge and are uncovered as
-            it grows. */}
+        {/* The pill grows out of the button's right edge over the buttons
+            beside it; its contents sit at its right edge. */}
         <div
           ref={strip}
           data-gdl="account-menu.strip"
@@ -274,8 +266,7 @@ export const AccountStrip = (props: {
             }}
             class="absolute inset-y-0 right-0 flex w-max items-center gap-1 px-1.5"
             style={{
-              // One row, revealed from the right as the pill grows: it fades
-              // and slides in with the growth, and out as the pill shrinks.
+              // Fades and slides in with the growth, and out as it shrinks.
               opacity: phases.shown() ? 1 : 0,
               transform: phases.shown() ? "none" : "translateX(16px)",
               transition: transition(
@@ -339,9 +330,8 @@ export const AccountStrip = (props: {
                         />
                       </Show>
                     </span>
-                    {/* Over the bar, beside the face, never part of the
-                      layout: a name that pushed the faces aside would move
-                      them out from under the pointer. */}
+                    {/* Out of the layout: a name that pushed the faces aside
+                        would move them from under the pointer. */}
                     <span
                       data-gdl="account-menu.account.name"
                       class="bg-darkSlate-600 text-lightSlate-50 pointer-events-none invisible absolute right-full top-0 z-10 mr-1 flex h-7 items-center whitespace-nowrap rounded-md px-2 opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-visible:visible group-focus-visible:opacity-100 motion-reduce:transition-none"

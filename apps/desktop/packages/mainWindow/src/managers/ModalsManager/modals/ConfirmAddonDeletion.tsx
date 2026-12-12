@@ -21,8 +21,8 @@ export interface ConfirmAddonDeletionData {
 
 /**
  * Asks before deleting a selection of addons, or one file that cannot be
- * downloaded again. It names the files GDLauncher cannot get back and says
- * whether they go to the Recycle Bin.
+ * downloaded again. Names unrecoverable files and says whether they go to the
+ * Recycle Bin.
  */
 function ConfirmAddonDeletion(props: ModalProps) {
   const [t] = useTransContext()

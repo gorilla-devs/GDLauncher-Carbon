@@ -1,6 +1,5 @@
-//! Leftovers of interrupted downloads (2.0.40 `.__gdl_part~` files and owned
-//! partials of a killed run): when they resume a download, when they go, and why
-//! a stale one can no longer make a file fail to download for good.
+//! Leftovers of interrupted downloads (2.0.40 `.__gdl_part~` files and partials
+//! of a killed run): when they resume a download and when they are removed.
 //!
 //! Every request goes to a mockito server owned by the test.
 

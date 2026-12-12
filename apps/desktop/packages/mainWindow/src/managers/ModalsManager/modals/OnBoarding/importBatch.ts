@@ -14,8 +14,8 @@ interface Batch {
 
 export function createImportBatch() {
   let active = false
-  // A mutation rejection may follow publication. Its row stays consumed until
-  // an explicit new scan supplies a new session, just like a successful row.
+  // A rejected request may still have imported, so its row stays used until a
+  // new scan gives a new session, as after a success.
   const outcomes = new Map<string, "pending" | "success" | "uncertain">()
   return async (batch: Batch) => {
     if (active || batch.currentSession() !== batch.session) return

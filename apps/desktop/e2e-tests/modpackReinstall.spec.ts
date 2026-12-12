@@ -46,89 +46,9 @@ import {
 import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 
 /**
- * Covers "Repair" — the instance overflow menu's repair action
- * (`Library/Instance/index.tsx`'s `menuItems()`, `instanceMenuRepair`) —
- * which re-runs the modpack download/staging pipeline, in true repair mode,
- * against the instance's own **current** version. Two behaviours, one test
- * each:
- *
- * 1. It restores a pack file the user deleted AND repairs one they damaged —
- *    the same treatment for both, not an asymmetry.
- * 2. It refuses to run at all while the instance is launching, queued,
- *    running, or being deleted (`modpack/mod.rs`'s `LaunchState` match inside
- *    `repair_modpack`), so it can never race a live `.setup/` directory a
- *    running instance depends on.
- *
- * **Mechanism.** `repair_modpack` writes a `.setup/repair` marker
- * (`RepairMarkerFile`, JSON) alongside `change-pack-version.json`.
- * `process_modpack` (`run/modpack.rs`) checks for that marker before
- * deciding the skip-optimisation oracle it hands to the platform prep
- * functions: marker present -> `disk_scan::scan_instance_as_packinfo`, a
- * live scan of what is actually on disk right now; marker absent -> the
- * recorded `packinfo.json`, unchanged from an ordinary version change.
- * `process_modpack_staging` selects `apply_plan::ApplyMode::Repair` whenever
- * the marker was present. Together these mean a deleted or damaged path is
- * never skip-optimised away — its disk bytes (if any exist at all) cannot
- * match the pack manifest's declared hash, so a fresh copy is always
- * re-fetched into staging — and `apply_plan::decide_repair` then reconciles
- * every pack-tracked path against the **target** version alone, regardless
- * of what the possibly-stale `old` record says: present-and-correct stays
- * `Keep`/`Unchanged`; present-but-wrong (with a staged replacement) becomes
- * `Replace`/`RepairOverwrote`; missing (with a staged replacement) becomes
- * `Create`/`RepairRestored`. `apply_plan::plan` decides each path exactly
- * once, so there is a single `PlanEntry` — and a single audit line — per
- * path, never two independent passes that can contradict each other.
- *
- * Every key this test mutates is picked at runtime from `classifyPackinfo`'s
- * own `pristine` list, cross-referenced against the live `.mrpack` index's
- * own `overrides` — never a hardcoded filename — and each carries a named
- * `toBeDefined()` check (never a bare `!`) so a future re-pin of
- * `modpackFixtures.ts` fails loudly here instead of throwing an unrelated
- * `TypeError`. They are drawn from overrides rather than `.files`-declared
- * mods only because overrides are simplest to seed (extracted unconditionally
- * on every pass, `modrinth.rs`'s override loop has no packinfo/oracle check
- * at all) — not because of any remaining behavioural difference: repair's
- * disk-scanned oracle means a deleted or damaged mod is re-fetched into
- * staging exactly like a deleted or damaged override is, so either would
- * prove the same three assertions below.
- *
- * **Test 2 — refused while running.** While the game runs, the Repair
- * dialog says Repair has to wait (`repairBusy`) and keeps Confirm disabled,
- * so nothing can be confirmed from it. The core refuses on its own as well:
- * `repair_modpack`'s `LaunchState::Inactive` guard (`modpack/mod.rs`), backed
- * by `prepare_game`'s own (`run/mod.rs`), which runs before any setup is
- * written. So the test sends `instance.repairModpack` itself, from the page,
- * with the core address and token of the dialog's own `getPendingSetup`
- * poll, as a stale dialog or a second window could, and requires that
- * request's specific refusal (`helpers/repairRefusal.ts`). Then nothing may
- * have changed: `.setup/` still doesn't exist, the pack-owned jars and
- * `packinfo.json` are byte-identical (`helpers/runningRepairProtection.ts`),
- * and the library tile still reads `running`. Not implemented with
- * `repairModpack` (`helpers/modpacks.ts`): that helper's last step is
- * `waitForInstallComplete`, which must never be reached here.
- *
- * **Own harness for test 2 only, like `modpackLifecycle.spec.ts` —
- * not test 1.** Test 2 leaves a real JVM running and must be free to kill it
- * without disturbing an app other specs share; test 1 launches nothing, so it
- * uses the shared worker-scoped `authenticatedApp` fixture, the same class of
- * test as `modpackSaveGuard.spec.ts`. The harness setup/teardown block in
- * test 2 is **copied**, not imported, from `gameLaunch.spec.ts`'s own
- * `startHarness`/`stopHarness` try/finally with inline `stdout` capture — the
- * established pattern for exactly this
- * (`modpackLifecycle.spec.ts`'s own header explains why: importing a value
- * from a `.spec.ts` file re-registers that file's `test()` calls, and this
- * project has a standing decision not to churn passing specs to avoid that).
- * `helpers/processes.ts`'s `killGameProcesses` is reached transitively via
- * `stopHarness`, the final safety net if the graceful in-body stop below
- * never runs at all.
- *
- * `installModpackVersion` asserts its way to the version row rather than
- * retrying towards it (`helpers/modpacks.ts`), so this file does not wrap it.
- * Wrapping it is actively wrong here: a local `installModpackVersionRetrying`
- * once retried the *whole* install, which turned one lost row into a double
- * install. The row loss it was covering was
- * `InfiniteScrollVersionsQueryWrapper` tearing the list down on an unchanged
- * scope, and that is fixed in the product now.
+ * Repair from the instance menu restores a deleted pack file and a damaged
+ * one, and is refused while the game runs, even for a request sent past the
+ * disabled Confirm.
  */
 
 test.describe("modpack reinstall", () => {
@@ -137,9 +57,6 @@ test.describe("modpack reinstall", () => {
   }, testInfo) => {
     const { page, harness } = authenticatedApp
     let name: string | undefined
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         const index = await fetchMrpackIndex(MODPACK_MR_V_MID)
@@ -153,9 +70,7 @@ test.describe("modpack reinstall", () => {
         const root = path.join(harness.runtimePath, "instances", shortpath)
         const data = path.join(root, "instance")
 
-        // All three keys are pristine OVERRIDES — see the module doc comment
-        // for why (simplest to seed; no remaining behavioural difference from
-        // a `.files`-declared mod under repair).
+        // All three keys are pristine overrides.
         const status = await classifyPackinfo(root)
         const overridePaths = new Set(index.overrides)
         const overrideCandidates = status.pristine.filter((k) =>
@@ -201,12 +116,9 @@ test.describe("modpack reinstall", () => {
         const audit = await readInstallAudit(root)
         expect(audit, "reinstall wrote no install audit").not.toBeNull()
 
-        // Deleted -> restored: byte-identical to both the pristine copy that
-        // existed before the deletion and the pack's own declared content, and
-        // recorded as created. `render_audit` writes the plan's own path
-        // (packinfo-style, leading slash) into every section now — no more
-        // staging-relative format to normalise away — so `deletedKey` is
-        // compared as-is, never `.slice(1)`'d, against `created`/`replaced`.
+        // Deleted -> restored: the same bytes as before and as the pack
+        // declares, and recorded as created. The audit uses packinfo paths
+        // (leading slash), so `deletedKey` is compared as it is.
         expect(
           after.get(deletedKey.slice(1))?.sha256,
           "reinstall did not restore a pack file the user had deleted"
@@ -226,9 +138,8 @@ test.describe("modpack reinstall", () => {
             "unlike the old two-independent-passes pipeline"
         ).toBe(false)
 
-        // Truncated -> repaired: non-empty again, byte-identical to its own
-        // pristine original (captured into `before` before the truncation),
-        // and recorded as replaced, not skipped.
+        // Truncated -> repaired: the same bytes as the original, and recorded
+        // as replaced, not skipped.
         expect(
           after.get(corruptKey.slice(1))?.size,
           "reinstall did not repair a truncated pack file"
@@ -311,20 +222,14 @@ test.describe("modpack reinstall", () => {
     let stdout: string[] = []
     let name: string | undefined
     let root: string | undefined
-    /** `GAME_CLOSED` count at the moment before Play is clicked. Declared out
-     *  here because `finally` needs it to tell "still running" from
-     *  "already stopped" — same as `gameLaunch.spec.ts`. */
+    /** `GAME_CLOSED` count just before Play, so `finally` can tell a running
+     *  game from a stopped one. */
     let closedBeforeLaunch = 0
 
-    // Counted rather than searched for: a plain modpack install also ends
-    // with a GAME_CLOSED transition to Inactive, so an unscoped `.includes()`
-    // would be satisfied before the game ever launches — see
-    // `gameLaunch.spec.ts`'s header.
+    // Counted, not searched for: the modpack install already ends with a
+    // GAME_CLOSED.
     const closedCount = () => stdout.join("").split("GAME_CLOSED").length
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         current = await launchApp(launchOpts)
@@ -351,11 +256,8 @@ test.describe("modpack reinstall", () => {
           "the instance never reached the running state after GAME_LAUNCHED"
         ).toHaveAttribute("data-instance-state", "running")
 
-        // Drive the overflow menu directly — NOT repairModpack, which
-        // awaits waitForInstallComplete, exactly what must NOT happen when the
-        // mutation is refused. openInstance is the same navigation
-        // repairModpack itself uses internally; only the wait afterward is
-        // skipped.
+        // Drive the menu directly: `repairModpack` waits for the install to
+        // finish, which must not happen when the repair is refused.
         await openInstance(page, name)
         await page.click(byTestId(TEST_IDS.instanceMenuTrigger))
         const entry = page.locator(byTestId(TEST_IDS.instanceMenuRepair))
@@ -453,10 +355,8 @@ test.describe("modpack reinstall", () => {
       async (alreadyFailed) => {
         if (current) {
           try {
-            // Only stop what is still running — same guard
-            // `modpackLifecycle.spec.ts`/`gameLaunch.spec.ts` use: clicking
-            // Play again would launch a fresh game in the case where the body
-            // failed because the client had already died.
+            // Stop only what still runs: on a game that already ended, Play
+            // would start a new one.
             if (name && closedCount() <= closedBeforeLaunch) {
               const tile = current.page.locator(byInstanceName(name))
               await holdStop(tile, { timeout: 5_000 })
@@ -478,9 +378,8 @@ test.describe("modpack reinstall", () => {
           )
           await current.app.close()
         }
-        // Best-effort: also sweeps any leftover game process via
-        // killGameProcesses(harness.runtimePath), the final safety net if the
-        // graceful stop above never ran at all.
+        // Also kills any leftover game process, in case the stop above never
+        // ran.
         await stopHarness(harness)
       }
     )

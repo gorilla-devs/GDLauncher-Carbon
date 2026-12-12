@@ -2,7 +2,8 @@ import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { canonicalRuntimePath } from "./runtimeRelocation"
 
-/** Timeout/error/signal failure are failure, never process-exit proof. */
+/** Sends SIGTERM and resolves once the exit is seen; a timeout, an error or a
+ * failed signal rejects. */
 export function terminateAndObserveCoreExit(
   proc: ChildProcess,
   timeoutMs = 5000
@@ -43,17 +44,11 @@ export function terminateAndObserveCoreExit(
   })
 }
 /**
- * Ends the core even when it does not take part: SIGTERM first, which a core
- * that can still settle answers by stopping as usual, then SIGKILL after
- * `graceMs`. Needed because on macOS and Linux the core's own SIGTERM
- * handler goes through the same handshake that just refused or did not
- * finish. Resolves only once the exit is observed; rejects if even SIGKILL
- * is not seen to end it within `killWaitMs`. On Windows both signals end the
- * process at once.
- *
- * Local servers that are still saving already received 'stop' and are not
- * tied to the core (kill_on_drop(false)), so they finish on their own; the
- * next start shows any still running as left by an earlier session.
+ * Ends a core that does not take part: SIGTERM, then SIGKILL after `graceMs`
+ * (on macOS and Linux the core's SIGTERM handler runs the same handshake that
+ * just failed). Resolves once the exit is seen; rejects if SIGKILL is not seen
+ * to end it within `killWaitMs`. On Windows both signals end it at once. Local
+ * servers already got 'stop' and are not tied to the core, so they finish saving.
  */
 export function forceTerminateCore(
   proc: ChildProcess,
@@ -195,11 +190,11 @@ export interface ShutdownStatus {
 /**
  * Why an attempt to stop the core for a quit, restart or update ended
  * without an observed exit:
- * - `busy`: the core refused or no longer holds the request. Nothing is
- *   frozen for it, so a new attempt starts over.
- * - `unresolved`: the core stopped its work but something did not finish;
- *   it holds the request, and admission stays frozen until it is retried,
- *   forced or cancelled.
+ * - `busy`: the core refused or does not hold the request, so a new attempt
+ *   starts over.
+ * - `unresolved`: the core stopped its work but something did not finish; it
+ *   holds the request and refuses new work until it is retried, forced or
+ *   cancelled.
  * - `slow`: still finishing when the launcher stopped waiting.
  * - `unreachable`: the core did not answer.
  * - `exit`: the core agreed to stop, but its exit was not seen.
@@ -261,16 +256,11 @@ const sleep = (ms: number, signal?: AbortSignal) =>
   })
 
 /**
- * Asks the core to stop for a quit, restart or update, waits for it to
- * settle, commits and observes the exit. Repeated attempts join the same
- * authenticated request, even after lost ACKs, and retry it once it is
- * unresolved. A request the core holds as unresolved under the other
- * purpose is replaced by a new one; one still draining is joined under its
- * own purpose, as the core treats both alike.
- *
- * Throws ShutdownBlockedError when the exit was not reached; `signal` stops
- * waiting early (as `slow`), also for an answer still on its way, without
- * giving up the request: the core keeps it until it is cancelled.
+ * Asks the core to stop for a quit, restart or update, waits for it to settle,
+ * commits and waits for the exit. Repeated attempts join the same request,
+ * also after lost answers. Throws ShutdownBlockedError when the exit was not
+ * reached; `signal` stops waiting early (as `slow`) but keeps the request,
+ * which the core holds until it is cancelled.
  */
 export async function stopCoreForShutdown(
   core: RelocationCore,
@@ -360,8 +350,7 @@ export async function stopCoreForShutdown(
     return status
   }
 
-  // Preparing is idempotent. Retry a lost preparation ACK with the same ID;
-  // a local boolean can never authorize cancelling a server drain.
+  // Preparing is idempotent: a lost answer is asked again under the same id.
   async function prepare() {
     try {
       return await request("prepare-shutdown")
@@ -387,10 +376,8 @@ export async function stopCoreForShutdown(
     )
   }
   // One attempt's wait. The core never kills a local server on a timer, so a
-  // server still saving can outlast this: the attempt then ends as "slow",
-  // which the flow retries for as long as the user keeps waiting. The user
-  // sees what it waits for long before this, and can stop or keep it at any
-  // time.
+  // server still saving can outlast this; the attempt then ends as "slow",
+  // and the flow retries while the user keeps waiting.
   const deadline = Date.now() + (options.deadlineMs ?? 60000)
   let status = seen(preparation.status)
   while (
@@ -466,11 +453,10 @@ export async function stopCoreForShutdown(
 }
 /**
  * Hands a quit, restart or update request back after the user chose to keep
- * GDLauncher open: the core opens admission again. Returns `released` when
- * the core holds nothing for this launcher any more, or `finishing` when it
- * can no longer go back (already committed, or its games already handed
- * over) and the caller should let the stop finish. Throws when the core did
- * not answer; the request is then kept for the next attempt.
+ * GDLauncher open, so the core accepts new work again. Returns `released`, or
+ * `finishing` when the core cannot go back (already committed, or its games
+ * handed over) and the stop should finish. Throws when the core did not
+ * answer; the request is then kept for the next attempt.
  */
 export async function cancelCoreShutdown(
   core: RelocationCore,
@@ -532,7 +518,7 @@ export async function checkRelocation(
   timeoutMs = 5000
 ): Promise<void> {
   const proc = core.process
-  // Nothing to freeze: the move simply cannot start from this launcher.
+  // No core: the move cannot start from this launcher.
   if (!proc) throw new ShutdownRefusedError(relocationNotLive)
   if (proc.exitCode !== null || proc.signalCode !== null)
     throw new Error(relocationNotLive)

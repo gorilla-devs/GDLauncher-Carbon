@@ -98,7 +98,7 @@ async fn installer_pass_reads_no_unchanged_stamped_addon() {
     let before = rows(&app, id).await;
     assert_eq!(before.len(), existing.len());
 
-    // What an install's finalization pass sees: one newly published file.
+    // What an install's final pass sees: one newly written file.
     let published = mods.join("new.jar");
     std::fs::write(&published, b"new").unwrap();
     let mcm = app.meta_cache_manager();
@@ -163,8 +163,8 @@ async fn export_pass_reads_each_mod_once_and_no_packs() {
     );
 }
 
-/// The fixtures of an unrelated-unreadable-file report: none of them may fail
-/// a pass, and none of them may be linked.
+/// Unreadable or misplaced files beside the mods: none of them may fail a pass, and none of
+/// them may be linked.
 #[cfg(unix)]
 #[tokio::test]
 async fn export_pass_keeps_broken_links_unreadable_jars_and_file_folders_local() {
@@ -234,7 +234,7 @@ async fn scan_releases_the_instance_gate_while_hashing() {
         .expect("the scan reaches the hash boundary");
 
     let manager = app.instance_manager();
-    // Play's preparation starts by taking exactly this gate.
+    // Play's preparation starts by taking this gate.
     let gate = tokio::time::timeout(Duration::from_millis(100), manager.lock_instance(id))
         .await
         .expect("the instance gate is free while files are hashed");
@@ -662,12 +662,9 @@ async fn eventually<F: std::future::Future<Output = bool>>(
     .unwrap_or_else(|_| panic!("{what}"));
 }
 
-/// A pass that is pre-empted (here by an install's pass; Play and opening
-/// another instance's Addons tab drop it the same way) keeps what it already
-/// read: results are committed in batches while the rest of the folder is
-/// still being read, and the next pass reads only what was left. Seeded like
-/// a 2.0.40 data folder that was copied to a new computer, where every file
-/// is newer than its row and must be read once.
+/// A pass that is pre-empted (here by an install's pass) keeps what it already read: results
+/// are committed in batches, and the next pass reads only what was left. Seeded like a 2.0.40
+/// data folder copied to a new computer, where every file is newer than its row.
 #[tokio::test]
 async fn an_interrupted_pass_keeps_what_it_already_read() {
     let app = crate::setup_managers_for_test().await;
@@ -1189,13 +1186,10 @@ async fn server_scan_with_unusable_level_name_still_scans_mods_and_keeps_datapac
     );
 }
 
-/// A server whose `mods/` is shared with other servers and whose world is on
-/// another drive (symlinks, and junctions on Windows), with a world name the
-/// server saved escaped (`World \#2`), as 2.0.40 handled it: the scan lists
-/// both folders through the links and prunes what is gone, toggling and
-/// deleting act on the files there, a drive that is unplugged keeps the
-/// rows, and the datapack recovery offer is empty rather than an error on
-/// every visit to the Addons tab.
+/// A server whose `mods/` is shared and whose world is on another drive (symlinks, junctions
+/// on Windows), with an escaped world name (`World \#2`): the scan lists and prunes through
+/// the links, toggles and deletes act there, an unplugged drive keeps the rows, and the data
+/// pack recovery offer is empty rather than an error.
 #[tokio::test]
 async fn server_scan_and_addon_actions_follow_linked_folders() {
     use crate::domain::server::{ServerId, ServerState};
@@ -1354,9 +1348,8 @@ async fn a_world_name_with_a_colon_keeps_its_datapacks_working() {
     assert!(!datapacks.join("pack.zip.disabled").exists());
 }
 
-/// A mod file named `foo:bar.jar` (as 2.0.40 or a server pack wrote it, or
-/// as a user dropped it in) is listed, toggled and deleted outside Windows,
-/// where `:` is an ordinary character in a file name.
+/// A mod file named `foo:bar.jar` (as a server pack may write it) is listed, toggled and
+/// deleted outside Windows, where `:` is an ordinary character in a file name.
 #[cfg(not(windows))]
 #[tokio::test]
 async fn an_addon_file_with_a_colon_can_be_toggled_and_deleted() {
@@ -1467,10 +1460,9 @@ async fn server_scan_commits_what_it_read_while_it_runs() {
     assert_eq!(server_rows(&app, id).await.len(), 11);
 }
 
-/// Crafted archives used to end the core during the scan, and again on every
-/// start: one that declares an impossible size for its descriptor, and ones
-/// whose descriptor or icon inflates past what is read. The scan now lists
-/// them like any other addon it cannot describe, next to the ordinary one.
+/// Crafted archives (one declaring an impossible size for its descriptor, others whose
+/// descriptor or icon inflates past what is read) are listed like any other addon the scan
+/// cannot describe, and do not end the core.
 #[tokio::test]
 async fn a_scan_lists_crafted_archives_instead_of_ending_the_core() {
     use crate::managers::metadata::mods::{DESCRIPTOR_LIMIT, ICON_LIMIT, test as archives};

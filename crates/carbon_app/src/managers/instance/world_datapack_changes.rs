@@ -90,17 +90,16 @@ pub struct DeleteWorldDatapack {
     pub id: String,
 }
 
-/// Packs moved out of the game's sight until their replacement is in place:
-/// then [`TakenAway::send_on`] removes them as the user's Delete would, or
-/// [`TakenAway::put_back`] returns them under their names. Dropped
-/// unsettled, the world is put back as it was: the replacement
-/// [`TakenAway::publish`] put in place is withdrawn and the packs return.
-/// When one cannot return, `keep` is set, so the folder it waits in stays
-/// and the warning names it.
+/// Packs moved out of the game's sight until their replacement is in place.
+/// [`TakenAway::send_on`] then removes them as the user's Delete would, or
+/// [`TakenAway::put_back`] returns them under their names. Dropped unsettled,
+/// it withdraws the replacement [`TakenAway::publish`] put in place and the
+/// packs return; one that cannot return sets `keep`, so the folder it waits
+/// in stays and the warning names it.
 pub(super) struct TakenAway {
     removal: Removal,
-    /// Held while a publication, removal or put-back runs on the blocking
-    /// pool, so a drop waits for that step and then sees what it did.
+    /// Held while putting the replacement in place, a removal or a put-back runs
+    /// on the blocking pool, so a drop waits for that step and then sees what it did.
     settlement: Arc<std::sync::Mutex<Settlement>>,
     keep: Arc<AtomicBool>,
 }
@@ -496,13 +495,11 @@ fn no_data_pack(game: &str) -> anyhow::Error {
     .into()
 }
 
-/// The file of a Modrinth version that is a data pack: its primary file
-/// (the first when none is flagged), when the version is tagged `datapack`
-/// and that file is a zip. The game loads nothing else from a world's
-/// `datapacks` folder. A version the user picked needs no more than this.
-/// Modrinth lists a data pack project as a mod, so this is also what tells
-/// its data pack builds from its mod jars when one is installed into an
-/// instance.
+/// The file of a Modrinth version that is a data pack: its primary file (the
+/// first when none is flagged), when the version is tagged `datapack` and that
+/// file is a zip, the only kind the game loads from a world's `datapacks`
+/// folder. Modrinth lists a data pack project as a mod, so this also tells its
+/// data pack builds from its mod jars when one is installed into an instance.
 pub(crate) fn modrinth_datapack_file(version: &Version) -> Option<&VersionFile> {
     if !version.loaders.iter().any(|loader| loader == "datapack") {
         return None;
@@ -732,7 +729,7 @@ impl ManagerRef<'_, InstanceManager> {
     /// Installs a data pack from CurseForge or Modrinth into one world of an
     /// instance, as a visual task whose id this returns at once. What makes
     /// the install impossible is refused before the task starts, leaving
-    /// the world as it is; a failed download or publication fails the task.
+    /// the world as it is; a failed download or move into the world fails the task.
     pub async fn install_world_datapack(
         self,
         request: InstallWorldDatapack,
@@ -1124,8 +1121,8 @@ impl ManagerRef<'_, InstanceManager> {
         Ok(destination)
     }
 
-    /// Under the instance gate: the re-checks, then the publication, with
-    /// the pack the install replaces taken away first. The private folder
+    /// Under the instance gate: the checks again, then the move into the world,
+    /// with the pack the install replaces taken away first. The private folder
     /// goes before the gate on every return, so a delete or a rename queued
     /// behind the gate never meets it half removed. A quit stops it only
     /// while it waits for the gate.
@@ -3127,7 +3124,7 @@ pub(crate) mod tests {
     }
 
     /// The Recycle Bin refuses the old pack once the new one is in place:
-    /// the new one is withdrawn and the old one is back, as before.
+    /// the new one is withdrawn and the old one is back.
     #[tokio::test]
     async fn a_recycle_bin_that_refuses_the_old_pack_undoes_the_replace() {
         let app = crate::setup_managers_for_test().await;

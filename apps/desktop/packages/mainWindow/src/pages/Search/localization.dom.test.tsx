@@ -463,7 +463,7 @@ it.each(ids)(
       />
     ))
     expect(root.textContent).not.toMatch(/UNTRANSLATED|_trn_/)
-    // Translated in every shipped language now, not an English fallback.
+    // Translated in every shipped language, not an English fallback.
     const importError = instance.t("instances:_trn_import_error_bad_config")
     expect(importError).not.toContain("_trn_")
     expect(importError).not.toBe("")

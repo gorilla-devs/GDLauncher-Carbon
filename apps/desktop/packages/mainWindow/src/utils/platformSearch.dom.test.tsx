@@ -78,7 +78,7 @@ vi.mock("@gd/ui", async () => ({
 vi.mock("../pages/Search/DynamicBadgeContainer", () => ({
   default: () => <span />
 }))
-// Nonpack installation uses separate owned-target controls; no real installer is imported here.
+// Non-modpack installs use their own target controls; no real installer is imported here.
 vi.mock("@/components/ModDownloadButton", () => ({
   default: (p: any) => <button data-file={p.fileId}>addon</button>
 }))

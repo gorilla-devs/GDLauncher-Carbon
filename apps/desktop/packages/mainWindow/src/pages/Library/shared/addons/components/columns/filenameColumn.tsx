@@ -26,7 +26,7 @@ export const createFilenameColumn = (config: FilenameColumnConfig) => {
     cell: (info) => {
       const row = info.row.original
       const displayName = config.getDisplayName(row)
-      // Read in place: a subtitle can follow data other than the row's own.
+      // Read in place: a subtitle can depend on data beyond the row.
       const subtitle = () => config.getSubtitle?.(row) ?? null
       const [showCopy, setShowCopy] = createSignal(false)
 

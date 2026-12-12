@@ -13,7 +13,7 @@ interface DeleteColumnConfig {
 
 export const createDeleteColumn = (config: DeleteColumnConfig) => {
   const columnHelper = createColumnHelper<any>()
-  // The row below moves up under the pointer once a row is deleted.
+  // Rows move up under the pointer after a delete.
   const deletes = createDeleteGuard()
   const remove = deletes.press((row: any) => config.onDelete(row))
 

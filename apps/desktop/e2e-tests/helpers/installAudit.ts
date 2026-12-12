@@ -1,29 +1,7 @@
 /**
- * Parses `.install_audit/audit.txt`, the plain-text record
- * `process_modpack_staging` writes of every decision a modpack install,
- * version change or repair made — rendered by the pure `render_audit`
- * (`crates/carbon_app/src/managers/instance/run/modpack.rs`), which builds it
- * from the apply planner's `PlanEntry` list (`managers/instance/modpack/apply_plan.rs`).
- *
- * This is the single best oracle in the whole feature: it names, per file,
- * whether the pass replaced it, deleted it, created it, left it alone, or
- * refused to touch it and why. Asserting against it means a test can prove
- * *why* a file survived, not just that it did.
- *
- * The directory is deleted and recreated on every pass, so its content
- * always describes the most recent one only — never an accumulation.
- *
- * One deliberate non-normalisation: `null` (no audit directory) means "the
- * pass never ran" and is kept distinct from an audit with every section
- * empty, which means "the pass ran and decided nothing"; collapsing them
- * would make a skipped staging phase look like a no-op one.
- *
- * Every section carries packinfo-style keys with a leading `/`, including
- * `Files created:` — `render_audit` writes the plan's own `path` field
- * everywhere, so there is no more staging-relative/packinfo-style split to
- * normalise away. A caller that still does
- * `.replace(/^instance\//, "")` on a `created` entry is unaffected: the
- * prefix it strips no longer appears, so the replace is a no-op.
+ * Parses `.install_audit/audit.txt`, written on every modpack install, version
+ * change or repair: what the latest pass did to each file, and why. `null`
+ * means no pass ran. Every path has a leading `/`.
  */
 
 import fs from "node:fs/promises"
@@ -51,15 +29,13 @@ export interface InstallAudit {
   deleted: string[]
   replaced: string[]
   created: string[]
-  /** Left untouched because it already matched the target — `Keep`/`Unchanged`
-   *  entries that don't fall into one of the `skipped` reasons above. */
+  /** Kept because it already matched the target, and not one of the
+   *  `skipped` reasons above. */
   unchanged: string[]
-  /** A disabled twin (`*.jar.disabled`) restored to its enabled path by a
-   *  repair. Repair-only — a plain version change never produces this. */
+  /** A disabled twin (`*.jar.disabled`) a repair restored to its enabled
+   *  path. Only a repair produces these. */
   reEnabled: string[]
-  /** Explicitly removed at the user's request — untracked paths ticked in
-   *  the repair preview's cleanup list — rather than by the pack's own
-   *  reconciliation. */
+  /** Untracked paths the user ticked in the repair preview's cleanup list. */
   userRemoved: string[]
 }
 

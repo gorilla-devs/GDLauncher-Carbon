@@ -67,7 +67,7 @@ it.each([
   [1023, 700, 800],
   [1024, 699, 960],
   [1024, 642, 960],
-  // Too short for the ad in either place: as it always was.
+  // Too short for the ad in either place: the smallest tier.
   [1024, 641, 800]
 ])("tier threshold %s x %s gives %s", (width, height, minWidth) => {
   expect(getAdSize(display(width, height, 1)).minWidth).toBe(minWidth)

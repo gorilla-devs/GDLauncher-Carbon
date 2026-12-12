@@ -52,9 +52,7 @@ const PERMANENT_SHARE_ERROR_CODES = new Set([
   "TOO_MANY_ACTIVE_SHARES",
   "USER_NOT_VERIFIED",
   "ACCOUNT_BANNED",
-  // The core re-polls the share wait internally for up to 10 minutes before
-  // surfacing UPLOAD_TIMEOUT, so by the time it reaches us it is final —
-  // re-issuing the query would just start another 10-minute wait.
+  // The core already waits up to 10 minutes before UPLOAD_TIMEOUT, so it is final.
   "UPLOAD_TIMEOUT"
 ])
 
@@ -120,7 +118,7 @@ interface Props {
   instanceId: number
 }
 
-/** What an entry holds, for the kinds a user would want to know about. */
+/** A hint for the kinds a user would want explained. */
 const entryHint = (
   kind: FEShareEntryKind
 ): NamespacedTranslationKey | undefined => {
@@ -139,7 +137,7 @@ const entryHint = (
       return undefined
   }
 }
-/** Shared by default, though it can say something about its owner. */
+/** Shared by default, but may say something about its owner. */
 const isPersonal = (kind: FEShareEntryKind) =>
   kind === "serverList" || kind === "screenshots" || kind === "logs"
 
@@ -198,13 +196,12 @@ function ShareInstance(props: ModalProps) {
   const [title, setTitle] = createSignal("")
   const [expirationDays, setExpirationDays] = createSignal("1")
   const [maxDownloads, setMaxDownloads] = createSignal<string>("")
-  // The top-level files and folders of the instance, under Advanced for
-  // those who want to choose. Worlds and their backups start unticked.
+  // The instance's top-level entries, under Advanced. Worlds and backups start unticked.
   const shareEntries = rspc.createQuery(() => ({
     queryKey: ["instance.getShareEntries", data()?.instanceId]
   }))
   const entries = () => shareEntries.data ?? []
-  // What the user ticked or unticked; anything else keeps its default.
+  // What the user changed; anything else keeps its default.
   const [chosen, setChosen] = createSignal<Record<string, boolean>>({})
   const isTicked = (entry: FEShareEntry) =>
     chosen()[entry.name] ?? entry.sharedByDefault
@@ -267,8 +264,8 @@ function ShareInstance(props: ModalProps) {
       params.set("maxDownloads", maxDownloadsValue.toString())
     }
 
-    // Untouched, the core shares its default set: everything but worlds and
-    // their backups. Once the user chose, it shares the ticked names only.
+    // Untouched, the core shares its default set (all but worlds and backups);
+    // otherwise only the ticked names.
     if (shareEntries.data && Object.keys(chosen()).length > 0) {
       params.set(
         "entries",
@@ -343,8 +340,7 @@ function ShareInstance(props: ModalProps) {
   return (
     <ModalLayout noHeader={props.noHeader} title={props?.title}>
       <div class="w-120 flex flex-col gap-4">
-        {/* With Advanced opened this can be taller than a small window:
-            it scrolls, and the buttons below stay in view. */}
+        {/* Scrolls when Advanced makes it taller than the window, keeping the buttons in view. */}
         <div
           class="overflow-y-auto pr-1"
           style={{ "max-height": "calc(100vh - 13rem)" }}
@@ -507,7 +503,7 @@ function ShareInstance(props: ModalProps) {
                         class="w-full"
                       />
                     </div>
-                    {/* What is shared: for those who want to choose */}
+                    {/* What is shared */}
                     <div>
                       <div class="text-lightSlate-400 mb-1 text-sm">
                         <Trans key="instances:_trn_instance_share.entries_label" />

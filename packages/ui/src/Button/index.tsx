@@ -294,10 +294,8 @@ function Button(props: Props) {
     <Dynamic
       component={component}
       {...(others as JSX.ButtonHTMLAttributes<HTMLButtonElement>)}
-      // `loading` must imply `disabled` on the native element, not just the
-      // pointer-events-none styling below — otherwise a focused button still
-      // re-fires its click handler on Enter/Space while a mutation is in
-      // flight, letting keyboard users double-submit.
+      // `loading` disables the native element too: otherwise a focused button
+      // still fires on Enter or Space while the action runs.
       disabled={local.loading || local.disabled}
       data-gdl={gdlHooks(
         // `button.tinted`: the colour is overridden (variant or background);

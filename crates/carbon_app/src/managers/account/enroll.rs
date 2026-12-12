@@ -545,9 +545,8 @@ impl std::fmt::Display for SignInMethod {
     }
 }
 
-/// Publishes how a sign-in ended. A failure's cause goes to the core log
-/// here: the renderer only gets a typed error or a [`FailureCategory`],
-/// never the cause's text, which can carry provider details.
+/// Records how a sign-in ended. A failure's cause goes only to the core log:
+/// it can carry provider details, so the renderer gets a category instead.
 pub(super) async fn publish_result(
     status: &RwLock<EnrollmentStatus>,
     invalidate: &impl InvalidateCtx,
@@ -781,7 +780,6 @@ mod sign_in_failure_tests {
         .build()
     }
 
-    /// A request the way the Xbox and Minecraft steps send it.
     async fn request(url: &str) -> anyhow::Error {
         let result: anyhow::Result<reqwest::Response> = async {
             Ok(client()

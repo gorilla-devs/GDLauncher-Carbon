@@ -71,7 +71,7 @@ describe("targetDefaults", () => {
     }
   })
 
-  it("drops on an instance what the addon declares nothing for, as 2.0.40 did", () => {
+  it("drops on an instance what the addon declares nothing for", () => {
     expect(
       targetDefaults(
         "instance",
@@ -342,7 +342,7 @@ describe("targetDefaults", () => {
           true
         )
       ).toEqual(scope("datapack", "1.20.1"))
-    // Without a world the instance's own loader, as before.
+    // Without a world, the instance's own loader.
     expect(targetDefaults("instance", "loader", fabric, hybrid, "mod")).toEqual(
       scope("fabric", "1.20.1")
     )

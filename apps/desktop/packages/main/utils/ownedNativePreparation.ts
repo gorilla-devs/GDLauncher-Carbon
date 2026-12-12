@@ -10,8 +10,8 @@ export interface OwnedNativePreparation {
   dispose(): void
 }
 
-/** Mac's outer downloaded event starts native preparation, whose completion is
- * independent of the HTTP-serving promise. Observe only this owned boundary. */
+/** On macOS, `update-downloaded` starts Squirrel's own preparation, which
+ * finishes apart from electron-updater's download promise. Watches that step. */
 export function createOwnedNativePreparation(updater: unknown) {
   const source = updater as {
     nativeUpdater?: NativeEmitter
@@ -61,8 +61,8 @@ export function createOwnedNativePreparation(updater: unknown) {
       const completed = () => {
         if (live) dispose()
       }
-      // Classify the exact native failure before the constructor forwards it
-      // as a generic updater error; later forwards of that object stay fenced.
+      // Runs before electron-updater forwards the native error as a generic
+      // updater error, so that error object is known as Squirrel's.
       native.prependListener("error", error)
       native.on("update-downloaded", completed)
       return { pending: () => live, settled, dispose }

@@ -812,7 +812,7 @@ describe("old recovery copies", () => {
     expect(await pruneRecoveryCopies(root, now, flaky)).toEqual([])
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
-    // It no longer looks like something to recover from, and its date is new.
+    // It does not look like a copy to recover from, and its date is new.
     expect(
       (await fs.readdir(root)).filter((n) => n.includes("pruning"))
     ).toHaveLength(1)

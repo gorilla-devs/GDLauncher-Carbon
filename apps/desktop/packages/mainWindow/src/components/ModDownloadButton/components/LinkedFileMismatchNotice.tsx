@@ -5,9 +5,10 @@ import {
   describeLinkedFileInFull
 } from "@/utils/linkedFile"
 
-/** "Linked file is for 26.3 · NeoForge, so GDLauncher will look for a
- *  compatible version", from the linked file's game versions. Long release
- *  lists are shortened; the title spells every one out. */
+/**
+ * "Linked file is for 26.3 · NeoForge, so GDLauncher will look for a
+ * compatible version". Long lists are shortened; the title has them all.
+ */
 export function LinkedFileMismatchNotice(props: {
   gameVersions: readonly string[]
 }) {

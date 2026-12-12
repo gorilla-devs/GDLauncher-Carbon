@@ -66,9 +66,8 @@ fn cf_upsert_refreshes_updated_at_on_conflict() {
         .unwrap();
     assert_eq!(first.updated_at, ts(1_000).0);
 
-    // Re-upsert the SAME composite key with a later updated_at: the row must
-    // refresh in place (still exactly one row), and updatedAt must change --
-    // this is the freshness column the 7-day cache-expiry gate reads.
+    // Same key with a later updated_at: the row updates in place, and
+    // updatedAt (which the 7-day cache expiry reads) changes.
     mp::upsert_cf_modpack_conn(&wg(&mut conn), 1, 1, "A2", "v2", "a2", ts(2_000)).unwrap();
     let second = mp::get_cf_modpack_conn(&wg(&mut conn), 1, 1)
         .unwrap()
@@ -127,9 +126,8 @@ fn cf_image_upsert_then_get_logo_and_joined_read() {
     assert!(joined.has_logo);
     assert_eq!(joined.logo_data, Some(vec![1, 2, 3]));
 
-    // Guarded shape: an image row can exist with url set but data cleared
-    // (e.g. a refresh attempt that found no url this time) -- has_logo stays
-    // true (the row still exists) even though logo_data is now None.
+    // An image row with its data cleared still counts for has_logo, while
+    // logo_data is None.
     assert_eq!(
         mp::upsert_cf_modpack_image_conn(&wg(&mut conn), 5, 9, "", None).unwrap(),
         1

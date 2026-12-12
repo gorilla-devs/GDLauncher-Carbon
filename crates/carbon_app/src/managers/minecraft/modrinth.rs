@@ -90,47 +90,32 @@ pub fn secure_path_join<P1: AsRef<Path>, P2: AsRef<Path>>(
     }
 }
 
-/// Ceiling on how many decompressed bytes a single hand-rolled zip extraction
-/// pass (one call site's whole override loop) writes to disk. Rejects a
-/// decompression bomb: a tiny compressed entry inflating without bound.
-///
-/// Deliberately not tied to the share size cap, which limits the *compressed*
-/// archive GDL uploads for its own share feature. Third-party modpacks are
-/// bound by nothing GDL controls, and one bundling worlds, resource packs or
-/// shader packs legitimately reaches gigabytes of uncompressed overrides, so
-/// borrowing that number aborted real imports partway through with an error no
-/// retry could get past.
+/// Ceiling on the bytes one zip extraction pass (a call site's whole override loop) writes to
+/// disk, against a decompression bomb. Not tied to the share size cap, which limits the
+/// compressed archive GDLauncher uploads: a third-party pack with worlds, resource packs or
+/// shaders can reach gigabytes of overrides.
 pub const MAX_EXTRACTED_OVERRIDE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
-/// Per-entry work budget for installed-origin discovery. Installation's bundled
-/// fallback has a separate streaming archive-wide budget; this is not a file-size
-/// restriction on supported modpacks.
+/// Most bytes hashed per entry when finding where an installed file came from. The bundled
+/// fallback of an install has its own archive-wide budget; this does not limit file sizes.
 pub const MAX_HASHED_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 
-/// True if a zip entry's Unix mode indicates it's a symlink (`S_IFLNK`). Pass
-/// `entry.unix_mode()` directly. A hand-rolled extractor that materializes a
-/// symlink entry as a regular file ends up writing the link's *target path text*
-/// as the file's contents -- silent data corruption, distinct from path
-/// traversal (handled separately via `secure_path_join`). `None` (no Unix
-/// external attributes, e.g. an archive built on Windows) is never a symlink.
+/// Whether a zip entry's Unix mode marks a symlink (`S_IFLNK`). Pass `entry.unix_mode()`.
+/// Extracted as a regular file, a symlink entry would hold the link's target path as its
+/// contents. `None` (no Unix attributes, as in an archive built on Windows) is never a link.
 pub fn is_symlink_mode(unix_mode: Option<u32>) -> bool {
     unix_mode.is_some_and(|mode| mode & 0o170000 == 0o120000)
 }
 
-/// Copies `reader` into `writer`, erroring out instead of copying more than
-/// `limit` bytes. Guards a hand-rolled zip extractor against a decompression
-/// bomb: a tiny compressed entry that expands to an enormous amount of data
-/// would otherwise be written to disk (or read into memory, e.g. to hash it)
-/// with no bound at all. Returns the number of bytes actually copied so callers
-/// can thread a shrinking budget across multiple entries.
+/// Copies `reader` into `writer`, failing instead of copying more than `limit` bytes, so a
+/// decompression bomb is never written out or read into memory without bound. Returns the
+/// bytes copied, so callers can carry a shrinking budget across entries.
 pub fn copy_bounded<R: std::io::Read, W: std::io::Write>(
     reader: &mut R,
     writer: &mut W,
     limit: u64,
 ) -> anyhow::Result<u64> {
-    // UFCS avoids the ambiguity between `R`'s own `Read` impl (which would move
-    // `*reader`) and the blanket `Read for &mut R` impl by unifying `Self` with
-    // `reader`'s actual type (`&mut R`) directly.
+    // Called by path so `Self` is `&mut R` and `*reader` is not moved.
     let mut limited = std::io::Read::take(reader, limit + 1);
     let copied = std::io::copy(&mut limited, writer)?;
     if copied > limit {
@@ -389,9 +374,8 @@ async fn prepare_mrpack_cancellable(
 
         crate::managers::runtime_lifecycle::run_owned_phase(cancel, || async move {
             spawn_blocking(move || {
-                // Work counts archive entries inspected across both ordered passes,
-                // including ignored entries. Use one coordinate and denominator so
-                // archive order cannot make the client pass move progress backward.
+                // Progress counts the archive entries inspected over both passes, ignored ones included,
+                // on one scale, so archive order cannot move the bar backward.
                 let entries_per_pass = archive.len() as u64;
                 let total_extraction_work = entries_per_pass * 2;
                 let report_progress = |completed| -> anyhow::Result<()> {
@@ -399,8 +383,7 @@ async fn prepare_mrpack_cancellable(
                         completed,
                         total_extraction_work,
                     ))?;
-                    // Per-call observation keeps tests deterministic without global
-                    // hooks, sleeps, or changing the production watch channel.
+                    // Each call can observe its own progress, so tests need no global hooks or sleeps.
                     #[cfg(test)]
                     if let Some(observe) = &extraction_progress_observer {
                         observe();
@@ -424,9 +407,8 @@ async fn prepare_mrpack_cancellable(
                         let out_path = match file.enclosed_name() {
                             Some(path) => match path.strip_prefix(overrides_folder_name) {
                                 Ok(stripped) => secure_path_join(Path::new(&data_path), stripped)?,
-                                // The name begins with the prefix string but is not inside the
-                                // overrides directory (e.g. "overrides-extra/..."); skip it instead
-                                // of panicking on the non-matching path component.
+                                // The name begins with the prefix but is not inside the overrides folder (such as
+                                // "overrides-extra/..."): skipped.
                                 Err(_) => continue,
                             },
                             None => continue,
@@ -460,8 +442,7 @@ async fn prepare_mrpack_cancellable(
                         report_progress(pass as u64 * entries_per_pass + i as u64 + 1)?;
                     }
                 }
-                // Account for an ignored tail or an archive with no eligible files.
-                // Errors above never reach this successful completion update.
+                // Covers an ignored tail or an archive with no files to extract.
                 report_progress(total_extraction_work)?;
                 Ok::<_, anyhow::Error>(written)
             })
@@ -479,19 +460,17 @@ async fn prepare_mrpack_cancellable(
     })
 }
 
-/// Whether the launcher installs `file` from a Modrinth pack on the client:
-/// a file without `env`, or one the client requires. Optional files are never
-/// installed, and unsupported ones never belong on the client. The imported
-/// pack baseline uses the same rule, so it owns only what this installer
-/// would have put in place.
+/// Whether the launcher installs `file` from a Modrinth pack on the client: a file without
+/// `env`, or one the client requires. The imported pack baseline uses the same rule, so it
+/// covers only what this installer puts in place.
 pub(crate) fn installs_on_client(file: &carbon_platforms::modrinth::version::ModrinthFile) -> bool {
     file.env
         .as_ref()
         .is_none_or(|env| matches!(env.client, ModrinthEnvironmentSupport::Required))
 }
 
-/// Required MRPack members must carry a supported, usable digest. Reject every
-/// populated malformed supported field rather than silently downgrade integrity.
+/// A required pack file must carry a supported, usable digest. A supported field that is
+/// present but malformed is refused rather than skipped.
 pub(crate) fn required_checksum(
     file: &carbon_platforms::modrinth::version::ModrinthFile,
 ) -> anyhow::Result<carbon_net::Checksum> {
@@ -577,9 +556,8 @@ mod test {
         assert_eq!(out, data);
     }
 
-    /// Regression test: a decompression bomb (a small compressed entry that
-    /// expands to far more data than expected) must error out instead of being
-    /// copied through without limit.
+    /// A decompression bomb (a small entry that expands far past the limit) fails instead of
+    /// being copied through.
     #[test]
     fn copy_bounded_rejects_data_over_the_limit() {
         let data = vec![0u8; 1024];
@@ -599,11 +577,9 @@ mod test {
     fn extraction_limits_are_independent_of_the_share_size_cap() {
         use crate::managers::instance::export::MAX_SHARE_SIZE_BYTES;
 
-        // The share cap limits the compressed archive GDL uploads; these bound
-        // uncompressed extraction of third-party packs. Tying them together
-        // aborted real modpack imports, so they must stay separate — and the
-        // extraction budget has to leave room for packs that ship worlds or
-        // resource packs.
+        // The share cap limits the compressed archive GDLauncher uploads; these bound uncompressed
+        // extraction of third-party packs, which must leave room for packs with worlds or resource
+        // packs.
         assert!(
             MAX_EXTRACTED_OVERRIDE_BYTES > MAX_SHARE_SIZE_BYTES,
             "override extraction must not be capped at the share upload limit"
@@ -637,7 +613,7 @@ mod download_tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         cancel.cancel();
         let (tx, _rx) = tokio::sync::watch::channel(carbon_net::Progress::new());
-        // Empty batch: run_downloads has no file worker or request to execute.
+        // An empty batch has no download to run, so the cancellation is all it can report.
         let result =
             carbon_net::download_multiple(&[], operation_download_options(&cancel, tx)).await;
         assert!(

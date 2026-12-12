@@ -76,8 +76,7 @@ const flush = async () => {
     await new Promise((r) => setTimeout(r, 0))
   }
 }
-/** `searched` is the addon type the search the row sits in is showing;
- *  `modloader` what the listed instance runs ("vanilla": no mod loader). */
+/** `searched`: the search's addon type; `modloader`: the instance's ("vanilla": none). */
 function mount(
   type: string,
   loaders?: string[],
@@ -315,8 +314,8 @@ it.each(["datapack", "mod", undefined])(
     ])
   }
 )
-// Modrinth types these "mod" too, and no mod loader runs them. They are data
-// packs only where data packs are what is searched.
+// Modrinth types these "mod" too, but no loader runs them: data packs only in
+// a data pack search.
 const resourceAndDataPack = ["datapack", "minecraft"]
 const pluginAndDataPack = ["datapack", "bukkit", "paper", "purpur", "spigot"]
 it.each([
@@ -374,9 +373,8 @@ it("a plain mod never asks where, even while data packs are searched", async () 
   expect(worldsRead()).toBe(false)
 })
 
-// The core installs a Modrinth data pack build into the instance's data
-// packs with or without a mod loader, so such an instance is offered like
-// any other.
+// The core installs a Modrinth data pack build with or without a loader, so
+// such an instance is offered like any other.
 const withoutLoader = [
   ["that is only a data pack", ["datapack"], "mod"],
   ["that also ships as a mod, in a data pack search", hybridLoaders, "datapack"]

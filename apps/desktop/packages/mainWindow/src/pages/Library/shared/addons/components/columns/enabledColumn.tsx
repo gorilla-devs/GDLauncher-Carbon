@@ -7,8 +7,7 @@ interface EnabledColumnConfig {
   onToggle: (row: any) => void
   scopeTitle?: (row: any) => string | undefined
   isDisabled?: () => boolean
-  /** Per-row: render no control at all for this row (as opposed to
-   *  `isDisabled`, which renders a greyed-out Switch with a tooltip). */
+  /** Renders no control for the row (`isDisabled` shows a greyed Switch instead). */
   isHidden?: (row: any) => boolean
   disabledTooltip?: JSX.Element
 }
@@ -49,12 +48,8 @@ export const createEnabledColumn = (config: EnabledColumnConfig) => {
               data-testid="mod-row-toggle"
               onMouseDown={(e) => e.stopPropagation()}
             >
-              {/* The anchor lives on this wrapping div rather than as a prop
-                  on Switch: Switch spreads all its props onto the native
-                  `<input type="checkbox">` it renders, but that input is
-                  zero-size (`w-0 h-0`) — the visible, clickable surface is
-                  the enclosing `<label>`. This div hugs that label's size
-                  (it's an unstretched flex item), so it's clickable. */}
+              {/* The test id is on this div, not Switch: Switch's input is
+                  zero-size, and this div hugs its clickable label. */}
               <Switch
                 checked={row.enabled}
                 onChange={() => config.onToggle(row)}

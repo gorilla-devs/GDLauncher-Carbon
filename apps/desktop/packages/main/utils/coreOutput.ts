@@ -49,8 +49,8 @@ export const MAX_CORE_RECORD = 65536
 export const MAX_STARTUP_CAPTURE = 1024 * 1024
 const OVERFLOW = "[CORE] Overlong stdout record discarded"
 
-/** One decoder/framer owns raw dispatch and every sanitized stdout sink. CR,
- * LF and CRLF terminate records; unterminated EOF never grants protocol authority. */
+/** Splits core stdout into lines (CR, LF or CRLF) and sends each to its sink.
+ * A last line without a line end is never read as a status message. */
 export function createCoreOutput(sinks: {
   log: (log: CoreLog) => void
   settle: (result: CoreStartup) => void
@@ -120,7 +120,7 @@ export function createCoreOutput(sinks: {
           } as CoreStartup)
         } else finish({ type: "backwardsMigration" })
       } else if (event === "DB_DOWNGRADED") {
-        /* Nonfatal: recorded startup diagnostic; startup continues. */
+        /* Not fatal: logged, and startup goes on. */
       } else if (
         [
           "DB_MIGRATION_FAILED",

@@ -49,8 +49,7 @@ const ConfirmGDLAccountDeletion = (props: ModalProps) => {
       }
       modalsContext?.closeModal()
     } catch {
-      // Leave the modal open so the user can retry instead of silently
-      // losing the request to an unhandled rejection.
+      // Keep the modal open for a retry instead of an unhandled rejection.
       toast.error("Request Failed", {
         description:
           "Unable to process deletion request. Please try again later."

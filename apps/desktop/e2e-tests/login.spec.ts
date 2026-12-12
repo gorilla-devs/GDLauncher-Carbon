@@ -2,22 +2,15 @@ import { byTestId, TEST_IDS } from "./helpers/selectors.js"
 import { expect, test } from "./fixtures/index.js"
 import { getActualPath } from "./tests_helpers.js"
 
-// No per-test timeout override is needed: the `authenticatedApp` fixture
-// carries its own 180s setup budget, and these bodies only read state the
-// fixture already produced.
+// The `authenticatedApp` fixture has its own 180s setup budget; these tests
+// only read the state it produced.
 test.describe("Authenticated app", () => {
   test("lands on the library after a full device-code enrollment", async ({
     authenticatedApp
   }) => {
     const { page, pageErrors } = authenticatedApp
-    // `authenticatedApp` is worker-scoped and its `pageErrors` array lives
-    // for the worker's whole life, so by the time this test runs it already
-    // carries whatever every earlier spec file produced — CI's `workers: 1`
-    // runs spec files in one worker in path order, and `instanceInstall.spec.ts`
-    // (seven real installs) sorts before this file. Snapshotting the count
-    // this test inherits and asserting only what it adds itself keeps a
-    // renderer exception from an earlier install from being blamed on this
-    // test.
+    // `pageErrors` is worker-scoped and already holds errors from earlier spec
+    // files, so only count the errors this test adds.
     const inheritedErrorCount = pageErrors.length
 
     expect(getActualPath(page.url())).toBe("/library")
@@ -28,8 +21,7 @@ test.describe("Authenticated app", () => {
   test("walked the whole Microsoft chain rather than skipping it", async ({
     authenticatedApp
   }) => {
-    // The point of the harness: enrollment is exercised, not bypassed. If a
-    // future change seeds an account instead, these routes stop being hit.
+    // Enrollment must go through the mock IdP, not a seeded account.
     const seen = authenticatedApp.harness.mock.requests()
 
     expect(seen).toContain("GET /ms/consumers/oauth2/v2.0/devicecode")

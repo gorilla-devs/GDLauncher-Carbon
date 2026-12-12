@@ -1,49 +1,17 @@
-//! Cross-version harness with real old binaries.
-//!
-//! T7 and T8 verify compatibility against an *actual previous release binary*,
-//! not a simulation:
-//!
-//! - **T7 (overlay):** the previous release's own query checker must still
-//!   compile every one of its registered queries against a schema written by
-//!   *this* (newer) release. If a new migration were anything other than a
-//!   clean additive overlay, the old checker would fail to prepare a query.
-//! - **T8 (down-run):** the previous release's runner, opening a database this
-//!   (newer) release created, must step the schema back down to its own version
-//!   through the stored downs — or cleanly overlay when every extra migration is
-//!   additive — never crash or corrupt.
-//!
-//! This is impossible to run in CI *before the floor release exists*: there is
-//! no previous post-floor tag to build. Until one does, the simulation-based
-//! equivalents in `tests/compat_runner.rs` (an "old binary" = the real list, a
-//! "new binary" = that list plus synthetic migrations) stand in, and this
-//! harness is a no-op unless explicitly activated.
-//!
-//! ## Activation (post-release)
-//!
-//! Once a previous stable tag ships (it will carry the `compat_probe` bin, which
-//! is part of the floor), run:
+//! Cross-version tests: an older checkout's `compat_probe` must check its
+//! queries against, and open, a database this checkout created. With
+//! `GDL_OLD_CHECKOUT` unset they print these steps and pass:
 //!
 //! ```sh
-//! # 1. Check out the previous stable tag into a sibling directory.
 //! git worktree add /tmp/gdl-prev <previous-stable-tag>
-//! # 2. Point the harness at that checkout's repo root and run these tests.
 //! GDL_OLD_CHECKOUT=/tmp/gdl-prev cargo test -p carbon_repos --test cross_version
 //! ```
-//!
-//! The harness builds and runs `<GDL_OLD_CHECKOUT>/crates/carbon_repos`'s
-//! `compat_probe` binary (spec: that bin is the stable cross-version entrypoint)
-//! against a database this checkout creates. With `GDL_OLD_CHECKOUT` unset the
-//! tests print the activation steps and pass, so normal CI stays green.
-//!
-//! The post-release CI wiring (a job that checks out the prior tag, sets the env
-//! var, and runs this suite) is tracked in `ROADMAP.md`.
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The old checkout to test against, or `None` (unset) → the tests skip with
-/// activation instructions and CI stays green.
+/// The old checkout to test against, or `None` when unset (the tests skip).
 fn old_checkout() -> Option<PathBuf> {
     match std::env::var("GDL_OLD_CHECKOUT") {
         Ok(p) if !p.trim().is_empty() => Some(PathBuf::from(p)),
@@ -51,8 +19,8 @@ fn old_checkout() -> Option<PathBuf> {
     }
 }
 
-/// Prints the activation instructions and returns `true` when the harness is not
-/// active (env unset) so the caller can early-return a passing no-op.
+/// Prints the activation steps and returns `None` when the harness is not
+/// active, so the caller can return early.
 fn skip_if_inactive(test: &str) -> Option<PathBuf> {
     match old_checkout() {
         Some(root) => Some(root),
@@ -84,9 +52,8 @@ fn old_manifest(root: &Path) -> PathBuf {
 }
 
 /// Runs the old checkout's `compat_probe <subcmd> <db>` and returns
-/// `(exit-success, combined stdout)`. Panics with a diagnostic if the process
-/// could not be launched at all (a set `GDL_OLD_CHECKOUT` is a deliberate
-/// activation, so an unrunnable probe is a hard failure, not a silent skip).
+/// `(exit-success, combined output)`. Panics if the process cannot start: a
+/// set `GDL_OLD_CHECKOUT` means the test was asked for.
 fn run_old_probe(root: &Path, subcmd: &str, db: &Path) -> (bool, String) {
     let manifest = old_manifest(root);
     assert!(
@@ -117,8 +84,8 @@ fn run_old_probe(root: &Path, subcmd: &str, db: &Path) -> (bool, String) {
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     let combined = format!("{stdout}{stderr}");
-    // A build failure means the old checkout predates the compat_probe bin: it
-    // is not a post-floor tag, so cross-version testing is not yet possible.
+    // A build failure means the old checkout has no compat_probe bin, so
+    // cross-version testing is not possible with it.
     assert!(
         !combined.contains("no bin target named `compat_probe`")
             && !combined.contains("error: no bin target"),
@@ -129,8 +96,8 @@ fn run_old_probe(root: &Path, subcmd: &str, db: &Path) -> (bool, String) {
     (output.status.success(), combined)
 }
 
-/// Builds a fresh, fully HEAD-migrated database at `path` using *this* checkout's
-/// migration list — the "new release" database the old binary is pointed at.
+/// Builds a fully migrated database at `path` with this checkout's
+/// migration list, for the old binary to open.
 fn head_migrated_db(path: &Path) {
     let mut conn = Connection::open(path).unwrap();
     let (set, _count) = carbon_repos::get_migrations();
@@ -139,7 +106,7 @@ fn head_migrated_db(path: &Path) {
 
 #[test]
 fn cross_version_overlay_old_checker_accepts_head_schema() {
-    // T7: the previous release's checker vs this release's schema.
+    // The previous release's checker against this release's schema.
     let Some(root) = skip_if_inactive("cross_version_overlay_old_checker_accepts_head_schema")
     else {
         return;
@@ -159,7 +126,7 @@ fn cross_version_overlay_old_checker_accepts_head_schema() {
 
 #[test]
 fn cross_version_down_run_by_old_runner() {
-    // T8: the previous release's runner opening a database this release created.
+    // The previous release's runner opening a database this release created.
     let Some(root) = skip_if_inactive("cross_version_down_run_by_old_runner") else {
         return;
     };
@@ -168,11 +135,9 @@ fn cross_version_down_run_by_old_runner() {
     let db = dir.path().join("gdl_conf.db");
     head_migrated_db(&db);
 
-    // The old runner must open the newer database without a fatal refusal:
-    // PROCEED when every extra migration overlays additively, DOWNGRADED when a
-    // breaking one forces a verified down-run back to the old version. Both exit
-    // zero; a refusal (BACKWARDS_MIGRATION / DIVERGED / DOWNGRADE_FAILED) or a
-    // crash is the failure this test catches.
+    // The old runner must open the newer database: PROCEED when every extra
+    // migration is additive, DOWNGRADED after a checked down-run. Both exit
+    // zero; a refusal or a crash fails the test.
     let (ok, out) = run_old_probe(&root, "open", &db);
     assert!(
         ok && (out.contains("PROBE:PROCEED") || out.contains("PROBE:DOWNGRADED")),

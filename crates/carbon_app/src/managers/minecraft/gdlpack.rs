@@ -49,16 +49,11 @@ struct ResolvedFile {
 /// Batch size for API calls (both platforms support up to 1000)
 const BATCH_SIZE: usize = 1000;
 
-/// Picks the hash a resolved file's download is verified against.
-///
-/// `platform_sha1` describes exactly what the platform's CDN will serve, so it
-/// wins when present. It often isn't: CurseForge's fingerprint results carry a
-/// SHA-1 only sometimes, and a gdlpack written by another launcher's exporter
-/// need not populate `sha1` at all, since Modrinth resolution only needs
-/// `sha512` and CurseForge only needs `murmur2`. Each remaining digest is
-/// therefore taken from the manifest in strength order, and an absent hash
-/// yields `None` — attaching an empty one would fail every download it was
-/// meant to protect, with a mismatch no retry could clear.
+/// Picks the hash a resolved file's download is verified against. `platform_sha1` describes
+/// what the platform serves, so it wins when present. Often it is not (CurseForge carries a
+/// SHA-1 only sometimes, and another launcher's gdlpack may omit `sha1`), so the manifest's
+/// digests are tried strongest first. No hash gives `None`: an empty one would fail every
+/// download.
 fn download_checksum(platform_sha1: &str, manifest: &FileHashes) -> Option<carbon_net::Checksum> {
     if !platform_sha1.is_empty() {
         Some(carbon_net::Checksum::Sha1(platform_sha1.to_string()))
@@ -92,12 +87,8 @@ async fn batch_resolve_modrinth(
             .await?;
 
         for (sha512, version) in versions {
-            // Find the file that matches our hash. `sha512` is the key Modrinth
-            // echoes back from the query, so it carries the gdlpack manifest's
-            // casing (already folded lowercase by `deserialize_lowercase_hex`),
-            // and `file.hashes.sha512` carries Modrinth's own, folded lowercase
-            // the same way at deserialize (`carbon_platforms::modrinth::version::Hashes`)
-            // — both sides are guaranteed lowercase, so a plain comparison suffices.
+            // Both hashes are folded to lowercase when deserialized (`deserialize_lowercase_hex`), so a
+            // plain comparison is enough.
             for file in &version.files {
                 if file.hashes.sha512 == sha512 {
                     let relative_path = format!("mods/{}", file.filename);
@@ -183,7 +174,7 @@ pub async fn prepare_modpack_from_gdlpack(
         |platform_files| async move {
             let total_files = platform_files.len() as u64;
             let mut platform_error = None;
-            // Resolve from Modrinth first — the primary source.
+            // Resolve from Modrinth first.
             debug!("Resolving {} files from Modrinth", platform_files.len());
             let modrinth_results = match batch_resolve_modrinth(app, &platform_files).await {
                 Ok(results) => {
@@ -197,7 +188,6 @@ pub async fn prepare_modpack_from_gdlpack(
                 }
             };
 
-            // Update progress - Modrinth done
             resolution_progress.send_modify(|state| {
                 *state = ProgressState::ResolvingFiles(total_files / 2, total_files);
             });
@@ -576,8 +566,7 @@ mod tests {
     }
 }
 
-// Streaming work is bounded across the whole fallback scan, independent of
-// installed-origin discovery's smaller per-entry policy.
+// The fallback scan streams at most this much in total.
 const MAX_BUNDLED_SCAN_BYTES: u64 = MAX_EXTRACTED_OVERRIDE_BYTES;
 
 fn find_bundled_files(

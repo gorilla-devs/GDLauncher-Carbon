@@ -47,7 +47,7 @@ const SearchSyntaxTips = () => (
   </div>
 )
 
-/** `size` is the box's height in px (40 unless the nav asks for less). */
+/** `size`: the box height in px (default 40). */
 export function EnhancedSearchBar(props: { size?: number }) {
   const searchResults = useSearchContext()
   const navigator = useGDNavigate()
@@ -101,17 +101,14 @@ export function EnhancedSearchBar(props: { size?: number }) {
           contain: "layout",
           transform: "translateZ(0)"
         }}
-        // Collapsed, the dropdown, dividers and buttons are zero-wide: no gap
-        // around them, or the gaps eat the placeholder's room. The gaps come
-        // back with them as the box expands.
+        // Collapsed, the hidden parts are zero-wide, so drop the gaps that
+        // would eat the placeholder's room.
         classList={{
           "w-80 px-4 gap-0": !isExpanded(),
           "w-full px-2 gap-2": isExpanded()
         }}
       >
-        {/* Under lg the bar can be too narrow for everything; there the
-            type's label gives way (cut with an ellipsis), not the text field.
-            Wider windows always have the room. */}
+        {/* Below lg the type's label truncates before the text field does. */}
         <div
           class="lt-lg:min-w-0 transition-[opacity,max-width] duration-300 ease-[cubic-bezier(.4,0,.2,1)] lg:shrink-0"
           classList={{
@@ -148,9 +145,8 @@ export function EnhancedSearchBar(props: { size?: number }) {
           />
         </Show>
 
-        {/* Only one of the simple/expanded inputs is ever mounted at a time
-            (mutually exclusive Show blocks), so both may safely carry the
-            same anchor — see selectors.ts's TEST_IDS.searchInput. */}
+        {/* Only one of the two inputs is mounted at a time, so both may carry
+            the same test id (TEST_IDS.searchInput). */}
         <Show when={isExpanded()}>
           <input
             ref={expandedInputRef}

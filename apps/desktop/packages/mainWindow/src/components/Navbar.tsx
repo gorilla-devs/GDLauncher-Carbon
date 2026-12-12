@@ -28,11 +28,10 @@ const AppNavbar = () => {
   const { isLogin, selectedValue } = useNavState()
   const metrics = () =>
     layout().nav === "compact" ? NAV_METRICS.compact : NAV_METRICS.standard
-  // The open account strip lies over the update, notifications, Settings and News
-  // buttons, which fade out under it and keep their place, so the search box
-  // and the rest of the bar never move.
+  // The open account strip covers the update, notifications, Settings and News
+  // buttons, which fade but keep their place, so nothing else moves.
   const [stripOpen, setStripOpen] = createSignal(false)
-  // No transitions until the first paint, so the bar doesn't animate in.
+  // No transitions before the first paint, so the bar does not animate in.
   const [ready, setReady] = createSignal(false)
   onMount(() => requestAnimationFrame(() => setReady(true)))
   const fadeTransition = () =>
@@ -170,8 +169,8 @@ const AppNavbar = () => {
             </Show>
           </div>
         </div>
-        {/* The nav is not isolated, so the slot's z-index would leak into the root
-            stacking context and paint over the content column's effects. */}
+        {/* The nav is not isolated, so the slot's z-index would leak into the
+            root stacking context. */}
         <DecorationSlot anchor="nav" class="!z-0" />
       </nav>
     </Show>

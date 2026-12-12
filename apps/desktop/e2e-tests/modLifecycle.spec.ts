@@ -26,37 +26,11 @@ import {
 import { withCleanup } from "./helpers/cleanup.js"
 
 /**
- * The installed-mod lifecycle: disable, enable, delete, update — each
- * verified on disk (`modVerify.ts`), never by the UI's own
- * rendering of the same fact. See mods.rs:335-337/348/358 for the disk
- * representation a disabled mod actually has (the file renamed in place
- * with a `.disabled` suffix) and mods.rs:361-367 for the second, non-atomic
- * representation this file deliberately does not trust: `ModFileCache.enabled`
- * in the database, written *after* the rename completes. A crash in that
- * window leaves a temporary disk/DB disagreement. The next successful local
- * scan normally reconciles enabled state for a valid readable archive from
- * its filename. An in-process failure can leave the mismatch until that scan;
- * this is not crash-atomic or arbitrary corrupt-archive recovery. These tests
- * keep independent disk checks rather than relying on cached DB/UI state.
- *
- * All four tests drive **Fabric API on Modrinth** (`P7dR8mSH`), the same
- * project `modInstall.spec.ts` already exercises for its Modrinth case.
- * Disable/enable/delete are deliberately not platform-specific — `enable_mod`
- * /`delete_mod` (`managers/instance/mods.rs`) operate purely on the cached
- * DB row and its on-disk filename, with no branch on CurseForge vs. Modrinth
- * — so one well-understood project is enough to exercise the mechanism
- * without paying for a second platform's search+install round trip in every
- * test. The update test specifically needs Modrinth: reaching a
- * deliberately-older, still-installable file requires the addon page's
- * Versions tab (see `openAddonVersions`'s doc comment), and that path was
- * only verified live against Modrinth — CurseForge's
- * equivalent `modplatforms.curseforge.getModFiles` shape was read from
- * source but never driven end-to-end here.
+ * Disable, enable, delete and update of an installed mod, each checked on
+ * disk rather than through the database's `enabled` column.
  */
 test.describe("mod lifecycle", () => {
-  // Same reasoning as modInstall.spec.ts's identical hook: `installedInstance`
-  // is worker-scoped, so `afterEach` is the one hook that still gets both its
-  // value and a real per-test `TestInfo`.
+  // The worker-scoped fixture gets no per-test `TestInfo`; `afterEach` gets both.
   test.afterEach(async ({ installedInstance }, testInfo) => {
     await attachCoreLogOnFailure(
       testInfo,
@@ -74,10 +48,8 @@ test.describe("mod lifecycle", () => {
     mod.modrinthProjectId === FABRIC_API_PROJECT_ID
 
   /**
-   * Installs the latest Fabric API build into the instance via the addon
-   * page's main install button (`INSTALL_LATEST_MOD` — no specific version
-   * needed for disable/enable/delete, unlike the update test), and returns
-   * the app's own freshly-read record for it.
+   * Installs the latest Fabric API build from the add-on page and returns the
+   * app's record for it.
    */
   async function installFabricApi(
     page: Page,
@@ -100,13 +72,6 @@ test.describe("mod lifecycle", () => {
     return installed
   }
 
-  /**
-   * Thin, test-named wrapper over `helpers/mods.ts`'s shared
-   * `cleanupInstalledMod` (also used by `modInstall.spec.ts`) — kept as a
-   * local function rather than inlined at each call site purely so the four
-   * call sites below stay one line each and every cleanup failure here is
-   * labeled "cleanupFabricApi" the same way it always has been.
-   */
   async function cleanupFabricApi(
     page: Page,
     instanceName: string,
@@ -124,18 +89,13 @@ test.describe("mod lifecycle", () => {
   test("disables an installed mod", async ({ installedInstance }) => {
     const { page, instanceName, modsDir } = installedInstance
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         const installed = await installFabricApi(page, instanceName)
 
         await toggleModEnabled(page, installed.filename, false)
 
-        // The real disk representation, not the switch's own state —
-        // see the module doc comment on why the DB's `enabled` column is
-        // deliberately not trusted here.
+        // Checked on disk, not by the switch's state.
         const result = await verifyModEnabled(
           modsDir,
           installed.filename,
@@ -158,17 +118,11 @@ test.describe("mod lifecycle", () => {
   test("enables a disabled mod", async ({ installedInstance }) => {
     const { page, instanceName, modsDir } = installedInstance
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         const installed = await installFabricApi(page, instanceName)
 
-        // Setup, not the assertion under test: a mod has to already be
-        // disabled before "enable" is a meaningful action. Verified on disk
-        // before proceeding so a broken disable wouldn't silently make the
-        // enable assertion below vacuously true.
+        // Disable first, checked on disk, so the enable check means something.
         await toggleModEnabled(page, installed.filename, false)
         const setupResult = await verifyModEnabled(
           modsDir,
@@ -202,23 +156,13 @@ test.describe("mod lifecycle", () => {
   test("deletes an installed mod", async ({ installedInstance }) => {
     const { page, instanceName, modsDir } = installedInstance
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         const installed = await installFabricApi(page, instanceName)
 
         await deleteModViaUi(page, installed.filename)
 
-        // `verifyModInstalled` is deliberately not reused here inverted: its
-        // "ok" only ever means present-and-correct, so a caller checking
-        // `!result.ok` for "deleted" cannot tell a genuine absence apart from
-        // some other unrelated verification failure (wrong size on a
-        // different file at the same name, a stray directory, ...). Listing
-        // the directory and asserting the exact filename is gone is the
-        // direct, unambiguous check — the same one `modInstall.spec.ts`'s own
-        // cleanup already uses for the identical reason.
+        // A failing `verifyModInstalled` doesn't prove absence, so list the folder.
         const remaining = await listModFiles(modsDir)
         if (remaining.includes(installed.filename)) {
           throw new Error(
@@ -228,9 +172,7 @@ test.describe("mod lifecycle", () => {
           )
         }
       },
-      // The delete under test already returns the instance to a clean
-      // state on its own success — this only catches a body that failed
-      // before or during the delete, leaving something to remove.
+      // Only matters when the body failed before or during the delete.
       async () => {
         await cleanupFabricApi(page, instanceName, modsDir)
       },
@@ -239,26 +181,14 @@ test.describe("mod lifecycle", () => {
   })
 
   /**
-   * The awkward one. A real update needs a file
-   * genuinely older than what the platform currently offers, so this
-   * installs one specific, deliberately-not-newest build off the addon
-   * page's Versions tab (`INSTALL_MOD`, a real `version_id` — never
-   * `INSTALL_LATEST_MOD`) rather than asserting anything weaker. See
-   * `openAddonVersions`'s and `pickOlderVersion`'s doc comments for exactly
-   * how "deliberately older" is chosen and why it is safe from the two
-   * timing races this took several live runs to pin down:
-   * the Versions tab's own unfiltered-then-scoped double fetch, and the
-   * update button only becoming clickable once the metadata cache has
-   * actually run for the freshly installed file.
+   * Installs an older build from the Versions tab (see `pickOlderVersion`),
+   * then updates it from the mod's row.
    */
   test("updates an installed mod to a newer version", async ({
     installedInstance
   }) => {
     const { page, instanceName, modsDir } = installedInstance
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         await openInstanceAddons(page, instanceName)
@@ -280,9 +210,7 @@ test.describe("mod lifecycle", () => {
           )
         }
 
-        // The older build is genuinely on disk before ever touching update —
-        // otherwise a later "filename changed" observation could not be
-        // trusted to mean what it claims.
+        // The older build must be on disk before the update.
         const installedResult = await verifyModInstalled(modsDir, {
           filename: installed.filename,
           expectedSize: installed.fileSize,
@@ -296,21 +224,10 @@ test.describe("mod lifecycle", () => {
           )
         }
 
-        // Waits for the update to become available, not asserts it: this
-        // helper cannot return without `hasUpdate: true` on the matched mod —
-        // it either finds that or throws its own named timeout — so an
-        // `expect` on its result here would check a condition the call above
-        // it already guarantees, proving nothing. The genuinely-failable
-        // assertions are the
-        // disk checks below, after the update has actually run.
+        // Throws if no update shows up; the real checks are on disk below.
         await waitForModUpdateAvailable(page, instanceName, matchesFabricApi)
 
-        // Same reasoning as the wait above: `updateModViaRow` cannot return
-        // without the filename having changed, so there is nothing to
-        // usefully assert about `updated.filename` itself here — the real
-        // observation this whole test exists for is that the *disk* — not
-        // just the app's own record — reflects a genuinely different,
-        // verifiable file, which the two checks below establish.
+        // Returns only once the file name changed; the disk checks follow.
         const updated = await updateModViaRow(page, instanceName, {
           oldFilename: installed.filename,
           matches: matchesFabricApi
@@ -329,11 +246,7 @@ test.describe("mod lifecycle", () => {
           )
         }
 
-        // The old build's file is genuinely gone, not left behind alongside
-        // the new one — `update_mod`'s installer deletes the replaced mod
-        // after the new file lands (`replaces_mod_id`,
-        // `managers/instance/installer/mod.rs`), so two jars coexisting here
-        // would itself be a real regression, not a harmless leftover.
+        // The installer deletes the replaced file once the new one lands.
         const remaining = await listModFiles(modsDir)
         if (remaining.includes(installed.filename)) {
           throw new Error(

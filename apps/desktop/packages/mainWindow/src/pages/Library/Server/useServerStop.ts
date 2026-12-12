@@ -3,9 +3,8 @@ import { rspc } from "@/utils/rspcClient"
 import { offersForceStop, stopClock } from "@/utils/serverStop"
 
 /**
- * How the stop of a server is going, read every second while it is
- * stopping. The launcher waits for as long as the server takes, so this is
- * what tells the user it is still working, and Force stop is theirs to choose.
+ * The server's stop progress, read every second while stopping. The launcher
+ * waits as long as it takes, so this shows it is working and offers Force stop.
  */
 export function useServerStop(id: () => number, stopping: () => boolean) {
   const modalsContext = useModal()
@@ -25,7 +24,7 @@ export function useServerStop(id: () => number, stopping: () => boolean) {
       return value == null ? undefined : stopClock(value)
     },
     canForce: () => offersForceStop(seconds()),
-    /** Opens the confirmation; nothing is stopped until the user confirms. */
+    /** Opens the confirmation; nothing stops until confirmed. */
     askForceStop: (name: string) =>
       modalsContext?.openModal({ name: "forceStopServer" }, { id: id(), name })
   }

@@ -61,13 +61,13 @@ import {
 import { NAV_METRICS } from "../packages/mainWindow/src/themes/layout.js"
 
 // The layout menu (nav, panels, tile style, tile size), particles, sounds and
-// the decoration anchors of plan 4b, on the packaged app. Run it at the three
-// ad tiers (screens 1920x1080, 1440x900 and 1280x800): the ad checks hold at
-// whatever tier the screen gives.
+// decoration anchors, on the packaged app. Run it at the three ad tiers
+// (screens 1920x1080, 1440x900 and 1280x800): the ad checks hold at whatever
+// tier the screen gives.
 
 const DEFAULT_PREFS = { sounds: false, effects: true, tileSizeChosen: false }
 
-// Task 7's anchors: the page-level containers.
+// The page-level container anchors.
 const NEW_ANCHORS = [
   "section-title",
   "library.group",
@@ -78,10 +78,9 @@ const NEW_ANCHORS = [
   "page-title"
 ] as const
 
-// Every anchor a theme may decorate (DECORATION_ANCHORS; decorations.ts
-// can't be imported here). The layout test checks it against the core's list
-// in extras.rs, and the core accepting all of them, with no warning, on each
-// theme.
+// Every anchor a theme may decorate (DECORATION_ANCHORS; decorations.ts can't
+// be imported here). The layout test checks it against the core's list in
+// extras.rs, and that the core takes all of them without a warning.
 const ANCHORS = [
   "content",
   "nav",
@@ -408,7 +407,7 @@ const LAYOUTS: { name: string; layout: ThemeLayout }[] = [
   { name: "rail", layout: { nav: "rail", tileStyle: "caption" } }
 ]
 
-/** The ad view, from main: exactly where main computes it, at full size, or
+/** The ad view, from main: where main computes it, at full size, or
  *  cut at the window's bottom edge when the window is too short for it. */
 const expectAdViewInPlace = async (app: ElectronApplication, page: Page) => {
   const layout = (await page.evaluate(() =>
@@ -554,9 +553,8 @@ test.describe("Theme layouts, particles, sounds and anchors", () => {
           })
 
           // Nothing the theme draws reaches the column: not on the library,
-          // the instance page, Appearance or a modal.
-          // The bars clip at their own edge, so the column is clean right
-          // under them (stricter than the brief's 4 px of room).
+          // the instance page, Appearance or a modal. The bars clip at their
+          // own edge, so the column is clean right under them.
           const below = nav === "rail" ? 0 : NAV_METRICS[nav].height
           const columnBelowBar: Rect = {
             x: left,
@@ -803,11 +801,10 @@ test.describe("Theme layouts, particles, sounds and anchors", () => {
     )
   })
 
-  // The navs clip at their own box (NAV_BAND_CLIP, no margin). A clip margin
-  // once let a nav.logo decoration paint the 4 rows under the standard bar,
-  // the top of the ad view's bounds: the column's pattern hid them, but a
-  // theme with a background has none and the view is transparent beside the
-  // banner. Only nav decorations here, so every magenta pixel is theirs.
+  // The navs clip at their own box (NAV_BAND_CLIP, no margin): with a margin a
+  // nav.logo decoration would paint the top rows of the ad view's bounds, which
+  // a theme with a background leaves uncovered. Only nav decorations here, so
+  // every magenta pixel is theirs.
   test("nav decorations stay inside the nav, clear of the ad view", async ({
     authenticatedApp
   }, testInfo) => {

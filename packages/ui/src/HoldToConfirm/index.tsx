@@ -46,14 +46,9 @@ const isPressKey = (event: KeyboardEvent) =>
   event.key === " " || event.key === "Enter"
 
 /**
- * Hold to confirm: an action that runs only once its control has been
- * pressed for a moment, with the mouse, a finger, Space or Enter. Letting go
- * early cancels, so a stray click can never trigger it; a click only raises
- * `hinted`, for the control to say that it must be held.
- *
- * It is the logic alone. Spread `handlers` on the pressed element, and show
- * `holding` with [`HoldFill`] or [`HoldRing`], which run for `duration`.
- * `Button` has it built in as its `holdToConfirm` prop.
+ * An action that runs only after its control is held for `duration`; a click
+ * only raises `hinted`. Spread `handlers` on the element and show `holding`
+ * with [`HoldFill`] or [`HoldRing`]. `Button` offers it as `holdToConfirm`.
  */
 export function createHoldToConfirm(
   options: HoldToConfirmOptions

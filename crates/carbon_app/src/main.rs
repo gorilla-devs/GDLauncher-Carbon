@@ -100,15 +100,11 @@ pub fn main() {
             let base_api_override = base_api_override::get_base_api_override();
 
             logger::setup_logger(&runtime_path).await;
-            // After the logger so a panic anywhere below this point flushes
-            // the release-build file log before unwinding past it — see
-            // `logger::install_panic_hook`'s own doc comment for why a
-            // static `WorkerGuard` needs this at all.
+            // After the logger, so a panic below flushes the file log first.
             logger::install_panic_hook();
 
-            // Until the shutdown loop in `start_router` takes over, nothing
-            // of the user's runs here yet, and a launcher that is gone ends
-            // this core at once, as SIGTERM does before that loop.
+            // Until the shutdown loop in `start_router` takes over, a launcher
+            // that is gone ends this core at once, as SIGTERM does.
             let launcher = launcher::Watch::from_args();
             tokio::spawn({
                 let launcher = launcher.clone();
@@ -121,8 +117,7 @@ pub fn main() {
                 }
             });
 
-            // After the logger so its `E2E MODE` warnings land somewhere: with
-            // no subscriber installed yet, `tracing::warn!` is a silent no-op.
+            // After the logger, so its `E2E MODE` warnings are recorded.
             managers::account::endpoints::init_from_args();
 
             // Clean up leftover temp files/folders from previous sessions,
@@ -130,8 +125,8 @@ pub fn main() {
             carbon_rt_path::RuntimePath::new(runtime_path.clone())
                 .cleanup_staging()
                 .await;
-            // And addon install staging an earlier session left in the data
-            // folder (quit or crashed mid-install, or kept by an older build).
+            // And addon install staging left by a session that quit or crashed
+            // mid-install.
             managers::instance::installer::publication::sweep_stale_staging(&runtime_path).await;
 
             info!("Starting Carbon App v{}", app_version::APP_VERSION);
@@ -194,11 +189,8 @@ const LAUNCHER_GONE_RETRY: std::time::Duration = std::time::Duration::from_secs(
 /// unix (an external `kill`, Ctrl+C, or a service manager's stop signal),
 /// or Ctrl+C everywhere else.
 ///
-/// This does NOT observe Windows' `TerminateProcess` — that is how
-/// Electron actually kills the core on Windows, and it is not a catchable
-/// signal on that platform. The authenticated handshake must settle ownership
-/// before Electron terminates the core. After an unclean exit, server pidfile
-/// recovery retains live/ambiguous owners without automatically killing them.
+/// Windows' `TerminateProcess`, which Electron uses to kill the core there,
+/// cannot be caught, so the authenticated shutdown request must finish first.
 #[cfg(unix)]
 async fn wait_for_termination_signal() {
     use tokio::signal::unix::{SignalKind, signal};
@@ -254,9 +246,8 @@ fn generate_api_token() -> String {
 /// Re-exchanges the GDL tokens on every startup to ensure they're valid
 /// (handles backend target changes where JWT signing keys differ).
 ///
-/// In the background, so the launcher does not wait on the API to open: every
-/// request that needs a GDL token checks the stored one first and exchanges it
-/// on demand (`ensure_gdl_auth_token`), with or without this pass.
+/// Runs in the background so the launcher opens without waiting on the API;
+/// `ensure_gdl_auth_token` exchanges a token on demand anyway.
 fn refresh_gdl_tokens_in_background(app: &App) -> tokio::task::JoinHandle<()> {
     let app = app.clone();
     tokio::spawn(async move {
@@ -324,7 +315,6 @@ async fn start_router(
         tracing::warn!("the theme season check failed: {e:#}");
     }
 
-    // Detached: a full instance scan must not hold up the rest of startup.
     tokio::spawn({
         let app = app.clone();
         async move { app.start_background_tasks().await }
@@ -333,7 +323,7 @@ async fn start_router(
     refresh_gdl_tokens_in_background(&app);
 
     // Before the sync below relinks the system profiles, so the Javas picked
-    // by hand are read before anything replaces them.
+    // by hand are read first.
     let t = std::time::Instant::now();
     match app.settings_manager().get_settings().await {
         Ok(settings) => {
@@ -353,7 +343,7 @@ async fn start_router(
     );
 
     // Relinking the profiles before the migration has read them would lose
-    // the Javas picked by hand; it runs again at the next start.
+    // the Javas picked by hand; the migration runs again at the next start.
     let link_profiles = crate::managers::java::major_defaults::major_defaults_migrated(&app.db)
         .await
         .unwrap_or_else(|e| {
@@ -364,7 +354,7 @@ async fn start_router(
         tracing::warn!("Not linking the Java profiles until the Java defaults are migrated");
     }
 
-    // What a Java delete or reinstall set aside and could not delete then,
+    // Delete what a Java delete or reinstall set aside and could not remove,
     // before anything can set a Java aside again.
     let managed_javas = app
         .settings_manager()
@@ -412,22 +402,11 @@ async fn start_router(
         startup_total.elapsed().as_secs_f64()
     );
 
-    // Graceful shutdown on external termination: without this, a running
-    // server's JVM is orphaned whenever this core process is killed instead
-    // of exiting through its own request handling (an external `kill`,
-    // Ctrl+C while running `pnpm watch:core`, or Electron's normal-quit
-    // path).
-    //
-    // The signal path consumes the same request-owned freeze/drain/commit as
-    // authenticated shutdown. Unsettled participants retain the core and evidence.
-    // Each signal is its own request, so a later signal takes the place of an
-    // attempt that ended unresolved, as the launcher's 'Quit now' does
-    // before it escalates to SIGKILL.
-    //
-    // A launcher that crashed or was killed can send none of this: on unix
-    // the core would stay behind, unseen, with its servers. Its end counts as
-    // a request too, and with nobody left to ask again the core tries again
-    // by itself for as long as an attempt ends unresolved.
+    // Graceful shutdown on external termination, so a running server's JVM is
+    // not orphaned when the core is killed (`kill`, Ctrl+C, Electron's quit).
+    // It runs the same shutdown as the authenticated request. Each signal is
+    // a new attempt. When the launcher is gone, its end counts as a request
+    // and the core retries by itself while an attempt ends unresolved.
     SHUTDOWN_LOOP_STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
     tokio::spawn(async move {
         let mut launcher_gone = false;
@@ -519,11 +498,8 @@ struct TestEnv {
 }
 
 #[cfg(test)]
-/// Every test waits for startup to settle, so a hang in there stops the whole
-/// suite rather than one test. Failing fast turns that into something with a
-/// message on it. Deliberately test-only: the app spawns the same work
-/// detached, where a slow scan on a large install is not a fault and
-/// cancelling it half-way would leave the instance map worse than late.
+/// Every test waits for startup to settle; this turns a hang there into a
+/// failure with a message. Test-only: the app runs the same work detached.
 const STARTUP_TASKS_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[cfg(test)]
@@ -590,10 +566,8 @@ async fn setup_managers_for_test() -> TestEnv {
             )
             .await;
 
-            // Awaited rather than spawned: the scan reconciles on-disk
-            // pidfiles and removes the stale ones, so a test that writes one
-            // would otherwise be racing it. Finishing here means every test
-            // starts from an app whose startup has already settled.
+            // Awaited rather than spawned: the scan removes stale pidfiles,
+            // and a test that writes one would otherwise race it.
             start_background_tasks_or_panic(&app).await;
 
             app
@@ -788,9 +762,7 @@ mod startup_wait_tests {
         folder
     }
 
-    /// The loading screen stays until the core answers. It used to wait for
-    /// the token exchange of every signed-in account first, for up to two
-    /// minutes on a network that drops packets.
+    /// The core answers while a token exchange is still pending.
     ///
     /// The one test that starts the router: its API token is set once per
     /// process, so a second start in this test binary panics.

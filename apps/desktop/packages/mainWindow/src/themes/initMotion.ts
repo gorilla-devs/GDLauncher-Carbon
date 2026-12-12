@@ -4,7 +4,7 @@ import { isGameRunning, motionState, setMotion } from "./motion"
 
 // Wiring only (imports JSX modules, so unit tests never load it): feeds the
 // pure motionState from the app setting, the OS preference, the window's
-// visibility and running games, and publishes html[data-gdl-motion].
+// visibility and running games, and sets html[data-gdl-motion].
 const initMotion = () => {
   const store = useGlobalStore()
 

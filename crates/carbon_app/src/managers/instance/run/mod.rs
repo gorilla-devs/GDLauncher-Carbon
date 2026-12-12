@@ -162,14 +162,13 @@ type InstanceCallback = Box<
     dyn FnOnce(&Subtask) -> Pin<Box<dyn Future<Output = Result<(), anyhow::Error>> + Send>> + Send,
 >;
 
-/// The start and maximum memory (MB) a game on the launcher-wide setting is
-/// started with, from the stored i32 values. They are clamped into the u16
-/// the JVM args use, saturating instead of wrapping: a raw `as u16` cast would
-/// turn e.g. 66000 MB into 464 MB and silently hand the JVM a tiny heap.
+/// The start and maximum memory (MB) for a game on the launcher-wide setting,
+/// from the stored i32 values. They are clamped into the u16 the JVM args use,
+/// saturating: a plain `as u16` would turn 66000 MB into 464 MB.
 ///
-/// The maximum is at least [`MIN_XMX_MB`], the least the setting offers. Its
-/// box used to take any number, so a stored 8 (typed for 8 GB) or 512 is out
-/// there, and with one no game started: see [`start_within_max`].
+/// The maximum is at least [`MIN_XMX_MB`], the least the setting offers.
+/// Settings saved by older versions may hold 8 (typed for 8 GB) or 512, with
+/// which no game starts. See also [`start_within_max`].
 fn global_heap_mb(xms: i32, xmx: i32) -> (u16, u16) {
     start_within_max((
         xms.clamp(0, u16::MAX as i32) as u16,
@@ -178,9 +177,8 @@ fn global_heap_mb(xms: i32, xmx: i32) -> (u16, u16) {
 }
 
 /// The pair with its start amount brought down to the maximum when it is
-/// above it. Java refuses to run when told to start with more memory than it
-/// may ever use ("Initial heap size set to a larger value than the maximum
-/// heap size"), and the game then closed the moment it started.
+/// above it. Java refuses to start with more memory than it may ever use
+/// ("Initial heap size set to a larger value than the maximum heap size").
 fn start_within_max((xms, xmx): (u16, u16)) -> (u16, u16) {
     (xms.min(xmx), xmx)
 }
@@ -315,9 +313,9 @@ impl ManagerRef<'_, InstanceManager> {
         runtime_activity: crate::managers::runtime_lifecycle::RuntimeActivity,
         setup_request: Option<super::modpack::session::Request>,
     ) -> anyhow::Result<(JoinHandle<()>, VisualTaskId)> {
-        // Own the admitted producer before its first await: a request may disappear while
-        // an atomic session publication is still running on the blocking pool. Keep its
-        // existing gate and lifecycle activity until setup settles and the worker owns it.
+        // Hand the work to a retained task before the first await: the request may
+        // be dropped while a setup record is still being written on the blocking
+        // pool. The task keeps the gate and the lifecycle activity.
         let app = self.app.clone();
         crate::managers::runtime_lifecycle::spawn_retained(runtime_activity, move |activity| {
             Box::pin(async move {
@@ -459,8 +457,8 @@ impl ManagerRef<'_, InstanceManager> {
             None => bail!("Instance has no associated game version and cannot be launched"),
         };
 
-        // Settings reads above may yield. Recovery cannot adopt a Session that
-        // replaced the authority captured at admission, even for this instance.
+        // The settings reads above may yield. Recovery continues only the setup
+        // record seen when this run was accepted, never one that replaced it.
         if let Some(recovery) = &shader_recovery {
             let session =
                 Session::require_preparation(&instance_path.get_root(), &recovery.session).await?;
@@ -518,7 +516,7 @@ impl ManagerRef<'_, InstanceManager> {
         }
         let setup_result: anyhow::Result<_> = async {
             let root = instance_path.get_root();
-            // A replacement a crash left half-published is the pending setup.
+            // A replacement a crash left half in place is the pending setup.
             super::modpack::session::settle_replacement(&root).await?;
             if let Some(request) = setup_request {
                 use super::modpack::session::{self as setups, Producer, Kind};
@@ -588,9 +586,9 @@ impl ManagerRef<'_, InstanceManager> {
                     for (name, bytes) in files {
                         setups::atomic_bytes(&next.join(name), bytes, true).await?;
                     }
-                    // No accepted old operation remains; stale tmp is retained as
-                    // evidence instead of being silently mistaken for this target.
-                    // A retired setup takes its own (see `retire_replaced`).
+                    // Nothing is being replaced, so leftover staged files are kept aside
+                    // rather than taken for this target's. A retired setup takes its
+                    // own along (see `retire_replaced`).
                     if retiring.is_none() {
                         setups::keep_stale_target(&root, &next).await?;
                     }
@@ -608,8 +606,8 @@ impl ManagerRef<'_, InstanceManager> {
                         return Err(error);
                     }
                 };
-                // Retain evidence while replacing the setup. Recovery batches
-                // live independently of this directory.
+                // The replaced setup is retired, not deleted. Recovery copies
+                // live outside this folder.
                 let retired = match retiring {
                     Some((label, trim, installed_pack)) => match setups::retire_replaced(&root, &label).await {
                         Ok(retired) => Some((retired, trim, installed_pack)),
@@ -626,7 +624,7 @@ impl ManagerRef<'_, InstanceManager> {
                     // Never leave no setup where one that may have changed
                     // installed files was: put the retired one back, or, when
                     // that fails too, keep the complete replacement, which
-                    // `settle_replacement` publishes before the instance's
+                    // `settle_replacement` puts in place before the instance's
                     // setup is read again (a scan, Play, or the Repair dialog).
                     let restored = match retired {
                         Some((retired, ..)) => match retired.restore(&root).await {
@@ -690,11 +688,9 @@ impl ManagerRef<'_, InstanceManager> {
                         }
                         // Not this instance's own: written before it had an id,
                         // copied by a duplicate, or kept from an earlier
-                        // registration of the folder, such as before a database
-                        // reset (see `Session::binds_to`). Preparation continues
-                        // it as this instance's own when it qualifies, rebuilds
-                        // it from its original archive, or refuses it naming a
-                        // way out.
+                        // registration of the folder (see `Session::binds_to`).
+                        // Preparation continues it, rebuilds it from its original
+                        // archive, or refuses it naming a way out.
                         if session.binds_to(instance_id) { return Ok(None); }
                         let owner = session.owner()?;
                         if session.producer == super::modpack::session::Producer::Settings && session.kind == super::modpack::session::Kind::VersionOnly {
@@ -703,8 +699,8 @@ impl ManagerRef<'_, InstanceManager> {
                         }
                         Ok(Some(owner))
                     }
-                    // A 2.0.40 setup without a record: adopt the shapes that provably
-                    // never reached pack apply. Apply evidence stays unowned, and
+                    // A setup 2.0.40 left without a record: adopted only when it cannot
+                    // have reached the pack apply. Otherwise it stays unowned and
                     // process_modpack refuses it with a way out.
                     None => match Session::adopt_legacy(&root, instance_id, &config).await? {
                         Some(adopted) => Ok(Some(adopted.owner()?)),
@@ -1010,7 +1006,7 @@ impl ManagerRef<'_, InstanceManager> {
                         )
                         .await?;
 
-                        // If the setup path exists, let's delete it because installation is now complete
+                        // The install is complete: remove the setup folder.
                         if setup_path.try_exists()? {
                             let manager = app.instance_manager();
                             let _operation = manager.lock_instance(instance_id).await;
@@ -1206,10 +1202,9 @@ impl ManagerRef<'_, InstanceManager> {
                             let start_time = Utc::now();
 
                             let Some(process_id) = child.id() else {
-                                // Process exited before we could capture its PID.
-                                // Surface as a launch error rather than panicking the
-                                // task (which would leave the instance stuck in
-                                // Preparing).
+                                // The process exited before its PID could be read. Report
+                                // a launch error rather than panic the task, which would
+                                // leave the instance stuck in Preparing.
                                 tracing::error!(
                                     "Process exited before PID could be captured (instance {})",
                                     *instance_id
@@ -1227,19 +1222,13 @@ impl ManagerRef<'_, InstanceManager> {
                                 return;
                             };
 
-                            // Record the pid and its start time so a future
-                            // `InstanceManager::scan_instances` pass can prove this is
-                            // still the same game JVM and adopt it, if the core exits
-                            // without going through the kill_rx/child.wait() path
-                            // below — the user closing the launcher, a crash, a
-                            // force-quit, Windows TerminateProcess. Best-effort: never
-                            // blocks or fails the launch on write failure. If the
-                            // process has already exited by the time its start time is
-                            // looked up, the pidfile is skipped entirely rather than
-                            // written without one — an unverifiable pidfile could
-                            // later be matched against an unrelated process that
-                            // reused the pid, which is worse than leaving no pidfile
-                            // at all.
+                            // Record the pid and its start time so a later
+                            // `scan_instances` can prove it is still this game and
+                            // adopt it when the core exits another way (launcher
+                            // closed, crash, force quit). Best effort: never fails
+                            // the launch. A process that already exited gets no
+                            // pidfile, since one without a start time could match
+                            // an unrelated process that reused the pid.
                             let owned_process_record = game_activity
                                 .as_ref()
                                 .and_then(|activity| activity.child_identity());
@@ -1283,18 +1272,16 @@ impl ManagerRef<'_, InstanceManager> {
                                         task_id: Some(id),
                                         process_id,
                                         kill_tx: Some(kill_tx),
-                                        // This core owns the process and stops it
-                                        // through the real child handle (`kill_tx`
-                                        // above), never by re-resolving the pid — so
-                                        // there is nothing here that ever needs to
-                                        // re-verify it against a start time.
+                                        // This core stops the process through its child
+                                        // handle (`kill_tx` above), never by pid, so there
+                                        // is no start time to check.
                                         process_start_time: None,
                                         process_identity: None,
                                         start_time,
                                         log: Some(running_log_id),
-                                        // This core owns the process, so the loop
-                                        // below keeps its own `last_stored_time` and
-                                        // banks against a real `child.wait()`.
+                                        // This core owns the process, so the loop below
+                                        // keeps its own `last_stored_time` and counts
+                                        // playtime against a real `child.wait()`.
                                         playtime: None,
                                     }),
                                 )
@@ -1353,8 +1340,8 @@ impl ManagerRef<'_, InstanceManager> {
                         async {
                             let supervise_game = async {
                                 let outcome = tokio::select! {
-                                    // Cancellation detaches the proven game. It never
-                                    // calls kill or waits for the surviving lifetime.
+                                    // Cancelling lets the game run on: it is never
+                                    // killed or waited for here.
                                     _ = cancel.cancelled() => {
                                         detach_reads.send_replace(true);
                                         Ok(None)
@@ -1510,12 +1497,9 @@ impl ManagerRef<'_, InstanceManager> {
                                 };
                             }
 
-                            // The game process has exited by this point regardless of
-                            // whether the select above resolved via a natural exit or a
-                            // kill signal — `child.wait()` above blocks until it has.
-                            // The pidfile no longer refers to anything a future startup
-                            // reap needs to clean up. Best-effort, removed exactly once
-                            // here on both paths.
+                            // The game has exited by now, by itself or by a kill:
+                            // `child.wait()` above returns only then. Its pidfile
+                            // is removed once, here, on both paths.
                             if let Some(record) = owned_process_record {
                                 orphan_pid::remove_process_file_if_matches(
                                     &instance_path.get_root(),
@@ -1589,8 +1573,8 @@ impl ManagerRef<'_, InstanceManager> {
                     };
 
                     // End the log (its sender is dropped) so the receiver sees the
-                    // channel as closed. This must happen BEFORE invalidation so the
-                    // frontend sees active: false
+                    // channel closed, before the invalidation, so the frontend sees
+                    // active: false.
                     match (log_id, log.take()) {
                         (Some(log_id), Some(log)) => {
                             app.instance_manager().end_log(log_id, log, on_disk).await
@@ -1698,7 +1682,7 @@ impl ManagerRef<'_, InstanceManager> {
             },
         );
 
-        // The worker now owns the same activity; release the gate before its long run.
+        // The worker holds the activity now; release the gate before its long run.
         drop(operation);
         #[cfg(test)]
         self.test_hooks
@@ -1759,8 +1743,8 @@ impl ManagerRef<'_, InstanceManager> {
             match orphan_pid::identity_status(record, orphan_pid::observe_process(record.pid), true)
             {
                 orphan_pid::IdentityStatus::Same => {
-                    // Recheck immediately before signalling; the residual lookup-to-
-                    // signal race requires a native process-handle redesign.
+                    // Check again right before signalling. A pid reused between this
+                    // check and the signal is still possible; only a process handle would close that.
                     let mut system = System::new();
                     system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(record.pid)]));
                     if orphan_pid::identity_status(
@@ -1795,35 +1779,17 @@ impl ManagerRef<'_, InstanceManager> {
         Ok(())
     }
 
-    /// Return an adopted instance to Inactive: remove the pidfile that was the
-    /// only record of its process, and tell the frontend.
-    ///
-    /// A no-op unless the instance is still adopted-Running with exactly
-    /// `expected` — the full identity the caller (`kill_instance`, or the liveness
-    /// poller in `watch_adopted_instances`) just verified before deciding to
-    /// release it. Without this guard a caller acting on a decision made a
-    /// moment earlier could tear down state that has since moved on: the
-    /// instance stopped and relaunched, deleted, or already released by a
-    /// concurrent caller — none of which this call has any business
-    /// touching, however stale the pid it was handed still looks.
-    ///
-    /// Deliberately not through `change_launch_state`, which prints
-    /// `_INSTANCE_STATE_:GAME_CLOSED` for Electron to act on. An adopted
-    /// session never printed the matching `GAME_LAUNCHED` — doing so at
-    /// startup would fire the user's launcher-action-on-game-launch (hiding
-    /// or closing the window they just opened) for a game they launched
-    /// earlier — so it must not print the close either, or the two go out of
-    /// step.
-    ///
-    /// Returns whether it was released: `false` when the instance is no
-    /// longer following `expected`.
+    /// Returns an adopted instance to Inactive and removes its pidfile, only if
+    /// it is still adopted-Running with `expected`. Returns whether it was
+    /// released. Skips `change_launch_state`: an adopted game never printed
+    /// `GAME_LAUNCHED`, so it must not print `GAME_CLOSED` either.
     pub async fn release_adopted_instance(
         self,
         instance_id: InstanceId,
         expected: orphan_pid::ProcessRecord,
     ) -> bool {
-        // Same gate as launch/rename/delete. Hold it through conditional marker
-        // cleanup; release the global map before IO and never admit fresh work.
+        // The gate launch, rename and delete take, held through the pidfile
+        // cleanup. The instance map is released before any IO.
         let _ownership = self.lock_instance(instance_id).await;
         let shortpath = {
             let mut instances = self.instances.write().await;
@@ -1948,17 +1914,13 @@ impl ManagerRef<'_, InstanceManager> {
         });
     }
 
-    /// Record that an adopted instance's process was seen alive at `now`, and
-    /// write its accrued playtime out if enough has built up to be worth a
-    /// write.
+    /// Records that an adopted instance's process was seen alive at `now`, and
+    /// writes its playtime once enough has built up.
     ///
-    /// The two halves are separate on purpose. Liveness is observed every
-    /// `ADOPTED_POLL_INTERVAL` so the UI reacts quickly to a game closing;
-    /// writing is far rarer, because each write rewrites `instance.json` and
-    /// invalidates the instance's frontend queries, and doing that every few
-    /// seconds for the length of a play session is churn with nothing to show
-    /// for it. Nothing is lost by writing late — `last_alive_at` remembers how
-    /// far the session got, and the release path banks up to it.
+    /// Liveness is checked every `ADOPTED_POLL_INTERVAL` so the UI notices a game
+    /// closing quickly. Writing is far rarer: each write rewrites `instance.json`
+    /// and invalidates the instance's queries. Nothing is lost by writing late:
+    /// `last_alive_at` remembers how far the session got.
     async fn observe_adopted_alive(
         self,
         instance_id: InstanceId,
@@ -1997,14 +1959,13 @@ impl ManagerRef<'_, InstanceManager> {
         self.write_adopted_playtime(instance_id, seconds).await;
     }
 
-    /// Write out everything an adopted instance accrued up to the last moment
-    /// its process was seen alive, for a session that is ending: the poller
-    /// having found the process gone, or Stop having just signalled it.
+    /// Writes everything an adopted instance accrued up to the last moment its
+    /// process was seen alive, for a session that is ending (the poller found the
+    /// process gone, or Stop just signalled it).
     ///
-    /// Banks to `last_alive_at`, never to now. For Stop those are the same
-    /// instant (it confirms the process alive immediately before signalling
-    /// it); for a game that exited on its own they differ by up to one poll
-    /// interval, and that interval is dropped rather than credited.
+    /// Counts up to `last_alive_at`, never to now. For Stop the two are the same;
+    /// for a game that exited by itself up to one poll interval is dropped rather
+    /// than credited.
     async fn bank_adopted_playtime(self, instance_id: InstanceId) {
         self.bank_adopted_playtime_session(instance_id, None).await;
     }
@@ -2030,9 +1991,8 @@ impl ManagerRef<'_, InstanceManager> {
         self.write_adopted_playtime(instance_id, seconds).await;
     }
 
-    /// The slow half of banking, deliberately outside the instance lock:
-    /// `update_playtime` takes that same lock itself, and it is what rewrites
-    /// `instance.json`.
+    /// The slow half of banking, outside the instance lock: `update_playtime`
+    /// takes that same lock itself, and it is what rewrites `instance.json`.
     async fn write_adopted_playtime(self, instance_id: InstanceId, seconds: u32) {
         write_adopted_seconds(seconds, |seconds| async move {
             if let Err(e) = self.update_playtime(instance_id, seconds).await {
@@ -2042,17 +2002,12 @@ impl ManagerRef<'_, InstanceManager> {
         .await;
     }
 
-    /// Watch adopted instances until every one of them has exited.
+    /// Watches adopted instances until every one of them has exited.
     ///
-    /// An adopted game has no `child.wait()` behind it, so without this its
-    /// instance would read Running forever — including long after the user
-    /// quit Minecraft normally, which is strictly worse than showing it
-    /// Inactive. Polling is the only option available: the process belongs to
-    /// no parent this core can wait on.
-    ///
-    /// Runs only while at least one adopted instance is left, and stops on its
-    /// own once none are — a normally-launched game is watched by its own run
-    /// task and never needs this.
+    /// An adopted game has no `child.wait()` behind it, and its process has no
+    /// parent this core can wait on, so polling is the only way to see it end.
+    /// Runs only while an adopted instance is left; a game this core launched is
+    /// watched by its own run task.
     pub fn watch_adopted_instances(self, instance_ids: Vec<InstanceId>) {
         let app = self.app.clone();
         let liveness = self.instance_running_tracker.marker();
@@ -2072,16 +2027,12 @@ impl ManagerRef<'_, InstanceManager> {
         crate::managers::runtime_lifecycle::spawn_retained(activity, move |slot| {
             Box::pin(async move {
                 let cancel = slot.as_ref().unwrap().cancellation();
-                // Moved in rather than dropped when this function returns: it has
-                // to live exactly as long as the loop below, which is exactly as
-                // long as some adopted instance is still running. Without it,
-                // work that backs off during a game — mod-metadata caching, off
-                // `any_instance_running` — would keep running through an adopted
-                // session, competing with the game the user is actually playing.
-                // A normally-launched game holds the equivalent marker in its own
-                // run task.
+                // Lives as long as the loop below, which is as long as some
+                // adopted instance runs: work that backs off during a game
+                // (metadata caching, through `any_instance_running`) must
+                // keep backing off for an adopted session too.
                 let _liveness = liveness;
-                // Capture the adopted session identity before the cancellation boundary.
+                // Capture the adopted processes before the cancellation point.
                 let mut remaining: Vec<(InstanceId, orphan_pid::ProcessRecord)> = {
                     let manager = app.instance_manager();
                     let instances = manager.instances.read().await;
@@ -2115,10 +2066,8 @@ impl ManagerRef<'_, InstanceManager> {
                         break;
                     }
 
-                    // Re-read the map each tick rather than trusting the list:
-                    // the user may have stopped one through `kill_instance` in
-                    // the meantime, and it is no longer adopted (or no longer
-                    // running) if so.
+                    // Read the map again each tick: the user may have stopped
+                    // one through `kill_instance` meanwhile.
                     let still_adopted: Vec<(InstanceId, orphan_pid::ProcessRecord)> = {
                         let manager = app.instance_manager();
                         let instances = manager.instances.read().await;
@@ -2308,8 +2257,8 @@ mod adopted_tests {
     }
 }
 
-// Shared watcher boundary: await already-observed banking on cancellation,
-// without polling process state or inferring an exit.
+// Waits one poll interval. On cancellation it awaits `finish`, the playtime
+// write already due, without checking the process or taking it as exited.
 async fn adopted_watcher_tick(
     cancel: &tokio_util::sync::CancellationToken,
     finish: impl std::future::Future<Output = ()>,
@@ -2346,27 +2295,19 @@ where
 }
 
 /// How often adopted instances are checked for still being alive, and so how
-/// long the Running badge can lag a game the user has just quit. Kept short:
-/// the cost is a targeted `/proc` read per adopted instance, and a stale badge
-/// is the one thing about an adopted session a user actually watches.
-///
-/// Deliberately not also the write cadence — see `ADOPTED_PLAYTIME_BANK_SECS`.
+/// long the Running badge can lag a game the user just quit. The cost is a
+/// `/proc` read per adopted instance. Not the write rate (see
+/// `ADOPTED_PLAYTIME_BANK_SECS`).
 const ADOPTED_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// How much playtime an adopted instance accrues before it is written out,
-/// matching the launch task's own 60s tick so an adopted session is no
-/// chattier on disk than a launched one.
-///
-/// Separate from `ADOPTED_POLL_INTERVAL` because each write rewrites
-/// `instance.json` and invalidates the instance's frontend queries; doing that
-/// at the polling rate would be twelve rewrites a minute, for hours, to record
-/// something nothing reads until the session ends.
+/// the launch task's own 60s tick. Each write rewrites `instance.json` and
+/// invalidates the instance's queries, so it is not done at the polling rate.
 const ADOPTED_PLAYTIME_BANK_SECS: i64 = 60;
 
 /// The playtime bookkeeping of an adopted running instance, or `None` for
-/// anything else — a missing instance, an invalid one, one that is not
-/// running, or one this core launched itself (whose launch task does its own
-/// accounting).
+/// anything else: a missing, invalid or stopped instance, or one this core
+/// launched itself (its launch task counts its own playtime).
 fn adopted_playtime_mut(
     instances: &mut HashMap<InstanceId, Instance>,
     instance_id: InstanceId,
@@ -2382,44 +2323,27 @@ fn adopted_playtime_mut(
 }
 
 /// Whole seconds of playtime to bank for an adopted instance last banked at
-/// `banked_at` and observed still alive at `now`.
-///
-/// Clamped rather than cast straight to `u32`. A system clock that steps
-/// backwards mid-session — an NTP correction, a user changing the date, a
-/// laptop resuming with a stale RTC — makes the difference negative, and
-/// `as u32` would turn a few seconds of drift into billions of seconds of
-/// playtime that nobody played. The upper clamp is unreachable in practice
-/// and is there so the cast is total rather than conditionally correct.
+/// `banked_at` and seen alive at `now`. Clamped rather than cast: a clock that
+/// steps back mid-session (NTP, a date change, a laptop resuming) makes the
+/// difference negative, which `as u32` would turn into billions of seconds.
 pub fn adopted_playtime_secs(banked_at: DateTime<Utc>, now: DateTime<Utc>) -> u32 {
     (now - banked_at).num_seconds().clamp(0, u32::MAX as i64) as u32
 }
 
-/// Whole seconds elapsed between `since` and now, for a session this core
-/// owns and tracks against its own `last_stored_time` bookmark rather than
-/// the adopted path's `banked_at`/`last_alive_at` pair. Shares the exact
-/// clamp `adopted_playtime_secs` applies — the same clock-stepping-backwards
-/// hazard (NTP correction, manual date change, RTC resume) applies here too,
-/// and `as u32` on a negative difference would invent billions of seconds of
-/// playtime nobody played.
+/// Whole seconds between `since` and now, for a session this core launched
+/// and tracks with its own `last_stored_time`. Clamped as
+/// [`adopted_playtime_secs`] is, for the same reason.
 pub fn elapsed_secs_clamped(since: DateTime<Utc>) -> u32 {
     adopted_playtime_secs(since, Utc::now())
 }
 
 impl InstanceManager {
-    /// Best-effort kill of every currently running game process, meant for
-    /// the core process itself being terminated (SIGTERM/SIGINT/Ctrl+C) so
-    /// games get a kill signal instead of being silently orphaned. Bounded
-    /// to `SHUTDOWN_TIMEOUT` for the whole operation — including a stalled
-    /// kill — so a caller awaiting this can never hang past that; a timeout
-    /// here is only logged. It does not change what the caller does next
-    /// (main.rs exits the process either way, relying on the pidfile-based
-    /// reap in `scan_instances` on next launch as the fallback for whatever
-    /// didn't get killed in time). Mirrors `ServerManager::shutdown_running`.
-    ///
-    /// Fire-and-forget: this only sends the kill signal on `kill_tx` and does
-    /// not wait for the game process to actually exit before returning — the
-    /// pidfile reap on the next launch is the safety net for anything left
-    /// alive past this call (or past `SHUTDOWN_TIMEOUT`).
+    /// Sends a kill to every running game this core started, for when the core
+    /// itself is terminated (SIGTERM, SIGINT, Ctrl+C), so games are not left
+    /// orphaned. Bounded by `SHUTDOWN_TIMEOUT` overall; a timeout is only logged.
+    /// It does not wait for the games to exit: the pidfile reap in
+    /// `scan_instances` at the next start handles any left alive. Mirrors
+    /// `ServerManager::shutdown_running`.
     pub async fn shutdown_running(&self) {
         const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -2489,41 +2413,31 @@ pub struct RunningInstance {
     /// `None` when the game was adopted: there is no spawning task to signal,
     /// so stopping goes through the pid instead (`kill_instance`).
     kill_tx: Option<mpsc::Sender<()>>,
-    /// The start time (seconds since epoch) `process_id` was verified against
-    /// at adoption time — `None` when this core owns the process, which
-    /// never re-verifies a pid this way (see `is_adopted`). Every later check
-    /// of an adopted `process_id` (the liveness poller, `kill_instance`) must
-    /// go back through this rather than trusting the pid alone: the game
-    /// this instance was adopted as can exit and have its pid recycled by an
-    /// unrelated process in the time between two polls, and a bare pid
-    /// lookup at that point can no longer tell the two apart.
+    /// The start time (seconds since epoch) `process_id` was verified against at
+    /// adoption; `None` when this core owns the process (see `is_adopted`). Every
+    /// later check of an adopted `process_id` (the poller, `kill_instance`) goes
+    /// through this, as the pid may have been reused by an unrelated process.
     process_start_time: Option<u64>,
     process_identity: Option<orphan_pid::ProcessIdentity>,
     start_time: DateTime<Utc>,
-    /// `None` when the game was adopted: the stdout pipe belonged to the core
-    /// that spawned it, and died with that process. Nothing can re-attach to
-    /// it, so an adopted session has no log at all rather than an empty one.
+    /// `None` when the game was adopted: its stdout pipe belonged to the core
+    /// that spawned it and died with that process, so there is no log at all.
     log: Option<GameLogId>,
-    /// `None` when this core owns the process — the launch task keeps the
-    /// equivalent (`last_stored_time`) in its own stack frame, where it also
-    /// has a `child.wait()` to bank the final, exact interval against. An
-    /// adopted session has neither, so its bookkeeping has to live here, where
-    /// both the poller and Stop can reach it.
+    /// `None` when this core owns the process: the launch task keeps
+    /// `last_stored_time` itself and counts against `child.wait()`. An adopted
+    /// session has neither, so its bookkeeping lives here, where the poller and
+    /// Stop can reach it.
     playtime: Option<AdoptedPlaytime>,
 }
 
-/// Playtime bookkeeping for a session this core adopted.
-///
-/// Two instants rather than one, because the two things they answer happen at
-/// different rates: the process is *watched* often enough for the UI to feel
-/// responsive, and *written* rarely enough not to rewrite `instance.json`
-/// every few seconds for the length of a play session.
+/// Playtime bookkeeping for a session this core adopted. The process is
+/// watched often, so the UI reacts quickly, and its playtime written rarely,
+/// so `instance.json` is not rewritten every few seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AdoptedPlaytime {
-    /// The last instant the process was seen alive. This — never "now" — is
-    /// how far a session that ended between two polls may be banked: it died
-    /// at some unknowable moment after this, and crediting past it would
-    /// invent playtime nobody played.
+    /// The last instant the process was seen alive, and so how far a session
+    /// that ended between two polls may be counted. Counting past it would
+    /// add time nobody played.
     last_alive_at: DateTime<Utc>,
     /// The instant up to which playtime has already been written to
     /// `instance.json`. Always <= `last_alive_at`.
@@ -2531,28 +2445,10 @@ struct AdoptedPlaytime {
 }
 
 impl RunningInstance {
-    /// A game found already running at startup, belonging to a session this
-    /// core did not spawn (`InstanceManager::reconcile_running_instances`).
-    ///
-    /// Everything that needs a handle to the child process is absent by
-    /// construction rather than left to a caller to remember: no channel to
-    /// signal, no log, and — since only `child.wait()` ever produced them —
-    /// no exit code and no post-exit hook either. Stop is the one action such
-    /// an instance still offers.
-    ///
-    /// `now` is when the adoption happened, and playtime is banked only from
-    /// there. Deliberately not `start_time`: the previous core recorded
-    /// playtime up to its own last tick before it died, and banking from the
-    /// launch would count all of that a second time. Everything between that
-    /// tick and this moment is lost instead — the launcher was not running to
-    /// observe it, and undercounting is the side to err on.
-    ///
-    /// `process_start_time` is the sysinfo start time (seconds since epoch)
-    /// `reconcile_running_instances_under` already verified this pid against
-    /// — carried forward rather than re-derived, so every later re-check of
-    /// this process (the poller, `kill_instance`) verifies against the exact
-    /// value reconciliation matched, not a fresh and potentially different
-    /// read.
+    /// A game found already running at startup that this core did not spawn: no
+    /// log, exit code or post-exit hook, only Stop. Playtime counts from `now`
+    /// (the previous core counted up to its last tick). `process_start_time` is
+    /// the value the pid was verified against.
     pub fn adopted(
         process_id: u32,
         process_start_time: u64,
@@ -2626,10 +2522,8 @@ impl From<&LaunchState> for domain::LaunchState {
             LaunchState::Running(running) => Self::Running {
                 start_time: running.start_time,
                 log_id: running.log,
-                // Reported explicitly rather than left for the frontend to
-                // infer from a missing log: "adopted" is the reason, and a
-                // caller that had to guess it from `log_id == None` would be
-                // wrong the moment any other cause of a missing log appears.
+                // Said outright rather than left for the frontend to infer
+                // from a missing log, which could have other causes.
                 adopted: running.is_adopted(),
             },
             LaunchState::Deleting => Self::Deleting,
@@ -2638,7 +2532,7 @@ impl From<&LaunchState> for domain::LaunchState {
 }
 
 impl InstanceManager {
-    // Return the adopted identity only; native process inspection remains in the caller.
+    // Returns the adopted process's record only; the caller checks the process itself.
     async fn request_instance_stop(
         &self,
         instance_id: InstanceId,
@@ -2669,8 +2563,8 @@ impl InstanceManager {
     }
 }
 
-// Bound only the inherited-pipe wait after confirmed child exit. On expiry,
-// readers stop at a read boundary; their already-read chunks still reach the sinks.
+// How long logs are still read once the game exited, when something else holds its
+// pipes open. Then the readers stop between reads; what they read still reaches the log.
 const POST_EXIT_LOG_GRACE: Duration = Duration::from_secs(2);
 
 async fn supervise_logs<
@@ -2708,8 +2602,8 @@ async fn read_logs(
     let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(1000);
     let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(1000);
 
-    // These owned futures are joined, never detached. Cancelling the run drops
-    // readers as well; normal exit keeps processing until their queues settle.
+    // Joined, never detached. Cancelling the run drops the readers too; a normal
+    // exit reads on until their queues are empty.
     tokio::join!(
         read_pipe(stdout, stdout_tx, stop_reads.clone()),
         read_pipe(stderr, stderr_tx, stop_reads),
@@ -3168,8 +3062,8 @@ mod tests {
         let (mut writer, reader) = tokio::io::duplex(64);
         writer.write_all(b"retained diagnostic\n").await.unwrap();
         let (stop, stop_rx) = watch::channel(false);
-        // Controlled deadline becomes ready only after the real processor published
-        // the chunk. The writer deliberately retains its pipe after child completion.
+        // The deadline passes only once the processor has handled the chunk. The
+        // writer keeps its pipe open after the child ended.
         let deadline = async move {
             while rx
                 .borrow()
@@ -3330,9 +3224,8 @@ mod tests {
 
         manager.shutdown_running().await;
 
-        // `shutdown_running` sends on the instance's `kill_tx` — receiving on
-        // it confirms it found the running instance and drove it through the
-        // same kill path `kill_instance` uses.
+        // `shutdown_running` sends on the instance's `kill_tx`, the same kill
+        // path `kill_instance` uses.
         assert!(
             kill_rx.try_recv().is_ok(),
             "expected shutdown_running to send a kill signal to the running instance"
@@ -3353,8 +3246,8 @@ mod tests {
             },
         );
 
-        // Must return promptly (well within the 3s bound) when nothing is
-        // running, and must not panic on a non-`Running` state.
+        // Returns promptly (well within the 3s bound) when nothing is running,
+        // and does not panic on a state other than `Running`.
         tokio::time::timeout(
             std::time::Duration::from_secs(1),
             manager.shutdown_running(),
@@ -3389,10 +3282,7 @@ mod tests {
             },
         );
 
-        // Nothing to send on, and nothing that should be sent: this is the
-        // "stop what this core started" call, and an adopted game was started
-        // by a session that has already ended. Reaching for `kill_tx`
-        // unconditionally would panic instead of returning.
+        // An adopted game has no `kill_tx`: it is skipped, not a panic.
         tokio::time::timeout(
             std::time::Duration::from_secs(1),
             manager.shutdown_running(),
@@ -3436,9 +3326,8 @@ mod tests {
             },
         );
 
-        // The pid the caller decided on is stale by the time it calls in —
-        // the instance moved to Queued in the meantime (a relaunch, a
-        // concurrent release). Nothing here belongs to this call anymore.
+        // The instance moved to Queued since the caller decided (a relaunch,
+        // another release): nothing here belongs to this call.
         app.instance_manager()
             .release_adopted_instance(
                 instance_id,
@@ -3466,10 +3355,9 @@ mod tests {
         );
     }
 
-    /// A game followed from an earlier session of the launcher
-    /// ended without its post-exit hook ever running. It now runs when that
-    /// game ends, in the instance's game folder. A release that does not
-    /// happen (the instance has moved on) runs nothing.
+    /// When a game followed from an earlier session ends, its post-exit hook
+    /// runs in the instance's game folder. A release that does not happen
+    /// (the instance has moved on) runs nothing.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_followed_game_that_ends_runs_the_instances_post_exit_hook() {
@@ -3570,8 +3458,7 @@ mod tests {
             30
         );
         // Sub-second remainders are dropped, not rounded up: the bookmark
-        // moves to `now` either way, so the fraction is picked up by the next
-        // interval rather than lost.
+        // moves to `now`, so the fraction counts towards the next interval.
         assert_eq!(
             adopted_playtime_secs(banked_at, banked_at + chrono::Duration::milliseconds(1_500)),
             1
@@ -3583,8 +3470,8 @@ mod tests {
     fn adopted_playtime_never_invents_time_when_the_clock_steps_backwards() {
         let banked_at = Utc::now();
 
-        // An NTP correction or a manual date change mid-session. A bare
-        // `as u32` here would credit ~4.3 billion seconds of playtime.
+        // The clock stepped back mid-session: no playtime, never ~4.3 billion
+        // seconds.
         assert_eq!(
             adopted_playtime_secs(banked_at, banked_at - chrono::Duration::seconds(5)),
             0
@@ -3597,18 +3484,15 @@ mod tests {
 
     #[test]
     fn elapsed_secs_clamped_is_zero_for_a_since_in_the_future() {
-        // Mirrors the adopted path's clock-stepping-backwards guard for the
-        // owned-instance playtime sites: `since` ahead of `now` must read as
-        // zero elapsed seconds, never wrap into billions via a bare `as u32`.
+        // `since` ahead of `now` reads as zero seconds.
         let since = Utc::now() + chrono::Duration::seconds(10);
         assert_eq!(elapsed_secs_clamped(since), 0);
     }
 
     #[test]
     fn only_an_adopted_instance_carries_playtime_bookkeeping() {
-        // The launch task keeps its own `last_stored_time` and banks against a
-        // real `child.wait()`, so an owned instance must not also be banked
-        // through the adopted path — that would double-count every interval.
+        // The launch task counts an owned instance's playtime itself, so the
+        // adopted path leaves it alone; otherwise every interval counts twice.
         let (kill_tx, _kill_rx) = mpsc::channel::<()>(1);
         let owned = RunningInstance {
             task_id: None,
@@ -3635,24 +3519,20 @@ mod tests {
             })
         );
         assert_eq!(adopted.start_time, launched_at);
-        // The verified sysinfo start time recorded at reconcile time is
-        // carried forward too — this is what the poller and `kill_instance`
-        // re-check on every later lookup, not just once at adoption.
+        // The verified start time is carried forward for the poller and
+        // `kill_instance` to check against.
         assert_eq!(adopted.process_start_time, Some(1_700_000_000));
     }
 
     #[test]
     fn adopted_playtime_is_written_far_less_often_than_liveness_is_polled() {
-        // The two rates are independent on purpose: the badge has to react
-        // quickly, `instance.json` does not have to be rewritten at that rate.
-        // If these ever converge, a play session starts costing a file rewrite
-        // and a query invalidation every few seconds for hours.
+        // The badge has to react quickly; `instance.json` need not be
+        // rewritten at that rate.
         assert!(
             ADOPTED_PLAYTIME_BANK_SECS > ADOPTED_POLL_INTERVAL.as_secs() as i64,
             "banking must be rarer than polling"
         );
-        // And a lagging badge is what a user actually notices, so the poll has
-        // to stay comfortably sub-second-scale-perceptible.
+        // A lagging badge is what a user notices.
         assert!(
             ADOPTED_POLL_INTERVAL <= Duration::from_secs(5),
             "an adopted instance must not look Running for long after its game exits"
@@ -3695,7 +3575,7 @@ mod heap_tests {
 
     #[test]
     fn a_game_is_never_told_to_start_with_more_memory_than_its_maximum() {
-        // Java refuses the first pair as stored, and the game closed at once.
+        // Java refuses the first pair as stored.
         assert_eq!(start_within_max((1024, 512)), (512, 512));
         assert_eq!(start_within_max((2000, 1000)), (1000, 1000));
         assert_eq!(start_within_max((1024, 1024)), (1024, 1024));
@@ -3706,7 +3586,7 @@ mod heap_tests {
     #[test]
     fn a_stored_launcher_wide_maximum_under_the_least_offered_starts_games_with_the_least() {
         // The start amount is 1024 for everyone: nothing in the interface
-        // changes it. 8 was typed for 8 GB before the box said its unit.
+        // changes it. 8 was typed for 8 GB.
         assert_eq!(global_heap_mb(1024, 8), (1024, 1024));
         assert_eq!(global_heap_mb(1024, 512), (1024, 1024));
         assert_eq!(global_heap_mb(1024, 0), (1024, 1024));
@@ -3733,7 +3613,7 @@ mod heap_tests {
             b"a",
         )
         .await;
-        // As saved by a launcher from before the box had a minimum.
+        // As saved by an older launcher, whose box had no minimum.
         app.db
             .write(|conn| {
                 let patch = carbon_repos::repos::app_configuration::AppConfigurationPatch {

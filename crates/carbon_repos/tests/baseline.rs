@@ -1,21 +1,16 @@
 //! Fresh-install baseline equivalence test.
 //!
-//! A truly fresh database — empty `sqlite_master`, never touched by any
-//! binary — executes `baseline/baseline.sql` in one transaction instead of
-//! replaying the 25-migration chain. This is the CI-fatal gate that makes
-//! squash drift structurally impossible: the baseline path's end state must
-//! equal the chain path's end state in every respect a caller could observe —
-//! normalized schema, full `_migrations` metadata (downs included), and data
-//! (empty, on both sides, on a fresh install).
+//! An empty database runs `baseline/baseline.sql` in one transaction instead of
+//! replaying the migration chain. Both paths must end in the same state:
+//! normalized schema, full `_migrations` metadata (downs included), and data.
 
 use carbon_repos::compat::OpenVerdict;
 use carbon_repos::schema_dump::dump_schema;
 use rusqlite::Connection;
 use std::time::Instant;
 
-/// One `_migrations` row, `applied_at` excluded: the two paths run at
-/// different wall-clock instants, so only the columns that must agree —
-/// version, name, checksum, kind, down_sql, data_down — are compared.
+/// One `_migrations` row without `applied_at`, which differs between the two
+/// runs.
 #[derive(Debug, PartialEq, Eq)]
 struct MigrationRow {
     version: i32,
@@ -48,13 +43,9 @@ fn migration_rows(conn: &Connection) -> Vec<MigrationRow> {
     .unwrap()
 }
 
-/// Every user table's full row data, keyed by table name: each row rendered
-/// as `column=value` pairs in column order via rusqlite's dynamic `ValueRef`
-/// (so any column type is captured without a per-table schema), ordered by
-/// `rowid`. This is a full data dump, specialized
-/// to the fresh-install case where every table is either empty or holds the
-/// one documented historical seed. A future migration that smuggles seed data
-/// into only one of the two paths would show up here as a mismatch.
+/// Every user table's rows, keyed by table name: each row as `column=value`
+/// pairs in column order (via `ValueRef`, so any type works), ordered by
+/// `rowid`. Catches seed data written by only one of the two paths.
 fn table_data_dump(conn: &Connection) -> Vec<(String, Vec<String>)> {
     let mut stmt = conn
         .prepare(
@@ -107,8 +98,8 @@ fn baseline_path_equals_chain_path() {
     set.to_latest(&mut chain_conn).unwrap();
     let chain_elapsed = chain_started.elapsed();
 
-    // Baseline path: an equally fresh DB opened through the production `open`
-    // entrypoint, whose empty-`sqlite_master` branch executes baseline.sql.
+    // Baseline path: an equally fresh DB opened through the production
+    // `open`, whose empty-`sqlite_master` branch runs baseline.sql.
     let baseline_dir = tempfile::tempdir().unwrap();
     let baseline_path = baseline_dir.path().join("gdl_conf.db");
     let mut baseline_conn = Connection::open(&baseline_path).unwrap();
@@ -132,8 +123,8 @@ fn baseline_path_equals_chain_path() {
     assert_eq!(chain_uv, count);
     assert_eq!(baseline_uv, count);
 
-    // Schema: normalized dumps byte-equal (bookkeeping tables excluded by
-    // `dump_schema` itself).
+    // Schema: normalized dumps are equal (`dump_schema` leaves out the
+    // bookkeeping tables).
     assert_eq!(
         dump_schema(&chain_conn).unwrap(),
         dump_schema(&baseline_conn).unwrap(),
@@ -148,12 +139,10 @@ fn baseline_path_equals_chain_path() {
     );
     assert_eq!(migration_rows(&chain_conn).len(), count as usize);
 
-    // Data: byte-identical full dump of every user table between the two
-    // paths — the check that would catch a migration smuggling seed data into
-    // only one of them. Every table is empty except the one documented
-    // exception: migration `20260223000000_add_servers` seeds a default
-    // `ServerGroup` row, which `HISTORICAL_SEED_DATA` in `src/compat.rs`
-    // replays on the baseline path so the two stay equivalent.
+    // Data: every user table matches between the two paths. All are empty
+    // except the default `ServerGroup` row that
+    // `20260223000000_add_servers` seeds, which `HISTORICAL_SEED_DATA` in
+    // `src/compat.rs` replays on the baseline path.
     let chain_data = table_data_dump(&chain_conn);
     let baseline_data = table_data_dump(&baseline_conn);
     assert_eq!(
@@ -172,8 +161,8 @@ fn baseline_path_equals_chain_path() {
         }
     }
 
-    // Perf note (informational only, no assertion): the baseline path is one
-    // transaction instead of `count` transactions replaying historical DML.
+    // Timing only, no assertion: the baseline path is one transaction
+    // instead of `count`.
     println!(
         "baseline perf: chain path {:?}, baseline path {:?} ({count} migrations)",
         chain_elapsed, baseline_elapsed
@@ -182,8 +171,8 @@ fn baseline_path_equals_chain_path() {
 
 #[test]
 fn reopening_a_baselined_db_is_a_pure_no_op() {
-    // Once installed, re-opening with the same binary must not re-run
-    // anything: same verdict, same user_version, same metadata.
+    // Opening again with the same binary changes nothing: same verdict, same
+    // user_version, same metadata.
     let (set, count) = carbon_repos::get_migrations();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("gdl_conf.db");
@@ -204,11 +193,8 @@ fn reopening_a_baselined_db_is_a_pure_no_op() {
 
 #[test]
 fn a_stale_baseline_dump_is_caught_by_the_equivalence_check() {
-    // Planted-failure self-test: the equivalence assertion
-    // above must actually be sensitive to drift, not vacuously true. Drop one
-    // table's line from a hand-built dump (simulating a `baseline.sql` that
-    // fell behind the chain after a new migration) and confirm replaying it
-    // produces a schema this build's real chain-path dump does NOT match.
+    // The equivalence check must notice drift: replaying a dump missing one
+    // table (a `baseline.sql` behind the chain) must not match the chain.
     use carbon_repos::schema_dump::executable_statements;
 
     let (set, _count) = carbon_repos::get_migrations();
@@ -217,10 +203,9 @@ fn a_stale_baseline_dump_is_caught_by_the_equivalence_check() {
     set.to_latest(&mut chain_conn).unwrap();
     let real_dump = dump_schema(&chain_conn).unwrap();
 
-    // Drop every line owned by the `Java` table (the table itself and its own
-    // indexes), not just the `CREATE TABLE` line — a dangling index on a
-    // missing table would fail outright rather than silently drift, which
-    // would also prove the point but isn't what this test is demonstrating.
+    // Drop every line of the `Java` table (the table and its indexes): a
+    // leftover index on a missing table would fail outright instead of
+    // showing drift.
     let stale_dump: String = real_dump
         .lines()
         .filter(|line| line.splitn(4, '|').nth(2) != Some("Java"))

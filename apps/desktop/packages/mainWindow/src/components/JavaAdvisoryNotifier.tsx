@@ -11,20 +11,18 @@ import {
   type AdvisoryToast
 } from "@/utils/javaAdvisoryToasts"
 
-/** This session's toasts. Each advisory shows once until the next launch,
- *  whether it was reviewed, closed or dismissed. */
+/** This session's toasts: each advisory shows once per launch. */
 const toasts = createAdvisoryToasts()
 
 const toastId = (advisoryId: string) => `java-advisory-${advisoryId}`
 
-/** Toasts the known issues of the Javas the user's instances run, once per
- *  session. Renders nothing. */
+/** Toasts known issues of the Javas the user's instances run, once per session. */
 const JavaAdvisoryNotifier = () => {
   const [t] = useTransContext()
   const navigate = useGDNavigate()
   const location = useLocation()
 
-  // A failed check shows no warning rather than an error about one.
+  // A failed check shows nothing.
   const matches = rspc.createQuery(() => ({
     queryKey: ["java.getJavaAdvisoryMatches"],
     meta: { silentError: true }
@@ -37,7 +35,7 @@ const JavaAdvisoryNotifier = () => {
     mutationKey: ["java.dismissJavaAdvisories"]
   }))
 
-  /** Shows the toast, or redraws the open one with the same id. */
+  /** Shows the toast, or updates the open one with the same id. */
   const show = (advisory: AdvisoryToast, update: boolean) => {
     const id = advisory.advisoryId
     // The buttons act on the toast as it is when clicked.
@@ -53,8 +51,7 @@ const JavaAdvisoryNotifier = () => {
         id: toastId(id),
         icon: <div class="i-hugeicons:alert-diamond h-4 w-4 text-yellow-500" />,
         duration: Infinity,
-        // "Don't warn again" is long in most languages: the buttons get
-        // their own line.
+        // "Don't warn again" is long in most languages, so buttons get their own line.
         className: update
           ? "toast-actions-below toast-no-animate"
           : "toast-actions-below",
@@ -62,7 +59,7 @@ const JavaAdvisoryNotifier = () => {
           label: t("java:_trn_review"),
           onClick: () => navigate.navigate(reviewPath(latest()))
         },
-        // Unlike the toast's X, which only hides it until the next launch.
+        // Unlike the X, which only hides it until the next launch.
         cancel: {
           label: t("java:_trn_dont_warn_again"),
           onClick: () => dismiss.mutate(dismissalKeys(latest()))
@@ -73,7 +70,7 @@ const JavaAdvisoryNotifier = () => {
   }
 
   createEffect(() => {
-    // Not over the login screen: it waits until the user is in.
+    // Not over the login screen.
     if (location.pathname === "/") return
     if (!matches.data || !dismissed.data) return
     const changes = toasts.sync(matches.data, dismissed.data)

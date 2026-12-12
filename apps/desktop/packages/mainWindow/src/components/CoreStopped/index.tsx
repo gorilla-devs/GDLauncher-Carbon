@@ -10,13 +10,10 @@ import {
 } from "@/utils/coreStopped"
 
 /**
- * Shown over the launcher when its background service stopped by itself
- * (a crash, the system ending it): nothing works until a restart, and the
- * failing requests would otherwise read as a network problem. Main decides
- * when that is the case and never reports a stop it asked for.
- *
- * It renders as the shutdown prompt does: into the body, above everything
- * but the ad column.
+ * Shown when the background service stopped by itself (crash, killed):
+ * nothing works until a restart, and failures would look like network
+ * errors. Main never reports a stop it asked for. Rendered into the body like
+ * the shutdown prompt.
  */
 export default function CoreStopped() {
   onCleanup(watchCoreStopped())
@@ -29,7 +26,7 @@ export default function CoreStopped() {
     } catch (error) {
       console.error("Could not restart GDLauncher", error)
     }
-    // Still here: the restart did not happen.
+    // Still here: the restart failed.
     setRestarting(false)
   }
 

@@ -4,7 +4,8 @@ interface NativeEmitter {
   removeListener(event: string, listener: Listener): unknown
 }
 
-/** Own only the queued completion callbacks attached by this native dispatch. */
+/** Runs `quitAndInstall` and returns a disposer that removes only the
+ * `update-downloaded` listeners that call attached. */
 export function createOwnedInstallDispatch(updater: {
   quitAndInstall(silent: boolean, run: boolean): void
 }) {

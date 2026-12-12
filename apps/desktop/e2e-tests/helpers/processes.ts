@@ -1,15 +1,9 @@
 /**
- * Finding and sweeping up processes this suite's harnesses spawned.
- *
- * Extracted from `dbRecovery.spec.ts`, which needed it first to clean up
- * relaunched app/core siblings, and now shared with `stopHarness`: once a
- * running game outlives the launcher (see `main.rs`'s termination handler),
- * teardown is the only thing standing between a failed test and a Minecraft
- * JVM that runs until the machine is rebooted.
+ * Finding and stopping processes the harnesses spawned. A running game
+ * outlives the launcher, so teardown has to stop it.
  *
  * Everything here is best-effort: a failure reports "found nothing" rather
- * than throwing, so a caller sweeping leaked processes reads that as "leave
- * it alone", never as "assume it's mine and kill it".
+ * than throwing, so a caller leaves the process alone.
  */
 
 import { execSync } from "node:child_process"
@@ -18,9 +12,8 @@ import path from "node:path"
 
 /**
  * The env var `launchApp` sets on every spawned app/core process to point it
- * at its own isolated runtime path (`fixtures/electronApp.ts`'s `env`
- * block). Inherited by everything those processes spawn in turn — including
- * the game JVM — which is what makes it usable for attribution below.
+ * at its own runtime path. Everything they spawn, the game JVM included,
+ * inherits it.
  */
 const RUNTIME_PATH_ENV_VAR = "GDL_RUNTIME_PATH"
 
@@ -57,27 +50,14 @@ export function pidsMatching(needle: string): number[] {
       .map((s) => Number(s.trim()))
       .filter((n) => Number.isInteger(n) && n > 0)
   } catch {
-    // pgrep exits 1 with no output when nothing matches — not an error here.
+    // pgrep exits 1 with no output when nothing matches.
     return []
   }
 }
 
 /**
- * Best-effort check that `pid` was launched with `GDL_RUNTIME_PATH` set to
- * `runtimePath`. For the app and core this is the only attribution available,
- * because they receive the path by environment rather than argv.
- *
- * `ps e` (BSD syntax, native on both Linux's procps and macOS) appends the
- * process environment to its output. Substring search rather than parsing
- * into KEY=VALUE pairs: `ps` output has no unambiguous delimiter between
- * adjacent env vars once values can contain spaces, and an exact
- * `GDL_RUNTIME_PATH=<path>` match is already specific enough that a false
- * positive would need another var whose value contains that same text.
- *
- * Any failure — the pid raced away, `ps` behaved unexpectedly, unsupported
- * platform — reports "cannot confirm" rather than throwing. A caller
- * sweeping up leaked processes must read that as "leave it alone", never as
- * "assume it's mine and kill it".
+ * Best-effort check, through `ps e`, that `pid` runs with `GDL_RUNTIME_PATH`
+ * set to `runtimePath` (the app and core get it by environment, not argv).
  */
 export function pidRuntimePathMatches(
   pid: number,
@@ -92,10 +72,8 @@ export function pidRuntimePathMatches(
 }
 
 /**
- * `process.kill(pid, 0)` is Node's documented cross-platform existence
- * probe: signal `0` sends nothing, it just asks the OS whether `pid` is
- * still addressable. `ESRCH` is the only error meaning "gone" — anything
- * else (`EPERM`, a pid that exists but isn't ours to signal) means alive.
+ * Signal `0` only checks that `pid` exists. `ESRCH` means gone; any other
+ * error (such as `EPERM`) means alive.
  */
 export function isPidAlive(pid: number): boolean {
   try {
@@ -140,23 +118,9 @@ export function describeLauncherProcesses(binaryPaths: string[]): string {
 }
 
 /**
- * Kills any game JVM belonging to `runtimePath`, returning the pids killed.
- *
- * Matched on `<runtimePath>/managed_javas`, the launcher's own managed JRE
- * directory, which appears in the JVM's command line and is unique to this
- * harness — never on a bare `java`, which would kill a developer's unrelated
- * JVM. Attribution is then confirmed a second way, through the inherited
- * `GDL_RUNTIME_PATH`, before anything is signalled: a pid that cannot be
- * confirmed is left alone.
- */
-/**
- * Kills `pid` and its descendants; Electron's children outlive a bare kill.
- *
- * Off Windows that means `pid`'s process group: Playwright starts Electron
- * as the leader of its own group, and the core and Chromium's helpers stay
- * in it. Killing Electron alone leaves the core running with Electron's
- * stdout and stderr open, and Playwright's teardown waits for those to
- * close until its 15-minute timeout.
+ * Kills `pid` and its descendants (off Windows, its process group). A core
+ * left running keeps Electron's stdout open, and Playwright's teardown waits
+ * on it until its timeout.
  */
 export function killProcessTree(pid: number): void {
   if (process.platform === "win32") {
@@ -186,11 +150,8 @@ const PID_FILE_NAME = ".gdl_instance.pid"
 function commandLineOf(pid: number): string | null {
   try {
     if (process.platform === "win32") {
-      // Filtered by WMI rather than enumerated and filtered in PowerShell:
-      // `Get-CimInstance Win32_Process | Where-Object ...` walks every process
-      // on the machine, which cost enough on a loaded CI runner to time the
-      // unit tests out. ProcessId is an integer, so the filter needs no
-      // quoting or escaping.
+      // Filtered by WMI: `Where-Object` in PowerShell walks every process and
+      // is too slow on a busy runner.
       return (
         execSync(
           "powershell -NoProfile -NonInteractive -Command " +
@@ -212,16 +173,9 @@ function commandLineOf(pid: number): string | null {
 /**
  * Whether `pid` is still the process a pidfile under `runtimePath` recorded.
  *
- * The launcher verifies a recorded pid by start time (`orphan_pid.rs`) because
- * a user's runtime path is stable, so a recycled pid could legitimately name
- * it. Here every run gets its own temp runtime path, so the path appearing in
- * the process's own command line is already proof of identity, and a recycled
- * pid cannot fake it.
- *
- * The path is looked for both as given and in its canonical form, which is
- * the one the core and the game use: on Windows Node's temp dir is the short
- * 8.3 path (`C:\Users\RUNNER~1\...`) while the game's command line has the
- * long one, and macOS's temp dir is a symlink into `/private`.
+ * Every run has its own temp runtime path, so finding it in the process's
+ * command line is enough; the launcher itself checks start times instead.
+ * Both spellings from `pathSpellings` are tried.
  */
 export function pidBelongsToRun(pid: number, runtimePath: string): boolean {
   const command = commandLineOf(pid)
@@ -277,6 +231,8 @@ function recordedGamePids(runtimePath: string): number[] {
     })
 }
 
+/** Kills the game JVMs recorded in pidfiles under `runtimePath` that still
+ *  belong to this run, returning the pids killed. */
 export function killGameProcesses(runtimePath: string): number[] {
   const killed: number[] = []
 

@@ -55,22 +55,9 @@ const ModPackVersionUpdate = (props: ModalProps) => {
     mutationKey: ["instance.cancelModpackChangeCheck"]
   }))
 
-  // Pure reactive memo - no side effects.
-  //
-  // `equals` is load-bearing, not an optimisation. `instance.getInstanceDetails`
-  // is invalidated continuously while any task runs on the instance, and each
-  // invalidation hands back a fresh object — so without a comparator this memo
-  // allocates a new `{platform, projectId, fileId}` every time and notifies,
-  // even when the pinned modpack has not changed at all. That cascades:
-  // `versions` recomputes into a new array, `options` below changes identity,
-  // and `Select` tears down and rebuilds its listbox items. The visible effect
-  // is that the open dropdown destroys and recreates the row under the user's
-  // cursor, mid-click, for as long as a task is in flight — which is exactly
-  // when someone is most likely to be changing versions.
-  //
-  // Comparing the three fields stops the cascade at its source: an
-  // invalidation that does not actually change the pinned pack does not
-  // propagate. Same primitive `DragContext.tsx` uses for the same reason.
+  // `instance.getInstanceDetails` is invalidated constantly while a task runs,
+  // returning fresh objects. Comparing the three fields keeps the Select from
+  // rebuilding its rows under the user's cursor (as in DragContext.tsx).
   const modpackData = createMemo(
     () => {
       const modpack = instance.data?.modpack?.modpack
@@ -170,14 +157,12 @@ const ModPackVersionUpdate = (props: ModalProps) => {
   )
 
   const [updateError, setUpdateError] = createSignal<string | null>(null)
-  // The first update of an imported pack first downloads and checks its
-  // installed version, which can take minutes. Said only once it's clear this
-  // isn't the usual instant request.
+  // The first update of an imported pack downloads and checks its installed
+  // version, which can take minutes; shown only when it is not instant.
   const [checking, setChecking] = createSignal(false)
   const [cancelling, setCancelling] = createSignal(false)
 
-  // The modal can't be dismissed during the request, but another part of the
-  // app can still close it.
+  // The modal cannot be dismissed during the request, but the app can close it.
   let closed = false
   onCleanup(() => {
     closed = true
@@ -266,10 +251,8 @@ const ModPackVersionUpdate = (props: ModalProps) => {
             placeholder={t("instances:_trn_change_version_pick")}
             disallowEmptySelection={true}
             itemComponent={(itemProps) => {
-              // Read in the JSX, not here: Kobalte calls this from a tracked
-              // scope, so a read here would rebuild every row whenever the
-              // version list refetches, and losing the focused row closes
-              // the open list under the user's cursor.
+              // Read in the JSX: Kobalte calls this in a tracked scope, so a read
+              // here would rebuild every row on refetch and close the open list.
               const version = () =>
                 versions().find((v) => v.id === itemProps.item.rawValue)
               return (

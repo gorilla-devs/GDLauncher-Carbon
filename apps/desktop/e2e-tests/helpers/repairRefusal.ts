@@ -4,7 +4,7 @@ import { byInstanceName } from "./selectors.js"
 export const RUNNING_REPAIR_REFUSAL =
   "Cannot repair while the instance is launching, queued, running, or being deleted"
 
-/** The detail page has no library tile; inspect any mounted tile atomically. */
+/** The detail page has no library tile, so a missing tile counts as running. */
 export function runningRepairGameCheck(
   page: Page,
   name: string,
@@ -20,7 +20,7 @@ export function runningRepairGameCheck(
       )
     }, byInstanceName(name)))
 }
-/** Requires this request's serialized core refusal before reading invariants. */
+/** Waits for the core to refuse this repair request, then runs `verify`. */
 export async function runRunningRepairCheck(
   page: Page,
   instance: number,

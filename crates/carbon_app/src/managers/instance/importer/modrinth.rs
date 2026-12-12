@@ -390,7 +390,7 @@ async fn load_records_from_candidates(
         let selected = selected.clone();
         let selected_settings_dir = layout.settings_dir.clone();
         let candidate = db_path.clone();
-        // Root association and records are read under the same SQLite snapshot.
+        // The custom folder and the records are read in one SQLite snapshot.
         let result = tokio::task::spawn_blocking(move || {
             with_database_snapshot(
                 &candidate,
@@ -468,13 +468,9 @@ fn path_identity(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-/// A deferred transaction is pinned by the first real read, not by opening it.
-/// Both metadata and DB root configuration must be consumed inside this closure.
-/// Read-only WAL access uses SQLite's normal shared-state protocol; no
-/// checkpoints, journal changes or immutable mode are used on the source.
-/// Only when SQLite cannot set up that protocol in place (a read-only folder
-/// without the `-wal`/`-shm` files) is a private copy read instead; nothing
-/// can be writing to such a folder, so the copy is consistent.
+/// Runs `read` in one read transaction on the database, opened read-only with
+/// nothing changed on the source. A read-only folder without the `-wal`/`-shm`
+/// files cannot be opened in place, so a private copy is read instead.
 fn with_database_snapshot<T>(
     db_path: &Path,
     before_read: impl FnOnce(),
@@ -1265,8 +1261,8 @@ mod test {
             records["Fabulously Optimized"].game_version.as_deref(),
             Some("1.21.1")
         );
-        // A writer commits after the first real read. The same transaction must
-        // keep both root association and joined metadata at the pinned boundary.
+        // A writer commits after the first read; both reads still see the
+        // state before it.
         let (custom, records) = with_database_snapshot(&db, || {}, || {
             writer.execute_batch("BEGIN; UPDATE settings SET custom_dir='after'; UPDATE instance_content_sets SET game_version='1.22' WHERE id='cs1'; UPDATE instance_launch_overrides SET overrides=jsonb('{\"memory\":{\"maximum\":2048}}'); COMMIT;").unwrap();
             let checkpoint: (i64,i64,i64) = writer.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
@@ -1348,7 +1344,7 @@ mod test {
                 vec![DeclaredModLoader::new(ModLoaderType::Forge, "47.2.0")]
             );
         }
-        // Relocated root: a DB in another settings directory can be authoritative.
+        // Moved root: a database in another settings folder can decide.
         let conn = rusqlite::Connection::open(foreign.join("app.db")).unwrap();
         conn.execute_batch(
             "CREATE TABLE settings(custom_dir TEXT); INSERT INTO settings VALUES(NULL);",
@@ -1369,7 +1365,7 @@ mod test {
             profiles_dir_for_settings_dir(&foreign).await,
             local.join("profiles")
         );
-        // Legacy settings-only relocation remains supported.
+        // A move recorded only in settings still works.
         conn.execute("UPDATE settings SET custom_dir=NULL", [])
             .unwrap();
         std::fs::write(
@@ -1383,7 +1379,7 @@ mod test {
                 .minecraft_version,
             "1.20.1"
         );
-        // Nearby DB is not authoritative when its own root points elsewhere.
+        // A nearby database whose root points elsewhere does not decide.
         let conn = rusqlite::Connection::open(local.join("app.db")).unwrap();
         conn.execute_batch(
             "CREATE TABLE settings(custom_dir TEXT); INSERT INTO settings VALUES(NULL);",
@@ -1454,8 +1450,8 @@ mod test {
         let db = tmp.path().join("app.db");
         old_schema_db(&db);
         let conn = rusqlite::Connection::open(&db).unwrap();
-        // The fixture producer's NOT NULL columns preclude SQL NULL, so create
-        // the compatible nullable projection to exercise old nullable schemas.
+        // The fixture's columns are NOT NULL; rebuild the table without that
+        // to test older schemas that allowed NULL.
         conn.execute_batch("ALTER TABLE profiles RENAME TO old_profiles; CREATE TABLE profiles AS SELECT * FROM old_profiles; UPDATE profiles SET groups=NULL,override_extra_launch_args=NULL;").unwrap();
         let records = read_profiles_table(&conn).unwrap();
         assert_eq!(records.len(), 1);
@@ -1660,9 +1656,8 @@ mod test {
         .unwrap();
     }
 
-    /// A Modrinth folder on read-only media or a backup copy without the
-    /// `-wal`/`-shm` files cannot be opened in place; its profiles used to
-    /// disappear from the scan.
+    /// A Modrinth folder on read-only media without the `-wal`/`-shm` files
+    /// still lists its profiles.
     #[cfg(unix)]
     #[test]
     fn database_in_a_read_only_folder_is_read_from_a_copy() {

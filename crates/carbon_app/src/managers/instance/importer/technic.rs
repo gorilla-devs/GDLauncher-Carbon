@@ -454,15 +454,15 @@ fn merge_versions(into: &mut ParsedVersionId, from: ParsedVersionId) {
     }
 }
 
-// A folder label is only a fallback when it matches a release ID grammar.
-// In particular, a digit prefix does not make "1.20.1-MyPack" authoritative.
+// A folder label is used as a fallback only when it is a release id;
+// "1.20.1-MyPack" is not one.
 pub(super) fn is_release_id(value: &str) -> bool {
     static RELEASE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(concat!(
             r"^(?:",
             r"[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-(?:snapshot-[0-9]+|(?:pre|rc)-?[0-9]+)| Pre-[Rr]elease [0-9]+| Release Candidate [0-9]+)?",
-            // Published exceptional snapshots have named suffix families; do
-            // not accept arbitrary appended pack names as release authority.
+            // Special snapshots have a known set of suffixes; a pack name
+            // appended to an id does not match.
             r"|[0-9]{2}w[0-9]{2}(?:[a-z](?:_or_[a-z])?|craftmine|potato|infinite|oneblockatatime)",
             r"|3D Shareware v1\.34",
             r"|1\.RV-Pre[0-9]+",

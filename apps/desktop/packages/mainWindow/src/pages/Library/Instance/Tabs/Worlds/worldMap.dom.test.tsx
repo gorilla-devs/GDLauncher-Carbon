@@ -184,8 +184,7 @@ const screen = (element: HTMLElement) => ({
   height: parseFloat(element.style.height)
 })
 const piece = (key: string) => pieces().find((p) => at(p) === key)!
-/** Screen pixels per block, read from the last piece drawn (it is of the
- *  scale shown). Exact to a pixel in a piece's width. */
+/** Screen pixels per block, from the last piece drawn (of the shown scale). */
 const zoom = () => {
   const img = pieces().at(-1)!
   return screen(img).width / (512 * 2 ** Number(address(img).scale))
@@ -749,8 +748,7 @@ it("another world or dimension starts over", () => {
   expect(centre()).toBe("0, 0")
   expect(asked()).toContain("0:0,0")
   expect(address(piece("0:0,0")).world).toBe("Other")
-  // Back again, the view starts over and what answered nothing before is
-  // asked again.
+  // Back again, the view starts over and failed pieces are requested again.
   view.setWorld("My World")
   expect(centre()).toBe("0, 0")
   expect(address(piece("0:0,0")).world).toBe("My World")

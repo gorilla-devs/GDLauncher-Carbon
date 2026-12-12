@@ -32,13 +32,10 @@ use tracing::warn;
 
 pub mod modpack;
 
-/// The files of `entity_id` a CurseForge lookup is due for, keyed by
-/// fingerprint, each with its metadata id and fingerprint. A file is due when
-/// its metadata has no CurseForge cache row, or one cached more than a day
-/// ago, unless a lookup found no match for it within
-/// [`super::IGNORED_HASH_TTL`]. Worlds are directories with name-derived
-/// pseudo-hashes, so there is nothing to match on the platform (the instance
-/// query excludes them; the server table has no world addons).
+/// The files of `entity_id` due for a CurseForge lookup, keyed by fingerprint, each with its
+/// metadata id: no CurseForge cache row, or one older than a day, unless a lookup found no
+/// match within [`super::IGNORED_HASH_TTL`]. Worlds are left out: they are folders with no
+/// real hash to match.
 async fn due_for_lookup(
     app: &App,
     entity_id: CacheEntityId,
@@ -236,23 +233,9 @@ impl ModplatformCacher for CurseforgeModCacher {
                 .await;
 
                 if let Err(e) = r {
-                    // A vanished parent is not a bad mod. This batch captured
-                    // its `metadataId`s before making a CurseForge round trip,
-                    // and an instance deleted inside that window takes its
-                    // `ModFileCache` rows with it, after which
-                    // `gc_orphan_metadata` reclaims the `ModMetadata` row this
-                    // write references. Nothing is wrong with the mod and
-                    // there is nothing left to cache for it here.
-                    //
-                    // Blacklisting on that is actively harmful: the ignore set
-                    // is keyed by fingerprint, so one unrelated deletion would
-                    // stop the *same mod* being cached for
-                    // `IGNORED_HASH_TTL` — including for instances that still
-                    // have it installed, and including installs that have not
-                    // happened yet. Observed, when entries lasted the whole
-                    // session, in a full e2e run as 48 violations followed by
-                    // a mod install that never completed. See `carbon_repos`'
-                    // `cf_cache_write_for_gced_metadata_violates_the_fk`.
+                    // A missing parent is not a bad mod: the instance was deleted during the round trip and
+                    // its metadata row was collected. The ignore set is keyed by fingerprint, so ignoring the
+                    // file here would stop the same mod being cached for other instances too.
                     if e.chain().any(|cause| {
                         cause
                             .downcast_ref::<DbError>()
@@ -510,15 +493,10 @@ async fn cache_curseforge_meta_unchecked(
     Ok(())
 }
 
-/// Records the CurseForge file an install just published as the identity of
-/// its file's metadata row, from what the installer downloaded. The
-/// fingerprint lookup that follows can miss the file, and the addon would then
-/// lack its CurseForge project until a later lookup matched.
-///
-/// A row a lookup or an earlier install wrote is kept, and nothing is recorded
-/// unless the row's own fingerprint is `file`'s. The record has no update
-/// paths and is due for a lookup from the start, which fills them in and
-/// replaces it, even with another file holding the same bytes.
+/// Records the CurseForge file an install just wrote as the identity of its metadata row,
+/// since the fingerprint lookup that follows can miss it. A row a lookup or an earlier
+/// install wrote is kept, and nothing is recorded unless the row's fingerprint is `file`'s.
+/// The record is due for a lookup at once, which fills in its update paths and replaces it.
 pub(crate) async fn record_installed_file(
     app: &App,
     metadata_id: &str,

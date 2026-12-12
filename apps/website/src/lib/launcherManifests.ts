@@ -2,16 +2,10 @@ import yaml from "js-yaml"
 
 /**
  * Launcher version and per-OS download URLs, read from the release manifests.
- *
- * Prerendered pages resolve these while `astro build` runs, so the homepage
- * ships the version as a constant. `/download/[os]` does not: it is a worker
- * route, so this module is evaluated inside the isolate serving the request
- * and the manifests are read on first use, then memoized for that isolate.
- *
- * Only successes are memoized, and each OS is resolved on its own. An isolate
- * lives far longer than one request, so caching a failed read — or letting one
- * unreadable manifest discard the other two — would take download buttons
- * across the whole site out until that isolate happened to be recycled.
+ * Prerendered pages read them at build time; the `/download/[os]` worker
+ * route reads them on first use and memoizes them for its isolate. Only
+ * successes are memoized, per OS: an isolate outlives many requests, so a
+ * cached failure would break download buttons until it is recycled.
  */
 interface Manifest {
   version?: string

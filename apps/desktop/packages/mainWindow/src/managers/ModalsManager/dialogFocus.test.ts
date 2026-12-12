@@ -359,8 +359,7 @@ describe("createDialogFocus", () => {
     })
 
     it("moves to an autofocus control once it can take focus", async () => {
-      // Download Java on a fresh app: the version select is disabled while
-      // the catalog loads.
+      // Like Download Java, whose version select is disabled while the catalog loads.
       trap = withTrap()
       opener()
       const d = dialog(
@@ -525,8 +524,8 @@ describe("createDialogFocus", () => {
     })
 
     it("pulls focus back to the dialog when nothing inside had it yet", () => {
-      // Download Java: the menu refocuses its + trigger, outside the dialog,
-      // before the dialog placed focus anywhere.
+      // Like Download Java: the menu refocuses its trigger before the dialog
+      // placed focus anywhere.
       trap = withTrap()
       const trigger = mount(`<button id="plus">+</button>`)
       opener()

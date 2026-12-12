@@ -3,8 +3,8 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 
-// Only transport, toast and final rendering are adapted. Mutation/query
-// observers and the button's production installation/progress hooks are real.
+// Only transport, toasts and final rendering are faked; queries, mutations and
+// the button's hooks are real.
 const c = vi.hoisted(() => ({
   query: vi.fn(),
   mutate: vi.fn(),

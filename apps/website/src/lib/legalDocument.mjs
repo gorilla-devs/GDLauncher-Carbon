@@ -1,6 +1,6 @@
 import { marked } from "marked"
 
-/** Refuse upstream error bodies before they reach the Markdown/render sink. */
+/** Throws on an upstream error response instead of rendering its body. */
 export async function loadLegalDocument(url, fetchDocument = fetch) {
   const response = await fetchDocument(url)
   if (!response.ok) {

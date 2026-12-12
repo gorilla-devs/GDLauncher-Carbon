@@ -39,13 +39,10 @@ type ButtonStyle = "standard" | "button"
 const restoreChecked = new WeakMap<HTMLInputElement, () => void>()
 
 /**
- * The browser checks a radio the keyboard picks, and unchecks the rest of
- * its group, before `onChange` runs, and picking a radio that is already
- * checked fires no change. Once the handler has run, set every radio of the
- * group back to its `checked` prop: if the parent did not apply the choice
- * (a refused or failed save), picking it again then fires change again, and
- * the browser reports the option that is drawn as selected. Solid sets the
- * new state when the parent's value changes.
+ * The browser checks a radio the keyboard picks before `onChange` runs, and a
+ * radio that is already checked fires no change. After the handler, set every
+ * radio of the group back to its `checked` prop, so a choice the parent did
+ * not apply (a refused or failed save) can be picked again.
  */
 const restoreGroup = (input: HTMLInputElement) =>
   queueMicrotask(() => {

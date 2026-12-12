@@ -130,7 +130,7 @@ pub enum LaunchState {
     Preparing(VisualTaskId),
     Running {
         start_time: DateTime<Utc>,
-        /// `None` for an adopted session — see `adopted`.
+        /// `None` for an adopted session (see `adopted`).
         log_id: Option<GameLogId>,
         /// Launched by a previous launcher session and picked back up at
         /// startup. This core owns neither the process's stdout nor its exit

@@ -90,7 +90,7 @@ const ServerTile = (props: Props) => {
   }))
 
   const statusKey = () => props.server.state.status
-  // Left behind by an earlier session: still running, or unverified.
+  // Left by an earlier session: still running, or unverified.
   const recoveredAction = () => recoveredServerAction(props.server.state)
   const recovered = useRecoveredServerAction()
   const isRunning = () =>

@@ -1,18 +1,7 @@
 /**
- * Closing the main window quits the launcher cleanly.
- *
- * Electron marks a window destroyed before it emits 'closed', so a 'closed'
- * listener that reads the window's `webContents` throws there. Under this
- * harness's `--gdl_disable_sentry` that uncaught exception reaches
- * `handleUncaughtException`, which exits with 1 and skips the owned core's
- * shutdown; in a release build it is a fatal Sentry event on every close.
- *
- * This closes the window the way the window manager's X does, with no game
- * running, and requires exit code 0, an exited core and a main log without
- * an uncaught exception.
- *
- * Own harness: the app quits itself, so the shared fixtures' `app.close()`
- * teardown would wait on an exit that has already happened.
+ * Closing the main window with the window manager's X quits with exit code 0,
+ * stops the core and logs no uncaught exception. Own harness: the app quits
+ * itself.
  */
 
 import fs from "node:fs"

@@ -33,44 +33,13 @@ import {
 } from "./helpers/versionCache.js"
 import { withCleanup } from "./helpers/cleanup.js"
 
-// `globalSetup.ts` always resolves and prints a seed before any spec module
-// is imported (see playwright.config.ts's `globalSetup`), the same way
-// `instanceInstall.spec.ts` relies on it — reused here rather than minted
-// separately so one run's console banner covers both specs.
+// The same seed `globalSetup.ts` printed for the vanilla matrix.
 const SEED = process.env.E2E_VERSION_SEED ?? "<unset>"
 
 /**
- * Pinned loader/Minecraft combinations, each chosen to cover something the
- * others do not: modern Forge (runs processors),
- * pre-flattening Forge (largest modded ecosystem; its cached loader JSON
- * declares `"processors":[],"data":{}` — confirmed live — so the processor
- * assertion below derives an empty
- * required set for it, asserted explicitly via `expectsProcessorArtifacts:
- * false` rather than being silently skipped), the actively-developed
- * NeoForge fork on whatever it currently supports newest, and Fabric/Quilt
- * (no processors at all — `PartialVersionInfoCache` is never populated with
- * a `processors` field for them, so `expectsProcessorArtifacts` is omitted
- * rather than `false`: the processor block below doesn't run for them at
- * all, and `false` would misleadingly imply "checked and confirmed zero"
- * the way it correctly does for 1.12.2. They still get their own
- * unique-to-the-install disk check — see `findLoaderLibraryPath` — it is
- * just keyed on the loader jar's own library entry rather than on
- * processor-generated ones).
- *
- * `expectsProcessorArtifacts` exists because a bare `if (required.length >
- * 0)` guard around the verification call makes "derived zero" and "derived
- * zero because something regressed" indistinguishable — a port bug or an
- * install-profile parsing regression that made Forge 1.20.1 or NeoForge
- * derive zero required files would previously degrade this suite's
- * highest-value assertion to a log line instead of a failure. Asserting the
- * expected count explicitly (`> 0` for Forge 1.20.1/NeoForge, `=== 0` for
- * 1.12.2) makes both directions of "unexpectedly wrong count" fail loudly
- * instead. Found in code review of this suite's first version.
- *
- * `mcVersion` is omitted for NeoForge deliberately: "newest supported" is
- * live data, re-resolved every run from the app's own NeoForge manifest
- * (see `resolveMcVersion` below) rather than pinned, so the matrix keeps
- * covering NeoForge's actual latest target as it moves.
+ * NeoForge runs on its newest Minecraft version. `expectsProcessorArtifacts`
+ * says whether processor outputs are expected; Fabric and Quilt have no
+ * processors, so their loader jar is checked instead.
  */
 const MATRIX: {
   loader: Loader
@@ -84,12 +53,9 @@ const MATRIX: {
   { loader: "quilt", mcVersion: "1.20.1" }
 ]
 
-/** The synthetic `gameVersions` id Fabric/Quilt key their (Minecraft-version-
- *  independent) loader-build list under. Mirrors `Custom.tsx`'s
- *  `DUMMY_META_VERSION`, which itself mirrors daedalus's
- *  `Branding::default().dummy_replace_string` (`${gdlauncher.gameVersion}`,
- *  templated into fabric/quilt version JSON and substituted back out by
- *  `fabric::replace_template`/`quilt::replace_template` server-side). */
+/** The placeholder `gameVersions` id Fabric and Quilt list their loader builds
+ *  under, since those don't depend on the Minecraft version. Same as
+ *  `DUMMY_META_VERSION` in `Custom.tsx`. */
 const DUMMY_META_VERSION = "${gdlauncher.gameVersion}"
 
 const RSPC_QUERY_KEY: Record<Loader, string> = {
@@ -110,29 +76,9 @@ interface LoaderManifest {
 }
 
 /**
- * Opens the creation modal, selects `loader`, and captures the exact
- * `mc.get<Loader>Versions` response the click triggers — the same data
- * `Custom.tsx`'s own dropdown renders from
- * (`FEModdedManifest`/`FEModdedManifestVersion`/`FEModdedManifestLoaderVersion`,
- * `crates/carbon_app/src/api/mc.rs`), read directly off the network rather
- * than through the DOM. This is deliberately not a second, independently
- * fetched source — it is the app's own in-flight request, observed — so it
- * carries none of the cross-source-drift risk `createInstanceViaUi`'s doc
- * comment calls out for the *Minecraft*-version dropdown (which is checked
- * against Mojang's manifest on purpose, because that comparison is
- * meaningful; there is no second source for loader manifests worth
- * comparing against, same reasoning `helpers/instances.ts` already gives for
- * why loader-version picks are read off the app's dropdown instead).
- *
- * Returns the *whole* manifest (every Minecraft version the loader has ever
- * built for), so callers can both resolve "newest supported" (NeoForge,
- * below) and read the loader-version build list for a version already
- * decided, from one captured response — no second probe needed.
- *
- * Leaves the creation modal closed again (`ensureLibraryInteractive`) before
- * returning: this is a read-only probe, and `createInstanceViaUi` always
- * opens its own fresh modal for the real creation, so nothing here should be
- * left for it to trip over.
+ * Opens the creation modal, selects `loader`, and returns the
+ * `mc.get<Loader>Versions` response the app's dropdown is built from: every
+ * Minecraft version the loader supports. Closes the modal again.
  */
 async function fetchLoaderManifest(
   page: Page,
@@ -155,12 +101,8 @@ async function fetchLoaderManifest(
     )
   }
 
-  // The HTTP body is an rspc envelope, not the raw result — mirrors
-  // `rspcClient.ts`'s own `rspcFetch`: `{ result: { type, data } }`, with an
-  // error surfaced as `result.type === "error"` rather than a non-2xx status
-  // (rspc/tRPC-style transport). Unwrapping this exactly the way the app's
-  // own client does is what makes `manifest` the actual `FEModdedManifest`
-  // rather than its envelope.
+  // The body is an rspc envelope, `{ result: { type, data } }`; errors come as
+  // `type: "error"`, not as an HTTP status.
   const envelope = (await response.json()) as {
     result?: { type?: string; data?: unknown }
   }
@@ -187,13 +129,7 @@ async function fetchLoaderManifest(
  * The Minecraft version to install `loader` against: `pinned` if the matrix
  * entry gave one, otherwise (NeoForge) the newest one `manifest` lists.
  *
- * `gameVersions[0]` is trusted as newest without a numeric/semver
- * comparison — daedalus-gdl always emits this list newest-first (confirmed
- * live: NeoForge's manifest currently starts `26.2, 26.1.2,
- * 26.1.1, ...` and ends at `1.20.1`), and `Custom.tsx`'s own default
- * Minecraft-version selection (`mappedMcVersions()[0]`) already relies on
- * the same list-order-is-priority convention for its vanilla dropdown, so
- * this is not a new assumption this suite introduces.
+ * The list comes newest first, as `Custom.tsx` also assumes.
  */
 function resolveMcVersion(
   entry: { loader: Loader; mcVersion?: string },
@@ -212,16 +148,9 @@ function resolveMcVersion(
 }
 
 /**
- * The loader-version build ids `manifest` offers for `mcVersion` — the same
- * set `Custom.tsx` computes for its own dropdown (`gameVersionsQuery.data
- * .gameVersions.find(v => v.id === ...)`), including its Fabric/Quilt
- * special case: those two loaders build independently of the Minecraft
- * version (their manifest keys the build list under the synthetic
- * `DUMMY_META_VERSION` id instead), but still gate on `mcVersion` itself
- * being a version the loader's manifest has an entry for at all, exactly
- * like `Custom.tsx`'s own `supported` check — a Minecraft version neither
- * loader has ever heard of must still resolve to zero offered builds, not
- * silently fall through to the synthetic entry's full, unfiltered catalog.
+ * The loader builds `manifest` offers for `mcVersion`, as `Custom.tsx` computes
+ * them. Fabric and Quilt list builds under `DUMMY_META_VERSION`, but only for a
+ * Minecraft version their manifest has.
  */
 function offeredLoaderVersions(
   manifest: LoaderManifest,
@@ -246,13 +175,8 @@ function offeredLoaderVersions(
 }
 
 /**
- * The maven `group:artifact` (no version) each loader's own jar publishes
- * under — confirmed against a live meta.gdl.gg fetch while closing this
- * gap: both loaders' cached `PartialVersionInfo.libraries` always include
- * exactly one entry at this coordinate, at the exact `loaderVersion` just
- * installed, alongside version-independent dependencies (ASM, sponge-mixin)
- * and the templated intermediary/hashed mappings entries that never
- * coincide with it.
+ * The maven `group:artifact` of each loader's own jar. The cached
+ * `libraries` list has one entry for it, at the installed loader version.
  */
 const LOADER_LIBRARY_ARTIFACT: Record<"fabric" | "quilt", string> = {
   fabric: "net.fabricmc:fabric-loader",
@@ -260,19 +184,9 @@ const LOADER_LIBRARY_ARTIFACT: Record<"fabric" | "quilt", string> = {
 }
 
 /**
- * The `libraries/`-relative path of `loader`'s own jar for `loaderVersion`,
- * derived from the cached loader-version JSON's own `libraries` array rather
- * than assumed: finds the entry whose maven coordinate is
- * `LOADER_LIBRARY_ARTIFACT[loader]:loaderVersion` and resolves its path the
- * same way the app itself does (`mavenCoordinateToPath`, mirroring
- * `libraries_into_vec_downloadable`'s `library.url` fallback branch).
- *
- * This is the Fabric/Quilt equivalent of the processor-artifact assertion
- * below: `loaderVersion` is the exact build seeded-picked and just installed
- * for this matrix entry, so the derived path is unique to this combination —
- * nothing else in the suite ever writes under `net/fabricmc/fabric-loader/`
- * or `org/quiltmc/quilt-loader/`, unlike the client jar and asset index
- * (shared with whatever installed this Minecraft version first).
+ * The `libraries/`-relative path of `loader`'s jar for `loaderVersion`, from
+ * the cached loader JSON. Nothing else in the suite writes there, so finding
+ * the file proves this install, unlike the shared client jar and assets.
  */
 function findLoaderLibraryPath(
   libraries: CachedLoaderLibrary[] | undefined,
@@ -300,12 +214,7 @@ function findLoaderLibraryPath(
 }
 
 test.describe("loader install matrix", () => {
-  // Mirrors instanceInstall.spec.ts's afterEach exactly (see that file's own
-  // comment for why this lives in afterEach rather than each test's own
-  // finally): `authenticatedApp` is worker-scoped, so this is the one hook
-  // Playwright still runs per test with both the worker fixture's value and
-  // a real TestInfo, and library recovery must run regardless of whether the
-  // test's own cleanup got a chance to.
+  // The worker-scoped fixture gets no per-test `TestInfo`; `afterEach` gets both.
   test.afterEach(async ({ authenticatedApp }, testInfo) => {
     await attachCoreLogOnFailure(testInfo, authenticatedApp.harness.runtimePath)
     await ensureLibraryInteractive(authenticatedApp.page)
@@ -320,9 +229,6 @@ test.describe("loader install matrix", () => {
       const { page } = authenticatedApp
       const baseSeed = resolveLoaderVersionSeed()
 
-      // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why
-      // cleanup must never re-throw over an already-failing body, only over
-      // a passing one.
       await withCleanup(
         async () => {
           const manifest = await fetchLoaderManifest(page, entry.loader)
@@ -343,13 +249,8 @@ test.describe("loader install matrix", () => {
             deriveLoaderVersionSeed(baseSeed, entry.loader, mcVersion)
           )
 
-          // Printed rather than embedded in the (statically-registered, so
-          // necessarily seed-only) test title above: the loader version is
-          // only knowable once the app's own manifest has been read, which
-          // requires a running page — the same reason `mcVersion` itself
-          // can't be static for the NeoForge entry. `E2E_VERSION_SEED` plus
-          // this line together are what makes a failure reproducible, exactly
-          // like the vanilla matrix's seed banner.
+          // The loader version is only known at run time, so it is logged; with
+          // `E2E_VERSION_SEED` it reproduces the run.
           console.log(
             `[loaderInstall] ${entry.loader} / Minecraft ${mcVersion}: ` +
               `chosen loader version = ${loaderVersion} (seed ${baseSeed})`
@@ -363,9 +264,7 @@ test.describe("loader install matrix", () => {
           })
           await waitForInstallComplete(page, name)
 
-          // Ready to play. Deliberately not clicked — see
-          // instanceInstall.spec.ts's identical comment: mocked accounts
-          // carry a mock entitlement real Minecraft rejects.
+          // Not launched: real Minecraft rejects the mock account's entitlement.
           const tile = page.locator(byInstanceName(name))
           await expect(tile).toHaveAttribute("data-instance-state", "inactive")
           await expect(tile).not.toHaveAttribute("data-instance-failed", "true")
@@ -373,20 +272,9 @@ test.describe("loader install matrix", () => {
             tile.locator(byTestId(TEST_IDS.instancePlay))
           ).toBeVisible()
 
-          // The app believes it installed. Verify the vanilla substrate every
-          // loader install sits on top of — client jar and assets — is
-          // genuinely present and correct, independent of anything reported
-          // through the UI (see `readVersionInfo`'s doc comment for why this
-          // is keyed by `mcVersion`, not by loader or loader version). This
-          // check alone does not prove *this* install produced those files:
-          // in CI's `workers: 1`, `instanceInstall.spec.ts`'s vanilla matrix
-          // runs first and already pins 1.20.1/1.12.2, so for every entry
-          // above except NeoForge (whose Minecraft version is live-resolved,
-          // not pinned) the files it finds here could equally be leftovers
-          // from that earlier run. The loader-specific check further below —
-          // the processor-generated libraries for Forge/NeoForge, the loader
-          // jar itself for Fabric/Quilt — is what is actually unique to this
-          // combination's own install, regardless of run order.
+          // The vanilla client jar and assets on disk. These may be left over
+          // from the vanilla matrix; the loader check below is what proves
+          // this install.
           const cachedVersion = readVersionInfo(
             authenticatedApp.harness.runtimePath,
             mcVersion
@@ -404,17 +292,9 @@ test.describe("loader install matrix", () => {
             )
           }
 
-          // The highest-value assertion in this suite: Forge and NeoForge run
-          // install processors that generate patched/SRG client jars into
-          // libraries/ at maven paths derived from the loader build's own
-          // JSON — exactly what a cache-clear wipes without regenerating (see
-          // processor_outputs.rs's own doc comment).
-          // Fabric/Quilt never populate `PartialVersionInfoCache.processors`,
-          // so this block doesn't run for them at all (no `expectedSha1`-style
-          // "assert exactly zero" here either — there is no cache row to read
-          // in the first place, a structurally different case from 1.12.2
-          // genuinely declaring zero); the `else` branch below is their
-          // equivalent, unique-to-this-install check.
+          // Forge and NeoForge processors write patched client jars into
+          // libraries/ at paths derived from the loader JSON. Fabric and Quilt
+          // have no processors and take the `else` branch.
           if (entry.loader === "forge" || entry.loader === "neoforge") {
             const cacheId = `${entry.loader}-${loaderVersion}`
             const cached = readPartialVersionInfo(
@@ -431,15 +311,7 @@ test.describe("loader install matrix", () => {
                 "processor artifact(s) derived from its cached loader JSON"
             )
 
-            // Explicit, not a bare `if (required.length > 0)` guard around the
-            // verification call below: that shape made "derived zero" and
-            // "derived zero because a port bug or install-profile regression
-            // broke derivation" indistinguishable — the highest-value
-            // assertion in this suite would silently degrade to a log line
-            // for Forge 1.20.1/NeoForge if it ever unexpectedly derived
-            // nothing. Asserting the expected count explicitly makes both
-            // "unexpectedly zero" and "unexpectedly non-zero" (1.12.2 suddenly
-            // gaining processors) fail loudly instead of passing quietly.
+            // State the expected count so an empty derivation fails too.
             if (entry.expectsProcessorArtifacts) {
               expect(
                 required.length,
@@ -486,16 +358,8 @@ test.describe("loader install matrix", () => {
               )
             }
           } else {
-            // Fabric/Quilt's equivalent of the processor-artifact assertion
-            // above: neither loader runs install processors, but both declare
-            // their own loader jar as a library in their cached loader-version
-            // JSON, at a maven path keyed on the exact `loaderVersion` just
-            // seeded-picked and installed (see `findLoaderLibraryPath`'s doc
-            // comment). Nothing else this suite installs ever writes under
-            // `net/fabricmc/fabric-loader/` or `org/quiltmc/quilt-loader/`, so
-            // — unlike the client jar/asset index check above — finding this
-            // file present and correct is evidence of *this* install, not a
-            // leftover from whatever ran earlier in the same worker.
+            // Fabric and Quilt: the loader jar at the installed version's
+            // path, which only this install writes.
             const cacheId = `${entry.loader}-${loaderVersion}`
             const cached = readPartialVersionInfo(
               authenticatedApp.harness.runtimePath,

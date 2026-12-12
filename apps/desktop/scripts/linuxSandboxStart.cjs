@@ -5,16 +5,9 @@ const path = require("path")
 const realBinaryName = (executable) => `${executable}-bin`
 
 /**
- * The script installed under the executable's own name on Linux.
- *
- * Chromium sets up its sandbox before any of the app's code runs and aborts,
- * with no window, when it cannot: user namespaces blocked (Ubuntu 24.04 and
- * later) and no root-owned chrome-sandbox next to the binary, which an
- * AppImage or an extracted ZIP can never have. The script starts the app
- * without the sandbox on exactly those systems and unchanged everywhere else.
- * A deb or rpm install keeps the sandbox: its AppArmor profile is attached to
- * this script's path and inherited by what it starts, or its chrome-sandbox
- * is setuid root.
+ * The script installed under the executable's name on Linux. Chromium aborts
+ * when user namespaces are blocked (Ubuntu 24.04+) and chrome-sandbox is not
+ * root-owned (AppImage, ZIP); only then is the app started without the sandbox.
  */
 function startScript(executable) {
   return `#!/bin/bash

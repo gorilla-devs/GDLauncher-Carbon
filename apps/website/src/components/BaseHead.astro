@@ -82,12 +82,10 @@ const ogImage = toAbsoluteImage(image);
 const ogImageType = imageMimeType(ogImage);
 const ogImageAlt = imageAlt || `${title} - GDLauncher`;
 
-// JSON-LD values (addon name/summary, etc.) come from CurseForge/Modrinth and
-// are attacker-controlled. `JSON.stringify` doesn't escape `</script>`, `&`,
-// or the JS line/paragraph separators, so a crafted project name could break
-// out of the script tag or inject markup. The unicode-escaped sequences below
-// round-trip to the exact same JSON.parse'd value, so this is a pure
-// script-context escape, not a data change.
+// JSON-LD values (addon name, summary) come from CurseForge or Modrinth and
+// anyone can set them. `JSON.stringify` doesn't escape `</script>`, `&` or the
+// JS line and paragraph separators, so they are unicode-escaped below; the
+// value JSON.parse gives back is unchanged.
 function jsonLdSafe(data: Record<string, unknown>): string {
   return JSON.stringify(data)
     .replace(/</g, "\\u003c")

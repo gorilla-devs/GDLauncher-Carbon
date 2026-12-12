@@ -540,8 +540,8 @@ fn parse_mmc_pack(text: &str) -> ParsedPack {
             && component.get("important").and_then(|v| v.as_bool()) != Some(true)
             && component.get("dependencyOnly").and_then(|v| v.as_bool()) != Some(true);
         if disabled {
-            // Remember the declaration even without a version: stale cfg keys
-            // cannot re-enable a component the producer explicitly disabled.
+            // Remember it even without a version, so stale cfg keys cannot
+            // re-enable a disabled component.
             pack.disabled_forge |= uid.eq_ignore_ascii_case("net.minecraftforge");
             continue;
         }
@@ -1258,11 +1258,9 @@ mod command_tests {
     }
 }
 
-/// Prism and MultiMC fill `$INST_JAVA`, `%INST_DIR%` and the environment into
-/// these commands before running them; GDLauncher runs them as written, so such
-/// a command would fail at every launch. Each one is left out, the rest of the
-/// instance still imports, and the row says so (packwiz setups are the usual case).
-/// The notes keep what was dropped, as the pack's URL may only be in there.
+/// Prism and MultiMC expand `$INST_JAVA`, `%INST_DIR%` and the environment in
+/// these commands; GDLauncher runs them as written. Such commands are left out
+/// and the row says so. The notes keep them, as the pack's URL may be there.
 fn skip_launcher_variable_commands(settings: &mut ImportedSettings) {
     let mut dropped = Vec::new();
     for (name, command) in [
@@ -1295,11 +1293,8 @@ fn needs_launcher_expansion(command: &str) -> bool {
     uses_instance_variable || (has_launcher_placeholder(command) && !starts_a_shell(command))
 }
 
-/// Reads the program the way the hook runner (`split_hook_command`) splits the
-/// line: POSIX style on macOS and Linux, and with backslashes kept on Windows,
-/// where most of these commands come from. Either way quotes group words
-/// (`"C:\Program Files\Git\bin\bash.exe"`, `'/opt/my tools/zsh'`). A program
-/// that needs expanding itself cannot start at all.
+/// Reads the program as `split_hook_command` splits the line: POSIX style on
+/// macOS and Linux, backslashes kept on Windows, quotes grouping words either way.
 fn starts_a_shell(command: &str) -> bool {
     [
         shlex::split(command),
@@ -1344,9 +1339,8 @@ fn has_launcher_placeholder(value: &str) -> bool {
         }
         if *b == b'%' {
             let rest = &value[i + 1..];
-            // Percent-encoded text such as a URL's `My%20Pack%20v2` puts two hex
-            // digits after every `%`, so a `%` followed by two hex digits starts an
-            // escape and does not close a variable name.
+            // A `%` followed by two hex digits is a percent escape (`My%20Pack`),
+            // not the end of a variable name.
             return rest.split_once('%').is_some_and(|(name, after)| {
                 !name.is_empty()
                     && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -1460,8 +1454,7 @@ mod component_controls {
 mod missing_folder_tests {
     use super::*;
 
-    /// A Prism data folder whose instances folder is gone has nothing to
-    /// import; it used to fail with a bare "No such file or directory".
+    /// A Prism data folder whose instances folder is gone has nothing to import.
     #[tokio::test]
     async fn a_data_folder_without_instances_is_an_empty_result() {
         let env = crate::setup_managers_for_test().await;

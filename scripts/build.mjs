@@ -3,32 +3,16 @@ import { realpathSync } from "node:fs"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 /**
- * Platform build driver.
- *
- * `build:<platform>` produces the shipping artifact; setting `GDL_E2E` produces
- * the same artifact with the end-to-end hooks compiled in. Those two differ by
- * exactly two things — the `e2e` cargo feature and the `GDL_E2E_BUILD` define —
- * so they are one code path here rather than the parallel `build:*-e2e` script
- * per platform they used to be. Those siblings had to stay byte-identical to
- * their non-e2e counterparts apart from those two flags, which meant every
- * change to a target triple or a `prepare-release:*` step had to be made twice,
- * in two places that nothing checked against each other.
- *
- * `GDL_E2E_BUILD` deliberately stays an implementation detail instead of being
- * the public switch. It is read directly by `packages/main/vite.config.mjs`, so
- * exporting it by hand and invoking turbo yourself yields a main bundle that
- * honours `--gdl_e2e_update_feed` while the core was compiled without the `e2e`
- * feature — an artifact that looks built but whose auth redirection silently
- * does nothing, because `init_from_args` compiles to an empty function without
- * that feature. Going through `GDL_E2E` cannot produce that split: it is the
- * single input that sets both halves.
+ * Platform build driver. With `GDL_E2E` set, `build:<platform>` compiles in
+ * the end-to-end hooks (the `e2e` cargo feature and the `GDL_E2E_BUILD`
+ * define). Set `GDL_E2E`: the define alone gives a core without the feature.
  */
 
 /**
  * Ordered per-platform steps. `cargo` entries build the core for one target
- * triple; `run` entries invoke a package.json script between them — mac needs
- * its `prepare-release:*` to run per architecture, before the next arch's build
- * overwrites the shared output path.
+ * triple; `run` entries run a package.json script between them (mac runs its
+ * `prepare-release:*` per architecture, before the next build overwrites the
+ * shared output path).
  */
 const TARGETS = {
   "linux-x64": {
@@ -83,10 +67,9 @@ export function runBuild(name, env, spawn = spawnSync, output = console) {
 }
 
 /**
- * Whether `argv1` (`process.argv[1]`) names the module at `moduleUrl`. Node
- * keeps `process.argv[1]` as typed but loads the entry module from its real
- * path, so through a symlinked folder or a Windows junction the two differ.
- * Comparing real paths keeps such a run from exiting 0 without building.
+ * Whether `argv1` names the module at `moduleUrl`, compared as real paths:
+ * through a symlink or a Windows junction `process.argv[1]` differs from the
+ * loaded module's path.
  * @param {string} argv1
  * @param {string} moduleUrl
  */

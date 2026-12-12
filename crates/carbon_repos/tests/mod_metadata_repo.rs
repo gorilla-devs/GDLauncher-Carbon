@@ -8,8 +8,7 @@ fn migrated_db() -> (tempfile::TempDir, Connection) {
     let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
     let (m, _n) = carbon_repos::get_migrations();
     m.to_latest(&mut conn).unwrap();
-    // Mirror production (db_exec opens connections without enabling FK — Plan 3),
-    // so cache rows can be seeded without full parent chains.
+    // Foreign keys off, so cache rows can be seeded without their parent rows.
     conn.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
     (dir, conn)
 }
@@ -228,7 +227,7 @@ fn gc_removes_only_true_orphans() {
     );
 }
 
-// --- CurseForge cache upsert (composite conflict, mirror-of-PCR) ------------
+// --- CurseForge cache upsert (conflict on projectId, fileId) ----------------
 
 #[allow(clippy::too_many_arguments)]
 fn cf_upsert(
@@ -295,16 +294,15 @@ fn cf_upsert_inserts_then_composite_conflict_keeps_original_metadata_id() {
     let returned = cf_upsert(&wg(&mut conn), "meta-A", 500, 900, "first", 100);
     assert_eq!(returned, "meta-A");
 
-    // Second upsert with the SAME (projectId, fileId) but a DIFFERENT metadataId.
-    // PCR's DO UPDATE list never set metadataId, so the surviving row keeps
-    // meta-A. The returned metadataId must be meta-A (NOT the passed meta-B).
+    // Same (projectId, fileId) with another metadataId: the DO UPDATE list does
+    // not set metadataId, so the row and the returned id stay meta-A.
     let returned = cf_upsert(&wg(&mut conn), "meta-B", 500, 900, "second", 200);
     assert_eq!(
         returned, "meta-A",
         "composite conflict preserves the original metadataId"
     );
 
-    // Exactly one CF row, keyed by meta-A, with the refreshed fields.
+    // One CF row, keyed by meta-A, with the refreshed fields.
     let row = mm::get_cf_cache_by_metadata_conn(&wg(&mut conn), "meta-A")
         .unwrap()
         .unwrap();

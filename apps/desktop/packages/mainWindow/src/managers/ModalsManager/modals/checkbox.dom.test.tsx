@@ -83,7 +83,7 @@ it("shared control exposes labelled focusable reactive native checked disabled i
   ))
   const input = root.querySelector<HTMLInputElement>('input[type="checkbox"]')
   expect(input).not.toBeNull()
-  // Named by its label, which is the element aria-labelledby points at.
+  // Named by its label, which aria-labelledby points at.
   expect(
     document.getElementById(input!.getAttribute("aria-labelledby")!)
       ?.textContent

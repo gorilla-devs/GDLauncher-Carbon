@@ -34,7 +34,7 @@ it("discovers retained single/dropdown/row/bulk addon failures after view replac
   expect(retainedAddonFailures(snapshot).map((task) => task.id)).toEqual([
     1, 2, 3, 4, 7
   ])
-  // Independent shell reads rediscover the same manager-owned failures.
+  // Separate shell reads find the same failures again.
   expect(retainedAddonFailures([...snapshot])).toEqual(
     retainedAddonFailures(snapshot)
   )

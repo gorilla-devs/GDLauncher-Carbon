@@ -54,7 +54,7 @@ function mountEntrance(
     delay <= MAX_ENTRANCE_DELAY &&
     typeof element.animate === "function"
   state.animatedInstanceIds.add(id)
-  // Skipped/completed/unavailable animation paths are visible immediately.
+  // Skipped or unavailable animations show the tile at once.
   element.style.opacity = "1"
   if (!animate) return
   const animation = element.animate([{ opacity: 0 }, { opacity: 1 }], {
@@ -119,7 +119,7 @@ export function GroupSection(props: GroupSectionProps) {
   const groupStaggerBase = createMemo(() => {
     let delay = ANIMATION.STAGGER_BASE
     for (let i = 0; i < props.groupIndex; i++) {
-      // Saturate the prefix count; only the first small set can animate.
+      // Cap the count: only the first few tiles animate.
       const count = Math.min(props.displayedGroups[i].instances.length, 8)
       delay += ANIMATION.STAGGER_PER_GROUP * (1 + count)
       if (delay > MAX_ENTRANCE_DELAY) return MAX_ENTRANCE_DELAY + 1
@@ -447,9 +447,8 @@ interface ServerTileWrapperProps {
   onSelectExclusive?: (id: string) => void
 }
 
-// Server virtual groups are computed (game version / search results), never
-// database groups, so unlike InstanceTileWrapper there are no reorder drop
-// zones here — manual arrangement lives in the folders view.
+// Server groups are computed (game version, search), not database groups, so
+// there are no reorder drop zones; manual order lives in the folders view.
 function ServerTileWrapper(props: ServerTileWrapperProps) {
   const dragContext = useDragContext()
   let ref: HTMLDivElement | undefined

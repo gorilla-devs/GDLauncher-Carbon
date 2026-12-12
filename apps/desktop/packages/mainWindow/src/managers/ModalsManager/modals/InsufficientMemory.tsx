@@ -72,8 +72,7 @@ function InsufficientMemory(props: ModalProps) {
               if (dontShowAgain()) {
                 await dismissWarningMutation.mutateAsync(true)
               }
-              // The Java check comes first, so it passed or "Play anyway"
-              // skipped it: asking again would loop.
+              // The Java check runs first and passed or was skipped; asking again would loop.
               launchInstanceMutation.mutate({
                 id: instanceId(),
                 skipMemoryCheck: true,

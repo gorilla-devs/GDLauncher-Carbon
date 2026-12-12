@@ -1,11 +1,9 @@
 import { isSupportedProtocol } from "./protocolQueue"
 
 /**
- * The arguments for restarting a launcher started with `argv`: the same,
- * less each deep link that is no longer `pending`, so a link the App has
- * acted on is not acted on again. A link still pending (the App never
- * mounted, as on the startup error screen) is kept. Null when nothing is
- * left out.
+ * The arguments for restarting a launcher started with `argv`, without the
+ * deep links that are not `pending` any more (the App acted on them). Null
+ * when nothing is left out.
  */
 export function relaunchArgs(
   argv: readonly string[],
@@ -19,12 +17,10 @@ export function relaunchArgs(
 }
 
 /**
- * Makes app.relaunch() with no options restart without the links
- * relaunchArgs leaves out. Without options Electron restarts with this
- * process's own argv, and main queues every link in argv on each start, so
- * every in-app restart, and electron-updater's after a deb or rpm install,
- * reopened the link that started the launcher. A call with options, or with
- * nothing to leave out, keeps Electron's own behaviour.
+ * Makes app.relaunch() without options leave out the links relaunchArgs drops.
+ * Electron restarts with this process's argv, and main queues every link in
+ * argv on start, so each restart (also electron-updater's after a deb or rpm
+ * install) would open the starting link again.
  */
 export function relaunchWithoutHandledLinks(
   app: { relaunch(options?: { args?: string[]; execPath?: string }): void },

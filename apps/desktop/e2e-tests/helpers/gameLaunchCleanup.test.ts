@@ -12,9 +12,8 @@ import {
   closeAppAndCore
 } from "../fixtures/electronApp"
 
-// Execute the actual spec callback without evaluating its Playwright module.
-// Only its external UI/process boundaries are synthetic; logs and resources
-// use real confined filesystem effects and the actual teardown helpers.
+// Runs the spec's real callback without loading its Playwright module. Only
+// the UI and process boundaries are stubbed; logs and files are real.
 const source = ts.createSourceFile(
   "gameLaunch.spec.ts",
   fs.readFileSync(
@@ -127,7 +126,7 @@ it.each([
                     ].includes(mode)
                   )
                     throw stopError
-                  // eslint-disable-next-line @typescript-eslint/only-throw-error -- deliberately throws a non-Error value
+                  // eslint-disable-next-line @typescript-eslint/only-throw-error -- the test throws a non-Error value
                   if (mode === "undefined") throw undefined
                   closed = 2
                 }
@@ -209,7 +208,7 @@ it.each([
       // The logs are attached only for a failed test, so the attachment
       // can only fail under a body that already did.
       if (mode === "body-failure" || mode === "attachment") throw bodyError
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- deliberately throws a non-Error value
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- the test throws a non-Error value
       if (mode === "body-undefined") throw undefined
       return "passed"
     }

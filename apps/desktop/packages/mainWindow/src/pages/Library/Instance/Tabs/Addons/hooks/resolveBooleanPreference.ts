@@ -1,10 +1,8 @@
-/** Resolves a boolean preference backed by a query that may still be
- *  loading: returns the already-settled value immediately (no unnecessary
- *  await) when the query has resolved, otherwise awaits `ensureResolved`
- *  (expected to prime and return the settled value) instead of treating
- *  "still loading" as "false" — the caller decides what `ensureResolved`
- *  does (e.g. `queryClient.ensureQueryData`). Kept free of app imports so it
- *  can be unit tested without any Solid/router/rspc context. */
+/**
+ * The settled value of a preference query, or `ensureResolved()` (e.g.
+ * `queryClient.ensureQueryData`) while it loads, so "loading" never reads as
+ * false. Free of app imports for unit tests.
+ */
 export async function resolveBooleanPreference(
   query: { isLoading: boolean; data: boolean | undefined },
   ensureResolved: () => Promise<boolean>

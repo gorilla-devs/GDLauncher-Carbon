@@ -1,33 +1,25 @@
-//! Shared schema-dump normalizer (spec Plan 3 §T2).
+//! Shared schema-dump normalizer.
 //!
-//! Dumps a migrated database's `sqlite_master` table into a deterministic,
-//! whitespace-normalized text form so the same logical schema produces
-//! byte-identical output across SQLite builds that reformat stored DDL text
-//! differently. This is the acceptance test for the rusqlite/bundled-SQLite
-//! version bump: the schema snapshot test in `tests/` byte-compares
-//! this dump against a committed baseline before and after the bump. Plan 4's
-//! runtime verification reuses this same function against the same baseline.
+//! Dumps a database's `sqlite_master` into a deterministic, whitespace-normalized
+//! text form, so the same schema gives byte-identical output on SQLite builds
+//! that format stored DDL differently. The schema snapshot test, the down-run
+//! check and the fresh-install baseline all use it.
 
 use crate::db_error::DbResult;
 use rusqlite::Connection;
 
-/// Collapses `sql` down to single-spaced tokens with no leading/trailing
-/// whitespace, and forces a space around `(`, `)` and `,` so punctuation
-/// spacing is canonical too. Line breaks, indentation, and paren/comma
-/// spacing baked into the stored DDL text never affect the dump while any
-/// real schema change still does.
+/// Collapses `sql` to single-spaced tokens, with a space around `(`, `)` and
+/// `,`, so formatting in the stored DDL never changes the dump but any real
+/// schema change does.
 ///
-/// Single-quoted string literals are copied through byte for byte. Their
-/// contents are column data — a `DEFAULT 'a,b'` means the literal three-token
-/// string, not DDL punctuation — and this dump is replayed as executable DDL by
-/// [`executable_statements`], so rewriting inside a literal changes the schema
-/// rather than its formatting. `''` is SQLite's escape for an embedded quote
-/// and does not close the literal.
+/// Single-quoted literals are copied byte for byte: their contents are data
+/// (`DEFAULT 'a,b'`), and [`executable_statements`] replays this dump as DDL.
+/// `''` is an escaped quote and does not close the literal.
 fn normalize_whitespace(sql: &str) -> String {
     let mut out = String::with_capacity(sql.len());
     let mut chars = sql.chars().peekable();
-    // Set once a separator is due, so runs of whitespace and the padding around
-    // punctuation collapse into a single space instead of accumulating.
+    // Set once a separator is due, so whitespace runs and punctuation padding
+    // collapse into one space.
     let mut pending_space = false;
 
     while let Some(c) = chars.next() {
@@ -73,32 +65,18 @@ fn normalize_whitespace(sql: &str) -> String {
     out
 }
 
-/// Public entry to the same whitespace normalizer [`dump_schema`] applies to
-/// each object's stored DDL. The down generator ([`crate::downgen`]) compares a
-/// single table's before/after DDL through this so it uses the identical
-/// canonical form the schema snapshot and down-run verification do — one
-/// normalizer, every schema comparison.
+/// The whitespace normalizer [`dump_schema`] applies to each object's DDL,
+/// for [`crate::downgen`] to compare one table's DDL in the same form.
 pub fn normalize_ddl(sql: &str) -> String {
     normalize_whitespace(sql)
 }
 
-/// Dumps every `sqlite_master` row (tables, indexes, triggers, views —
-/// including SQLite's own auto-indexes, whose `sql` column is `NULL`) as one
-/// normalized line per object: `type|name|tbl_name|sql`. Ordered by `type`
-/// then `name` so the output is stable regardless of creation order.
+/// Dumps every `sqlite_master` row (tables, indexes, triggers, views, and
+/// SQLite's auto-indexes with a `NULL` `sql`) as one normalized line per
+/// object: `type|name|tbl_name|sql`, ordered by `type` then `name`.
 ///
-/// The migration bookkeeping tables (`_migrations`, written by the runner, and
-/// the legacy `_prisma_migrations` shim) are excluded: they carry runner state,
-/// not the logical schema, so schema comparisons — the committed snapshot and
-/// the down-run verification in [`crate::compat`] alike — must not see them.
-///
-/// SQLite's statistics tables (`sqlite_stat1` and friends) are excluded for the
-/// same reason, and because including them makes a comparison unsatisfiable:
-/// `ANALYZE` or `PRAGMA optimize` — which external tools run against the file —
-/// creates them on the live database, while the reference schema is a pristine
-/// replay that never has them. Other engine-owned objects stay in: an
-/// `sqlite_autoindex_*` is created automatically on both sides by the same
-/// `CREATE TABLE`, so it compares equal and is part of the committed baseline.
+/// Leaves out the runner's tables (`_migrations`, `_prisma_migrations`) and
+/// SQLite's statistics tables, which `ANALYZE` adds only to a live database.
 pub fn dump_schema(conn: &Connection) -> DbResult<String> {
     let mut stmt = conn.prepare(
         "SELECT type, name, tbl_name, sql FROM sqlite_master
@@ -125,23 +103,10 @@ pub fn dump_schema(conn: &Connection) -> DbResult<String> {
     Ok(out)
 }
 
-/// Reconstructs a dependency-safe, directly executable DDL sequence from a
-/// normalized schema dump ([`dump_schema`]'s `type|name|tbl_name|sql` lines):
-/// every `table` statement first, then `index`, then `trigger`, then `view`,
-/// each restored to a semicolon-terminated statement. Table creation order
-/// among themselves is inert (no `FOREIGN KEY` target is checked at `CREATE
-/// TABLE` time regardless of the `foreign_keys` pragma), but an index or
-/// trigger statement requires its owning table to already exist, hence the
-/// grouping. Two kinds of line are skipped because the engine creates the
-/// object itself and refuses to be told to: an empty `sql` field (SQLite's
-/// implicit auto-indexes, created by their owning table's `PRIMARY KEY` /
-/// `UNIQUE` constraint) and any `sqlite_`-prefixed name (`sqlite_sequence`,
-/// created automatically the first time an `AUTOINCREMENT` table is created —
-/// re-issuing its `CREATE TABLE` is a reserved-name error).
-///
-/// This is the fresh-install baseline's execution order: the exact
-/// dump the schema snapshot test byte-compares as text is, here, replayed as
-/// DDL by [`crate::compat`] instead of the historical migration chain.
+/// Rebuilds an executable DDL sequence from a [`dump_schema`] dump: every
+/// `table` statement first, then `index`, `trigger` and `view`, each ending in
+/// a semicolon. Objects SQLite creates itself (empty `sql`, `sqlite_` names)
+/// are skipped.
 pub fn executable_statements(dump: &str) -> Vec<String> {
     let mut tables = Vec::new();
     let mut indexes = Vec::new();
@@ -151,7 +116,7 @@ pub fn executable_statements(dump: &str) -> Vec<String> {
         let mut parts = line.splitn(4, '|');
         let ty = parts.next().unwrap_or_default();
         let name = parts.next().unwrap_or_default();
-        parts.next(); // tbl_name — not needed to reconstruct the statement
+        parts.next(); // tbl_name, not needed to rebuild the statement
         let sql = parts.next().unwrap_or_default();
         if sql.is_empty() || name.starts_with("sqlite_") {
             continue;
@@ -187,13 +152,9 @@ mod tests {
 
     #[test]
     fn analyze_does_not_change_the_dump() {
-        // An external tool running ANALYZE (or PRAGMA optimize) against the
-        // file creates sqlite_stat tables on the live database. The reference
-        // schema a down-run verifies against is a pristine replay that never
-        // has them, so counting them would make that comparison impossible to
-        // satisfy: every downgrade would fail, and because the rollback leaves
-        // the database byte-identical to its snapshot, no restore is offered
-        // and the recovery ladder steers the user to Reset Database.
+        // ANALYZE or PRAGMA optimize, run by an outside tool, creates sqlite_stat
+        // tables on the live database. The reference schema of a down-run never
+        // has them, so counting them would make every downgrade fail.
         let (_d, conn) = migrated();
         let before = dump_schema(&conn).unwrap();
 
@@ -215,9 +176,8 @@ mod tests {
 
     #[test]
     fn auto_indexes_are_still_part_of_the_dump() {
-        // Only the statistics tables are engine state; an sqlite_autoindex_* is
-        // created by the same CREATE TABLE on both sides of any comparison and
-        // belongs in the committed baseline.
+        // An sqlite_autoindex_* comes from the same CREATE TABLE on both sides
+        // and belongs in the committed baseline.
         let (_d, conn) = migrated();
         let dump = dump_schema(&conn).unwrap();
         assert!(
@@ -270,9 +230,8 @@ mod tests {
 
     #[test]
     fn normalizer_leaves_string_literals_untouched() {
-        // `AppConfiguration.modChannels` ships this exact default. Punctuation
-        // inside a quoted literal is data, not DDL punctuation, so spacing it
-        // changes the column's value rather than its formatting.
+        // `AppConfiguration.modChannels` ships this default. Punctuation inside a
+        // quoted literal is data, so spacing it would change the value.
         let sql =
             "CREATE TABLE \"T\" (\"c\" TEXT NOT NULL DEFAULT 'stable:true,beta:true,alpha:true')";
         let normalized = normalize_ddl(sql);
@@ -294,8 +253,7 @@ mod tests {
 
     #[test]
     fn normalizer_handles_doubled_quote_escapes() {
-        // '' is SQLite's escape for a literal quote; the scanner must not treat
-        // it as the end of the literal and start normalizing the rest as DDL.
+        // '' is SQLite's escape for a quote inside a literal, not its end.
         let sql = "CREATE TABLE \"T\" (\"c\" TEXT DEFAULT 'it''s,fine')";
         let normalized = normalize_ddl(sql);
         assert!(
@@ -313,8 +271,8 @@ mod tests {
 
     #[test]
     fn replayed_baseline_preserves_literal_defaults() {
-        // The fresh-install path replays `executable_statements(dump)` as real
-        // DDL, so a mangled literal becomes the column's actual default.
+        // The fresh-install path runs `executable_statements(dump)` as DDL, so a
+        // mangled literal would become the column's default.
         let source = Connection::open_in_memory().unwrap();
         source
             .execute_batch(
@@ -339,10 +297,8 @@ mod tests {
 
     #[test]
     fn executable_statements_replay_into_the_identical_schema() {
-        // The dump of the fully migrated chain, replayed through
-        // `executable_statements`, must reproduce the exact same schema when
-        // executed fresh — the property the fresh-install baseline path relies
-        // on.
+        // The fully migrated dump, replayed through `executable_statements`,
+        // reproduces the same schema.
         let (_d, conn) = migrated();
         let dump = dump_schema(&conn).unwrap();
 
@@ -360,10 +316,8 @@ mod tests {
 
     #[test]
     fn executable_statements_order_tables_before_indexes_and_triggers() {
-        // A hand-built dump listing an index before its table (the actual
-        // alphabetical order `dump_schema` produces: "index" < "table") must
-        // still execute successfully — tables come first regardless of the
-        // dump's own line order.
+        // The dump lists an index before its table ("index" < "table"); tables
+        // still run first.
         let dump = "index|T_name_idx|T|CREATE INDEX \"T_name_idx\" ON \"T\" ( \"name\" )\n\
                      table|T|T|CREATE TABLE \"T\" ( \"id\" INTEGER PRIMARY KEY , \"name\" TEXT )\n";
         let statements = executable_statements(dump);
@@ -383,9 +337,8 @@ mod tests {
 
     #[test]
     fn executable_statements_skip_empty_auto_index_lines() {
-        // SQLite's implicit auto-indexes dump with an empty `sql` field
-        // (spec-visible in the committed baseline); nothing should be emitted
-        // for them.
+        // SQLite's implicit auto-indexes dump with an empty `sql` field; nothing
+        // is emitted for them.
         let dump = "index|sqlite_autoindex_T_1|T|\n\
                      table|T|T|CREATE TABLE \"T\" ( \"id\" TEXT NOT NULL PRIMARY KEY )\n";
         let statements = executable_statements(dump);
@@ -397,9 +350,8 @@ mod tests {
 
     #[test]
     fn executable_statements_skip_sqlite_sequence() {
-        // `sqlite_sequence` is created automatically by the engine the first
-        // time an AUTOINCREMENT table is created; re-issuing its CREATE TABLE
-        // is a reserved-name error, so it must never be emitted.
+        // SQLite creates `sqlite_sequence` itself with the first AUTOINCREMENT
+        // table; re-issuing its CREATE TABLE is a reserved-name error.
         let dump = "table|sqlite_sequence|sqlite_sequence|CREATE TABLE sqlite_sequence ( name , seq )\n\
                      table|T|T|CREATE TABLE \"T\" ( \"id\" INTEGER PRIMARY KEY AUTOINCREMENT )\n";
         let statements = executable_statements(dump);

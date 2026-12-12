@@ -1,5 +1,5 @@
-/** Capture displayed authority before asynchronous IPC. An obsolete rejection
- * cannot replace a newer update's presentation. */
+/** Reads the ready update's id before the IPC call, so a rejection for an
+ * update that has since been replaced does not show over the newer one. */
 export function installReadyUpdateAction(
   readyId: () => number | undefined,
   install: (id: number) => Promise<unknown>,

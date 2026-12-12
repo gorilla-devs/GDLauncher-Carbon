@@ -1,10 +1,8 @@
 /**
- * Isolated electron-updater 6.8.3 adaptation for a deb or rpm install, whose
- * update the system's package manager installs after asking for an
- * administrator password. None of the members below is a public API:
- * `install` runs the package manager at once and synchronously,
- * `quitAndInstallCalled` is what stops it running twice, `doInstall` is one
- * install, and every prompt goes through `runCommandWithSudoIfNeeded`.
+ * electron-updater 6.8.3 internals used for deb and rpm installs, none of them
+ * public API: `install` runs the package manager synchronously,
+ * `quitAndInstallCalled` stops a second run, and every password prompt goes
+ * through `runCommandWithSudoIfNeeded`.
  */
 interface PackageUpdater {
   install(silent: boolean, run: boolean): boolean
@@ -17,8 +15,7 @@ const PKEXEC_EXIT = /^Command pkexec exited with code (\d+)$/
 const pkexecExit = (error: unknown) =>
   error instanceof Error ? PKEXEC_EXIT.exec(error.message)?.[1] : undefined
 
-/** pkexec could not be authorized: the prompt was closed (126), or the
- *  password was wrong or nothing could show a prompt (127). */
+/** pkexec was not authorized: prompt closed (126), or wrong password or no prompt available (127). */
 const passwordRefused = (error: unknown): error is Error =>
   ["126", "127"].includes(pkexecExit(error) ?? "")
 
@@ -26,12 +23,9 @@ const passwordRefused = (error: unknown): error is Error =>
 export const passwordDismissed = (error: unknown) => pkexecExit(error) === "126"
 
 /**
- * The install of the downloaded package while GDLauncher keeps running, or
- * undefined for an updater that is not the library's deb or rpm one.
- *
- * It also makes one install ask for the password once: the library answers a
- * failed dpkg with apt-get behind a second prompt, also when dpkg never ran
- * because the first prompt was refused.
+ * Installs the downloaded package while GDLauncher runs; undefined for other
+ * updaters. Asks for the password once: the library would retry a failed dpkg
+ * with apt-get behind a second prompt, even after the first was refused.
  */
 export function systemPackageInstall(updater: unknown) {
   const source = updater as Partial<PackageUpdater>
@@ -60,15 +54,14 @@ export function systemPackageInstall(updater: unknown) {
   }
   return {
     /**
-     * Installs the package now. False when it did not go through, which the
-     * updater has reported as its error by then. Blocks until the package
-     * manager is done, the password prompt included.
+     * Blocks until the package manager is done. False when it failed, which
+     * the updater has already reported.
      */
     install(): boolean {
-      // An install that went through earlier must not stop a later update's.
+      // An earlier successful install must not block a later update's.
       packaged.quitAndInstallCalled = false
       const installed = packaged.install(true, false)
-      // Left set, a failed install would also keep the one on quit from running.
+      // Left set, a failed install would also block the install on quit.
       if (!installed) packaged.quitAndInstallCalled = false
       return installed
     }

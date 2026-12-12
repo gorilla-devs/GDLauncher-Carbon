@@ -1,34 +1,15 @@
-//! Shared on-disk pidfile lifecycle and orphan-JVM reconciliation logic.
-//!
-//! Both the server manager and the instance (game) manager record the pid of
-//! the java process they spawn in a small marker file next to that
-//! server/instance's own data, so that a core which exits without shutting
-//! the process down through its own launch task (crash, force-quit, Windows
-//! `TerminateProcess`, or simply the user closing the launcher) leaves the
-//! next startup able to find that JVM again.
-//!
-//! Instance recovery uses the identity classification below for adoption.
-//! ServerManager uses the same classification at startup and again before
-//! every start, delete or file change: a marker whose process ended, or
-//! whose PID now belongs to another process, is removed; a verified server
-//! JVM is shown as running from a previous session with a Stop button; a
-//! marker that cannot be verified is kept until the user clears it. Startup
-//! never signals a recovered process. RuntimeLifecycle keeps unconfirmed
-//! ownership as a relocation blocker.
-//!
-//! A PID is reusable. New Linux records retain epoch metadata on their first
-//! two lines and append `linux-boot-ticks-v1 <boot UUID> <start ticks>`. The
-//! exact boot/ticks pair supplies ownership across wall-clock adjustments.
-//! Legacy epochs require the previous conservative proof before upgrade;
-//! missing/malformed identity or legacy clock mismatch stays unconfirmed.
-//! Unknown identity never authorizes signalling or destroys recovery evidence.
+//! Pid markers for the Java processes of games and servers, so a later start finds a JVM a
+//! core left running. A marker whose process ended or whose pid was reused is removed; one
+//! that cannot be verified is kept and blocks moving the data folder. Startup never signals
+//! a recovered process. Linux markers add a third line, `linux-boot-ticks-v1 <boot UUID>
+//! <start ticks>`; markers without it are matched on their start time.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use sysinfo::{Pid, System};
 use tracing::warn;
 
-/// Stable Linux identity; epoch time remains metadata, never Linux authority.
+/// The Linux identity of a process: the boot it runs in and its start time in clock ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum ProcessIdentity {
@@ -44,8 +25,8 @@ pub struct ProcessRecord {
     pub start_time: Option<u64>,
     pub identity: Option<ProcessIdentity>,
 }
-// Epoch time is metadata once a stable token exists. Keys/cleanup compare the
-// full authoritative PID/boot/ticks identity; legacy keys still include epoch.
+// With a Linux identity, records compare by pid and identity; without one, by pid and start
+// time.
 impl PartialEq for ProcessRecord {
     fn eq(&self, other: &Self) -> bool {
         self.pid == other.pid
@@ -97,15 +78,13 @@ pub enum IdentityStatus {
     Unknown,
 }
 
-/// Whether an epoch start time sysinfo reports for a live process stays the
-/// same for that process's whole life. Windows and macOS report the
-/// creation time the kernel stored when the process started. Linux derives
-/// it from the current wall clock minus uptime, so a clock step moves it
-///, and only the boot/ticks pair identifies a process there.
+/// Whether the epoch start time sysinfo reports stays the same for a process's whole life.
+/// Windows and macOS store the creation time; Linux derives it from the wall clock minus
+/// uptime, so a clock step moves it and only the boot and tick pair identifies a process.
 pub const EPOCH_START_TIMES_ARE_STABLE: bool = cfg!(not(target_os = "linux"));
 
-/// Legacy clock mismatches cannot prove exit/reuse on Linux. A present stable
-/// extension is authoritative and can never fall back to epoch matching.
+/// Whether `record` still names the observed process. A record with a Linux identity is
+/// judged by it alone; on Linux a record without one whose start time differs is unknown.
 pub fn identity_status(
     record: ProcessRecord,
     observed: ProcessObservation,
@@ -152,7 +131,8 @@ pub(crate) fn identity_status_with(
         }
     }
 }
-/// Capture a legacy upgrade only after its existing Java/epoch proof succeeds.
+/// `record` with the observed Linux identity added, only when it already matches by its Java
+/// name and start time.
 pub fn verified_record(
     record: ProcessRecord,
     observed: ProcessObservation,
@@ -201,8 +181,8 @@ fn read_linux_identity(pid: u32) -> std::io::Result<ProcessIdentity> {
     parse_linux_identity(pid, &boot, &stat)
         .ok_or_else(|| std::io::Error::other("Invalid Linux process identity"))
 }
-/// The snapshot is bracketed by stable observations: a recycled PID cannot
-/// supply one generation's Java name and another generation's start token.
+/// Reads the identity before and after the snapshot, so a recycled pid cannot give one
+/// process's name and another process's start ticks.
 #[cfg(target_os = "linux")]
 fn observe_bracketed(
     before: std::io::Result<ProcessIdentity>,
@@ -255,7 +235,7 @@ pub fn observe_process_named(pid: u32) -> (ProcessObservation, Option<String>) {
         snapshot,
         || read_linux_identity(pid),
         || {
-            // ENOENT from an unavailable proc mount is not absence proof.
+            // A missing proc mount reads as ENOENT too, which does not prove the process is gone.
             std::fs::read_to_string("/proc/self/stat").is_ok()
                 && matches!(std::fs::metadata(format!("/proc/{pid}")), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
         },
@@ -273,7 +253,7 @@ pub fn observe_process_named(pid: u32) -> (ProcessObservation, Option<String>) {
         .filter(|name| !name.is_empty() && matches!(observed, ProcessObservation::Present { .. }));
     (observed, name)
 }
-/// Called immediately at owned spawn, while the actual child is retained.
+/// Called right after a spawn, while the child handle is still held.
 pub fn capture_process(pid: u32) -> Option<ProcessRecord> {
     capture_observed(pid, observe_process(pid))
 }
@@ -360,7 +340,7 @@ pub async fn remove_process_file_if_matches_strict(
         Some(_) => anyhow::bail!("Process marker changed; replacement ownership retained"),
     }
 }
-/// Exit cleanup is bound to the full captured marker, not a reused bare PID.
+/// Removes the marker only when it still holds `expected`, not just the same pid.
 pub async fn remove_process_file_if_matches(root: &Path, file_name: &str, expected: ProcessRecord) {
     if read_process_file(root, file_name).await.ok().flatten() == Some(expected) {
         remove_pid_file(root, file_name).await;
@@ -389,28 +369,17 @@ pub fn runs_in(pid: u32, folder: &Path) -> Option<bool> {
     }
 }
 
-/// Path to a pidfile given its root directory and file name. Both the
-/// writer (right after spawning the java process) and the reader (on core
-/// startup) must compute this the same way so they always agree on the
-/// location — see each caller's own pidfile-name constant for why the root
-/// it's joined to is chosen the way it is.
+/// Path to a pidfile given its root folder and file name, the same for the writer (right
+/// after the spawn) and the reader (at startup).
 pub fn pid_file_path(root: &Path, file_name: &str) -> PathBuf {
     root.join(file_name)
 }
 
-/// Record `pid` and its `start_time` (seconds since epoch, as reported by
-/// sysinfo right after spawning it) as the current java process for
-/// whatever lives at `root`. The file is two lines, `"{pid}\n{start_time}"`
-/// — the start time is what lets a future reconcile pass prove this pid
-/// still refers to the same process rather than one that reused the number.
-///
-/// Best-effort: a write failure is only logged. Losing the pidfile just
-/// means an unclean exit during this run won't be auto-cleaned up on the
-/// next launch — it must never block or fail the launch itself. If the
-/// caller could not determine a start time at all (the process had already
-/// exited by the time it looked), it must not call this: a pidfile with no
-/// provable identity is worse than no pidfile, since a legacy/unverifiable
-/// entry is always refused rather than acted on anyway.
+/// Records `pid` and its `start_time` (seconds since epoch, from sysinfo right after the
+/// spawn) as the Java process of whatever lives at `root`, as `"{pid}\n{start_time}"`. The
+/// start time tells a later start whether the pid still names the same process.
+/// Best-effort: a write failure is only logged and never fails the launch. A caller with no
+/// start time (the process already exited) does not call this.
 pub async fn write_pid_file(root: &Path, file_name: &str, pid: u32, start_time: u64) {
     let path = pid_file_path(root, file_name);
     let content = format!("{pid}\n{start_time}");
@@ -430,8 +399,8 @@ pub async fn remove_pid_file(root: &Path, file_name: &str) {
     }
 }
 
-/// Ownership transfer requires confirmed removal before publishing a copied
-/// root. Unlike exit cleanup, unexpected unlink errors must abort publication.
+/// Removes the marker before a copied folder is put in place. Unlike exit cleanup, any error
+/// other than a missing file is returned, and the copy must not go ahead.
 pub async fn remove_pid_file_strict(root: &Path, file_name: &str) -> std::io::Result<()> {
     match tokio::fs::remove_file(pid_file_path(root, file_name)).await {
         Ok(()) => Ok(()),
@@ -440,17 +409,9 @@ pub async fn remove_pid_file_strict(root: &Path, file_name: &str) -> std::io::Re
     }
 }
 
-/// Read and parse a pidfile. `Ok(None)` means no pidfile exists — there is
-/// nothing to reconcile for whatever lives at `root`. Any other I/O or parse
-/// failure comes back as `Err` so the caller can log it and fall back to
-/// treating it exactly like "no pidfile"; this must never fail startup.
-///
-/// The inner `Option<u64>` is the recorded start time: `Some` for a current
-/// two-line pidfile, `None` for a legacy single-line (pid-only) pidfile
-/// written before start-time recording existed. A missing second line is
-/// not a parse error — it is exactly how a legacy pidfile is told apart
-/// from a current one, so reconciliation can refuse to verify it instead of
-/// trusting it.
+/// Reads and parses a pidfile. `Ok(None)` means there is none. Any other failure is an `Err`
+/// that the caller logs and treats like no pidfile; it never fails startup. The start time is
+/// `None` for a single-line (pid-only) pidfile from older versions, which is never verified.
 pub async fn read_pid_file(root: &Path, file_name: &str) -> Result<Option<(u32, Option<u64>)>> {
     Ok(read_process_file(root, file_name)
         .await?
@@ -460,78 +421,47 @@ pub async fn read_pid_file(root: &Path, file_name: &str) -> Result<Option<(u32, 
 /// Outcome of reconciling one recorded pid against the live process table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PidReconcileAction {
-    /// No pidfile was present — nothing to do.
+    /// No pidfile was present.
     NoPidFile,
-    /// The recorded pid is dead, or alive but not a java process (the pid
-    /// was reused by something unrelated) — the stale file is removed, but
-    /// nothing is killed.
+    /// The recorded pid is dead, or alive but not a Java process (the pid was reused): the file
+    /// is removed and nothing is killed.
     RemoveStale,
-    /// The recorded pid is alive and looks like java, but its identity
-    /// cannot be proven: either the pidfile is the legacy single-line
-    /// format (no recorded start time to check) or the live process's start
-    /// time does not match the recorded one within tolerance (the pid was
-    /// reused by an unrelated process after this launcher's own JVM
-    /// exited). The file is removed, but the pid is never killed or
-    /// adopted — an unverifiable match is treated exactly like a
-    /// stranger's process.
+    /// The recorded pid is alive and looks like Java, but its identity cannot be proven: a
+    /// single-line pidfile, or a start time that does not match. The file is removed, and the pid
+    /// is never killed or adopted.
     NotOurs,
-    /// The recorded pid is alive, still a java process, and its start time
-    /// matches the one recorded when this launcher spawned it (within
-    /// tolerance): a JVM left over from a session this core did not shut
-    /// down through its own launch task. Acting on it is the caller's
-    /// decision: `InstanceManager` may adopt it. `ServerManager` shows a
-    /// recovered server as running from a previous session and signals it
-    /// only when the user clicks Stop, after verifying it again.
+    /// The recorded pid is alive, still Java, and its start time matches the recorded one: a JVM
+    /// left from a session this core did not shut down. `InstanceManager` may adopt it;
+    /// `ServerManager` shows it as running from a previous session and signals it only when the
+    /// user clicks Stop, after verifying it again.
     StillRunning,
 }
 
-/// A recorded pid's current state in the live process table, as far as
-/// reconciliation needs it: whether it currently looks like a java process,
-/// and when the OS reports it started (seconds since epoch). `None` in
-/// place of this struct (rather than a struct with `is_java: false`) means
-/// the pid is not in the process table at all — see `live_proc`.
+/// A recorded pid's state in the process table: whether it looks like a Java process, and
+/// when it started (seconds since epoch). `None` instead of this struct means the pid is not
+/// in the table (see `live_proc`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveProc {
     pub is_java: bool,
     pub start_time: u64,
 }
 
-/// How far a recorded start time may differ from what the live process
-/// table reports and still count as the same process. Not zero: sysinfo
-/// reports start times in whole seconds, so a process recorded right before
-/// a second boundary and checked again right after can legitimately read
-/// one second later. The extra second of slack absorbs that and ordinary
-/// scheduling jitter without weakening the check against an actual pid
-/// reuse, whose start time differs from the recorded one by however long
-/// the original process ran for — never just a second or two.
+/// How far a recorded start time may differ from the live one and still count as the same
+/// process. sysinfo reports whole seconds, so a check just after a second boundary can read
+/// one later; a reused pid differs by however long the first process ran.
 const START_TIME_TOLERANCE_SECS: u64 = 2;
 
-/// Whether two start times (seconds since epoch) are close enough to count
-/// as the same process, within `START_TIME_TOLERANCE_SECS`. Shared by
-/// `reconcile_pid` (verifying a freshly-read pidfile against the live
-/// process table) and by anything re-checking a pid it already verified
-/// once — an adopted game's Stop button and its liveness poller both need
-/// the exact same tolerance, or a pid reused right after the game the
-/// launcher adopted exits could pass one check and fail the other.
+/// Whether two start times (seconds since epoch) count as the same process, within
+/// `START_TIME_TOLERANCE_SECS`. Everything that verifies a pid uses this one rule.
 pub fn start_times_match(a: u64, b: u64) -> bool {
     a.abs_diff(b) <= START_TIME_TOLERANCE_SECS
 }
 
-/// Decide what a recorded pid represents, given the live process table's
-/// answer for that same pid (`None` if it isn't alive at all). Deliberately
-/// split out from the sysinfo lookup so this branch is unit-testable
-/// without a real process table.
-///
-/// `StillRunning` — the only outcome either caller ever acts on rather than
-/// just cleaning up after — requires all three: a live process sysinfo
-/// confirms currently looks like a JVM, a start time recorded for that pid
-/// (ruling out a legacy pidfile), and that recorded start time matching the
-/// live process's within `START_TIME_TOLERANCE_SECS`. A name mismatch (pid
-/// reused by something that isn't java at all) falls back to `RemoveStale`;
-/// a java-looking live process behind a legacy or start-time-mismatched
-/// pidfile falls back to `NotOurs`. Either way neither the kill nor the
-/// adoption can land on a stranger's process or on a pid this launcher
-/// cannot actually prove it owns.
+/// Decides what a recorded pid stands for, given the live process table's answer for it
+/// (`None` if it is not alive). Kept apart from the sysinfo lookup so it can be unit tested.
+/// `StillRunning` needs a live JVM, a recorded start time and a match within
+/// `START_TIME_TOLERANCE_SECS`. A non-Java process gives `RemoveStale`; a Java process behind
+/// a single-line or mismatched pidfile gives `NotOurs`.
 pub fn reconcile_pid(
     recorded: Option<(u32, Option<u64>)>,
     live: Option<LiveProc>,
@@ -556,10 +486,8 @@ pub fn reconcile_pid(
     }
 }
 
-/// Look up `pid`'s current state in the process table for reconciliation.
-/// `system` must already have been refreshed for this pid (a targeted
-/// `ProcessesToUpdate::Some` refresh) — this only reads back what's already
-/// there. `None` means the pid is not currently alive.
+/// Looks up `pid` in the process table. `system` must already be refreshed for this pid
+/// (a targeted `ProcessesToUpdate::Some` refresh). `None` means the pid is not alive.
 pub fn live_proc(system: &System, pid: u32) -> Option<LiveProc> {
     system.process(Pid::from_u32(pid)).map(|p| LiveProc {
         is_java: p
@@ -571,31 +499,16 @@ pub fn live_proc(system: &System, pid: u32) -> Option<LiveProc> {
     })
 }
 
-/// Whether `pid` is currently alive and its process name contains "java"
-/// (case-insensitive). Same refresh requirement as `live_proc`, which this
-/// is built on.
+/// Whether `pid` is alive and its process name contains "java" (any case). Same refresh
+/// requirement as `live_proc`.
 pub fn is_live_java_process(system: &System, pid: u32) -> bool {
     live_proc(system, pid).map(|p| p.is_java).unwrap_or(false)
 }
 
-/// Whether `pid` is still, right now, the exact process an adopted running
-/// instance was verified against at adoption time: alive, java-looking, and
-/// with a start time matching `expected_start_time`. Same refresh
-/// requirement as `live_proc`.
-///
-/// `expected_start_time` is `None` for a session this core launched itself
-/// (which never re-checks a pid this way — it holds the real child handle
-/// instead) and always fails closed rather than falling back to a bare
-/// liveness check: a caller with nothing to verify against has no basis to
-/// call anything "the same process".
-///
-/// This is what closes the in-session pid-reuse window an adopted game's
-/// Stop button and its liveness poller would otherwise have: adoption
-/// verifies the pid once against its start time, but a poll (or a Stop
-/// click) five seconds later is a fresh OS lookup on a bare pid number —
-/// long enough after the real game exits for the OS to have handed that
-/// number to something else entirely. Re-checking the start time every time,
-/// not just once at adoption, is what keeps that later lookup honest.
+/// Whether `pid` is still the process an adopted instance was verified against: alive,
+/// Java-looking, and started at `expected_start_time`. Same refresh requirement as
+/// `live_proc`. `None` always fails. A Stop click or a liveness poll is a fresh lookup on a
+/// bare pid, so the start time is checked every time, not just at adoption.
 pub fn is_verified_live_java_process(
     system: &System,
     pid: u32,
@@ -609,11 +522,8 @@ pub fn is_verified_live_java_process(
         .unwrap_or(false)
 }
 
-/// The start time (seconds since epoch) `system` currently reports for
-/// `pid`, if it is alive. Same refresh requirement as `live_proc`. Each
-/// writer site calls this immediately after spawning a process, to capture
-/// the start time `write_pid_file` records for a later reconcile pass to
-/// verify against.
+/// The start time (seconds since epoch) `system` reports for `pid`, if it is alive. Same
+/// refresh requirement as `live_proc`. Called right after a spawn, for `write_pid_file`.
 pub fn process_start_time(system: &System, pid: u32) -> Option<u64> {
     system.process(Pid::from_u32(pid)).map(|p| p.start_time())
 }
@@ -678,9 +588,8 @@ mod tests {
     use super::*;
     use sysinfo::ProcessesToUpdate;
 
-    /// Generic test-only pidfile name — the real callers each use their own
-    /// (`.gdl_server.pid` / `.gdl_instance.pid`), exercised by their own
-    /// modules' tests. These tests only exercise the name-agnostic logic.
+    /// A pidfile name for these tests; the real callers use `.gdl_server.pid` and
+    /// `.gdl_instance.pid`.
     const TEST_PID_FILE_NAME: &str = ".gdl_test.pid";
 
     #[tokio::test]
@@ -702,7 +611,7 @@ mod tests {
         assert_eq!(read_pid_file(root, TEST_PID_FILE_NAME).await.unwrap(), None);
         assert!(!pid_file_path(root, TEST_PID_FILE_NAME).exists());
 
-        // Removing an already-gone pidfile is not an error (best-effort).
+        // Removing a pidfile that is already gone is not an error.
         remove_pid_file(root, TEST_PID_FILE_NAME).await;
     }
 
@@ -722,9 +631,8 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_single_line_pidfile_parses_as_pid_with_no_start_time() {
-        // A pidfile written before start-time recording existed has only the
-        // pid line. It must parse as legacy (pid, None), not error — that is
-        // exactly the signal reconciliation uses to refuse to verify it.
+        // A single-line pidfile from older versions parses as (pid, None), not as an error, so it
+        // is never verified.
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         tokio::fs::write(pid_file_path(root, TEST_PID_FILE_NAME), b"4242")
@@ -750,19 +658,14 @@ mod tests {
 
     #[tokio::test]
     async fn write_pid_file_failure_does_not_panic() {
-        // Point at a root whose parent doesn't exist, so the write fails —
-        // this must be swallowed (logged) rather than panicking, since
-        // `write_pid_file` is best-effort and must never block a launch.
+        // A root whose parent does not exist makes the write fail, which is logged, not a panic.
         let bogus_root = std::path::Path::new("/nonexistent/gdl-test-pidfile-root");
         write_pid_file(bogus_root, TEST_PID_FILE_NAME, 123, 1000).await;
     }
 
-    // --- orphan pid reconciliation ---------------------------------------
-
     #[test]
     fn reconcile_pid_decisions() {
-        // No pidfile at all: nothing to do, regardless of what the live
-        // process table would have said.
+        // No pidfile: nothing to do, whatever the process table says.
         assert_eq!(reconcile_pid(None, None), PidReconcileAction::NoPidFile);
         assert_eq!(
             reconcile_pid(
@@ -775,14 +678,13 @@ mod tests {
             PidReconcileAction::NoPidFile
         );
 
-        // A recorded pid that's dead — never kill, just drop the stale file.
+        // A dead pid: the stale file is dropped and nothing is killed.
         assert_eq!(
             reconcile_pid(Some((1234, Some(1000))), None),
             PidReconcileAction::RemoveStale
         );
 
-        // A recorded pid that's alive but not java (reused by something
-        // unrelated) — same: drop the file, never touch the process.
+        // A live pid that is not Java (reused): the file is dropped and the process left alone.
         assert_eq!(
             reconcile_pid(
                 Some((1234, Some(1000))),
@@ -797,7 +699,7 @@ mod tests {
 
     #[test]
     fn reconcile_accepts_matching_start_time_within_tolerance() {
-        // Exactly matching.
+        // The same start time.
         assert_eq!(
             reconcile_pid(
                 Some((1234, Some(1000))),
@@ -834,10 +736,8 @@ mod tests {
 
     #[test]
     fn reconcile_refuses_pid_with_mismatched_start_time() {
-        // Recorded start 1000, live start 5000: a JVM that started at a
-        // wildly different time than what this launcher recorded is not the
-        // process this launcher spawned, however alive and java-looking it
-        // is now.
+        // Recorded start 1000, live start 5000: not the process this launcher spawned, however
+        // alive and Java-looking it is.
         assert_eq!(
             reconcile_pid(
                 Some((1234, Some(1000))),
@@ -874,10 +774,8 @@ mod tests {
 
     #[test]
     fn legacy_pidfile_without_start_time_is_dropped_not_killed() {
-        // A legacy single-line pidfile carries no start time to verify
-        // against. Even though the live pid is alive and looks like java,
-        // its identity cannot be proven, so it must never be killed
-        // (server) or adopted (instance) — only the stale file is dropped.
+        // A single-line pidfile has no start time to verify, so a live Java process behind it is
+        // never killed or adopted; only the file is dropped.
         assert_eq!(
             reconcile_pid(
                 Some((1234, None)),
@@ -892,8 +790,7 @@ mod tests {
 
     #[test]
     fn is_live_java_process_false_for_a_dead_pid() {
-        // A pid this large will not be alive on any real system — this
-        // exercises the "pid not found" branch of `System::process`.
+        // A pid this large is not alive on any real system.
         let dead_pid = u32::MAX - 100;
         let mut system = System::new();
         system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]));
@@ -903,15 +800,12 @@ mod tests {
 
     #[test]
     fn is_live_java_process_false_for_a_live_non_java_pid() {
-        // The test binary itself is alive but is not a java process — this
-        // exercises the name-mismatch branch without spawning anything.
+        // The test binary is alive but not Java.
         let own_pid = std::process::id();
         let mut system = System::new();
         system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
 
-        // Confirm sysinfo actually found the process (proving the `false`
-        // below comes from the name not matching, not from a lookup that
-        // silently failed and would have returned `false` either way).
+        // sysinfo did find the process, so the `false` below comes from the name.
         assert!(
             system.process(Pid::from_u32(own_pid)).is_some(),
             "sysinfo did not find this test's own live process"
@@ -963,9 +857,7 @@ mod tests {
 
     #[test]
     fn is_verified_live_java_process_false_with_no_expected_start_time() {
-        // No start time to verify against (a launched-by-this-core session,
-        // which never calls this at all in practice) must fail closed rather
-        // than degrade to a bare liveness check.
+        // No start time to verify against fails rather than falling back to a liveness check.
         let own_pid = std::process::id();
         let mut system = System::new();
         system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
@@ -989,9 +881,7 @@ mod tests {
     #[test]
     fn is_verified_live_java_process_false_for_a_live_non_java_pid_even_with_a_matching_start_time()
     {
-        // The test binary itself is alive but not java — even a start time
-        // that happens to match must not verify it: `is_java` is checked
-        // independently of the start time, not inferred from it.
+        // The test binary is alive but not Java: even a matching start time does not verify it.
         let own_pid = std::process::id();
         let mut system = System::new();
         system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
@@ -1006,12 +896,8 @@ mod tests {
 
     #[test]
     fn is_verified_live_java_process_false_for_a_mismatched_start_time() {
-        // The crux of the in-session pid-reuse window this closes: a pid
-        // that is alive and currently java-looking, but whose start time no
-        // longer matches what was recorded when it was first verified — the
-        // exact shape of the OS having handed the number to an unrelated
-        // process since. This must never be treated as still-the-same
-        // process, however java-looking it is right now.
+        // Alive and Java-looking, but its start time no longer matches the recorded one, as when
+        // the OS gave the pid to another process. Never the same process.
         let own_pid = std::process::id();
         let mut system = System::new();
         system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
@@ -1095,8 +981,7 @@ mod tests {
         }
 
         assert_eq!(read_pid_file(root, TEST_PID_FILE_NAME).await.unwrap(), None);
-        // Confirms reconciliation never tried to kill anything here: this
-        // test's own process is still alive to make this assertion at all.
+        // Nothing was killed: this test's own process is still alive.
         assert!(System::new_all().process(Pid::from_u32(own_pid)).is_some());
     }
 }

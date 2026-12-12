@@ -44,8 +44,7 @@ import {
 export interface WorldMapProps {
   instanceId: number
   world: string
-  /** What the view belongs to; the world's folder when not given. A renamed
-   *  world passes the same value, so its view stays. */
+  /** Key for the view; defaults to the folder. Kept across a rename. */
   viewOf?: string
   map: FEWorldMap
   dimension: string
@@ -54,16 +53,14 @@ export interface WorldMapProps {
   onFill: (_filled: boolean) => void
 }
 
-/** A wheel turn of this many pixels zooms by `WHEEL_FACTOR`; smaller and
- *  larger turns zoom in proportion, so a trackpad and a mouse feel alike. */
+/** Zoom per `WHEEL_NOTCH` pixels, proportional so trackpads and mice match. */
 const WHEEL_FACTOR = 1.25
 const WHEEL_NOTCH = 100
 const WHEEL_LINE_PIXELS = 40
 const WHEEL_PAGE_PIXELS = 800
 /** A press that moves less than this is a click, not a drag. */
 const DRAG_THRESHOLD = 3
-/** Pieces asked of the core at once; the desktop's other calls share the
- *  same few connections. */
+/** Pieces requested at once; the app's other calls share few connections. */
 const MAX_LOADING = 4
 
 const DIMENSION_NAMES: Record<string, NamespacedTranslationKey> = {
@@ -72,8 +69,7 @@ const DIMENSION_NAMES: Record<string, NamespacedTranslationKey> = {
   "minecraft:the_end": "content:_trn_worlds.map.end"
 }
 
-/** One piece asked of the core. The same object stays while its address
- *  does, so the list can change without making its images again. */
+/** Kept while its URL is, so the list can change without new images. */
 interface Asked {
   url: string
   scale: number
@@ -81,8 +77,7 @@ interface Asked {
   z: number
 }
 
-/** A dimension refetched with the same revision and regions is the same:
- *  nothing is asked again and the view stays. */
+/** Same revision and regions: nothing is refetched and the view stays. */
 const sameDimension = (
   a: FEMapDimension | undefined,
   b: FEMapDimension | undefined
@@ -100,8 +95,7 @@ const sameDimension = (
         r.revision === b.regions[i].revision
     ))
 
-// The sheen moves by transform, which the compositor animates without
-// repainting the placeholder.
+// Animated by transform, so the placeholder is not repainted.
 const SHEEN_STYLE = `
 .world-map-loading {
   overflow: hidden;
@@ -142,8 +136,7 @@ const SHEEN_STYLE = `
 
 type Settled = "loaded" | "failed"
 
-/** What is drawn: the pieces of the shown scale, and the loaded pieces of
- *  the scale before that stay beneath them until they are covered. */
+/** The shown scale's pieces, over the previous scale's loaded ones until covered. */
 interface Layout {
   key: string
   scale: number | null
@@ -165,9 +158,10 @@ const overlaps = (a: Asked, b: Asked) => {
 const sameSet = (a: Set<string>, b: Set<string>) =>
   a.size === b.size && [...a].every((v) => b.has(v))
 
-/** One piece's image. A detached image still loads: on removal its address
- *  is taken away, so the browser drops the request and the core stops
- *  painting it, and what the browser reports for that is ignored. */
+/**
+ * A detached image still loads, so removal clears its URL: the browser drops
+ * the request and the core stops painting it. Errors from that are ignored.
+ */
 const PieceImage = (props: {
   url: string
   style: JSX.CSSProperties
@@ -227,9 +221,8 @@ const WorldMap = (props: WorldMapProps) => {
     max: MAX_ZOOM
   }))
 
-  // Another world or dimension starts over. Everything below derives from
-  // this key in the same update, so no piece is ever asked for the new world
-  // at the old view.
+  // Another world or dimension starts over. Everything derives from this key,
+  // so no piece is requested for the new world at the old view.
   const viewKey = createMemo(() =>
     JSON.stringify([props.viewOf ?? props.world, props.dimension])
   )
@@ -242,8 +235,7 @@ const WorldMap = (props: WorldMapProps) => {
       return { centerX: start.x + 0.5, centerZ: start.z + 0.5, zoom: 1 }
     return fitAll(shown()?.regions ?? [], size().width, size().height)
   }
-  /** The view the map opens on; a new object on every start over. A panel
-   *  hidden for a while keeps its view. */
+  /** A new object on every start over; a hidden panel keeps its view. */
   const opening = createMemo<{ key: string; view: View } | null>((prev) => {
     const key = viewKey()
     if (prev?.key === key) return prev
@@ -264,7 +256,7 @@ const WorldMap = (props: WorldMapProps) => {
     if (from) setMoved({ from, view: v })
   }
 
-  // What answered, per start: back on a world, what failed is asked again.
+  // Load results per start: returning to a world retries failed pieces.
   const settled = createMemo(() => {
     viewKey()
     return createStore<Record<string, Settled>>({})
@@ -279,8 +271,6 @@ const WorldMap = (props: WorldMapProps) => {
       if (!v || !dimension) return { key, scale: null, current: [], under: [] }
       const { width, height } = size()
       const same = prev.key === key
-      // The same object stays while its address does, so the lists can
-      // change without making its image again.
       const known = new Map<string, Asked>()
       if (same)
         for (const p of [...prev.current, ...prev.under]) known.set(p.url, p)
@@ -307,8 +297,7 @@ const WorldMap = (props: WorldMapProps) => {
         if (prev.scale === scale) under = prev.under
         else {
           const loaded = prev.current.filter((p) => state[p.url] === "loaded")
-          // Crossing again before anything of the last scale loaded keeps
-          // what was beneath it: never more than two scales at once.
+          // Never more than two scales at once.
           under = loaded.length > 0 ? loaded : prev.under
         }
       }
@@ -328,7 +317,7 @@ const WorldMap = (props: WorldMapProps) => {
       return {
         key,
         scale,
-        // An empty or failed piece is not asked again under the same address.
+        // A failed piece is not requested again under the same URL.
         current: list.filter((p) => state[p.url] !== "failed"),
         under
       }
@@ -336,8 +325,8 @@ const WorldMap = (props: WorldMapProps) => {
     { key: "", scale: null, current: [], under: [] }
   )
 
-  // A piece keeps its slot while it loads and is on screen; a free slot goes
-  // to the waiting piece nearest the centre of the view as it is now.
+  // A piece keeps its slot while loading and on screen; free slots go to the
+  // waiting piece nearest the view's centre.
   const loading = createMemo<Set<string>>(
     (prev) => {
       const [state] = settled()
@@ -377,7 +366,7 @@ const WorldMap = (props: WorldMapProps) => {
     if (!v) return { display: "none" } satisfies JSX.CSSProperties
     const piecePixel = v.zoom * 2 ** scaleFor(v.zoom)
     return {
-      // Blocks stay crisp when enlarged, and smooth when shrunk.
+      // Crisp blocks when enlarged, smooth when shrunk.
       "image-rendering": piecePixel >= 1 ? "pixelated" : "auto"
     } satisfies JSX.CSSProperties
   }
@@ -397,7 +386,7 @@ const WorldMap = (props: WorldMapProps) => {
   let lastClient = { x: 0, y: 0 }
   const [dragging, setDragging] = createSignal(false)
 
-  // Drags and zooms are gathered and applied once per animation frame.
+  // Drags and zooms are applied once per animation frame.
   let frame: number | undefined
   let draggedTo: View | null = null
   let zoomFactor = 1
@@ -411,7 +400,7 @@ const WorldMap = (props: WorldMapProps) => {
       const { width, height } = size()
       v = zoomAround(v, zoomFactor, zoomAt.x, zoomAt.y, width, height, limits())
       zoomFactor = 1
-      // A drag goes on from the zoomed view.
+      // Continue the drag from the zoomed view.
       if (press) press = { ...press, ...lastClient, start: v }
     }
     setView(v)
@@ -447,7 +436,7 @@ const WorldMap = (props: WorldMapProps) => {
   const onPointerMove = (e: PointerEvent) => {
     setPointerAt(local(e))
     if (press?.id !== e.pointerId) return
-    // The release happened where this element could not hear it.
+    // Released outside this element.
     if (e.buttons === 0) return endDrag()
     lastClient = { x: e.clientX, y: e.clientY }
     const dx = e.clientX - press.x
@@ -477,7 +466,6 @@ const WorldMap = (props: WorldMapProps) => {
   }
 
   onMount(() => {
-    // Not passive: the wheel zooms the map instead of scrolling the page.
     root.addEventListener("wheel", onWheel, { passive: false })
     onCleanup(() => root.removeEventListener("wheel", onWheel))
     onCleanup(() => {
@@ -503,7 +491,6 @@ const WorldMap = (props: WorldMapProps) => {
   const dimensionName = (id: string) =>
     DIMENSION_NAMES[id] ? t(DIMENSION_NAMES[id]) : id
 
-  /** Controls over the map take their own presses. */
   const keepPress = (e: Event) => e.stopPropagation()
 
   const Marker = (marker: {
@@ -571,8 +558,7 @@ const WorldMap = (props: WorldMapProps) => {
     >
       <style>{SHEEN_STYLE}</style>
       <div class="world-map-layer absolute inset-0" style={layerStyle()}>
-        {/* Placeholders lie lowest, so the pieces of the last scale stay
-            seen above them until the new pieces cover them. */}
+        {/* Placeholders are lowest so the previous scale stays visible above them. */}
         <For each={waiting()}>
           {(piece) => (
             <div

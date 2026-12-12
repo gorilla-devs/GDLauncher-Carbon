@@ -2,7 +2,7 @@ use super::*;
 use std::time::Duration;
 use tokio::sync::oneshot;
 
-// Inert owned-loopback GET fixture. No inherited endpoint, credential, or external URL.
+// GET fixture on a loopback listener owned by the test; no external URL.
 async fn held_response(
     response: &'static str,
 ) -> (
@@ -97,7 +97,7 @@ async fn batch_failure_stops_held_worker() {
     bad_release.send(()).unwrap();
     assert!(owner.await.unwrap().is_err());
     bad_fixture.await.unwrap();
-    // All worker progress senders must be gone before the owner reports failure.
+    // Every worker's progress sender must be dropped before the batch reports failure.
     let settled = rx.has_changed().is_err();
     release.send(()).unwrap();
     fixture.await.unwrap();
@@ -136,7 +136,7 @@ async fn independent_owner_revalidates() {
         options(CancellationToken::new()),
     ));
     arrived.await.unwrap();
-    // B validates only: this benign ownership test never gives B a writable partial.
+    // B only validates, so it never gets a writable partial.
     let b_file = verified("http://127.0.0.1:1/never-requested".into(), &path);
     let mut b_opts = options(CancellationToken::new());
     b_opts.only_validate = true;
@@ -450,8 +450,8 @@ async fn closed_publication_cannot_commit() {
 #[tokio::test]
 async fn inconsistent_416_cannot_publish() {
     // Either answer to the ranged request earns one fresh request, and a server
-    // that refuses that one too still publishes nothing. The leftover that drew
-    // the refused range is gone, so the next attempt cannot repeat it.
+    // that refuses that one too still writes nothing. The leftover that drew the
+    // refused range is removed, so the next attempt cannot repeat it.
     for total in ["5", "4"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("file.txt");
@@ -676,9 +676,8 @@ async fn resume_copies_legacy_and_private_inodes() {
             );
         }
         drop(earlier_handle);
-        // Published from the copy, the original is spent and goes, as 2.0.40
-        // consumed its partial. A writer it might still have would only ever
-        // reach the unlinked inode, never the published file.
+        // Published from the copy, so the original is spent and removed. A writer
+        // it might still have only reaches the unlinked file, never the published one.
         assert!(!original.exists(), "spent leftover kept");
     }
 }
@@ -788,7 +787,7 @@ async fn failed_publication_does_not_accumulate_copies() {
         .await
         .unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"test");
-    // Failed publications kept it for the next try; the successful one spends it.
+    // Failed renames kept it for the next try; the successful one spends it.
     assert!(!original.exists(), "spent leftover kept");
     assert!(private_partials(dir.path()).is_empty());
 }
@@ -998,9 +997,8 @@ async fn fresh_and_resumed_success_consume_new_partial() {
 }
 
 /// Some Windows volumes (RAM disks, drives the Mount Manager does not map)
-/// cannot report a final path. The gate key is only a contention
-/// optimization, so a download there goes ahead under the lexical path, and
-/// two downloads of that path still share one gate.
+/// cannot report a final path. A download there goes ahead under the lexical
+/// path, and two downloads of that path still share one gate.
 #[cfg(unix)]
 #[tokio::test]
 async fn destination_gate_keys_a_path_it_cannot_resolve_lexically() {
@@ -1084,9 +1082,8 @@ fn leftovers_in(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// A connection that drops in the middle of a file used to fail the whole
-/// batch and throw the received bytes away. The transfer now carries on from
-/// the bytes it has, asking the server only for the rest.
+/// A connection that drops midway through a file resumes from the bytes
+/// received, asking the server only for the rest.
 #[tokio::test]
 async fn a_transfer_cut_midway_carries_on_from_the_bytes_it_has() {
     let dir = tempfile::tempdir().unwrap();
@@ -1151,8 +1148,8 @@ async fn a_transfer_that_keeps_being_cut_is_given_up() {
     assert_eq!(leftovers_in(dir.path()), Vec::<String>::new());
 }
 
-/// A try that brought a good part of the file counts as the line working
-/// again: a large file on a line that drops now and then still arrives.
+/// A try that brings a good part of the file resets the count, so a large
+/// file on a line that drops now and then still arrives.
 #[tokio::test]
 async fn a_cut_transfer_that_keeps_getting_further_is_not_given_up() {
     const PIECE: usize = 1024 * 1024;
@@ -1173,9 +1170,9 @@ async fn a_cut_transfer_that_keeps_getting_further_is_not_given_up() {
     assert!(std::fs::read(&path).unwrap() == body);
 }
 
-/// A connection that ends before any of the file arrived is not tried
-/// again here: the request itself is already retried by the client, and
-/// being offline must not take longer to report.
+/// A connection that ends before any byte arrived is not tried again here:
+/// the client already retries the request, and being offline must not take
+/// longer to report.
 #[tokio::test]
 async fn a_transfer_cut_before_any_data_is_not_tried_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -1225,9 +1222,8 @@ async fn cancelling_ends_the_wait_before_the_next_try() {
 }
 
 /// Some virus scanners and backup agents open each new file for a moment
-/// without delete sharing, which refuses its rename on Windows. The last
-/// step of a download waits that out, letting other downloads publish
-/// meanwhile, and a refusal that lasts fails as before.
+/// without delete sharing, which refuses its rename on Windows. The download
+/// waits that out while other downloads publish, and a refusal that lasts fails.
 #[tokio::test]
 async fn a_download_waits_out_a_scanner_holding_its_new_file() {
     let dir = tempfile::tempdir().unwrap();

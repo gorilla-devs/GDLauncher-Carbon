@@ -22,9 +22,8 @@ export interface ConfirmServerDeletionData {
 }
 
 /**
- * Confirms deleting one server. It says what the instance dialog cannot:
- * the world goes with the folder, where the folder goes, and that a running
- * server is stopped first.
+ * Confirms deleting one server: the world goes with the folder, where the
+ * folder goes, and that a running server is stopped first.
  */
 const ConfirmServerDeletion = (props: ModalProps) => {
   const [t] = useTransContext()

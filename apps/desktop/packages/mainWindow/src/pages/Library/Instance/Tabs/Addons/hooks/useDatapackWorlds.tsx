@@ -21,9 +21,8 @@ export const copiesToWorld = (row: Mod) =>
   row.addon_type === "datapacks" && row.filename.toLowerCase().endsWith(".zip")
 
 /**
- * The instance's worlds as the Addons tab's data pack rows use them: which
- * worlds hold a copy of a row's project, adding a row to a world, and
- * updating every copy of its project.
+ * World support for the Addons tab's data pack rows: which worlds hold a copy,
+ * adding a row to a world, and updating every copy.
  */
 export const useDatapackWorlds = (options: {
   instanceId: () => number
@@ -35,7 +34,7 @@ export const useDatapackWorlds = (options: {
   const [t] = useTransContext()
   const modalsContext = useModal()
 
-  // A failure only leaves the rows without world names: no toast.
+  // On failure the rows only lack world names: no toast.
   const worlds = rspc.createQuery(() => ({
     queryKey: ["instance.getWorlds", options.instanceId()],
     enabled: options.rows().some((row) => row.addon_type === "datapacks"),
@@ -60,8 +59,7 @@ export const useDatapackWorlds = (options: {
       (world): world is ReadableWorld => world.identity !== null
     )
 
-  /** The worlds holding a copy of the row's project, in the list's order;
-   *  a name two worlds share is followed by the folder. */
+  /** Worlds holding a copy, in list order; shared names get the folder appended. */
   const holders = (row: Mod) => {
     const names = worldNames(worldList())
     return worldList()
@@ -110,7 +108,7 @@ export const useDatapackWorlds = (options: {
         )
         if (isCurrent(id)) void worlds.refetch()
       } catch (error) {
-        // Any other refusal is shown by the global handler.
+        // The global handler shows other refusals.
         const cause = extractErrorCodeCause(error)
         if (replace || cause?.code !== "ALREADY_IN_WORLD") return
         const filenames =

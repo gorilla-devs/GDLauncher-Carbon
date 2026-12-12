@@ -1,17 +1,10 @@
-//! Modrinth pack-origin prover: for an instance's untracked files, proves
-//! ("origin-checks") whether each one was ever shipped by *some* version of
-//! the instance's Modrinth pack — including versions other than the one
-//! currently installed, since a downgrade's "extra" files often came from a
-//! newer version the user previously ran.
+//! Finds which version of an instance's Modrinth pack shipped each of its
+//! untracked files, including versions other than the installed one: the
+//! extra files after a downgrade often came from a newer version.
 //!
-//! [`match_against_index`] is the pure core: given a set of untracked files'
-//! sha512 hashes and one parsed `.mrpack` index (plus its overrides,
-//! separately hashed by the caller), it says which untracked paths that
-//! index proves. Everything else in this module is the impure shell that
-//! feeds it: downloading and parsing candidate `.mrpack` archives — the
-//! installed version first, then every other version newest-published-first
-//! (see [`move_current_version_first`]) — and assembling the results into
-//! [`OriginResults`].
+//! [`match_against_index`] matches hashes against one `.mrpack`; the rest
+//! downloads and parses the candidate archives (installed version first, then
+//! newest first) and collects [`OriginResults`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -42,26 +35,16 @@ use crate::managers::vtask::{TaskState, VisualTask};
 
 use super::OriginVerdict;
 
-/// Ceiling on the total decompressed bytes [`parse_mrpack`] will hash across
-/// *all* of one archive's override entries combined. [`MAX_HASHED_ENTRY_BYTES`]
-/// bounds each entry independently (a decompression-bomb guard — no single
-/// entry can blow up unboundedly); this bounds the sum, which per-entry
-/// budgeting alone doesn't: an archive with many entries each individually
-/// within the per-entry limit could otherwise still cost entries × 64 MiB of
-/// hashing work. This is deliberately generous (1 GiB) and is a stall guard
-/// against a pathological archive with an enormous number of override
-/// entries, not a correctness bound — a real modpack's overrides are nowhere
-/// near this large in aggregate, so hitting it in practice would itself be
-/// a sign of an abusive or corrupt archive, and the entries beyond the cap
-/// are skipped (warned, not hashed) exactly like an individually-oversized
-/// entry already is, rather than blocking the whole origin-check pass.
+/// Cap on the decompressed bytes [`parse_mrpack`] hashes across all of one
+/// archive's override entries. [`MAX_HASHED_ENTRY_BYTES`] bounds each entry;
+/// this bounds the sum. No real pack comes near it: entries past the cap are
+/// skipped with a warning, as an oversized entry is.
 const MAX_TOTAL_HASHED_BYTES: u64 = 1024 * 1024 * 1024;
 
-/// Manager-side cache entry for one instance — see
-/// [`crate::managers::instance::InstanceManager::origin_checks`]. Replaced
-/// wholesale by each completed (or failed-but-partial) run of
-/// [`ManagerRef::check_pack_origin`](super::super::InstanceManager); never
-/// incrementally merged with a previous run's results.
+/// One instance's entry in
+/// [`crate::managers::instance::InstanceManager::origin_checks`]. Each run of
+/// [`ManagerRef::check_pack_origin`](super::super::InstanceManager) replaces
+/// it whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OriginResults {
     pub verdicts: HashMap<String, OriginVerdict>,
@@ -69,17 +52,10 @@ pub struct OriginResults {
     pub context: Option<super::PackProofContext>,
 }
 
-/// Pure matcher: given the untracked files still needing a verdict (path ->
-/// sha512) and one parsed `.mrpack`, returns the subset of paths that
-/// `.mrpack` proves — via either its `modrinth.index.json` `files[]` list or
-/// its (separately hashed by the caller) `overrides/`/`client-overrides/`
-/// entries.
-///
-/// A path matches only when BOTH the path and the sha512 agree; a path that
-/// merely exists in the index/overrides under a different hash is never
-/// matched (that's a different file that happens to share a name — the
-/// untracked file on disk still isn't proven). Every key in the returned set
-/// is guaranteed to be a key of `untracked`.
+/// Returns the paths of `untracked` (path -> sha512) that one `.mrpack`
+/// proves, through its index `files[]` or its override entries (hashed by the
+/// caller). Both path and sha512 must agree: the same name with other bytes
+/// is a different file.
 pub fn match_against_index(
     untracked: &HashMap<String, [u8; 64]>,
     index: &ModpackIndex,
@@ -99,10 +75,8 @@ pub fn match_against_index(
             continue;
         };
 
-        // Decoded byte comparison rather than a string compare: sidesteps
-        // hex case (Modrinth always sends lowercase, but nothing enforces
-        // that) and a malformed hash from the index is simply never a match
-        // rather than a panic.
+        // Compare decoded bytes: hex case doesn't matter, and a malformed hash
+        // is no match rather than a panic.
         let mut file_hash = [0u8; 64];
         if hex::decode_to_slice(&file.hashes.sha512, &mut file_hash).is_ok() && file_hash == hash {
             matched.insert(key);
@@ -121,13 +95,8 @@ pub fn match_against_index(
     matched
 }
 
-/// For every `matched` path: records the verdict `version` proves (see
-/// below) and removes it from `remaining`, so the caller's next iteration
-/// only asks about files that still lack a verdict. Never clobbers an
-/// existing `verdicts` entry for a path — unreachable in the real loop
-/// (a path is removed from `remaining` the moment it's first proven, so it
-/// can never be offered to [`match_against_index`] again), but kept as an
-/// explicit invariant here rather than relying on that staying true forever.
+/// Records the verdict `version` proves for every `matched` path and removes
+/// it from `remaining`. Never overwrites an existing verdict.
 fn record_matches(
     verdicts: &mut HashMap<String, OriginVerdict>,
     remaining: &mut HashMap<String, [u8; 64]>,
@@ -164,10 +133,8 @@ fn finalize_origin_verdicts(
     verdicts
 }
 
-/// Every key in `all_untracked` without an existing `verdicts` entry becomes
-/// [`OriginVerdict::Unknown`] — the exhaustion case: no version (of however
-/// many were actually checked before this run stopped, successfully or not)
-/// proved that file. Never overwrites an existing verdict.
+/// Every key of `all_untracked` without a verdict becomes
+/// [`OriginVerdict::Unknown`]: no version checked in this run proved it.
 fn fill_unmatched_as_unknown(
     verdicts: &mut HashMap<String, OriginVerdict>,
     all_untracked: impl Iterator<Item = String>,
@@ -178,12 +145,8 @@ fn fill_unmatched_as_unknown(
 }
 
 /// The file a version's download should verify against: the entry flagged
-/// `primary`, or the first file when none is flagged. `None` for a version
-/// with an empty `files` list — deliberately not the more obvious
-/// `files.iter().find(|f| f.primary).unwrap_or(&files[0])`, which indexes
-/// `files[0]` unconditionally (`Option::unwrap_or`'s argument is evaluated
-/// eagerly regardless of the `Option` it's called on) and would panic on
-/// exactly the empty-list case this function guards against.
+/// `primary`, or the first file. `None` when `files` is empty
+/// (`unwrap_or(&files[0])` would panic there, as its argument is eager).
 fn primary_file(files: &[VersionFile]) -> Option<&VersionFile> {
     if files.is_empty() {
         return None;
@@ -191,34 +154,18 @@ fn primary_file(files: &[VersionFile]) -> Option<&VersionFile> {
     Some(files.iter().find(|f| f.primary).unwrap_or(&files[0]))
 }
 
-/// Sorts `versions` newest-`date_published`-first, in place. Modrinth's API
-/// is documented to already return versions in this order; this is a
-/// defensive re-sort so the newest-first guarantee
-/// [`run_check_pack_origin`]'s early-exit relies on doesn't silently depend
-/// on that continuing to hold.
+/// Sorts `versions` newest `date_published` first. Modrinth documents this
+/// order, but [`run_check_pack_origin`]'s early exit must not rely on it.
 fn sort_versions_newest_first(versions: &mut [Version]) {
     versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
 }
 
-/// Moves the entry whose id is `current_version_id` (if present) to the
-/// front of `versions`, leaving every other entry in its existing relative
-/// order behind it — call after [`sort_versions_newest_first`], so "every
-/// other entry" is still newest-first; only the current version (which may
-/// sit anywhere in that order, not necessarily first) jumps to the front.
+/// Moves the version `current_version_id` to the front of `versions`, keeping
+/// the rest in order. Call after [`sort_versions_newest_first`].
 ///
-/// This is a correctness fix, not a tie-break preference: [`record_matches`]
-/// permanently claims a path the instant *any* version proves it and removes
-/// it from further consideration (`remaining`), so whichever version is
-/// checked first for a given path wins that claim forever. If a newer
-/// version happened to ship the exact same bytes at the exact same path as
-/// the currently installed version — an unchanged shared mod jar is the
-/// common case — and were checked first, it would permanently label that
-/// path `ShippedIn` an old/other version, even though the file may genuinely
-/// still be required by the *current* install (e.g. packinfo simply failed
-/// to record it). That mislabels a file the user's current install still
-/// needs as safe-to-clean-up leftover cruft. Checking the current version
-/// first guarantees its claim always wins that race, so a file the current
-/// version ships is never mislabeled as belonging only to some other one.
+/// [`record_matches`] lets the first version that proves a path keep it. A
+/// newer version often ships the same jar at the same path, and if checked
+/// first it would label a file the current install needs as a leftover.
 fn move_current_version_first(versions: &mut Vec<Version>, current_version_id: &str) {
     if let Some(pos) = versions.iter().position(|v| v.id == current_version_id) {
         let current = versions.remove(pos);
@@ -234,12 +181,9 @@ fn decode_sha512_hex(hex_str: &str) -> anyhow::Result<[u8; 64]> {
     Ok(buf)
 }
 
-/// Rebuilds a packinfo-style key (`/mods/x.jar`) from a zip entry's path
-/// already stripped of its `overrides/`/`client-overrides/` prefix by the
-/// caller. `None` for anything that isn't a plain run of `Normal` path
-/// components — belt-and-suspenders on top of the `enclosed_name`/
-/// [`secure_path_join`] guards [`parse_mrpack`] already applies before ever
-/// calling this, not the primary defense.
+/// Rebuilds a packinfo-style key (`/mods/x.jar`) from a zip entry path whose
+/// `overrides/` prefix the caller stripped. `None` for anything but plain
+/// `Normal` components ([`parse_mrpack`] has already checked the path).
 fn packinfo_key_from_relative(path: &Path) -> Option<String> {
     let mut parts = Vec::new();
     for component in path.components() {
@@ -254,15 +198,10 @@ fn packinfo_key_from_relative(path: &Path) -> Option<String> {
     Some(format!("/{}", parts.join("/")))
 }
 
-/// Reads all of `reader`, erroring out instead of hashing more than `limit`
-/// bytes. The override-hashing analogue of
-/// [`crate::managers::minecraft::modrinth::copy_bounded`], which guards a
-/// decompression bomb the same way but copies into a [`std::io::Write`] sink
-/// instead of a digest. Returns the number of bytes actually read; unlike
-/// `copy_bounded`'s callers, [`parse_mrpack`] gives every entry the same
-/// fresh `limit` rather than threading a shrinking budget across entries —
-/// this only ever streams through a fixed-size buffer, so nothing is held in
-/// memory proportional to `limit` in the first place.
+/// Hashes all of `reader`, failing instead of hashing more than `limit`
+/// bytes (a decompression-bomb guard like
+/// [`crate::managers::minecraft::modrinth::copy_bounded`]). Returns the bytes
+/// read. Streams through a fixed buffer, so memory does not grow with `limit`.
 fn hash_bounded<R: std::io::Read>(reader: &mut R, limit: u64) -> anyhow::Result<(u64, [u8; 64])> {
     let mut hasher = Sha512::new();
     let mut buf = [0u8; 64 * 1024];
@@ -283,10 +222,8 @@ fn hash_bounded<R: std::io::Read>(reader: &mut R, limit: u64) -> anyhow::Result<
     Ok((total, hasher.finalize().into()))
 }
 
-/// Opens `path` and sha512-hashes its full contents, chunked so the whole
-/// file is never buffered in memory at once — mirrors `disk_scan.rs`'s
-/// `probe_md5`. Used both to hash untracked instance files and to verify (or
-/// decide to reuse) a downloaded `.mrpack`.
+/// sha512 of the file at `path`, read in chunks. Hashes untracked instance
+/// files and checks a downloaded `.mrpack`.
 pub(crate) async fn hash_file_sha512(path: &Path) -> anyhow::Result<[u8; 64]> {
     #[cfg(test)]
     hash_count::record(path);
@@ -328,20 +265,11 @@ pub(crate) mod hash_count {
 }
 
 /// Opens a downloaded `.mrpack`, parses its `modrinth.index.json`, and hashes
-/// every `overrides/`/`client-overrides/` entry into a packinfo-style key ->
-/// sha512 map ([`match_against_index`]'s `override_hashes` input). Blocking
-/// zip work happens on a blocking thread, mirroring
-/// [`crate::managers::minecraft::modrinth::prepare_modpack_from_mrpack`]'s
-/// own archive-opening pattern; it also reuses that same function's
-/// zip-slip defense (the crate-provided `enclosed_name` guard plus
-/// [`secure_path_join`]) even though nothing here is ever written to disk —
-/// a zip-slip path must never even be *hashed* under an attacker-chosen key.
-///
-/// Thin wrapper over [`parse_mrpack_with_budgets`] fixing the per-entry
-/// budget at [`MAX_HASHED_ENTRY_BYTES`] and the archive-wide one at
-/// [`MAX_TOTAL_HASHED_BYTES`] — the split exists only so tests can exercise
-/// both budgets with small injected limits instead of needing real
-/// multi-ten/hundred-megabyte archives to prove them.
+/// every `overrides/` and `client-overrides/` entry into a key -> sha512 map.
+/// Entry paths get the same zip-slip checks as an install (`enclosed_name`
+/// plus [`secure_path_join`]): nothing is written, but no entry may be hashed
+/// under a key it chose. [`parse_mrpack_with_budgets`] takes the limits, so
+/// tests can pass small ones.
 #[cfg(test)]
 async fn parse_mrpack(path: &Path) -> anyhow::Result<(ModpackIndex, HashMap<String, [u8; 64]>)> {
     let (index, hashes, _) =
@@ -349,20 +277,10 @@ async fn parse_mrpack(path: &Path) -> anyhow::Result<(ModpackIndex, HashMap<Stri
     Ok((index, hashes))
 }
 
-/// See [`parse_mrpack`]. `entry_budget` is the fresh [`hash_bounded`] limit
-/// given to *every* override entry independently — not a running total
-/// shared across the archive. `hash_bounded` streams each entry through a
-/// fixed 64 KiB buffer and never holds more than that in memory regardless
-/// of the entry's size, so nothing is gained by shrinking later entries'
-/// allowances to make room for earlier ones; doing so only made a
-/// legitimately large pack (many override files individually well under the
-/// limit, summing past it) silently lose hash coverage for whichever
-/// entries happened to be enumerated last.
-///
-/// `total_budget` is the separate, archive-wide cap on bytes actually
-/// hashed across every entry combined (see [`MAX_TOTAL_HASHED_BYTES`]):
-/// once reached, remaining entries are skipped (warned, not hashed) rather
-/// than continuing to spend unbounded total work on one archive.
+/// See [`parse_mrpack`]. Every override entry gets the full `entry_budget`
+/// on its own (hashing streams, so a shared budget would only drop coverage
+/// of the last entries in a large pack). `total_budget` caps the bytes hashed
+/// across the archive; entries past it are skipped with a warning.
 #[cfg(test)]
 async fn parse_mrpack_with_budgets(
     path: &Path,
@@ -415,10 +333,8 @@ pub(super) async fn parse_mrpack_coverage(
                 if is_symlink_mode(entry.unix_mode()) {
                     continue;
                 }
-                // Defense in depth on top of `enclosed_name` — mirrors the same
-                // double guard `prepare_modpack_from_mrpack` applies before
-                // joining an override path onto a real directory. Nothing is
-                // joined onto a real path here, so any root works as the probe.
+                // Same double guard as `prepare_modpack_from_mrpack`. Nothing is joined
+                // onto a real path, so any root works.
                 if secure_path_join(Path::new("/"), stripped).is_err() {
                     continue;
                 }
@@ -427,15 +343,11 @@ pub(super) async fn parse_mrpack_coverage(
                     continue;
                 };
 
-                // This eligible entry replaces an earlier layer even when its hash
-                // cannot be checked. Never retain evidence for the shadowed bytes.
+                // This entry replaces an earlier layer even when its hash cannot be
+                // checked, so drop the hash of the shadowed bytes.
                 override_hashes.remove(&key);
 
-                // Stall guard, checked before spending any work on this entry:
-                // once the archive-wide total is already at/over budget, every
-                // remaining entry is skipped rather than hashed — see
-                // `MAX_TOTAL_HASHED_BYTES`'s own doc for why this is a separate
-                // concern from the per-entry `entry_budget` above.
+                // Once the archive-wide total is reached, skip every remaining entry.
                 if total_hashed_bytes >= total_budget {
                     complete = false;
                     tracing::warn!(
@@ -467,9 +379,9 @@ pub(super) async fn parse_mrpack_coverage(
     .await
     .context("archive parsing task panicked")?
 }
-/// Required installed ownership is distinct from best-effort origin preview.
-/// Every eligible common/client override is streamed under one actual-byte
-/// budget; any error discards the inventory, including earlier complete hashes.
+/// Hashes every common and client override for the installed record, unlike
+/// the best-effort preview above. All entries share one byte budget, and any
+/// error discards the whole inventory.
 pub(super) async fn parse_mrpack_inventory(
     path: &Path,
     index_budget: u64,
@@ -507,8 +419,8 @@ pub(super) async fn parse_mrpack_inventory(
     }).await.context("installed archive inventory task panicked")?
 }
 
-/// Unlike preview hashing, this never reads past the remaining shared budget.
-/// Exhaustion before verified EOF is an error, not proof of complete coverage.
+/// Never reads past the remaining shared budget. Running out before the end
+/// of the entry is an error, not complete coverage.
 fn read_inventory_bytes<R: std::io::Read>(
     reader: &mut R,
     remaining: &mut u64,
@@ -530,33 +442,13 @@ fn read_inventory_bytes<R: std::io::Read>(
     }
 }
 
-/// Downloads (or reuses an already-correct cached copy of) `file` to `dest`
-/// via `carbon_net::download_multiple`, the same download primitive the rest
-/// of the launcher uses for game/mod/modpack files — **not**
-/// `app.reqwest_client`, which is a small-JSON-API client with a hard 60s
-/// *total* timeout and no size cap (see its own doc comment in
-/// `iridium_client.rs`: "Large file downloads run through a separate client
-/// in carbon_net that intentionally has no overall timeout"). A `.mrpack`
-/// can be tens of megabytes and take longer than 60s on a slow connection;
-/// using the wrong client made large packs time out and silently fall back
-/// to `Unknown` exactly where the checker mattered most.
+/// Downloads `file` to `dest` (or reuses a cached copy that matches) through
+/// `carbon_net`, not `app.reqwest_client`: that client has a 60 s total
+/// timeout, and a `.mrpack` can take longer on a slow connection.
 ///
-/// `carbon_net` also owns the integrity checking here: it
-/// verifies both `file.size` and `file.hashes.sha512` *during* the download
-/// (streaming, not after-the-fact) and only ever renames its `.part` file
-/// into place at `dest` once both check out — so by the time this returns
-/// `Ok`, `dest` is already proven to match the API-declared hash, and a
-/// failed/mismatched attempt never leaves a partial file at `dest` (only a
-/// `.part` sibling, which `carbon_net` itself cleans up on error). It also
-/// skips the network entirely when `dest` already holds a file matching
-/// `file.size`/`file.hashes.sha512` — the "immutable cache" the task brief
-/// describes, keyed by this content-addressed path, needs no extra code
-/// here to get.
-///
-/// Does not clean up `dest` on failure — the caller
-/// ([`download_and_match`]) owns that uniformly, for every failure path
-/// after this point, as defense in depth on top of `carbon_net`'s own
-/// cleanup (see that function's docs).
+/// `carbon_net` checks size and sha512 while downloading and moves the
+/// `.part` file to `dest` only once both match, so `Ok` means `dest` matches
+/// the declared hash. The caller ([`download_and_match`]) removes `dest`.
 async fn download_verified(file: &VersionFile, dest: &Path) -> anyhow::Result<()> {
     let downloadable = carbon_net::Downloadable::new(file.url.clone(), dest)
         .with_checksum(Some(carbon_net::Checksum::Sha512(
@@ -577,12 +469,8 @@ async fn download_verified(file: &VersionFile, dest: &Path) -> anyhow::Result<()
 }
 
 /// Downloads one version's primary file, parses it, and matches it against
-/// `remaining`. The temp path is content-addressed (named after the
-/// *expected* sha512), and is unconditionally removed before this function
-/// returns — on every exit, success or failure, at every step (download,
-/// parse) — so nothing but the verdict map this feeds into ever persists
-/// across versions or runs; see [`download_verified`] for the download
-/// step's own safety properties.
+/// `remaining`. The temp file is named after the expected sha512 and is
+/// removed on every exit, so only the verdicts outlive the call.
 async fn download_and_match(
     temp_root: &Path,
     file: &VersionFile,
@@ -616,15 +504,9 @@ async fn download_and_match(
     ))
 }
 
-/// Writes `verdicts` into the instance's `origin_checks` entry (replacing
-/// whatever was there — each run's result is a fresh snapshot, never merged
-/// with the previous one) and nudges the frontend to re-read the repair
-/// preview, which is where these verdicts actually surface (see
-/// `super::origin_verdict_for`). `args` here is the complete
-/// `RepairPreviewArgs` shape (its only field is `instance`), since a repair
-/// preview query carries both `re_enable_disabled` outcomes in one response
-/// — see `RepairPreview`'s own doc — so there is no other variant this could
-/// miss by filtering on this object.
+/// Replaces the instance's `origin_checks` entry with `verdicts` and asks
+/// the frontend to read the repair preview again, where the verdicts show
+/// (see `super::origin_verdict_for`).
 async fn store_and_invalidate(
     app: &Arc<AppInner>,
     instance_id: InstanceId,
@@ -654,44 +536,10 @@ async fn store_and_invalidate(
     );
 }
 
-/// Background body of [`ManagerRef::check_pack_origin`]; split out to a free
-/// function because it must be `'static` to hand to `tokio::spawn`, which a
-/// borrow-carrying `ManagerRef` can't be — the same reason `export_gdlauncher`
-/// and friends are free functions taking `Arc<AppInner>` rather than manager
-/// methods.
-///
-/// Algorithm: hash every currently-untracked file, then walk the project's
-/// versions — the *currently installed* version first (see
-/// [`move_current_version_first`]), then every other version
-/// newest-published-first — downloading and matching each one's primary file
-/// until either every untracked file has a verdict or the versions run out.
-/// The installed version's matches get [`OriginVerdict::CurrentVersion`];
-/// any other version's get [`OriginVerdict::ShippedIn`]. Checking the
-/// installed version first is load-bearing, not cosmetic: [`record_matches`]
-/// permanently claims a path the instant any version proves it, so if a
-/// newer version were checked first and happened to ship the exact same
-/// bytes at the exact same path, it would permanently win a claim that
-/// should have gone to the installed version instead. Whatever is left
-/// unmatched when the loop ends — for any reason, including the one
-/// fatal-error path below — becomes [`OriginVerdict::Unknown`].
-///
-/// Errors: a failure to download/verify/parse *one* version's archive is
-/// logged and that version is skipped, never fatal to the run (matches never
-/// found there might still be found in an older or newer version). The one
-/// fatal error is the versions-list request itself failing, since without it
-/// there is nothing left to check against at all; even then, whatever
-/// verdicts exist so far (hashed-but-unchecked untracked files, finalized to
-/// `Unknown`) are still stored before the task is marked failed.
-///
-/// Cancellation: nothing currently aborts this task's `JoinHandle` — there is
-/// no "cancel" affordance wired up for it, only the ordinary "drop a
-/// finished/failed task from the list" flow every [`VisualTask`] already has
-/// (see its `Drop` impl and [`VisualTask::fail`]). If the *process* exits
-/// mid-run, whatever this run had matched so far is simply lost: results are
-/// written to `origin_checks` exactly once, at the very end (success, or the
-/// fatal-error path) — never incrementally per version — and any in-flight
-/// temp archive is swept on next startup by
-/// [`carbon_rt_path::RuntimePath::get_temp`]'s `cleanup_all`.
+/// Background body of [`ManagerRef::check_pack_origin`]. Hashes every
+/// untracked file and walks the project's versions, installed one first,
+/// until each file has a verdict; unreadable versions are skipped and what
+/// stays unmatched is [`OriginVerdict::Unknown`].
 async fn run_check_pack_origin(
     app: Arc<AppInner>,
     task: VisualTask,
@@ -706,9 +554,8 @@ async fn run_check_pack_origin(
     let data_path = instance_path.get_data_path();
 
     let packinfo = match super::packinfo::Installed::read(&instance_root).await {
-        // No recorded packinfo at all, or a damaged one: nothing to compare
-        // against, so there is nothing untracked to prove — mirrors
-        // `repair_preview`'s own "no packinfo -> nothing to report" handling.
+        // No record, or a damaged one: nothing to compare against, so nothing
+        // counts as untracked.
         Ok(installed) => installed.usable().unwrap_or(super::packinfo::PackInfo {
             files: HashMap::new(),
         }),
@@ -725,18 +572,9 @@ async fn run_check_pack_origin(
         .filter(|(key, _)| !packinfo.files.contains_key(key.as_str()))
         .collect();
 
-    // Hashed concurrently (bounded to 8 in flight at once, the same idiom
-    // `disk_scan.rs` uses for its own per-file probes) rather than one file
-    // at a time — an instance can have hundreds of untracked files, each a
-    // full sha512 over its own bytes, and this loop was previously the sum
-    // of every one of those I/O-bound hashes done in strict sequence. Order
-    // doesn't matter here: `untracked` is a `HashMap`, and every downstream
-    // consumer (`fill_unmatched_as_unknown`, `record_matches`,
-    // `match_against_index`) only ever reads it by key or iterates it
-    // unordered, never relies on hashing/insertion order. Futures are built
-    // via an explicit loop into a `Vec` first, not `raw_untracked.iter().map(..)`
-    // — a closure returning `async move` there fails to type-check under
-    // the higher-ranked lifetime `stream::iter`'s `Iterator` bound requires.
+    // Up to 8 hashes at once; order doesn't matter, as every reader goes by
+    // key. The futures are collected in a loop first: a closure returning
+    // `async move` doesn't type-check under `stream::iter`'s lifetime bound.
     let mut hash_futures = Vec::with_capacity(raw_untracked.len());
     for (key, path) in &raw_untracked {
         hash_futures.push(async move { (key, hash_file_sha512(path).await) });
@@ -769,9 +607,8 @@ async fn run_check_pack_origin(
             .modrinth
             .get_project_versions(ProjectVersionsFilters {
                 project_id: ProjectID(project_id),
-                // Deliberately unfiltered: a downgrade's untracked leftovers
-                // can come from a version that targeted a different
-                // Minecraft version or loader than the instance's current one.
+                // Unfiltered: a downgrade's leftovers can come from a version made for
+                // another Minecraft version or loader.
                 game_versions: None,
                 loaders: None,
                 offset: None,
@@ -783,10 +620,8 @@ async fn run_check_pack_origin(
             Ok(response) => {
                 let mut versions = response.0;
                 sort_versions_newest_first(&mut versions);
-                // Must run after the sort: pulls the installed version to the
-                // front so it always wins a claim race against a newer
-                // version shipping the same bytes at the same path — see
-                // `move_current_version_first`'s own docs.
+                // After the sort: the installed version must claim shared files first
+                // (see `move_current_version_first`).
                 move_current_version_first(&mut versions, &current_version_id);
 
                 let subtask = task.subtask(Translation::InstanceTaskCheckPackOriginVersions);
@@ -870,20 +705,13 @@ async fn run_check_pack_origin(
 }
 
 impl ManagerRef<'_, InstanceManager> {
-    /// Kicks off a background [`VisualTask`] that, for every currently
-    /// untracked file in `instance_id`'s data directory, tries to prove it
-    /// was shipped by *some* published version of the instance's Modrinth
-    /// pack — not just the version currently installed, since the files a
-    /// downgrade leaves behind usually came from a *newer* version the user
-    /// previously ran. See [`run_check_pack_origin`] for the algorithm and
-    /// [`InstanceManager::origin_checks`] for where results land; that
-    /// stored [`OriginResults`] is what `repair_preview`'s
-    /// `origin_verdict_for` reads.
+    /// Starts a background [`VisualTask`] that tries to prove, for every
+    /// untracked file of `instance_id`, which published version of its Modrinth
+    /// pack shipped it (see [`run_check_pack_origin`]). Results land in
+    /// [`InstanceManager::origin_checks`], which `origin_verdict_for` reads.
     ///
-    /// Only Modrinth packs can be checked — CurseForge exposes no
-    /// equivalent "every published version of this project" listing this
-    /// checker could walk — so a CurseForge-modpack instance is refused
-    /// outright, before any task is even created.
+    /// CurseForge lists no project's versions this way, so a CurseForge pack is
+    /// refused before a task is created.
     pub async fn check_pack_origin(self, instance_id: InstanceId) -> anyhow::Result<VisualTaskId> {
         let instances = self.instances.read().await;
         let instance = instances
@@ -1030,9 +858,7 @@ mod tests {
 
     #[test]
     fn index_entries_absent_from_untracked_are_ignored() {
-        // Sanity: the index having extra files nobody asked about must never
-        // panic or otherwise misbehave, and must never appear in the result
-        // (the result is always a subset of `untracked`'s keys).
+        // Index files nobody asked about never appear in the result.
         let untracked = HashMap::from([("/mods/a.jar".to_string(), sha(1))]);
         let index = index_with_files(vec![("mods/a.jar", sha(1)), ("mods/b.jar", sha(9))]);
 
@@ -1062,7 +888,7 @@ mod tests {
         );
     }
 
-    // --- test builders for `Version`/`VersionFile` -------------------------
+    // Builders for `Version` and `VersionFile`.
 
     fn test_version(id: &str, date_published: &str, files: Vec<VersionFile>) -> Version {
         Version {
@@ -1102,7 +928,7 @@ mod tests {
         }
     }
 
-    // --- record_matches -----------------------------------------------------
+    // record_matches
 
     #[test]
     fn record_matches_assigns_current_version_verdict_when_version_is_current() {
@@ -1164,7 +990,7 @@ mod tests {
         );
     }
 
-    // --- fill_unmatched_as_unknown ------------------------------------------
+    // fill_unmatched_as_unknown
 
     #[test]
     fn fill_unmatched_as_unknown_only_fills_missing_keys() {
@@ -1184,7 +1010,7 @@ mod tests {
         assert_eq!(verdicts.get("/mods/b.jar"), Some(&OriginVerdict::Unknown));
     }
 
-    // --- primary_file ---------------------------------------------------------
+    // primary_file
 
     #[test]
     fn primary_file_prefers_the_flagged_entry() {
@@ -1206,12 +1032,10 @@ mod tests {
 
     #[test]
     fn primary_file_is_none_for_an_empty_file_list() {
-        // Regression test: a naive `files.iter().find(|f| f.primary).unwrap_or(&files[0])`
-        // indexes `files[0]` unconditionally and panics here.
         assert!(primary_file(&[]).is_none());
     }
 
-    // --- sort_versions_newest_first ------------------------------------------
+    // sort_versions_newest_first
 
     #[test]
     fn sorts_versions_newest_first_even_when_input_is_out_of_order() {
@@ -1244,7 +1068,7 @@ mod tests {
         );
     }
 
-    // --- move_current_version_first -----------------------------------------
+    // move_current_version_first
 
     #[test]
     fn move_current_version_first_pulls_it_from_the_middle_to_the_front() {
@@ -1281,8 +1105,7 @@ mod tests {
 
     #[test]
     fn move_current_version_first_leaves_order_untouched_when_current_is_absent() {
-        // e.g. the installed version was unpublished/deleted since install —
-        // nothing to promote, and the list must be left exactly as sorted.
+        // The installed version is no longer published: the list stays as sorted.
         let mut versions = vec![
             test_version("newest", "2024-06-01T00:00:00Z", vec![]),
             test_version("old", "2024-01-01T00:00:00Z", vec![]),
@@ -1296,14 +1119,8 @@ mod tests {
         );
     }
 
-    // --- regression: verdict precedence when versions overlap ---------------
-    //
-    // Simulates `run_check_pack_origin`'s own claim loop (sort, reorder,
-    // then per-version match+record against a shrinking `remaining` set)
-    // without touching the network: each "version's archive" is stood in for
-    // by a hand-built `ModpackIndex`, fed through the real, pure
-    // `match_against_index` + `record_matches` in the same order the real
-    // loop would visit them.
+    // Verdict precedence when versions overlap: runs the claim loop of
+    // `run_check_pack_origin` with hand-built indexes instead of downloads.
 
     #[test]
     fn current_version_claims_a_file_a_newer_version_also_ships_unchanged() {
@@ -1320,9 +1137,7 @@ mod tests {
             "sanity: the fix must put the installed version first, not the newer one"
         );
 
-        // Both versions' real archives would ship the exact same file at the
-        // exact same path with the exact same bytes — the scenario that
-        // exposes the bug (an unchanged shared mod jar across versions).
+        // Both versions ship the same file at the same path with the same bytes.
         let shared_index = index_with_files(vec![("mods/common.jar", sha(1))]);
 
         let mut verdicts = HashMap::new();
@@ -1348,10 +1163,8 @@ mod tests {
 
     #[test]
     fn newest_first_alone_without_reordering_loses_the_claim_to_a_newer_version() {
-        // Same setup as the regression test above, but skipping
-        // `move_current_version_first` — pinning down exactly what the bug
-        // looked like before the fix, so a future refactor can't silently
-        // resurrect it without this test catching it.
+        // The same setup without `move_current_version_first`: the newer version
+        // takes the file.
         let untracked = HashMap::from([("/mods/common.jar".to_string(), sha(1))]);
 
         let mut versions = vec![
@@ -1359,7 +1172,7 @@ mod tests {
             test_version("current", "2024-01-01T00:00:00Z", vec![]),
         ];
         sort_versions_newest_first(&mut versions);
-        // Deliberately no `move_current_version_first` call here.
+        // No `move_current_version_first` call here.
 
         let shared_index = index_with_files(vec![("mods/common.jar", sha(1))]);
 
@@ -1385,7 +1198,7 @@ mod tests {
         );
     }
 
-    // --- decode_sha512_hex ----------------------------------------------------
+    // decode_sha512_hex
 
     #[test]
     fn decode_sha512_hex_round_trips_a_valid_hash() {
@@ -1404,7 +1217,7 @@ mod tests {
         assert!(decode_sha512_hex(&"z".repeat(128)).is_err());
     }
 
-    // --- packinfo_key_from_relative -------------------------------------------
+    // packinfo_key_from_relative
 
     #[test]
     fn packinfo_key_from_relative_builds_a_leading_slash_key() {
@@ -1429,14 +1242,12 @@ mod tests {
 
     #[test]
     fn packinfo_key_from_relative_rejects_a_parent_dir_component() {
-        // Defense in depth: the real caller never reaches this with a `..`
-        // component (secure_path_join already rejected it), but this must
-        // still refuse to build a key from one rather than silently letting
-        // it through.
+        // The caller never passes a `..` (secure_path_join rejects it), but this
+        // refuses one too.
         assert_eq!(packinfo_key_from_relative(Path::new("../etc/passwd")), None);
     }
 
-    // --- hash_bounded -----------------------------------------------------
+    // hash_bounded
 
     #[test]
     fn hash_bounded_hashes_data_within_the_limit() {
@@ -1460,7 +1271,7 @@ mod tests {
         assert_eq!(hash.as_slice(), Sha512::digest(&data).as_slice());
     }
 
-    // --- hash_file_sha512 (local filesystem only, no network) --------------
+    // hash_file_sha512
 
     #[tokio::test]
     async fn hash_file_sha512_matches_a_known_digest() {
@@ -1483,7 +1294,7 @@ mod tests {
         );
     }
 
-    // --- parse_mrpack (synthetic local archive, no network) -----------------
+    // parse_mrpack
 
     #[tokio::test]
     async fn parse_mrpack_extracts_index_and_hashes_overrides_and_client_overrides() {
@@ -1559,25 +1370,12 @@ mod tests {
 
     #[tokio::test]
     async fn parse_mrpack_gives_every_override_entry_its_own_full_budget() {
-        // Real-world shape this pins: three override entries each under
-        // MAX_HASHED_ENTRY_BYTES (64 MiB) individually, but summing to
-        // nearly double it (e.g. three 40 MiB entries in a pack bundling
-        // large resource/shader packs). A budget shared across entries
-        // (subtracting each entry's size from what's left for the next)
-        // would hash the first and reject the second and third as
-        // "oversized" purely because the *running total* crossed the limit —
-        // even though no single entry does. Scaled down to a small
-        // test-only `entry_budget` via `parse_mrpack_with_budgets` rather
-        // than real 40 MiB entries so this stays fast: the archive and
-        // hashing work here are the same code path regardless of the
-        // budget's magnitude. `total_budget` is passed generously large —
-        // the archive-wide aggregate cap is a separate concern, its own
-        // dedicated test below.
+        // Three entries, each under the entry budget and together well past it:
+        // each one is hashed. `total_budget` is large here; the archive cap has its
+        // own test below.
         use std::io::Write as _;
 
         const ENTRY_BUDGET: u64 = 1000;
-        // Each entry is under ENTRY_BUDGET on its own; three of them sum to
-        // well past it.
         let entry_data = vec![0xABu8; 700];
 
         let dir = tempfile::tempdir().unwrap();
@@ -1633,14 +1431,8 @@ mod tests {
 
     #[tokio::test]
     async fn parse_mrpack_stops_hashing_once_the_aggregate_cap_is_reached() {
-        // The per-entry test above proves each entry gets its own full
-        // budget; this proves the archive-wide total is still bounded
-        // *somewhere* — an unbounded number of individually-small entries
-        // could otherwise cost unbounded total hashing work. Three entries,
-        // each within `ENTRY_BUDGET` on their own, with `TOTAL_BUDGET` set
-        // to allow exactly the first two combined: the first two must be
-        // hashed, the third skipped (warned, not hashed) rather than
-        // rejected as "oversized" — it never reaches `hash_bounded` at all.
+        // Three entries, each within `ENTRY_BUDGET`, with `TOTAL_BUDGET` for the
+        // first two: the third is skipped, not rejected as oversized.
         use std::io::Write as _;
 
         const ENTRY_BUDGET: u64 = 1000;
@@ -1664,10 +1456,8 @@ mod tests {
             )
             .unwrap();
 
-            // Zip entries are enumerated in the order they were written, and
-            // `parse_mrpack_with_budgets` walks the archive by index, so
-            // "a.bin"/"b.bin" land within budget and "c.bin" is the one that
-            // overflows it.
+            // Entries are read in the order written, so "c.bin" is the one past the
+            // budget.
             for name in ["a.bin", "b.bin", "c.bin"] {
                 zip.start_file(
                     format!("overrides/{name}"),
@@ -1775,7 +1565,7 @@ mod effective_origin_tests {
                         "unhashed winning client must invalidate common evidence"
                     );
                 }
-                // Unrelated checked effective content remains useful on incomplete coverage.
+                // Other checked content is still kept when coverage is incomplete.
                 assert!(hashes.contains_key("/keep"));
                 let old = HashMap::from([
                     ("/shared".to_owned(), Sha512::digest(b"bb").into()),

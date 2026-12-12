@@ -41,8 +41,7 @@ declare global {
     adSizeChanged: (
       cb: (event: Electron.IpcRendererEvent, ...args: any[]) => void
     ) => void
-    /** `older` says the user agreed to go back to the older release that
-     *  `olderRelease` named. No check takes one without it. */
+    /** `older`: the user agreed to go back to the release `olderRelease` named. */
     checkForUpdates: (
       releaseChannel: FEReleaseChannel,
       older?: boolean
@@ -82,8 +81,7 @@ declare global {
       platform: string
       arch: string
       supportsAutoUpdate: boolean
-      /** A deb or rpm install: the system asks for an administrator
-       *  password when the update is installed. */
+      /** deb or rpm: installing the update asks for an administrator password. */
       updateAsksForPassword: boolean
       /** A Windows copy unpacked from the ZIP, which nothing updates. */
       portable: boolean
@@ -95,21 +93,20 @@ declare global {
       switchOnly?: boolean,
       // Also move what is in the old folder and is not the launcher's.
       moveUnfamiliar?: boolean,
-      // Move although the drive of the new folder reports too little free space.
+      // Move even if the new folder's drive reports too little space.
       ignoreSpace?: boolean
     ) => Promise<RuntimeRelocationResult>
     // What a switch to this folder would open, and what a move would leave.
     describeRuntimePathChange: (newPath: string) => Promise<RuntimePathChange>
-    // What a move left in the old folder, on every start from the new one until dismissed.
+    // What a move left in the old folder; shown on every start until dismissed.
     takeRuntimeMoveNotice: () => Promise<RuntimeMoveNotice | null>
-    // The user acknowledged that notice.
     dismissRuntimeMoveNotice: () => Promise<void>
-    // The data folder this start could not open, and the default one it uses instead.
+    // The data folder this start could not open, and the default used instead.
     getUnavailableRuntimePath: () => Promise<{
       folder: string
       current: string
     } | null>
-    // Keeps that default folder: later starts open it without asking.
+    // Keeps the default folder for later starts.
     keepDefaultRuntimePath: () => Promise<void>
     changeRuntimePathProgress: (
       cb: (event: Electron.IpcRendererEvent, ...args: any[]) => void
@@ -126,13 +123,14 @@ declare global {
         installs: boolean
       }) => void
     ) => () => void
-    /** What a restart or an update install would stop, for the question
-     *  asked before either. Nothing when the close warning is switched off. */
+    /** What a restart or update install would stop. Nothing when the close warning is off. */
     shutdownStops: () => Promise<{ servers: boolean; installs: boolean }>
     /** Resolves "kept" when the user chose to keep GDLauncher open. */
     relaunch: () => Promise<{ status: "kept" | "relaunching" } | undefined>
-    /** The background service stopped by itself; nothing works until a
-     *  restart. `coreExit` answers for a page loaded after it happened. */
+    /**
+     * The background service stopped; nothing works until a restart.
+     * `coreExit` covers a page loaded afterwards.
+     */
     onCoreExited: (
       cb: (exit: { code: number | null; signal: string | null }) => void
     ) => () => void
@@ -147,7 +145,7 @@ declare global {
       id: number,
       choice: "wait" | "force" | "keep"
     ) => void
-    /** Prompt `id` is on screen; main asks natively if it is never told. */
+    /** Prompt `id` is on screen; without this main asks natively. */
     shownShutdownPrompt: (id: number) => void
     setShutdownPromptText: (text: Record<string, string>) => void
     listenToCoreModuleProgress: (

@@ -111,13 +111,10 @@ impl ModrinthCacheThrottle {
     }
 }
 
-/// How long a file a platform's hash lookup found no match for is left out of
-/// later lookups. Most misses are files the platform does not host, but a
-/// lookup has also answered without a file it serves, and the file then lost
-/// its identity and update checks until the app restarted. Lookups run only
-/// when an instance or server is opened, changed or scanned, and one request
-/// covers a whole batch of files, so asking again about an entity's unknown
-/// files at most every half hour costs a few requests per pass.
+/// How long a file a platform's hash lookup found no match for is left out of later lookups.
+/// Most misses are files the platform does not host, but a lookup can also miss a file it
+/// serves. Lookups are batched and run only when an entity is opened, changed or scanned, so
+/// asking again every half hour costs a few requests.
 pub(crate) const IGNORED_HASH_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// Hashes a platform lookup found no match for, each with when it missed.
@@ -219,9 +216,8 @@ pub(crate) struct ModFileParseResult {
     pub(crate) file_stamp: Option<String>,
 }
 
-/// Metadata prepared for a privately staged server addon. It keeps the parse
-/// result, so the row can be found or made again without reading the file,
-/// which may have moved by then.
+/// Metadata prepared for a server addon still in its private staging folder. It keeps the
+/// parse result, so the row can be found or made again without reading the file.
 pub(crate) struct PreparedAddonMetadata {
     pub(crate) id: String,
     result: ModFileParseResult,
@@ -271,13 +267,9 @@ pub struct MetaCacheManager {
     /// (see [`WORLD_SCAN_WAIT`]), so they usually ask about the packs found.
     pending_world_scans: watch::Sender<HashMap<InstanceId, WorldScans>>,
     pub(crate) modrinth_throttle: ModrinthCacheThrottle,
-    /// Serializes `ensure_mod_metadata` per content hash. Without it two
-    /// concurrent scans of the same jar both miss the lookup and each insert a
-    /// `ModMetadata` row, since there is no unique constraint on the hash pair.
-    /// `ensure_mod_metadata` evicts its own entry once settled (see its own
-    /// doc, right before it returns), so this only ever holds one entry per
-    /// (sha512, murmur2) pair with an in-flight or racing-to-start lookup,
-    /// never one per pair ever scanned over the process's lifetime.
+    /// Serializes `ensure_mod_metadata` per content hash: two scans of the same jar would
+    /// otherwise both miss the lookup and each insert a `ModMetadata` row (the hash pair has no
+    /// unique constraint). `ensure_mod_metadata` removes its entry when done.
     metadata_hash_locks: dashmap::DashMap<(Vec<u8>, i32), std::sync::Arc<tokio::sync::Mutex<()>>>,
 }
 
@@ -558,14 +550,10 @@ impl<F: FnOnce(anyhow::Result<()>) + Send + Sync> CompletionSender for F {
     }
 }
 
-/// Addon folders whose bytes a local pass re-reads even when the stored stamp
-/// still matches. Every other file is trusted on its parser-qualified stamp, so
-/// a pass costs one `stat` per unchanged addon instead of a full read.
-///
-/// Exports ask for [`VerifyScope::MODS`], the only folder they link to a
-/// platform file, so a same-size replacement with a preserved timestamp can
-/// never ship as the old platform file. Installs ask for nothing: publication
-/// already hashed the file it wrote.
+/// Addon folders whose bytes a local pass reads again even when the stored stamp matches.
+/// Every other file is trusted on its stamp, so a pass costs one `stat` per unchanged addon.
+/// Exports ask for [`VerifyScope::MODS`], the only folder they link to platform files.
+/// Installs ask for nothing: they already hashed the file they wrote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VerifyScope(u8);
 
@@ -599,8 +587,8 @@ struct CacheTargets {
     backend_override: VecDeque<CacheTarget>,
     priority: Option<CacheTarget>,
     waiting: VecDeque<CacheEntityId>,
-    /// Requested byte verification per entity, OR-ed across coalesced requests
-    /// and cleared when a pass that observed them completes.
+    /// Byte verification asked for per entity, merged across coalesced requests and cleared when
+    /// a pass that saw them completes.
     verify: HashMap<CacheEntityId, VerifyScope>,
     generations: HashMap<CacheEntityId, u64>,
     /// Priority and background requests made per entity. Not part of a
@@ -701,9 +689,8 @@ impl CacheTargets {
             .as_ref()
             .is_some_and(|t| t.entity_id == entity_id);
         if self.request_count(entity_id) != requests && (queued || prioritized) {
-            // A priority or background request made after this pass was chosen
-            // may be about files its snapshot missed. Answer the overrides this
-            // pass observed and keep that request for one more pass.
+            // A request made after this pass was chosen may be about files its snapshot missed: answer
+            // the overrides this pass saw and keep that request for one more pass.
             self.release_override(entity_id, &r);
             if !queued {
                 // Priority requests never ask for verification, so this pass
@@ -903,7 +890,8 @@ struct LoopWatcher<T: LoopValue> {
 trait LoopValue: Send + Sync {
     type Token: Clone + Copy;
     type Value;
-    /// Queue completion dequeues and notifies; image completion retains pending work.
+    /// Whether the loop picks its next value again after each completion (the queue) or keeps
+    /// the work seen during the pass (images).
     const RESELECT_AFTER_COMPLETION: bool;
 
     fn token(&self) -> Self::Token;
@@ -1007,8 +995,8 @@ impl<T: LoopValue> LoopWatcher<T> {
                 f2 = f(n) => {
                     self.watcher.send_modify(f2).await;
 
-                    // Queue consumers must reselect live ownership/generation. Image
-                    // consumers must retain same-entity work observed during this pass.
+                    // The queue picks its next entity again; images keep the same-entity work seen during
+                    // this pass.
                     if T::RESELECT_AFTER_COMPLETION || next.is_none() {
                         next = self.next().await.map(val);
                     }
@@ -1697,11 +1685,9 @@ impl ManagerRef<'_, MetaCacheManager> {
         })
         .await??;
 
-        // The murmur2 seed needs the first read's length, so the file is read
-        // twice. The second read opens the path again and also re-hashes it:
-        // equal SHA-512s show the path still holds the bytes the first read
-        // hashed and the metadata was parsed from, even where a stamp cannot
-        // tell (Windows has no change time). No third read is needed.
+        // The murmur2 seed needs the first read's length, so the file is read twice. The second read
+        // opens the path again and hashes it too: equal SHA-512s show the path still holds the bytes
+        // the metadata was parsed from, even where a stamp cannot tell (Windows has no change time).
         drop(file);
         let mut file = tokio::fs::File::open(&path).await?;
         let mut murmur2 = Murmur2Digest::new(murmur_len as u32);
@@ -1794,11 +1780,9 @@ impl ManagerRef<'_, MetaCacheManager> {
         let sha512 = Vec::from(result.sha512);
         let murmur2 = result.murmur2 as i32;
 
-        // Serialize the lookup-then-insert for this hash: concurrent scans of the
-        // same jar (e.g. the same mod across instances) would otherwise both miss
-        // and each insert a duplicate `ModMetadata` row. Clone the Arc and drop
-        // the map guard before awaiting the lock so the DashMap shard isn't held
-        // across the await.
+        // One lookup-then-insert per hash at a time, or scans of the same jar would each insert a
+        // `ModMetadata` row. The Arc is cloned and the map guard dropped before the await, so the
+        // DashMap shard is not held across it.
         let lock_key = (sha512.clone(), murmur2);
         let hash_lock = self
             .metadata_hash_locks
@@ -1811,8 +1795,8 @@ impl ManagerRef<'_, MetaCacheManager> {
 
         let meta_id = match dbmeta {
             Some(meta) => {
-                // Heal only the known parser attribution bug, based on actual
-                // current bytes. Keep hashes, IDs, images and remote references.
+                // Older parsers labelled NeoForge jars as Forge: fix only that label, from the current
+                // bytes, and keep hashes, ids, images and remote references.
                 if result.meta.as_ref().is_some_and(|m| {
                     m.modloaders
                         .contains(&crate::domain::instance::info::ModLoaderType::Neoforge)
@@ -1840,8 +1824,7 @@ impl ManagerRef<'_, MetaCacheManager> {
             None => {
                 let meta_id = Uuid::new_v4().to_string();
 
-                // Scale the icon (if any) before touching the database — the
-                // insert runs on the writer thread and cannot await.
+                // The icon is scaled before the insert, which runs on the writer thread and cannot await.
                 let logo_data: Option<Vec<u8>> = match &result.image_data {
                     Some(image_data) => {
                         let permit = self
@@ -1892,11 +1875,7 @@ impl ManagerRef<'_, MetaCacheManager> {
                 };
 
                 let meta_id_owned = meta_id.clone();
-                // Interleaved app logic: insert the metadata row and, only when
-                // a logo was scaled, its local image. Runs in one writer
-                // dispatch, so no other write interleaves; they run in ONE transaction —
-                // all-or-nothing: a failure rolls the whole group back and readers
-                // never observe an intermediate state. `_conn` forms on the tx guard.
+                // The metadata row and, when a logo was scaled, its image, in one transaction.
                 self.app
                     .db
                     .write(move |mut conn| {
@@ -1927,37 +1906,11 @@ impl ManagerRef<'_, MetaCacheManager> {
             }
         };
 
-        // Evicts this hash's lock entry once nothing else needs it, so
-        // `metadata_hash_locks` doesn't grow forever across a long-running
-        // process's full mod library — an entry that's never removed would
-        // otherwise accumulate one permanent `Arc<Mutex<()>>` per distinct
-        // (sha512, murmur2) ever scanned. Both the guard and this function's
-        // own `hash_lock` clone are dropped first: `remove_if`'s closure
-        // only observes the copy stored IN the map, so as long as either is
-        // still alive here the true strong count is higher than what the
-        // closure sees, and `Arc::strong_count(v) == 1` would never fire —
-        // silently defeating the eviction, not merely delaying it. Dropping
-        // both before calling `remove_if` also keeps this clear of DashMap's
-        // own single-shard self-deadlock rule: neither drop leaves an
-        // outstanding `Ref`/`RefMut` borrowed from `metadata_hash_locks`
-        // itself (the `.entry(..).or_insert_with(..).clone()` above already
-        // released its shard guard the moment that statement finished), so
-        // `remove_if`'s own shard lock is never re-entered while already
-        // held.
-        //
-        // Safe against a race with a concurrent caller: another in-flight
-        // `ensure_mod_metadata` call for the SAME hash holds its own `Arc`
-        // clone (from the same `.entry()` lookup, before this one's
-        // `remove_if` runs), which keeps `strong_count` above 1 and the
-        // entry survives untouched. A caller that acquires the lock for the
-        // first time strictly *between* this drop and `remove_if` actually
-        // running would have its own fresh `Arc` clone racing this removal —
-        // either it wins (its clone keeps `strong_count` > 1, `remove_if` is
-        // a no-op) or `remove_if` wins and removes the entry it no longer
-        // needs, since `DashMap::entry` on its next lookup just re-inserts a
-        // fresh lock for the same key. Either outcome is correct: no
-        // duplicate `ModMetadata` row can result, only — in the second,
-        // narrower case — one wasted removal-then-reinsert.
+        // Removes this hash's lock entry once nothing else holds it, so `metadata_hash_locks` does
+        // not grow with every jar ever scanned. The guard and this function's clone are dropped
+        // first: `remove_if` sees only the map's own copy, so `strong_count == 1` means no other
+        // caller holds it. A caller that races the removal gets a fresh lock from `entry`, which is
+        // harmless.
         drop(_hash_guard);
         drop(hash_lock);
         self.metadata_hash_locks
@@ -1967,8 +1920,8 @@ impl ManagerRef<'_, MetaCacheManager> {
     }
 
     /// Cache a mod file for an instance. Hashes, parses metadata, and upserts into mod_file_cache.
-    /// Refresh only an already-published artifact under the caller's instance
-    /// ownership. The scanner takes the same gate for its snapshot and commit.
+    /// Only for an addon already written to the instance; the caller holds the instance gate,
+    /// which the scanner also takes for its snapshot and commit.
     pub(crate) async fn refresh_published_addon(
         self,
         ownership: &crate::managers::instance::InstanceOperationGuard,
@@ -1987,14 +1940,10 @@ impl ManagerRef<'_, MetaCacheManager> {
         .await
     }
 
-    /// Re-read a cached addon once and compare it with its row's metadata.
-    ///
-    /// Only rows stamped by this parser revision for their current metadata
-    /// qualify. The opened handle's stamp before the read must equal the path's
-    /// stamp after it, as in [`Self::hash_and_parse_mod_file`]. A replacement
-    /// that also keeps every stamp field between those two checks (possible on
-    /// Windows, which has no change time) is caught by the exporters' final
-    /// re-read of every linked file.
+    /// Reads a cached addon once and compares it with its row's metadata. Only rows stamped by
+    /// this parser revision qualify, and the handle's stamp before the read must equal the path's
+    /// stamp after it. A replacement that keeps every stamp (possible on Windows) is caught by the
+    /// exporters' final read of every linked file.
     async fn verify_cached_bytes(
         self,
         stored: Option<&str>,
@@ -2057,29 +2006,16 @@ impl ManagerRef<'_, MetaCacheManager> {
         Ok(ByteCheck::Same(after))
     }
 
-    /// Settle a row written before stamps existed (2.0.40 and older) with as
-    /// little reading as possible. Returns the stamp to record for it, or
-    /// `None` when the file must be hashed and parsed again.
-    ///
-    /// The caller has already matched size and enabled state. The row is kept
-    /// when its metadata has full-length hashes and nothing about the file
-    /// changed since it was hashed:
-    /// - from `stat` alone, without reading the file, when the file is regular
-    ///   and both its modification time and its change (Unix) or creation
-    ///   (Windows) time are no later than the row's last write, unless `read`
-    ///   (the pass verifies this folder's bytes, as exports do);
-    /// - otherwise (a data folder that was copied, migrated or restored gives
-    ///   every file newer times) by one read of its bytes, equal to the row's
-    ///   SHA-512, instead of a full hash and parse.
-    ///
-    /// Forge-labelled rows then re-read the jar's mod list (zip directory and
-    /// manifest entries only), because older parsers labelled NeoForge jars as
-    /// Forge; such rows are healed to NeoForge here.
-    ///
-    /// Accepted residual risk: a same-size replacement made before the upgrade
-    /// that also left both times older than the row keeps its old hashes until
-    /// the file next changes. Exports re-read every mod they link, so such a
-    /// file is never shipped as the old platform file.
+    /// Settles a row written before stamps existed (by 2.0.40 and older) with as little reading
+    /// as possible. Returns the stamp to record, or `None` when the file must be hashed and
+    /// parsed again. With full-length hashes in its metadata, the row is kept:
+    /// - from `stat` alone when the file is regular and both its modification time and its
+    ///   change (Unix) or creation (Windows) time are no later than the row's last write, unless
+    ///   `read` asks to verify this folder's bytes;
+    /// - otherwise (a copied or restored data folder gives every file newer times) by one read
+    ///   whose SHA-512 equals the row's.
+    /// Forge rows then read the jar's mod list again, since older parsers labelled NeoForge jars
+    /// as Forge.
     async fn settle_legacy_row(
         self,
         metadata_id: &str,
@@ -2172,9 +2108,8 @@ impl ManagerRef<'_, MetaCacheManager> {
             self.hash_and_parse_mod_file(mods_dir_path, &mod_filename, enabled)
                 .await?
         };
-        // GC may collect an unreferenced ensured owner before this dispatch.
-        // Re-ensure once on that exact stale-owner outcome; publication and the
-        // qualified marker share a writer transaction, including with FKs off.
+        // A metadata clean-up may remove a row nothing refers to yet before the write below. On that
+        // outcome the metadata is made again once; the addon row and its stamp share one transaction.
         for attempt in 0..2 {
             let meta_id = self.ensure_mod_metadata(&result, &mod_filename).await?;
             let published = publish_instance_row(
@@ -2197,8 +2132,8 @@ impl ManagerRef<'_, MetaCacheManager> {
         unreachable!("bounded publication loop returns on its last attempt")
     }
 
-    /// Prepare hash-deduplicated metadata while bytes are still privately staged.
-    /// No server owner row or shared provider identity is changed here.
+    /// Prepares hash-deduplicated metadata while the bytes are still in private staging. No
+    /// server row or shared platform identity changes here.
     pub(crate) async fn prepare_server_addon_metadata(
         self,
         staged: &Path,
@@ -2226,10 +2161,8 @@ impl ManagerRef<'_, MetaCacheManager> {
         })
     }
 
-    /// Finds or makes the prepared metadata row again after a metadata
-    /// clean-up (`gc_mod_metadata`, run when a mod, an instance or a server
-    /// addon is deleted elsewhere) removed it because nothing referred to it
-    /// yet.
+    /// Finds or makes the prepared metadata row again after a metadata clean-up
+    /// (`gc_mod_metadata`) removed it because nothing referred to it yet.
     pub(crate) async fn reprepare_server_addon_metadata(
         self,
         prepared: &mut PreparedAddonMetadata,
@@ -2250,7 +2183,7 @@ impl ManagerRef<'_, MetaCacheManager> {
         enabled: bool,
         addon_type: String,
     ) -> anyhow::Result<String> {
-        // Caller holds the stable server operation gate through local publication.
+        // The caller holds the server operation gate while the addon is written.
         let result = self
             .hash_and_parse_mod_file(folder, &filename, enabled)
             .await?;
@@ -2278,14 +2211,9 @@ impl ManagerRef<'_, MetaCacheManager> {
     }
 
     /// Scan a server's `mods/` and selected world's `datapacks/` and bring
-    /// `ServerModFileCache` in line with them.
-    ///
-    /// The server operation gate (Start, Stop, toggles, the addon list) is held
-    /// only to snapshot the folders and to commit results, never while files
-    /// are hashed. Unchanged files are trusted on their stamp. One unreadable
-    /// file, an enabled/disabled duplicate or an unusable `level-name` never
-    /// fails the scan: those locations keep their rows and everything else is
-    /// still refreshed and pruned.
+    /// `ServerModFileCache` in line with them. The server operation gate is
+    /// never held while hashing, and one unreadable location keeps its rows
+    /// without failing the scan.
     pub async fn cache_server_local(
         self,
         server_id: i32,
@@ -2939,8 +2867,8 @@ pub(crate) async fn read_stable_file_hash(
 }
 
 fn qualified_file_stamp(metadata: &metarepo::ModMetadataRow, observed: &str) -> String {
-    // Bind parser qualification to local metadata, including the loader field
-    // repaired by the NeoForge correction. Legacy raw/NULL stamps do not qualify.
+    // The stamp covers the local metadata, including the loader the NeoForge fix may change.
+    // Stamps written without it (raw or NULL) do not qualify.
     let fields = serde_json::to_vec(&(
         &metadata.id,
         &metadata.modloaders,
@@ -2972,14 +2900,10 @@ fn observed_file_stamp(metadata: &std::fs::Metadata) -> String {
         .modified()
         .ok()
         .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok());
-    // No device number: it changes when an external or network drive is
-    // mounted again under another number, and the path already names the
-    // filesystem. No inode number either: Linux numbers FAT and exFAT files
-    // (and some FUSE and network mounts) again whenever it loads them, so
-    // every addon would be read again after each reboot or remount. A
-    // replaced file still changes its change time, which no program can set.
-    // Moving, copying or restoring the data folder, or a recursive chmod, also
-    // moves every change time: the next scan then reads each addon once.
+    // No device number: it changes when a drive is mounted again. No inode number either: Linux
+    // numbers FAT and exFAT files (and some FUSE and network mounts) again at every mount. A
+    // replaced file still changes its change time, which no program can set; moving or
+    // restoring the data folder also does, so the next scan reads each addon once.
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -3051,11 +2975,8 @@ fn listable_addon_name(kind: crate::domain::instance::AddonType, name: &str) -> 
     extensions.iter().any(|ext| addon_has_extension(name, ext))
 }
 
-/// Whether `filename`'s extension matches `ext`, ignoring case (a
-/// CurseForge/Modrinth-supplied file can arrive as `Pack.ZIP`), and
-/// tolerating a trailing `.disabled` suffix — appended by this app to mark an
-/// installed addon disabled without deleting it, so it must not itself count
-/// as the extension.
+/// Whether `filename`'s extension matches `ext`, ignoring case (a platform file can arrive as
+/// `Pack.ZIP`) and a trailing `.disabled`, which marks an installed addon disabled.
 fn addon_has_extension(filename: &str, ext: &str) -> bool {
     let stripped = filename.strip_suffix(".disabled").unwrap_or(filename);
     Path::new(stripped)
@@ -3067,8 +2988,8 @@ async fn thumbnail_retry_allowed<K: Eq + std::hash::Hash>(
     failures: &RwLock<HashMap<K, (std::time::Instant, u32)>>,
     project: &K,
 ) -> bool {
-    // Retain the attempt count across eligible retries. The read guard is
-    // dropped before any download, semaphore, or writer acquisition.
+    // The attempt count is kept across retries. The read guard is dropped before any download,
+    // semaphore or writer is taken.
     failures
         .read()
         .await
@@ -3125,8 +3046,8 @@ struct ListedAddon {
     filename: String,
     enabled: bool,
     size: u64,
-    /// Observed stamp of a regular file. Links take the full parse path, whose
-    /// stamps describe the link target; worlds have no content stamp.
+    /// Stamp of a regular file. Links take the full parse path, whose stamps describe the
+    /// target; worlds have no content stamp.
     stamp: Option<String>,
     times: Option<(std::time::SystemTime, std::time::SystemTime)>,
 }
@@ -3153,7 +3074,7 @@ struct InstanceSnapshot {
 }
 
 enum InstanceScanWork {
-    /// Re-read the bytes of a file in the requested verify scope.
+    /// Read again the bytes of a file in the requested verify scope.
     Verify(mfcdb::ModFileCacheRow, ListedAddon),
     /// A row from before stamps existed; may be stamped from `stat` alone,
     /// or with `true` (inside the verify scope) after one read of its bytes.
@@ -3207,11 +3128,10 @@ pub(crate) async fn current_file_stamp(path: &Path) -> Option<String> {
         .map(|metadata| observed_file_stamp(&metadata))
 }
 
-/// Whether `path` still has the stamp an addon row stored (`stored`, the row's
-/// `fileStamp`), i.e. holds the bytes the row's metadata names as far as a
-/// stamp can tell, without reading it. The file is opened, so a missing or
-/// unreadable file is an error here rather than a mismatch. A row without a
-/// stamp of this parser revision never matches.
+/// Whether `path` still has the stamp its addon row stored (`stored`, the row's `fileStamp`),
+/// so holds the bytes the row's metadata names as far as a stamp can tell. The file is opened,
+/// so a missing or unreadable file is an error rather than a mismatch. A row without a stamp
+/// of this parser revision never matches.
 pub(crate) async fn opened_stamp_matches(
     path: &Path,
     stored: Option<&str>,
@@ -3221,21 +3141,16 @@ pub(crate) async fn opened_stamp_matches(
     Ok(stored.and_then(qualified_observation) == Some(observed.as_str()))
 }
 
-/// Entry names of addon folders exactly as the folder lists them, read once
-/// per folder under the gate before stale rows are removed.
-///
-/// Membership is by exact name, never by probing a path: on case-insensitive
-/// filesystems (Windows, macOS) `JEI.jar` resolves to a file renamed to
-/// `jei.jar`, which would keep the old row next to the new one forever.
+/// Entry names of addon folders as the folder lists them, read once per folder under the
+/// gate before stale rows are removed. Matched by name, never by probing a path: on Windows
+/// and macOS `JEI.jar` resolves to a file renamed to `jei.jar`, which would keep the old row.
 #[derive(Default)]
 struct FolderListings(HashMap<PathBuf, Option<HashSet<String>>>);
 
 impl FolderListings {
-    /// Whether neither spelling of an addon is listed in `folder`, links
-    /// included. A folder that cannot be listed completely keeps its rows; a
-    /// missing folder lists nothing, unless it is behind a link to a folder
-    /// that cannot be found (a drive that is not plugged in), which keeps
-    /// them.
+    /// Whether neither spelling of an addon is listed in `folder`, links included. A folder that
+    /// cannot be listed completely keeps its rows, and so does a missing folder behind a link to
+    /// a drive that is not plugged in.
     async fn confirmed_absent(&mut self, folder: &Path, name: &str) -> bool {
         if !self.0.contains_key(folder) {
             let listing = Self::list(folder).await;
@@ -3270,11 +3185,9 @@ impl FolderListings {
     }
 }
 
-/// Scan results are committed in batches of at most this many, so a pass
-/// that is paused (Play), pre-empted (another instance's Addons tab, an
-/// install) or stopped (Quit) keeps what it already read, and the addon list
-/// fills in while a large folder is read, as when each file was stored on its
-/// own.
+/// Scan results are committed in batches of at most this many, so a pass that is paused
+/// (Play), pre-empted or stopped (Quit) keeps what it read, and the addon list fills in while
+/// a large folder is read.
 const SCAN_COMMIT_BATCH: usize = 32;
 /// A result waits at most this long for its batch to fill.
 const SCAN_COMMIT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
@@ -3307,14 +3220,10 @@ async fn next_commit_batch<T>(
     (batch, false)
 }
 
-/// The hashing and parsing of one scan pass, run on its own task.
-///
-/// It keeps running while the pass waits for the instance or server gate to
-/// commit a batch. Work it has in flight may hold the launcher-wide icon
-/// permit or a per-hash metadata lock, and an install holding the gate waits
-/// for exactly those: if the work stopped whenever the committer waited, the
-/// two would wait for each other forever. Dropping the worker (the pass was
-/// paused for gameplay, pre-empted or stopped) stops the work.
+/// The hashing and parsing of one scan pass, run on its own task. It keeps running while the
+/// pass waits for the instance or server gate: its work may hold the icon permit or a per-hash
+/// metadata lock that an install holding the gate waits for, so stopping it would deadlock.
+/// Dropping the worker stops the work.
 struct ScanWorker<T> {
     results: tokio::sync::mpsc::UnboundedReceiver<T>,
     task: tokio::task::JoinHandle<()>,
@@ -3364,13 +3273,13 @@ impl<T> Drop for ScanWorker<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CommitOutcome {
     Written,
-    /// The row already says exactly this.
+    /// The row already says this.
     Unchanged,
     /// The file or row changed after the snapshot, so the result is dropped.
     Discarded,
-    /// The metadata created for it was garbage-collected before the commit
-    /// (an addon, instance or server was deleted meanwhile). The pass creates
-    /// it again with the gate released and commits once more.
+    /// The metadata created for it was removed by a metadata clean-up before the commit (an
+    /// addon, instance or server was deleted meanwhile). The pass creates it again with the gate
+    /// released and commits once more.
     Orphaned,
 }
 
@@ -3412,10 +3321,9 @@ enum ServerScanOutcome {
     },
 }
 
-/// Upsert an instance row and its qualified stamp in one transaction; used by
-/// installer publication and by scans alike, so both write identical stamps.
-/// With `expected`, the write happens only while the row is still exactly what
-/// the scan saw, so a concurrent toggle, delete or install always wins.
+/// Upserts an instance row and its stamp in one transaction, for installs and scans alike so
+/// both write the same stamps. With `expected`, it writes only while the row is still what
+/// the scan saw, so a toggle, delete or install made meanwhile wins.
 #[allow(clippy::too_many_arguments)]
 async fn publish_instance_row(
     db: &carbon_repos::db_exec::Db,
@@ -3474,9 +3382,9 @@ async fn publish_instance_row(
     .await
 }
 
-/// Upsert a server row and its qualified stamp in one transaction. With
-/// `expected`, the write happens only while the row is still exactly what the
-/// scan saw, so a concurrent toggle, delete or install always wins.
+/// Upserts a server row and its stamp in one transaction. With `expected`, it writes only
+/// while the row is still what the scan saw, so a toggle, delete or install made meanwhile
+/// wins.
 #[allow(clippy::too_many_arguments)]
 async fn publish_server_row(
     db: &carbon_repos::db_exec::Db,
@@ -3538,13 +3446,10 @@ async fn publish_server_row(
     .await
 }
 
-/// Scan one instance's addon folders and bring `ModFileCache` in line.
-///
-/// The instance gate (Play, toggles, deletes, settings, installs) is held only
-/// to snapshot rows and folder listings and later to commit, never while files
-/// are hashed. Files outside `verify` are trusted on their parser-qualified
-/// stamp. An unreadable file or folder never fails the pass: the file stays
-/// uncached and rows in folders that could not be listed are kept.
+/// Scans one instance's addon folders and brings `ModFileCache` in line. The instance gate is
+/// held only to snapshot rows and listings and to commit, never while files are hashed. An
+/// unreadable file or folder never fails the pass: the file stays uncached and rows in
+/// folders that could not be listed are kept.
 async fn cache_instance(
     app: &App,
     update_notifier: &UpdateNotifier,
@@ -3579,13 +3484,10 @@ struct WorldScans {
     running: usize,
 }
 
-/// Scan the data packs in the worlds of `instance_id` as a step of its own
-/// after its local pass: the pass is released to its waiters as soon as it is
-/// done, and a pause or a newer request while the world scan runs neither
-/// discards nor repeats it. A scan that has not taken the gate yet will see
-/// what this pass saw, so none is added beside it. A scan that changed rows
-/// queues the instance's platform passes: one that went on without waiting
-/// for it (see [`WORLD_SCAN_WAIT`]) did not ask about them.
+/// Scans the data packs in the worlds of `instance_id` as a step of its own after its local
+/// pass, so the pass is released to its waiters at once. A scan that has not taken the gate
+/// yet covers what this pass saw, so none is added beside it. A scan that changed rows queues
+/// the platform passes again, since one may have gone on without it (see [`WORLD_SCAN_WAIT`]).
 fn spawn_world_datapack_scan(app: &App, instance_id: InstanceId) {
     let Some(pending) = PendingWorldScan::start(app, instance_id) else {
         return;
@@ -3783,7 +3685,6 @@ async fn snapshot_instance(
                     },
                 );
             } else {
-                // file || symlink
                 if metadata.is_dir() {
                     continue;
                 }
@@ -3872,10 +3773,9 @@ async fn scan_instance(
     let mut attempt = 0;
     'scan: loop {
         attempt += 1;
-        // Phase 1: snapshot rows and listings under the gate, and remove the
-        // rows of files that are gone before anything is read, so the list
-        // never shows a removed addon next to its replacement while the rest
-        // is read, nor keeps it when the pass is paused for Play.
+        // Phase 1: snapshot rows and listings under the gate, and remove the rows of files that are
+        // gone before anything is read, so the list never shows a removed addon beside its
+        // replacement, nor keeps it when the pass is paused for Play.
         let scanning_subtask = task.subtask(Translation::CacheSubtaskScanningFiles);
         let (snapshot, removed) = {
             let _operation = instance_manager.lock_instance(instance_id).await;
@@ -3931,7 +3831,7 @@ async fn scan_instance(
             let observed = row.file_stamp.as_deref().and_then(qualified_observation);
             if verify.contains(addon.kind) {
                 if row.file_stamp.is_none() {
-                    // A 2.0.40 row: one read settles it, as for stamped rows.
+                    // A row from 2.0.40 or older, without a stamp: one read settles it.
                     work.push(InstanceScanWork::Legacy(row.clone(), addon, true));
                 } else {
                     work.push(InstanceScanWork::Verify(row.clone(), addon));
@@ -3939,8 +3839,8 @@ async fn scan_instance(
             } else if observed == Some(stamp) {
                 continue;
             } else if observed.is_some() {
-                // Touched (copied back, toggled on Unix, re-timestamped): one read
-                // settles whether the bytes still match before a full parse.
+                // Touched (copied back, toggled on Unix, given new times): one read tells whether the bytes
+                // still match before a full parse.
                 work.push(InstanceScanWork::Verify(row.clone(), addon));
             } else if row.file_stamp.is_none() {
                 work.push(InstanceScanWork::Legacy(row.clone(), addon, false));
@@ -3956,9 +3856,8 @@ async fn scan_instance(
                 .map(|(_, addon)| InstanceScanWork::Parse(None, addon)),
         );
 
-        // About half the cores, and at least one so a single-core host
-        // progresses. The work runs on a worker that keeps going while a batch
-        // waits for the gate.
+        // About half the cores, and at least one. The work runs on a worker that keeps going while
+        // a batch waits for the gate.
         let parallelism = (available_parallelism().map_or(1, |n| n.get()) / 2).max(1);
         let total = work.len() as u32;
         let finalization_subtask = (total != 0).then(|| {
@@ -4025,10 +3924,9 @@ async fn scan_instance(
     Ok(())
 }
 
-/// Commit one batch of an instance scan. Results whose new metadata was
-/// garbage-collected before the commit get it created again with the gate
-/// released and are committed once more. `None`: the instance moved since the
-/// snapshot, so these results name paths that no longer exist.
+/// Commits one batch of an instance scan. Results whose new metadata was removed by a
+/// clean-up before the commit get it made again with the gate released and are committed
+/// once more. `None`: the instance moved since the snapshot.
 async fn commit_instance_results(
     app: &App,
     instance_id: InstanceId,
@@ -4084,11 +3982,10 @@ async fn commit_instance_results(
     Ok(Some(counts))
 }
 
-/// Commit one batch of an instance scan under the instance gate. Returns its
-/// counts and the results whose new metadata was garbage-collected before
-/// the commit: the gate is never held while metadata is created, because an
-/// install holding it may be waiting for the icon permit or hash lock that
-/// creating metadata takes. `None`: the instance moved since the snapshot.
+/// Commits one batch of an instance scan under the instance gate. Returns its counts and the
+/// results whose new metadata was removed before the commit. Metadata is never made under the
+/// gate: an install holding it may wait for the icon permit or hash lock that making it
+/// takes. `None`: the instance moved since the snapshot.
 async fn commit_instance_batch(
     app: &App,
     instance_id: InstanceId,
@@ -4186,10 +4083,9 @@ async fn commit_instance_batch(
     Ok(Some((counts, orphaned)))
 }
 
-/// Remove the rows of addons whose files are gone. The caller holds the
-/// instance gate. Each name is confirmed absent in both spellings by an exact
-/// listing, and a row is removed only while it is still exactly what the
-/// snapshot saw. Returns how many were removed.
+/// Removes the rows of addons whose files are gone. The caller holds the instance gate. Each
+/// name must be absent in both spellings from a listing, and a row is removed only while it
+/// is still what the snapshot saw. Returns how many were removed.
 async fn remove_stale_instance_rows(
     app: &App,
     instance_id: InstanceId,
@@ -4323,11 +4219,10 @@ async fn run_instance_work(
     }
 }
 
-/// Record verified or settled legacy stamps, one per result, in a single
-/// transaction for the batch: the first scan after an upgrade from 2.0.40, or
-/// after the data folder moved, stamps nearly every row. A result is
-/// discarded when its file or row changed after the snapshot. The outcomes
-/// are in the order of `stamps`.
+/// Records verified or settled stamps for older rows in one transaction per batch: the first
+/// scan after an upgrade from 2.0.40, or after the data folder moved, stamps nearly every row.
+/// A result is dropped when its file or row changed after the snapshot. The outcomes follow
+/// the order of `stamps`.
 async fn commit_instance_stamps(
     app: &App,
     folders: &HashMap<&'static str, PathBuf>,
@@ -4385,10 +4280,9 @@ async fn commit_instance_stamps(
     Ok(outcomes)
 }
 
-/// Publish a freshly parsed file. Discarded when the file or row changed
-/// after the snapshot (toggle, delete, install, external edit), rather than
-/// overwrite newer state. Never creates metadata: the caller holds the
-/// instance gate (see [`commit_instance_batch`]).
+/// Writes a freshly parsed file. Dropped when the file or row changed after the snapshot
+/// (toggle, delete, install, outside edit) rather than overwrite newer state. Never creates
+/// metadata: the caller holds the instance gate (see [`commit_instance_batch`]).
 async fn commit_instance_parsed(
     app: &App,
     instance_id: InstanceId,
@@ -4836,8 +4730,8 @@ mod tests {
             &bytes,
         )
         .await;
-        // The link and its extensionless target are both owned by this fixture.
-        // Equal link-text/content lengths admit the reviewed reuse branch.
+        // The link and its extensionless target both belong to this fixture. The link text and the
+        // content have the same length, so the size alone cannot tell them apart.
         let target_name = "t".repeat(bytes.len());
         let target = path.parent().unwrap().join(&target_name);
         tokio::fs::rename(&path, &target).await.unwrap();
@@ -5047,8 +4941,8 @@ mod tests {
             .await
             .unwrap()
             .remove(0);
-        // Back-dated, so the legacy control below sees a file that last
-        // changed before its row was written.
+        // Back-dated, so the check below for rows without a stamp sees a file that last changed
+        // before its row was written.
         let modified = std::fs::metadata(&path).unwrap().modified().unwrap()
             - std::time::Duration::from_secs(2);
         std::fs::File::options()
@@ -5071,7 +4965,7 @@ mod tests {
         assert_eq!(mcm.scan_observations(&path, "hash"), 1);
         assert_eq!(mcm.scan_observations(&path, "parse"), 0);
 
-        // A 2.0.40 row (no stamp, written after the file last changed) is
+        // A row without a stamp (as 2.0.40 wrote them), written after the file last changed, is
         // stamped from `stat` alone.
         mfcdb::update_mod_file_stamp(
             &app.db,
@@ -5647,7 +5541,7 @@ mod tests {
     #[tokio::test]
     async fn explicit_finalization_ignores_unrelated_global_pause() {
         let app = crate::setup_managers_for_test().await;
-        // Set the actual source of the global pause without starting any process.
+        // Sets the pause the way a running game does, without starting a process.
         let mut paused = app.meta_cache_manager().pause_caching.subscribe();
         app.instance_manager()
             .any_instance_running
@@ -5663,7 +5557,7 @@ mod tests {
             b"idle target",
         )
         .await;
-        // Hold the real instance gate so caching must yield to the pause branch.
+        // Holds the instance gate so caching has to give way to the pause.
         let manager = app.instance_manager();
         let gate = manager.lock_instance(id).await;
         let request = app.meta_cache_manager().override_caching_and_wait(
@@ -5677,7 +5571,7 @@ mod tests {
             _ = tokio::time::sleep(std::time::Duration::from_millis(40)) => {}
         }
         drop(gate);
-        // Empty provider work after a real local scan: unknown hashes are intentionally ignored here.
+        // No platform work after a local scan: unknown hashes are ignored here.
         let mut sha = Sha512::new();
         sha.update(b"idle target");
         let now = app.meta_cache_manager().now();
@@ -5947,7 +5841,7 @@ mod tests {
             .unwrap()
             .set_times(std::fs::FileTimes::new().set_modified(stamp))
             .unwrap();
-        // Simulate even a marker-preserving external replacement: export authority is bytes.
+        // Even a replacement that keeps the stamp is caught: exports go by the bytes.
         let preserved_qualification = qualified_file_stamp(
             &old_metadata,
             &observed_file_stamp(&std::fs::metadata(&path).unwrap()),
@@ -6042,9 +5936,8 @@ mod tests {
                 .modloaders
         };
 
-        // 2.0.40 shape: labelled Forge by the old parser, no stamp, written
-        // after the file last changed. The jar's mod list is re-read (no
-        // content hash) and the label healed.
+        // As 2.0.40 left it: labelled Forge by the old parser, no stamp, written after the file last
+        // changed. The jar's mod list is read again (no content hash) and the label fixed.
         metarepo::update_local_modloaders(
             &app.db,
             &before.metadata_id,
@@ -6082,8 +5975,8 @@ mod tests {
                 .is_some_and(|stamp| stamp.starts_with("parsed-v1:"))
         );
 
-        // A stamped row whose label no longer matches its stamp is re-parsed
-        // when its bytes are verified, which heals it the same way.
+        // A stamped row whose label no longer matches its stamp is parsed again when its bytes are
+        // verified, which fixes it the same way.
         metarepo::update_local_modloaders(
             &app.db,
             &before.metadata_id,
@@ -6148,9 +6041,8 @@ mod tests {
         app.instance_manager().list_mods(id, None).await.unwrap()[0].has_update
     }
 
-    /// Rows cached with every newer channel (as the CurseForge cacher writes
-    /// them) must not badge a Release for betas: the channel floor is applied
-    /// when the list is read, so no cache refresh is needed.
+    /// Rows cached with every newer channel (as the CurseForge cacher writes them) do not badge a
+    /// Release for betas: the channel floor applies when the list is read.
     #[tokio::test]
     async fn curseforge_release_install_is_not_badged_for_a_newer_beta() {
         let app = crate::setup_managers_for_test().await;
@@ -6328,16 +6220,13 @@ mod tests {
 
     #[test]
     fn addon_has_extension_ignores_case_and_the_disabled_suffix() {
-        // A CurseForge/Modrinth-supplied filename's extension case is not
-        // guaranteed — `cache_server_local`'s scan must still recognize it,
-        // or an installed `Pack.ZIP` datapack is invisible to it (unlistable,
-        // unremovable).
+        // A platform file's extension case is not guaranteed; the server scan must still see an
+        // installed `Pack.ZIP` data pack.
         assert!(addon_has_extension("Pack.ZIP", "zip"));
         assert!(addon_has_extension("cool-mod.JAR", "jar"));
         assert!(addon_has_extension("cool-mod.jar", "jar"));
 
-        // The disabled marker this app appends must not itself count as the
-        // extension, and case-insensitivity still applies underneath it.
+        // The `.disabled` marker does not count as the extension, and case is still ignored under it.
         assert!(addon_has_extension("Pack.ZIP.disabled", "zip"));
         assert!(addon_has_extension("cool-mod.jar.disabled", "jar"));
 
@@ -6347,13 +6236,8 @@ mod tests {
         assert!(!addon_has_extension("no-extension", "jar"));
     }
 
-    // Pins the exact drop-then-`remove_if` eviction pattern
-    // `ensure_mod_metadata` runs on `metadata_hash_locks` right before it
-    // returns, against a standalone map of the same shape — no DB-backed
-    // `App` needed, since the pattern itself (acquire, settle, drop the
-    // guard and this call's own `Arc` clone, then `remove_if` on
-    // `Arc::strong_count == 1`) is what's under test, not the metadata
-    // lookup/insert `ensure_mod_metadata` wraps it around.
+    // The drop-then-`remove_if` eviction `ensure_mod_metadata` runs on `metadata_hash_locks`,
+    // on a standalone map of the same shape.
     #[tokio::test]
     async fn hash_lock_evicts_once_unreferenced_but_survives_a_concurrent_holder() {
         let locks: dashmap::DashMap<(Vec<u8>, i32), Arc<Mutex<()>>> = dashmap::DashMap::new();
@@ -6373,10 +6257,8 @@ mod tests {
             "an unreferenced hash lock must be evicted once its holder settles"
         );
 
-        // A concurrent holder — its own `Arc` clone, standing in for a
-        // second in-flight `ensure_mod_metadata` call racing the same hash —
-        // must keep the entry alive through the first caller's eviction
-        // attempt.
+        // Another holder (standing in for a second `ensure_mod_metadata` on the same hash) keeps the
+        // entry through the first caller's eviction.
         let lock = locks
             .entry(key.clone())
             .or_insert_with(|| Arc::new(Mutex::new(())))
@@ -6393,18 +6275,14 @@ mod tests {
         drop(concurrent_holder);
     }
 
-    /// `override_caching_and_wait` resolves through a callback that only the
-    /// startup cache loops ever fire, so those loops have to be running in
-    /// test builds too. Gating them out does not fail anything — it blocks
-    /// forever, which is far more expensive to diagnose in CI than a failure.
-    /// Exporting an instance goes through this path.
+    /// `override_caching_and_wait` resolves through a callback only the cache loops fire, so they
+    /// run in test builds too; without them an export would wait forever.
     #[tokio::test]
     async fn override_caching_and_wait_resolves_in_test_builds() {
         let app = crate::setup_managers_for_test().await;
 
-        // A missing instance is enough: the local cacher logs and returns
-        // `Ok(())` for it, which still fires the callback this awaits. What
-        // is under test is that something fires it at all.
+        // A missing instance is enough: the local cacher logs and returns `Ok(())` for it, which
+        // still fires the callback.
         let waited = tokio::time::timeout(
             std::time::Duration::from_secs(20),
             app.meta_cache_manager().override_caching_and_wait(

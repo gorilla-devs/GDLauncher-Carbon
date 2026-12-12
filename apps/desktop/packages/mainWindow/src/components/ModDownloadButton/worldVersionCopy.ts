@@ -1,5 +1,6 @@
-/** Keep action/disclosure and completion language tied to the actual request.
- * The caller snapshots this before mutation because cache rows may refresh.
+/**
+ * Wording for the request being made. Callers snapshot it before the
+ * mutation, since cache rows may refresh.
  */
 export function worldVersionCopy(
   addonType: string | undefined,

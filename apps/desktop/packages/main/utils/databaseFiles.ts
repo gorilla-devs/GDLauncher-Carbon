@@ -21,7 +21,7 @@ export const BACKUPS = [
  */
 export const RESTORED_MARKER = "gdl_conf.restored.json"
 
-/** Whether `name` is exactly one of the backup file names, with no folder. */
+/** Whether `name` is one of the backup file names, with no folder. */
 export function isBackupName(name: string): boolean {
   return (BACKUPS as readonly string[]).includes(name)
 }

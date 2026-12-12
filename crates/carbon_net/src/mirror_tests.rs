@@ -15,8 +15,8 @@ fn options() -> DownloadOptions {
         .build()
 }
 
-// All actual requests are inert GETs to listeners owned by this test under the
-// report-local cooperative guard. No real endpoints or credentials are used.
+// All requests are GETs to local listeners owned by this test. No real
+// endpoints or credentials are used.
 #[tokio::test]
 async fn ordered_mirrors_verify_reset_and_progress() {
     for (status, body, seed, unknown_size) in [
@@ -33,8 +33,8 @@ async fn ordered_mirrors_verify_reset_and_progress() {
             std::fs::write(legacy_partial(&path), b"zz").unwrap();
         }
         let mut server = mockito::Server::new_async().await;
-        // A resumed attempt the range answer cannot serve first retries the same
-        // URL once from zero, as a refused range says nothing about the URL.
+        // A refused range on a resumed attempt first retries the same URL once
+        // from zero, as it says nothing about the URL itself.
         let first = server
             .mock("GET", "/first")
             .with_status(status)

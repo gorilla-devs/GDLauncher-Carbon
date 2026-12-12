@@ -53,11 +53,11 @@ export interface AddonColumnConfig {
   onUpdateMod?: (row: any) => void
   isModUpdating?: (rowId: string) => boolean
 
-  // Update everywhere (optional): when more than one copy of a row's project
-  // has an update, its arrow opens "Update here" / "Update everywhere".
+  // When several copies of a row's project have updates, the arrow offers
+  // "Update here" / "Update everywhere".
   copiesWithUpdate?: (row: any) => number
   onUpdateEverywhere?: (row: any) => void
-  /** Why the actions only some rows offer are refused right now. */
+  /** Why actions only some rows offer are refused now. */
   isBlocked?: () => ChangesBlocked
 
   // Switch version (optional — needs onSwitchVersion + hasPlatformData)
@@ -365,11 +365,7 @@ export const createAddonColumns = (config: AddonColumnConfig) => {
           ? t("content:_trn_datapack_toggle_hint")
           : undefined,
       isDisabled: config.isLocked,
-      // Through `config.getAddonType`, never `row.addon_type` directly: the
-      // two tables this file serves carry the field under different names
-      // (the instance's rspc `Mod` uses `addon_type`, the server's
-      // `ServerAddon` uses `addonType`), which is what that accessor exists
-      // to absorb.
+      // Via `config.getAddonType`: instance rows use `addon_type`, server rows `addonType`.
       isHidden: (row) => !supportsEnableToggle(config.getAddonType(row)),
       disabledTooltip: lockedTooltip
     }),

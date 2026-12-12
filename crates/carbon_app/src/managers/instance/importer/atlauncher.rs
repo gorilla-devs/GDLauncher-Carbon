@@ -743,7 +743,7 @@ mod java_controls {
                 serde_json::json!({"id":"1.20.1","launcher":{"javaPath":declared}}).to_string(),
             )
             .unwrap();
-            // A stale Java path no longer blocks the instance: it imports
+            // A stale Java path does not block the instance: it imports
             // without the override and the row says why.
             let Some(InternalImportEntry::Valid(entry)) = AtLauncherImporter::new()
                 .scan_instance(root.clone())

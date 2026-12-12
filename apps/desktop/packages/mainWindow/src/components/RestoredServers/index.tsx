@@ -3,9 +3,10 @@ import { toast } from "@gd/ui"
 import { useTransContext } from "@gd/i18n"
 import { rspc } from "@/utils/rspcClient"
 
-/** Shell-level: says once that servers missing from the library, for
- * example after a database reset, were put back from the `server.json` the
- * launcher keeps in each server's folder. */
+/**
+ * Says once that servers missing from the library (e.g. after a database
+ * reset) were restored from the `server.json` in each server's folder.
+ */
 export default function RestoredServers() {
   const ctx = rspc.useContext()
   const [t] = useTransContext()

@@ -1,17 +1,9 @@
-//! Integration tests for `execute_plan` + `render_audit` — the filesystem
-//! and audit-formatting halves of the staging rewrite around the apply
-//! planner. Deliberately does NOT drive `process_modpack_staging` itself (it
-//! needs a live `App`); instead each test builds a real
-//! instance-root/staging-dir tree under `tempfile`, derives a plan via
-//! `apply_plan::plan` (already exhaustively table-tested on its own terms in
-//! `apply_plan.rs`), and checks what `execute_plan` actually did to the
-//! filesystem and what `render_audit` says about it.
-//!
-//! Scenarios (a)-(e) are the named TDD scenarios. The two
-//! `ReplaceDisabled`/`Replace`+`Create`+`Delete` tests below them are
-//! additional coverage: none of (a)-(e) exercises those `PlanAction` arms of
-//! `execute_plan` against a real filesystem (the golden in (e) only exercises
-//! `render_audit`), so they are covered here too rather than left untested.
+//! Tests of `execute_plan` and `render_audit`, the file and audit halves of
+//! the staging apply. They do not drive `process_modpack_staging` (it needs a
+//! live `App`): each builds a real instance root and staging tree in a temp
+//! folder, plans it with `apply_plan::plan` (tested on its own in
+//! `apply_plan.rs`), and checks what `execute_plan` did to the files and what
+//! `render_audit` says about it.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -44,7 +36,7 @@ async fn bound_cleanup(
     .await
 }
 
-// Existing cleanup controls model a fresh explicit manual selection.
+// Ticks `paths` for removal as the user would in Repair.
 async fn apply_user_cleanup(
     paths: &[String],
     old: Option<&PackInfo>,
@@ -73,8 +65,8 @@ async fn execute_plan(
     staging: &std::path::Path,
 ) -> anyhow::Result<Vec<PlanEntry>> {
     let mut target = super::packinfo::scan_dir(&staging.join("instance"), None).await?;
-    // Older planner fixtures use synthetic hashes. Supply the real fixture
-    // target for the supported pristine/no-download ReEnable executor control.
+    // Older planner fixtures use made-up hashes: take the real ones from disk
+    // for a ReEnable with nothing staged.
     if entries
         .iter()
         .any(|e| e.action == PlanAction::ReEnable && !target.files.contains_key(&e.path))
@@ -109,8 +101,7 @@ fn packinfo(entries: &[(&str, u8)]) -> PackInfo {
 }
 
 /// A fresh `<tmp>/instance_root/{instance,.setup/staging/instance}` tree.
-/// The `TempDir` guard must stay alive for the whole test — bind it, don't
-/// discard it with `_`.
+/// Keep the `TempDir` guard bound for the whole test.
 fn scaffold() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let instance_root = tmp.path().join("instance_root");
@@ -159,16 +150,15 @@ async fn write_staged(staging_dir: &std::path::Path, path: &str, bytes: &[u8]) {
     tokio::fs::write(dest, bytes).await.unwrap();
 }
 
-// --- (a) deleted-stays-deleted ---------------------------------------------
+// --- deleted stays deleted ---------------------------------------------------
 
 #[tokio::test]
 async fn deleted_by_user_stays_deleted() {
     let (_tmp, instance_root, staging_dir) = scaffold();
     const PATH: &str = "/mods/a.jar";
 
-    // Old and target both ship this path, and a fresh copy of it was staged
-    // (the pack still wants it there) — but the user deleted their own copy,
-    // so disk has nothing at PATH.
+    // Old and target both ship this path and a fresh copy was staged, but the
+    // user deleted their own copy, so disk has nothing at PATH.
     let old = packinfo(&[(PATH, 1)]);
     let target = packinfo(&[(PATH, 1)]);
     let staged: HashSet<String> = [PATH.to_string()].into_iter().collect();
@@ -207,7 +197,7 @@ async fn deleted_by_user_stays_deleted() {
     );
 }
 
-// --- (b) damaged file under VersionChange ----------------------------------
+// --- damaged file under VersionChange ----------------------------------------
 
 #[tokio::test]
 async fn modified_by_user_is_kept_with_both_md5s_in_the_audit() {
@@ -264,7 +254,7 @@ async fn modified_by_user_is_kept_with_both_md5s_in_the_audit() {
     assert!(audit.contains(&expected_line), "audit was:\n{audit}");
 }
 
-// --- (d) ReEnable ------------------------------------------------------------
+// --- ReEnable ----------------------------------------------------------------
 
 #[tokio::test]
 async fn reenable_pristine_disabled_twin_uses_the_twins_own_bytes() {
@@ -310,10 +300,9 @@ async fn reenable_pristine_disabled_twin_uses_the_twins_own_bytes() {
 }
 
 /// With nothing staged, a disabled file that holds the pack's bytes is
-/// renamed to its bare name, as 2.0.40 did: the same file, not a copy, and
-/// no second copy kept in `.repair-recovery` (only the transition's
-/// manifest is there, until the setup finishes). Before, every re-enabled
-/// mod was stored twice for good.
+/// renamed to its bare name: the same file, not a copy, and no second copy
+/// in `.repair-recovery` (only the transition's manifest, until the setup
+/// finishes).
 #[tokio::test]
 async fn reenable_without_a_staged_copy_renames_the_twin_and_keeps_no_copy() {
     let (_tmp, root, staging) = scaffold();
@@ -360,7 +349,7 @@ async fn reenable_without_a_staged_copy_renames_the_twin_and_keeps_no_copy() {
 
 /// A disabled file that no longer holds the pack's bytes, with nothing
 /// staged, is not renamed: both names stay as they are and the change is a
-/// conflict, as before.
+/// conflict.
 #[tokio::test]
 async fn reenable_without_a_staged_copy_keeps_a_changed_twin_disabled() {
     let (_tmp, root, staging) = scaffold();
@@ -455,11 +444,8 @@ async fn reenable_errors_when_the_stale_twin_cannot_be_removed() {
     let staged: HashSet<String> = [PATH.to_string()].into_iter().collect();
     write_staged(&staging_dir, PATH, b"fresh-pack-bytes").await;
 
-    // The "disabled twin" spelling is a non-empty directory rather than a
-    // regular file — `remove_file` on it fails (on Unix with EISDIR/ENOTEMPTY
-    // depending on platform), standing in for "twin can't be removed" (a
-    // locked file in the real world) without needing real file locking in a
-    // test.
+    // The disabled twin is a non-empty folder, so `remove_file` on it fails,
+    // standing in for a locked file without real file locking.
     let twin = disabled_path(&instance_root, PATH);
     tokio::fs::create_dir_all(&twin).await.unwrap();
     tokio::fs::write(twin.join("keep.txt"), b"not empty")
@@ -490,15 +476,12 @@ async fn reenable_errors_when_the_stale_twin_cannot_be_removed() {
         "execute_plan must surface a twin it cannot remove instead of swallowing the error"
     );
 
-    // No audit is ever rendered for this attempt — `process_modpack_staging`
-    // propagates `execute_plan`'s error with `?` before it reaches the
-    // audit-writing code, so the caller can never promote or report an apply
-    // that left a stale twin behind unremoved.
+    // No audit is rendered for this attempt: `process_modpack_staging` returns
+    // `execute_plan`'s error before it writes one, so an apply that left a
+    // stale twin is never promoted or reported.
 }
 
-// --- extra: ReplaceDisabled (repair, no re-enable) — outside the (a)-(e)
-// --- list, and the only other execute_plan arm ReEnable's tests don't
-// --- already cover.
+// --- ReplaceDisabled (repair, no re-enable) ---------------------------------
 
 #[tokio::test]
 async fn repair_replaces_a_damaged_disabled_twin_in_place() {
@@ -550,9 +533,7 @@ async fn repair_replaces_a_damaged_disabled_twin_in_place() {
     assert_eq!(bytes, b"repaired-pack-bytes");
 }
 
-// --- extra: Replace + Create + Delete together under VersionChange — the
-// --- three actions the (a)-(e) list also leaves unexercised against
-// --- a real filesystem.
+// --- Replace, Create and Delete together under VersionChange ---------------
 
 #[tokio::test]
 async fn version_change_replaces_creates_and_deletes_real_files() {
@@ -614,26 +595,20 @@ async fn version_change_replaces_creates_and_deletes_real_files() {
     assert!(audit.contains("\nFiles deleted:\n - /mods/drop.jar\n"));
 }
 
-// --- regression: a path whose only staged copy is `.disabled`-suffixed ----
+// --- a path whose only staged copy is `.disabled` ----------------------------
 //
-// `packinfo::scan_dir` strips a trailing `.disabled` when keying
-// tmp-packinfo.json, so a `PlanEntry::path` is always the bare spelling —
-// but a pack that ships an override disabled by default only ever stages it
-// under the `.disabled` name (override extraction preserves the archive's
-// own filename verbatim). Before `staged`'s key-normalisation and
-// `execute_plan`'s `resolve_staged` fallback, this pair of facts meant such
-// a path looked permanently unstaged to the planner: a fresh install of a
-// pack containing one hit `PlanError::MissingStagedSource` and errored
-// before ever reaching `.setup` cleanup, so every retry failed identically.
+// `packinfo::scan_dir` strips a trailing `.disabled` from its keys, so a
+// `PlanEntry::path` is the bare spelling, but a pack that ships an override
+// disabled stages it only under the `.disabled` name. The planner must still
+// see it as staged.
 
 #[tokio::test]
 async fn pack_shipped_disabled_file_creates_disabled_and_is_seen_as_disabled_afterwards() {
     let (_tmp, instance_root, staging_dir) = scaffold();
     const PATH: &str = "/mods/optional.jar";
 
-    // The pack ships this override pre-disabled: target only ever records
-    // the bare path (scan_dir strips the suffix), but the only physical
-    // staged copy sits under the twin-suffixed name.
+    // The pack ships this override disabled: the target records the bare
+    // path, but the only staged copy has the `.disabled` name.
     let target = packinfo(&[(PATH, 2)]);
     write_staged(
         &staging_dir,
@@ -642,9 +617,8 @@ async fn pack_shipped_disabled_file_creates_disabled_and_is_seen_as_disabled_aft
     )
     .await;
 
-    // Mirrors process_modpack_staging's own staged-set normalisation: strip
-    // a trailing `.disabled` before inserting, so membership checks align
-    // with packinfo-style keys the same way tmp-packinfo.json's do.
+    // As in process_modpack_staging: a trailing `.disabled` is stripped
+    // before inserting, so the set matches the record's keys.
     let staged: HashSet<String> = [PATH.to_string()].into_iter().collect();
 
     let mut disk = HashMap::new();
@@ -668,7 +642,7 @@ async fn pack_shipped_disabled_file_creates_disabled_and_is_seen_as_disabled_aft
         .await
         .expect("execute_plan must resolve the .disabled-suffixed staged source");
 
-    // (i) Lands disabled, not enabled — the pack's own default is preserved.
+    // (i) Lands disabled, keeping the pack's default.
     assert!(
         !live_path(&instance_root, PATH).exists(),
         "a pack-shipped-disabled file must not land enabled"
@@ -678,9 +652,8 @@ async fn pack_shipped_disabled_file_creates_disabled_and_is_seen_as_disabled_aft
         .unwrap();
     assert_eq!(bytes, b"pack-disabled-bytes");
 
-    // (ii) A later pass's own disk scan must see it as Disabled, not
-    // Missing — otherwise the very next version change hits the identical
-    // MissingStagedSource error this fixes, one version later.
+    // (ii) The next pass's disk scan sees it as Disabled, not Missing, so the
+    // next version change does not fail with MissingStagedSource.
     let universe: BTreeSet<String> = [PATH.to_string()].into_iter().collect();
     let disk_after = disk_scan::scan_disk_state(&instance_root.join("instance"), &universe)
         .await
@@ -694,9 +667,8 @@ async fn pack_shipped_disabled_file_creates_disabled_and_is_seen_as_disabled_aft
         disk_after.states.get(PATH)
     );
 
-    // Re-planning as a later version change would (same target, nothing
-    // freshly staged this time) must classify it Keep/DisabledByUser, not
-    // error again.
+    // Planned again as a later version change would (same target, nothing
+    // staged), it is Keep/DisabledByUser, not an error.
     let entries2 = apply_plan::plan(PlanInputs {
         old: Some(&target),
         target: &target,
@@ -717,9 +689,8 @@ async fn replace_with_pack_shipped_disabled_target_drops_the_old_enabled_copy() 
     let (_tmp, instance_root, staging_dir) = scaffold();
     const PATH: &str = "/mods/becomes-disabled.jar";
 
-    // Previously enabled and pristine; the new version now ships this
-    // override disabled by default (e.g. a mod moving from default-on to
-    // default-off across a version bump).
+    // Enabled and pristine before; the new version ships this override
+    // disabled (a mod moving from default-on to default-off).
     let old = packinfo(&[(PATH, 1)]);
     let target = packinfo(&[(PATH, 2)]);
     write_live(&instance_root, PATH, b"old-enabled-bytes").await;
@@ -764,24 +735,17 @@ async fn replace_with_pack_shipped_disabled_target_drops_the_old_enabled_copy() 
 
 #[tokio::test]
 async fn resumed_apply_finishes_an_interrupted_disabled_replace_via_real_disk_scan() {
-    // Simulates the exact disk state a crash (or a locked-file `remove_file`
-    // failure) leaves between execute_plan's disabled-Replace rename
-    // (staged -> live/PATH.disabled, already landing target's own bytes)
-    // and its follow-up removal of the stale live/PATH: both spellings on
-    // disk, the bare one still pristine (old bytes), staging already
-    // consumed by the interrupted attempt (nothing re-staged here). Uses a
-    // real `disk_scan::scan_disk_state` scan — not hand-built `DiskState` —
-    // so this proves the whole pipeline (scanner surfaces the coexisting
-    // twin -> planner recognizes and finishes the interrupted state ->
-    // execute_plan performs exactly the Delete) works end to end, not just
-    // the pure planner in isolation.
+    // The disk a crash (or a failed `remove_file`) leaves between
+    // execute_plan's disabled Replace rename (staged to live/PATH.disabled,
+    // with the target's bytes) and its removal of the stale live/PATH: both
+    // spellings on disk, the bare one with old bytes, nothing staged. Uses a
+    // real `disk_scan::scan_disk_state`, so scanner, planner and execute_plan
+    // are checked together.
     let (_tmp, instance_root, staging_dir) = scaffold();
     const PATH: &str = "/mods/becomes-disabled.jar";
 
-    // Real md5s of the actual bytes on disk below, not the synthetic
-    // `hashes(seed)` helper — `disk_scan::scan_disk_state` hashes real file
-    // content, so `old`/`target` have to agree with it for this to exercise
-    // the same comparisons a real resumed apply would make.
+    // Real md5s of the bytes on disk below: `disk_scan::scan_disk_state`
+    // hashes real content, so `old` and `target` must agree with it.
     let old_md5: [u8; 16] = md5::Md5::digest(b"old-enabled-bytes").into();
     let target_md5: [u8; 16] = md5::Md5::digest(b"new-disabled-bytes").into();
     let old = PackInfo {
@@ -808,8 +772,8 @@ async fn resumed_apply_finishes_an_interrupted_disabled_replace_via_real_disk_sc
     };
     write_live(&instance_root, PATH, b"old-enabled-bytes").await;
     write_disabled(&instance_root, PATH, b"new-disabled-bytes").await;
-    // Nothing staged — the interrupted attempt's own rename already
-    // consumed it, and overrides are never re-extracted on resume.
+    // Nothing staged: the interrupted attempt's rename consumed it, and
+    // overrides are never extracted again on resume.
     let staged: HashSet<String> = HashSet::new();
 
     let universe: BTreeSet<String> = [PATH.to_string()].into_iter().collect();
@@ -857,14 +821,11 @@ async fn resumed_apply_finishes_an_interrupted_disabled_replace_via_real_disk_sc
     );
 }
 
-// --- Repair-mode execute_plan integration (plain enabled files) ---
+// --- Repair mode, plain enabled files ---
 //
-// apply_plan.rs's own table tests already prove decide_repair picks the
-// right (action, reason) pair for a damaged/missing enabled file; these
-// prove execute_plan actually moves the right bytes into place for those
-// decisions, the same gap version_change_replaces_creates_and_deletes_real_files
-// closes for VersionChange. old is deliberately a third, distinct hash from
-// target in each case — repair decides purely against target, never old.
+// These check that execute_plan puts the right bytes in place for
+// decide_repair's decisions. `old` is a third hash, distinct from target:
+// repair decides by target alone.
 
 #[tokio::test]
 async fn repair_damaged_enabled_file_is_replaced_from_staged_bytes() {
@@ -1017,8 +978,8 @@ async fn repair_saves_folder_execute_plan_leaves_damaged_file_untouched() {
 
     let old = packinfo(&[(PATH, 1)]);
     let target = packinfo(&[(PATH, 2)]);
-    // Deliberately nothing staged for it — /saves must never need a staged
-    // source to stay untouched, in either mode.
+    // Nothing staged for it: /saves never needs a staged source to stay
+    // untouched, in either mode.
     let staged: HashSet<String> = HashSet::new();
     write_live(&instance_root, PATH, b"the-players-actual-world-bytes").await;
 
@@ -1054,13 +1015,10 @@ async fn repair_saves_folder_execute_plan_leaves_damaged_file_untouched() {
     );
 }
 
-// --- apply_user_cleanup (repair's user-requested
-// --- removals) — never bails (a bad entry warns-and-skips, see the
-// --- function's own doc comment for why), and every syntax check goes
-// --- through normalize_cleanup_path, exhaustively unit-tested on its own
-// --- terms in `modpack/mod.rs`. These prove apply_user_cleanup actually
-// --- wires that normalizer, the tracked-path (incl. `.disabled`-twin) and
-// --- symlink-containment checks, and real removal together correctly.
+// --- apply_user_cleanup (Repair's removals the user asked for): never
+// --- bails, a bad entry warns and is skipped. These check that it uses
+// --- normalize_cleanup_path, the tracked-path and symlink checks, and
+// --- real removal together.
 
 #[tokio::test]
 async fn apply_user_cleanup_removes_untracked_path_and_reports_it() {
@@ -1069,9 +1027,8 @@ async fn apply_user_cleanup_removes_untracked_path_and_reports_it() {
     write_live(&instance_root, PATH, b"no-longer-wanted").await;
 
     // A tracked sibling under /mods puts "mods" in the walk's top-level
-    // allow-list — an empty packinfo now means an empty allow-list, hence
-    // an empty walk, by design (the walk is restricted to directories the
-    // pack actually references).
+    // allow-list: an empty packinfo means an empty walk, as the walk only
+    // covers folders the pack references.
     let target = packinfo(&[("/mods/tracked-sibling.jar", 1)]);
     let removed =
         apply_user_cleanup(&[PATH.to_string()], None, &target, &instance_root, false).await;
@@ -1085,16 +1042,14 @@ async fn apply_user_cleanup_removes_untracked_path_and_reports_it() {
 
 #[tokio::test]
 async fn apply_user_cleanup_accepts_a_path_whose_filename_merely_contains_a_dotdot_substring() {
-    // Contrast with the OLD, buggy `path.contains("..")` substring check
-    // this replaced: "foo..bar.jar" is a perfectly legal filename with no
-    // ParentDir component anywhere in it, and must be removable.
+    // "foo..bar.jar" is a legal file name with no ParentDir component, and
+    // must be removable.
     let (_tmp, instance_root, _staging_dir) = scaffold();
     const PATH: &str = "/mods/foo..bar.jar";
     write_live(&instance_root, PATH, b"a-legitimately-named-file").await;
 
-    // See apply_user_cleanup_removes_untracked_path_and_reports_it for why
-    // a tracked /mods sibling is needed: an empty packinfo now means an
-    // empty walk-restriction allow-list.
+    // A tracked /mods sibling, for the walk (see
+    // apply_user_cleanup_removes_untracked_path_and_reports_it).
     let target = packinfo(&[("/mods/tracked-sibling.jar", 1)]);
     let removed =
         apply_user_cleanup(&[PATH.to_string()], None, &target, &instance_root, false).await;
@@ -1105,25 +1060,17 @@ async fn apply_user_cleanup_accepts_a_path_whose_filename_merely_contains_a_dotd
 
 #[tokio::test]
 async fn apply_user_cleanup_skips_a_spelling_that_is_not_an_exact_walked_member() {
-    // Pins the walk-membership mechanism directly, without needing an
-    // actually case-insensitive filesystem to run on: on Linux,
-    // "/mods/Extra.jar" and "/mods/extra.jar" are simply two different
-    // strings, so if the real on-disk file is spelled "extra.jar", a
-    // cleanup request for "Extra.jar" is not an exact member of the walked
-    // set and must be skipped — the identical mechanism that structurally
-    // closes the case-insensitive-filesystem aliasing class on Windows and
-    // default-configuration macOS (GDL's two largest platforms), where the
-    // two spellings really would resolve to the same file.
+    // Checks walk membership without a case-insensitive file system: on Linux
+    // "/mods/Extra.jar" and "/mods/extra.jar" are two strings, so a request for
+    // "Extra.jar" when the file is "extra.jar" is skipped. The same check keeps
+    // the two spellings, one file on Windows and macOS, from aliasing there.
     let (_tmp, instance_root, _staging_dir) = scaffold();
     const REAL: &str = "/mods/extra.jar";
     const REQUESTED: &str = "/mods/Extra.jar";
     write_live(&instance_root, REAL, b"real-file-bytes").await;
 
-    // A tracked /mods sibling — see
-    // apply_user_cleanup_removes_untracked_path_and_reports_it for why: an
-    // empty packinfo means an empty top-level allow-list, so the walk would
-    // never even reach /mods and the exact-spelling guard below would never
-    // actually run.
+    // A tracked /mods sibling, so the walk reaches /mods and the spelling
+    // check below runs.
     let target = packinfo(&[("/mods/real.jar", 1)]);
     let removed = apply_user_cleanup(
         &[REQUESTED.to_string()],
@@ -1148,7 +1095,7 @@ async fn apply_user_cleanup_skips_a_spelling_that_is_not_an_exact_walked_member(
 async fn apply_user_cleanup_is_noop_for_already_missing_path() {
     let (_tmp, instance_root, _staging_dir) = scaffold();
     const PATH: &str = "/mods/already-gone.jar";
-    // Deliberately never written to disk.
+    // Never written to disk.
 
     let target = packinfo(&[]);
     let removed =
@@ -1186,8 +1133,8 @@ async fn apply_user_cleanup_skips_path_tracked_in_old_only() {
     const PATH: &str = "/mods/dropped-from-target.jar";
     write_live(&instance_root, PATH, b"stale-pack-bytes").await;
 
-    // Present in old (a prior version shipped it) but not target — still
-    // pack-tracked history, not the user's own file to clean up.
+    // In old (an earlier version shipped it) but not target: still pack
+    // history, not the user's own file to clean up.
     let old = packinfo(&[(PATH, 1)]);
     let target = packinfo(&[]);
     let removed = apply_user_cleanup(
@@ -1208,10 +1155,10 @@ async fn apply_user_cleanup_skips_path_tracked_in_old_only() {
 
 #[tokio::test]
 async fn apply_user_cleanup_skips_a_tracked_paths_disabled_twin_spelling() {
-    // packinfo always keys a disabled pack file under its ENABLED spelling
-    // (packinfo::scan_dir strips the suffix) — a literal-string tracked
-    // check against a cleanup_paths entry spelled with `.disabled` would
-    // otherwise miss this and delete a tracked file's disabled twin.
+    // packinfo keys a disabled pack file by its enabled spelling
+    // (packinfo::scan_dir strips the suffix), so a string check against a
+    // cleanup entry spelled with `.disabled` would miss it and delete a
+    // tracked file's disabled twin.
     let (_tmp, instance_root, _staging_dir) = scaffold();
     const BARE: &str = "/mods/tracked.jar";
     const TWIN_CLEANUP_ENTRY: &str = "/mods/tracked.jar.disabled";
@@ -1239,12 +1186,9 @@ async fn apply_user_cleanup_skips_a_tracked_paths_disabled_twin_spelling() {
 
 #[tokio::test]
 async fn apply_user_cleanup_removes_a_stale_disabled_twin_coexisting_with_its_enabled_copy() {
-    // Contrast with apply_user_cleanup_skips_a_tracked_paths_disabled_twin_spelling
-    // just above: THAT twin is the tracked path's sole on-disk copy (planner-owned,
-    // must survive). THIS twin coexists beside a live enabled copy of the very same
-    // tracked path — the stale-leftover scenario — and is pure redundant
-    // garbage
-    // the planner will never look at again, so cleanup must actually remove it.
+    // Unlike the test above, where the twin is the tracked path's only copy
+    // and must stay, this twin sits beside a live enabled copy of the same
+    // path: a stale leftover the planner never looks at, so cleanup removes it.
     let (_tmp, instance_root, _staging_dir) = scaffold();
     const BARE: &str = "/mods/tracked.jar";
     const TWIN_CLEANUP_ENTRY: &str = "/mods/tracked.jar.disabled";
@@ -1279,9 +1223,8 @@ async fn apply_user_cleanup_removes_a_stale_disabled_twin_coexisting_with_its_en
 #[tokio::test]
 async fn apply_user_cleanup_skips_every_syntactically_invalid_path_without_bailing() {
     let (_tmp, instance_root, _staging_dir) = scaffold();
-    // A legitimate tracked mod present too, so "/./mods/tracked.jar" has a
-    // real tracked file it could otherwise have deleted if the CurDir
-    // component were ever tolerated.
+    // A tracked mod is present too, so "/./mods/tracked.jar" names a real
+    // file it could delete if the CurDir component were tolerated.
     const TRACKED: &str = "/mods/tracked.jar";
     write_live(&instance_root, TRACKED, b"pack-owned-bytes").await;
     let target = packinfo(&[(TRACKED, 1)]);
@@ -1313,27 +1256,21 @@ async fn apply_user_cleanup_skips_every_syntactically_invalid_path_without_baili
 async fn apply_user_cleanup_refuses_to_follow_a_symlinked_parent_out_of_the_instance() {
     let (_tmp, instance_root, _staging_dir) = scaffold();
 
-    // A directory OUTSIDE the instance root entirely, holding a file that
-    // must survive no matter what.
+    // A folder outside the instance root, holding a file that must survive.
     let outside = tempfile::tempdir().unwrap();
     let victim = outside.path().join("victim.txt");
     tokio::fs::write(&victim, b"must-survive").await.unwrap();
 
-    // "mods/escape" is a symlink pointing at the outside directory, so
-    // "/mods/escape/victim.txt" is syntactically pristine (no `.`/`..`
-    // component anywhere) yet resolves, once the symlinked parent is
-    // actually followed, to a path physically outside the instance data
-    // dir — exactly the case component-level normalisation alone cannot
-    // catch, which is what the canonicalize+containment check is for.
+    // "mods/escape" is a symlink to the outside folder, so
+    // "/mods/escape/victim.txt" has no `.` or `..` component yet resolves
+    // outside the data folder: only the canonicalize and containment check
+    // catches it.
     let mods_dir = instance_root.join("instance").join("mods");
     tokio::fs::create_dir_all(&mods_dir).await.unwrap();
     std::os::unix::fs::symlink(outside.path(), mods_dir.join("escape")).unwrap();
 
-    // A tracked /mods sibling — see
-    // apply_user_cleanup_removes_untracked_path_and_reports_it for why: an
-    // empty packinfo means an empty top-level allow-list, so the walk would
-    // never even descend into /mods and the containment check below would
-    // never actually run.
+    // A tracked /mods sibling, so the walk descends into /mods and the
+    // containment check below runs.
     let target = packinfo(&[("/mods/real.jar", 1)]);
     let removed = apply_user_cleanup(
         &["/mods/escape/victim.txt".to_string()],
@@ -1359,10 +1296,9 @@ async fn apply_user_cleanup_refuses_to_follow_a_symlinked_parent_out_of_the_inst
 
 #[tokio::test]
 async fn execute_plan_never_escapes_the_instance_root() {
-    // Bypasses apply_plan::plan (and so parse_packinfo's own key validation)
-    // to hand execute_plan a PlanEntry it never validated itself — proving
-    // the belt-and-braces containment check right before `remove_file` is
-    // what actually stops the escape, not just upstream validation.
+    // Bypasses apply_plan::plan (and parse_packinfo's key checks) to hand
+    // execute_plan an unchecked PlanEntry: its own containment check before
+    // `remove_file` is what stops the escape.
     let (_tmp, instance_root, staging_dir) = scaffold();
 
     let outside = tempfile::tempdir().unwrap();
@@ -1393,14 +1329,10 @@ async fn execute_plan_never_escapes_the_instance_root() {
 
 #[tokio::test]
 async fn execute_plan_rejects_a_dotdot_segment_even_though_starts_with_alone_would_miss_it() {
-    // `Path::starts_with` compares path components lexically and never
-    // resolves `..`, so the plain `live.starts_with(&data_path)` check
-    // alone does not catch this: "mods/../../evil.jar" joined onto the data
-    // dir still lexically "starts with" it even though the real,
-    // OS-resolved path is the data dir's own parent. Bypasses
-    // apply_plan::plan (and so parse_packinfo's own '..'-segment
-    // rejection) entirely, proving execute_plan's own re-check — not
-    // upstream validation — is what stops this escape.
+    // `Path::starts_with` compares components without resolving `..`, so
+    // "mods/../../evil.jar" joined onto the data folder still "starts with"
+    // it. Bypasses apply_plan::plan (and parse_packinfo's '..' check): only
+    // execute_plan's own check stops this.
     let (_tmp, instance_root, staging_dir) = scaffold();
     // `mods` must physically exist under the data dir for the filesystem to
     // walk through it while resolving the `..`s below.
@@ -1429,15 +1361,12 @@ async fn execute_plan_rejects_a_dotdot_segment_even_though_starts_with_alone_wou
     );
 }
 
-// --- (e) audit format golden -------------------------------------------------
+// --- audit format golden -----------------------------------------------------
 
-/// The format contract `installAudit.ts` parses. Every `PlanAction` and every
-/// `PlanReason` appears at least once, paired the way the planner actually
-/// pairs them (see `apply_plan.rs`) rather than merely being syntactically
-/// valid. Get every byte of the existing sections exactly right —
-/// `apps/desktop/e2e-tests/helpers/installAudit.ts` throws on an
-/// unrecognised reason rather than silently skipping it. Precedent for
-/// goldens: `managers::minecraft::processor_outputs::processor_outputs_golden`.
+/// The format `installAudit.ts` parses. Every `PlanAction` and `PlanReason`
+/// appears at least once, paired as the planner pairs them (see
+/// `apply_plan.rs`). `apps/desktop/e2e-tests/helpers/installAudit.ts` throws
+/// on a reason it does not know.
 #[test]
 fn render_audit_golden() {
     let entries = vec![
@@ -1526,9 +1455,8 @@ fn render_audit_golden() {
 
     let audit = render_audit(&entries, &["/mods/removed-by-request.jar".to_string()]);
 
-    // Built with push_str, one section line per call, so no source-level
-    // line-continuation whitespace-eating can silently swallow a leading
-    // " - " space the way a `"...\` multi-line literal would.
+    // Built with push_str, one section line per call, so a `"...\` line
+    // continuation cannot eat a leading " - ".
     let mut expected = String::new();
     expected.push_str("GDLauncher Modpack Install/Update Audit\n");
     expected.push_str("\nFiles that could not be replaced:\n");
@@ -1573,21 +1501,10 @@ fn render_audit_golden() {
     assert_eq!(audit, expected);
 }
 
-// --- resume after a crash mid-`execute_plan` --------------------------
+// --- resume after a crash during `execute_plan` ------------------------------
 //
-// `process_modpack` only rebuilds `tmp-packinfo.json` by walking
-// `.setup/staging` when `.setup/apply-started` is absent (see
-// `tmp_packinfo_must_be_regenerated`'s own doc) — once `execute_plan` has
-// been called at least once for the current record, that marker stays
-// present across every later pass over the same change-pack-version
-// session, so `tmp-packinfo.json` is left untouched instead of being
-// re-derived. This test proves both halves of why that guard exists: first
-// the corruption mechanism it prevents (re-deriving the record from a
-// staging dir `execute_plan` has already partially consumed silently drops
-// the paths it already moved out), then the fix's actual guarantee (a
-// resumed pass reconciling against the untouched, complete pre-crash
-// record finishes applying the pending override and never touches the one
-// already on disk).
+// Once the apply started, `tmp-packinfo.json` is kept rather than derived
+// again from partly consumed staging (see `tmp_packinfo_must_be_regenerated`).
 
 #[tokio::test]
 async fn resume_after_partial_apply_preserves_unconsumed_overrides() {
@@ -1600,9 +1517,8 @@ async fn resume_after_partial_apply_preserves_unconsumed_overrides() {
     write_staged(&staging_dir, PENDING, b"pending-bytes").await;
 
     // The full post-apply record `process_modpack` writes to
-    // `tmp-packinfo.json` BEFORE `execute_plan` ever runs, derived (via
-    // `packinfo::scan_dir`, the same function `process_modpack` calls) from
-    // the fully-populated staging directory.
+    // `tmp-packinfo.json` before `execute_plan` runs, from the full staging
+    // folder by `packinfo::scan_dir`, as `process_modpack` does.
     let complete_target = super::packinfo::scan_dir(&staging_dir.join("instance"), None)
         .await
         .expect("scanning the fully-populated staging dir must not error");
@@ -1613,9 +1529,8 @@ async fn resume_after_partial_apply_preserves_unconsumed_overrides() {
     );
     let applied_md5 = complete_target.files.get(APPLIED).unwrap().md5;
 
-    // Round-tripped through `tmp-packinfo.json` on disk exactly like
-    // `process_modpack` does, proving the JSON encoding preserves both
-    // entries too, not just the in-memory `PackInfo`.
+    // Through `tmp-packinfo.json` on disk as `process_modpack` does, so the
+    // JSON keeps both entries too.
     let tmp_packinfo_path = instance_root.join("tmp-packinfo.json");
     tokio::fs::write(
         &tmp_packinfo_path,
@@ -1624,11 +1539,9 @@ async fn resume_after_partial_apply_preserves_unconsumed_overrides() {
     .await
     .unwrap();
 
-    // Simulate a crash mid-`execute_plan`: APPLIED already got renamed out
-    // of staging into the live instance dir (mirroring what the real
-    // `PlanAction::Create` arm of `execute_plan` does, `create_dir_all`
-    // included); PENDING is still sitting in staging, exactly where
-    // extraction left it.
+    // A crash during `execute_plan`: APPLIED was already moved out of
+    // staging into the instance (as the `PlanAction::Create` arm does,
+    // `create_dir_all` included); PENDING is still in staging.
     let applied_live = live_path(&instance_root, APPLIED);
     tokio::fs::create_dir_all(applied_live.parent().unwrap())
         .await
@@ -1637,25 +1550,18 @@ async fn resume_after_partial_apply_preserves_unconsumed_overrides() {
         .await
         .unwrap();
 
-    // The actual decision `process_modpack` consults on this exact resumed
-    // pass: a modpack file is still on disk (`file.is_some()` would be
-    // `true`) and `execute_plan` already started consuming staging before
-    // the crash (`apply_started` is `true` — it was written right before
-    // the interrupted pass called it, and only `.setup` being wiped removes
-    // it). A guard that ignored whether the apply had actually started
-    // would regenerate here.
+    // The decision `process_modpack` makes on this resumed pass: a modpack
+    // file is on disk (`file.is_some()`) and `execute_plan` started before
+    // the crash (`apply_started`).
     let target_packinfo = if super::tmp_packinfo_must_be_regenerated(true, true) {
-        // What that regeneration would produce if it walked staging again
-        // right now: this is the corruption mechanism the guard exists to
-        // prevent, exercised here via the very function `process_modpack`
-        // itself calls to derive it.
+        // What deriving the record again from staging would give now: the
+        // loss the marker prevents.
         super::packinfo::scan_dir(&staging_dir.join("instance"), None)
             .await
             .expect("scanning the partially-consumed staging dir must not error")
     } else {
-        // The fix: `tmp-packinfo.json` was left untouched across the
-        // resume, so this is what `process_modpack_staging` actually loads
-        // as the target.
+        // `tmp-packinfo.json` was kept across the resume, so this is what
+        // `process_modpack_staging` loads as the target.
         super::packinfo::parse_packinfo(
             &tokio::fs::read_to_string(&tmp_packinfo_path).await.unwrap(),
         )
@@ -1676,8 +1582,8 @@ async fn resume_after_partial_apply_preserves_unconsumed_overrides() {
 
     let mut disk = HashMap::new();
     disk.insert(APPLIED.to_string(), DiskState::Present { md5: applied_md5 });
-    // PENDING was never applied, so disk has nothing for it (defaults to
-    // Missing in `apply_plan::plan`).
+    // PENDING was never applied, so disk has nothing for it (Missing in
+    // `apply_plan::plan`).
 
     let staged: HashSet<String> = [PENDING.to_string()].into_iter().collect();
 
@@ -1712,25 +1618,19 @@ async fn resume_after_partial_apply_preserves_unconsumed_overrides() {
     );
 }
 
-// --- crash between promote and staging-removal: idempotent completion -----
+// --- crash between promotion and staging removal -----------------------------
 //
 // `process_modpack_staging` promotes `tmp-packinfo.json` to `packinfo.json`
-// BEFORE removing `staging_dir`, not after: once that rename lands,
-// `packinfo.json` alone fully describes the target state, so a crash
-// landing between the two calls is recoverable by finishing the leftover
-// cleanup rather than re-deriving anything. `finish_promoted_staging` is
-// exactly that leftover cleanup — this test lands in that exact gap
-// (`packinfo.json` already the promoted record, `tmp-packinfo.json` gone,
-// `staging_dir` still around) and checks the resumed cleanup completes
-// cleanly without ever touching `packinfo.json`.
+// before removing `staging_dir`, so a crash between the two is recovered by
+// `finish_promoted_staging`, without touching `packinfo.json`.
 
 #[tokio::test]
 async fn resume_after_promote_before_staging_removal_completes_cleanly() {
     let (_tmp, instance_root, staging_dir) = scaffold();
     let setup_path = staging_dir.parent().unwrap().to_path_buf();
 
-    // The promote already landed: packinfo.json is the fully-promoted new
-    // record; tmp-packinfo.json no longer exists.
+    // The promotion landed: packinfo.json is the new record and
+    // tmp-packinfo.json is gone.
     let target = packinfo(&[("/mods/a.jar", 1), ("/mods/b.jar", 2)]);
     let target_json = super::packinfo::make_packinfo(target).unwrap();
     tokio::fs::write(instance_root.join("packinfo.json"), &target_json)
@@ -1759,9 +1659,9 @@ async fn resume_after_promote_before_staging_removal_completes_cleanly() {
     );
 }
 
-// Builds before 2025 made `modpack-complete` a folder. A setup they left
-// after the pack step finished keeps that folder through the commit, and
-// writing the marker as a file over it failed every Play.
+// Builds before 2025 made `modpack-complete` a folder, and a setup they
+// left after the pack step keeps it through the commit; a marker file
+// cannot be written over it.
 #[tokio::test]
 async fn finish_promoted_staging_keeps_a_marker_folder_from_older_builds() {
     let (_tmp, _instance_root, staging_dir) = scaffold();
@@ -1803,18 +1703,13 @@ async fn finish_promoted_staging_never_writes_through_a_linked_marker() {
     );
 }
 
-// --- the widest window: overrides extracted, apply not yet started --------
+// --- overrides extracted, apply not yet started ------------------------------
 //
-// Override extraction finishing (what used to be the sole `skip_overrides`
-// signal) happens well before `tmp-packinfo.json` is ever written — the mod
-// download phase and the packinfo-generation walk both sit in between. A
-// crash anywhere in that gap leaves an extraction-is-done marker set while
-// `.setup/staging` is still completely UNCONSUMED (nothing has renamed
-// anything out of it yet) and neither `staging-packinfo.json` nor
-// `tmp-packinfo.json` exists. Keying the regeneration decision on
-// "overrides extracted" alone (rather than "has execute_plan actually
-// started") gets this window wrong in two different ways, covered by the
-// two tests below.
+// Override extraction finishes well before `tmp-packinfo.json` is written
+// (downloads and the packinfo walk come between). A crash there leaves the
+// "overrides done" marker set while `.setup/staging` is untouched and
+// neither record exists. Deciding by that marker instead of by whether
+// `execute_plan` started gets this wrong in the two ways tested below.
 
 #[tokio::test]
 async fn resume_with_overrides_extracted_but_apply_not_started_regenerates_and_applies_everything()
@@ -1823,9 +1718,8 @@ async fn resume_with_overrides_extracted_but_apply_not_started_regenerates_and_a
     const A: &str = "/mods/a.jar";
     const B: &str = "/config/b.cfg";
 
-    // Extraction already finished for this session — both target files are
-    // staged and fully unconsumed, since `execute_plan` has never run yet
-    // for this record.
+    // Extraction finished: both target files are staged, untouched, since
+    // `execute_plan` has not run for this record.
     write_staged(&staging_dir, A, b"a-bytes").await;
     write_staged(&staging_dir, B, b"b-bytes").await;
 
@@ -1833,15 +1727,13 @@ async fn resume_with_overrides_extracted_but_apply_not_started_regenerates_and_a
     let staging_packinfo_path = setup_path.join("staging-packinfo.json");
     let tmp_packinfo_path = instance_root.join("tmp-packinfo.json");
 
-    // The exact window: neither record has been written yet.
+    // Neither record has been written yet.
     assert!(!staging_packinfo_path.exists());
     assert!(!tmp_packinfo_path.exists());
 
-    // Real markers on a real `.setup`, exactly as `process_modpack` would
-    // leave them mid-window: extraction already created its own
-    // "overrides done" marker (a directory, matching
-    // `skip_overrides_path.is_dir()`), but `execute_plan` genuinely never
-    // ran, so `.setup/apply-started` was never written.
+    // The markers `process_modpack` leaves at this point: extraction made
+    // its "overrides done" folder (`skip_overrides_path.is_dir()`), but
+    // `execute_plan` never ran, so `.setup/apply-started` is absent.
     let skip_overrides_style_marker = setup_path.join("modpack-skip-overrides");
     tokio::fs::create_dir_all(&skip_overrides_style_marker)
         .await
@@ -1849,14 +1741,10 @@ async fn resume_with_overrides_extracted_but_apply_not_started_regenerates_and_a
     let apply_started_marker = setup_path.join("apply-started");
     assert!(!apply_started_marker.exists());
 
-    // Two candidate discriminators for the exact same window, read from the
-    // exact real files a resumed `process_modpack` would check. Both feed
-    // the same `tmp_packinfo_must_be_regenerated` arithmetic (which never
-    // changed) — the divergence is entirely in which marker gets read, i.e.
-    // in `process_modpack`'s own (App-dependent, not directly unit-testable
-    // here) call site. Spelled out explicitly so this test documents,
-    // rather than merely asserts, exactly what regressing that call site
-    // back to the pre-fix marker would do.
+    // The same window read through each marker. Both go through
+    // `tmp_packinfo_must_be_regenerated`; only the marker differs, which is
+    // chosen at the `process_modpack` call site (it needs an App, so it is
+    // not tested directly here).
     assert!(
         !super::tmp_packinfo_must_be_regenerated(true, skip_overrides_style_marker.is_dir()),
         "sanity: keying regeneration on \"overrides extracted\" alone (the pre-fix design) \
@@ -1872,8 +1760,8 @@ async fn resume_with_overrides_extracted_but_apply_not_started_regenerates_and_a
          freshly-downloaded pack without applying anything"
     );
 
-    // Perform the regeneration exactly as `process_modpack` does: scan the
-    // fully-populated staging dir and write both records.
+    // Derive the records as `process_modpack` does: scan the full staging
+    // folder and write both.
     let target = super::packinfo::scan_dir(&staging_dir.join("instance"), None)
         .await
         .expect("scanning the fully-populated staging dir must not error");
@@ -1882,9 +1770,8 @@ async fn resume_with_overrides_extracted_but_apply_not_started_regenerates_and_a
         2,
         "regeneration must see every unconsumed override"
     );
-    // staging-packinfo.json's content is never read again, only its
-    // existence is checked (see process_modpack_staging's early return) —
-    // write a placeholder, exactly enough to prove the write itself happens.
+    // Only the existence of staging-packinfo.json is checked (see
+    // process_modpack_staging's early return), so a placeholder will do.
     tokio::fs::write(&staging_packinfo_path, "[]")
         .await
         .unwrap();
@@ -1895,8 +1782,8 @@ async fn resume_with_overrides_extracted_but_apply_not_started_regenerates_and_a
     .await
     .unwrap();
 
-    // process_modpack_staging must now see a real record to apply against
-    // instead of taking its "nothing staged" early return.
+    // process_modpack_staging now has a record to apply against instead of
+    // returning early with nothing staged.
     assert!(staging_packinfo_path.exists());
 
     let target_packinfo = super::packinfo::parse_packinfo(
@@ -1935,33 +1822,22 @@ async fn resume_with_overrides_extracted_but_apply_not_started_regenerates_and_a
 
 #[test]
 fn already_promoted_inference_requires_apply_started_not_just_an_old_packinfo() {
-    // Genuinely promoted: `execute_plan` ran (marker present) and its
-    // record was renamed into place. The only combination that may take
-    // the "already applied, just finish cleanup" fast path.
+    // Promoted: `execute_plan` ran (marker present) and its record was
+    // renamed into place. The only case that may just finish the cleanup.
     assert!(super::staging_apply_already_promoted(true, true));
 
-    // Fresh install landing in the overrides-extracted-but-not-yet-applied
-    // window: no packinfo has ever existed (nothing installed before), and
-    // the apply hasn't started. Must NOT be read as "already promoted" — a
-    // guard that did would mark the change complete having applied nothing,
-    // permanently (every future launch lands in the same state).
+    // A fresh install where the apply has not started and no packinfo ever
+    // existed: not promoted, or the change would be marked complete with
+    // nothing applied, on every later launch too.
     assert!(!super::staging_apply_already_promoted(false, false));
 
-    // Version change on an already-installed modpack landing in the same
-    // window: an OLD packinfo.json genuinely exists (from before this
-    // change began), but the apply for *this* change hasn't started. The
-    // old packinfo's mere existence must not be mistaken for proof this
-    // apply finished — same failure mode as above, just with a
-    // pre-existing file this time instead of no file at all. The pre-fix
-    // inline condition (`!tmp_packinfo_path.exists()` alone deciding
-    // "already promoted" whenever `packinfo_path.exists()`, with no
-    // apply-started check at all) reduces to exactly `packinfo_exists` on
-    // its own — computed here from the same input this case feeds the real
-    // function, so the two are asserted to actually disagree rather than
-    // just independently asserted.
+    // A version change of an installed modpack in the same window: an old
+    // packinfo.json exists, but the apply for this change has not started.
+    // The old file is no proof this apply finished. Deciding by
+    // `packinfo_exists` alone would say it did.
     let apply_started = false;
     let packinfo_exists = true;
-    let pre_fix_would_treat_as_promoted = packinfo_exists; // the bare, pre-fix condition
+    let pre_fix_would_treat_as_promoted = packinfo_exists; // `packinfo_exists` alone
     let fixed = super::staging_apply_already_promoted(apply_started, packinfo_exists);
     assert_ne!(
         pre_fix_would_treat_as_promoted, fixed,
@@ -1972,24 +1848,19 @@ fn already_promoted_inference_requires_apply_started_not_just_an_old_packinfo() 
     );
     assert!(!fixed);
 
-    // Marker present but no packinfo at all: `apply_started` alone isn't
-    // sufficient either — a genuine invariant violation, must not be
-    // silently treated as promoted.
+    // Marker present but no packinfo at all: `apply_started` alone is not
+    // enough either.
     assert!(!super::staging_apply_already_promoted(true, false));
 }
 
-// --- apply-started marker durability -------------------------------------
+// --- apply-started marker durability -----------------------------------------
 
 #[tokio::test]
 async fn fsync_dir_succeeds_on_a_real_directory() {
-    // `fsync_dir` is the other half of durably creating
-    // `.setup/apply-started` (see the write site in
-    // `process_modpack_staging`): a file's own `sync_all` only flushes its
-    // bytes, this flushes the directory entry that makes it discoverable.
-    // Exercised here against a real directory rather than only compiled —
-    // `File::open` on a bare directory (legal on Unix for this purpose,
-    // rejected on Windows, where the function is a no-op instead) is easy
-    // to get subtly wrong.
+    // `fsync_dir` syncs the folder entry of `.setup/apply-started`, where a
+    // file's own `sync_all` only flushes its bytes. Run on a real folder:
+    // `File::open` on a folder (fine on Unix, refused on Windows, where the
+    // function does nothing) is easy to get wrong.
     let tmp = tempfile::tempdir().unwrap();
     super::fsync_dir(tmp.path())
         .await
@@ -1999,7 +1870,7 @@ async fn fsync_dir_succeeds_on_a_real_directory() {
 /// A VirtualBox shared folder answers every folder sync with EINVAL and some
 /// network mounts with ENOTSUP: `fsync_dir` leaves those entries to the
 /// system, so a setup (a game version changed in Settings among them) still
-/// runs where 2.0.40 ran it. A real error still fails.
+/// runs there. A real error still fails.
 #[cfg(unix)]
 #[tokio::test]
 async fn fsync_dir_is_done_where_the_volume_does_not_sync_folders() {
@@ -2016,15 +1887,10 @@ async fn fsync_dir_is_done_where_the_volume_does_not_sync_folders() {
 
 #[tokio::test]
 async fn apply_started_marker_is_durably_creatable_and_discoverable() {
-    // The exact sequence `process_modpack_staging` runs right before
-    // `execute_plan`: create the marker file, fsync it, fsync its parent
-    // directory. Proves the sequence itself completes and leaves the marker
-    // present and readable — not a substitute for a real power-loss test
-    // (not feasible here), but does prove `fsync_dir` and `File::create` +
-    // `sync_all` compose without erroring against a real `.setup`-shaped
-    // directory, and that the marker is exactly what `apply_started_path.exists()`
-    // (the read side, in both `process_modpack` and `process_modpack_staging`)
-    // expects to find.
+    // The sequence `process_modpack_staging` runs right before `execute_plan`:
+    // create the marker file, sync it, sync its folder. Not a power-loss test,
+    // but it shows the steps work together on a `.setup`-shaped folder and
+    // leave the marker `apply_started_path.exists()` looks for.
     let tmp = tempfile::tempdir().unwrap();
     let setup_path = tmp.path().join(".setup");
     tokio::fs::create_dir_all(&setup_path).await.unwrap();
@@ -2109,9 +1975,8 @@ async fn disabled_replace_failure_retains_source_for_retry() {
     let (_tmp, root, staging) = scaffold();
     let path = "/mods/b.jar";
     write_staged(&staging, "/mods/b.jar.disabled", b"target disabled").await;
-    // Reject a non-file opposite before publication; retained staged input
-    // remains retryable once the invalid directory is repaired. The separate
-    // chmod regressions cover real IO failure after publication.
+    // A folder where the file should be is refused before anything is put in
+    // place; the staged input stays, so a retry works once the folder is gone.
     std::fs::create_dir_all(live_path(&root, path)).unwrap();
     let entries = vec![PlanEntry {
         path: path.into(),
@@ -2239,10 +2104,9 @@ async fn cleanup_options(root: &std::path::Path, path: &str) -> super::RepairMar
 }
 
 /// Once the setup is done with them (see `session::dispose`), the copies its
-/// apply moved aside go, as 2.0.40 deleted them during its apply: a file the
-/// user ticked for removal, and the damaged twin a re-enable replaced from
-/// its staged copy. A ticked file that changed while it was moved is put
-/// back, and its copy stays.
+/// apply moved aside go: a file the user ticked for removal, and the damaged
+/// twin a re-enable replaced from its staged copy. A ticked file that changed
+/// while it was moved is put back, and its copy stays.
 #[tokio::test]
 async fn settled_recovery_copies_go_once_the_setup_is_done_with_them() {
     let (_tmp, root, staging) = scaffold();
@@ -2386,8 +2250,8 @@ async fn cleanup_retains_payload_after_finalization_and_retry() {
     );
 }
 
-// Path-scoped one-shot interleavings; only tests install hooks. The actual
-// publication/removal/move operations remain the production filesystem IO.
+// One-shot hooks keyed by event and path, which only tests install. The file
+// operations themselves are the real ones.
 type Hook = Box<dyn FnOnce() + Send>;
 static HOOKS: std::sync::LazyLock<std::sync::Mutex<HashMap<(&'static str, PathBuf), Hook>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
@@ -2833,8 +2697,8 @@ pub(super) fn io_fault(event: &'static str, path: &std::path::Path) -> std::io::
     Ok(())
 }
 
-/// One-shot hard-link failures, keyed by the publication's final destination
-/// (a replacement links to a private sibling first).
+/// One-shot hard-link failures, keyed by the final destination (a
+/// replacement links to a private sibling first).
 static LINK_FAULTS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, std::io::ErrorKind>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 fn fail_link(destination: PathBuf, kind: std::io::ErrorKind) {
@@ -2855,8 +2719,8 @@ pub(super) fn link_fault(destination: &std::path::Path) -> Option<std::io::Error
 }
 
 /// Folders on a volume that refuses every hard link (FAT32, exFAT, some
-/// network shares), and folders that no move from staging reaches (another
-/// drive), for every publication under them. Each test names its own.
+/// network shares), and folders no move from staging reaches (another
+/// drive), for every file put in place under them. Each test names its own.
 static NO_LINKS: std::sync::LazyLock<std::sync::Mutex<Vec<PathBuf>>> =
     std::sync::LazyLock::new(Default::default);
 static OTHER_DRIVE: std::sync::LazyLock<std::sync::Mutex<Vec<PathBuf>>> =
@@ -3329,8 +3193,7 @@ fn set_readonly(path: &std::path::Path, readonly: bool) {
 /// A mod file the user marked read-only keeps that attribute through its move
 /// aside, so Windows refuses to open the moved copy for writing. Switching
 /// the mod between its enabled and disabled spelling still finishes, on a
-/// first apply and on one resumed after an interruption, as 2.0.40's apply
-/// did, and the copy moved aside stays read-only.
+/// first apply and on a resumed one, and the copy moved aside stays read-only.
 #[tokio::test]
 async fn a_read_only_original_is_kept_aside_when_its_mod_switches_between_enabled_and_disabled() {
     for disabled in [false, true] {
@@ -3400,8 +3263,8 @@ async fn a_read_only_original_is_kept_aside_when_its_mod_switches_between_enable
 }
 
 /// A read-only file the user ticked for removal leaves the instance, and its
-/// copy in `.repair-recovery` goes once the setup is done with it, instead of
-/// staying pending for good because Windows refuses to open it for writing.
+/// copy in `.repair-recovery` goes once the setup is done with it, though
+/// Windows refuses to open it for writing.
 #[tokio::test]
 async fn a_read_only_file_ticked_for_cleanup_leaves_and_its_copy_is_pruned() {
     let (_tmp, root, _) = scaffold();
@@ -3475,8 +3338,8 @@ async fn intent_and_manifest_write_failure_preserve_live_and_resume() {
         if barrier == "intent" {
             fail_io("transition-record", record_path.clone());
         } else {
-            // Fail the hierarchy barrier once, leaving only durable intent;
-            // then fail its immutable recovery manifest on the next attempt.
+            // Fail the folder sync once, leaving only the intent record; then fail
+            // the recovery manifest on the next attempt.
             fail_io("sync-directory", root.clone());
             assert!(
                 apply_staged_pack(&root, &staging, &target, &options)
@@ -3775,7 +3638,7 @@ async fn long_instance_root_publishes_deep_files_transitions_and_cleanup() {
     write_staged(&staging, &create, b"created").await;
     write_staged(&staging, &replace, b"new pack bytes").await;
     write_live(&root, &replace, b"old pack bytes").await;
-    // (b) A ReEnable representation transition: intent record and manifest.
+    // (b) A ReEnable representation change: intent record and manifest.
     write_disabled(&root, REENABLE, b"pristine").await;
     let entries = vec![
         PlanEntry {
@@ -3829,7 +3692,7 @@ async fn long_instance_root_publishes_deep_files_transitions_and_cleanup() {
     // Nothing was staged for it, so the twin itself was renamed.
     assert!(!recovery.join("payload").exists());
 
-    // (c) A ticked stale file is moved into retained recovery, not kept.
+    // (c) A ticked stale file is moved into recovery, not kept.
     write_live(&root, &retired, b"stale").await;
     let options = cleanup_options(&root, &retired).await;
     let target = super::packinfo::scan_dir(&staging.join("instance"), None)
@@ -3864,7 +3727,7 @@ fn record_names_stay_short_and_distinct() {
 }
 
 /// macOS volumes without a no-replace rename (exFAT, FAT, NTFS, SMB, NFS)
-/// return ENOTSUP from it. Creates still publish there and never overwrite.
+/// return ENOTSUP from it. Creates still work there and never overwrite.
 #[cfg(unix)]
 #[tokio::test]
 async fn unsupported_no_replace_rename_still_publishes_without_overwriting() {
@@ -3913,7 +3776,7 @@ async fn cross_volume_recovery_payloads_are_copied_into_recovery() {
     let (_tmp, root, staging) = scaffold();
     const REENABLE: &str = "/mods/pristine.jar";
     write_disabled(&root, REENABLE, b"pristine").await;
-    // Published from its staged copy, so the twin moves into recovery.
+    // Put in place from its staged copy, so the twin moves into recovery.
     write_staged(&staging, REENABLE, b"pristine").await;
     let transition = super::transition_path(&root, REENABLE);
     let payload_of = {
@@ -4076,9 +3939,8 @@ async fn mixed_update(
     entries
 }
 
-/// Large packs stalled on "Applying staged patches": the whole setup record
-/// (target, binding hash, sources) was re-read and re-validated before every
-/// file, so the apply was quadratic in the pack size.
+/// The setup record is checked once per apply, not before every file, so an
+/// apply stays linear in the pack size.
 #[tokio::test]
 async fn apply_checks_setup_ownership_once_whatever_the_pack_size() {
     let mut loads = Vec::new();
@@ -4133,9 +3995,9 @@ async fn apply_checks_setup_ownership_once_whatever_the_pack_size() {
     assert!(loads[0] <= 2, "{} session loads for one apply", loads[0]);
 }
 
-/// The single check is not a blind spot: a setup record replaced from outside
-/// the app mid-apply still stops the apply before its next change, while a
-/// rewrite of the same setup is re-validated and the apply carries on.
+/// A setup record replaced from outside the app mid-apply still stops the
+/// apply before its next change, while a rewrite of the same setup is checked
+/// again and the apply carries on.
 #[tokio::test]
 async fn apply_stops_before_the_next_change_when_another_setup_replaces_the_record() {
     for replaced_by_foreign in [true, false] {
@@ -4353,9 +4215,9 @@ fn names(dir: impl AsRef<std::path::Path>) -> Vec<String> {
     names
 }
 
-/// A fresh install publishes every staged file as a hard link, as cheap as
-/// 2.0.40's rename: no byte is copied, the staged original stays for a
-/// resumed apply, and each destination folder is synced once, not each file.
+/// A fresh install puts every staged file in place as a hard link: no byte is
+/// copied, the staged original stays for a resumed apply, and each destination
+/// folder is synced once, not each file.
 #[tokio::test]
 async fn fresh_install_links_every_file_and_syncs_each_folder_once() {
     let (_tmp, root, staging) = scaffold();
@@ -4436,13 +4298,12 @@ async fn fresh_install_links_every_file_and_syncs_each_folder_once() {
 }
 
 /// Volumes without hard links (FAT32, exFAT, some network shares): the
-/// apply moves each staged file into place, as 2.0.40 did, instead of
-/// copying it. No byte is written again and the pack is on the drive once,
-/// a folder that refused one link isn't asked again, and every folder is
-/// synced once, the staging folders the files left included. A Create still
-/// never replaces a file that arrived first.
+/// apply moves each staged file into place instead of copying it. No byte is
+/// written again, a folder that refused one link isn't asked again, and every
+/// folder is synced once, the staging folders the files left included. A
+/// Create still never replaces a file that arrived first.
 #[tokio::test]
-async fn volumes_without_hard_links_move_staged_files_as_2_0_40_did() {
+async fn volumes_without_hard_links_move_staged_files() {
     let (_tmp, root, staging) = scaffold();
     let data = root.join("instance");
     without_hard_links(root.clone());
@@ -4650,11 +4511,10 @@ async fn folders_on_another_drive_get_verified_copies() {
 
 /// A mods folder linked to a drive whose files all belong to another account
 /// (exFAT, FAT or an SMB share mounted without `uid=`), which refuses to
-/// change a copy's mode with EPERM even on a file just created there, or a
-/// drive without modes (ENOTSUP, EOPNOTSUPP): the verified copies keep the
-/// mode that drive gives them and the apply finishes. Any other failure to
-/// copy the mode still stops it, with the staged original kept and nothing
-/// left in the folder.
+/// change a copy's mode with EPERM, or a drive without modes (ENOTSUP,
+/// EOPNOTSUPP): the verified copies keep the mode the drive gives them and
+/// the apply finishes. Any other failure to copy the mode still stops it,
+/// with the staged original kept and nothing left in the folder.
 #[cfg(unix)]
 #[tokio::test]
 async fn copies_onto_a_drive_that_keeps_its_own_modes_still_publish() {
@@ -4715,12 +4575,11 @@ async fn copies_onto_a_drive_that_keeps_its_own_modes_still_publish() {
     assert_eq!(std::fs::read(staged_path(&staging, FAILED)).unwrap(), b"d");
 }
 
-/// Representation changes publish a private copy of the staged file, also
-/// on the instance's own drive. On a drive whose files all belong to another
-/// account, or one without modes, that copy keeps the mode the drive gives
-/// it, as 2.0.40's rename did there: a pack update that now ships a mod
-/// disabled, and a Repair that re-enables a damaged disabled mod from its
-/// staged bytes, both finish.
+/// Representation changes put a private copy of the staged file in place,
+/// also on the instance's own drive. On a drive whose files all belong to
+/// another account, or one without modes, that copy keeps the mode the drive
+/// gives it: a pack update that ships a mod disabled, and a Repair that
+/// re-enables a damaged disabled mod from its staged bytes, both finish.
 #[cfg(unix)]
 #[tokio::test]
 async fn representation_changes_land_on_a_drive_that_keeps_its_own_modes() {
@@ -4779,8 +4638,8 @@ async fn representation_changes_land_on_a_drive_that_keeps_its_own_modes() {
     }
 }
 
-/// A link refused for any other reason, on a volume that has links, still
-/// publishes: by a move, as before the link existed.
+/// A link refused for any other reason, on a volume that has links, falls
+/// back to a move.
 #[tokio::test]
 async fn other_link_refusals_fall_back_to_a_move() {
     use std::io::ErrorKind;
@@ -4819,9 +4678,9 @@ async fn other_link_refusals_fall_back_to_a_move() {
     }
 }
 
-/// Replace and ReplaceDisabled publish through a private second name that
-/// never ends in `.jar`. A failure between the link and the rename keeps
-/// the old file, the staged source and nothing else; the retry finishes.
+/// Replace and ReplaceDisabled go through a private second name that never
+/// ends in `.jar`. A failure between the link and the rename keeps the old
+/// file, the staged source and nothing else; the retry finishes.
 #[tokio::test]
 async fn replacements_resume_after_a_failure_between_link_and_rename() {
     for action in [PlanAction::Replace, PlanAction::ReplaceDisabled] {
@@ -4861,10 +4720,10 @@ async fn replacements_resume_after_a_failure_between_link_and_rename() {
         assert!(same_file::is_same_file(&destination, staged_path(&staging, PATH)).unwrap());
         assert_eq!(names(root.join("instance/mods")), [name.clone()]);
 
-        // A retry that finds the destination already is the staged file,
-        // still holding the pack's bytes, publishes it as planned: a match
-        // alone (a 64-bit file index on Windows) never turns a replacement
-        // into a Keep. No private name is left beside it.
+        // A retry that finds the destination already is the staged file, still
+        // holding the pack's bytes, goes ahead as planned: a file index match
+        // alone (64-bit on Windows) never turns a replacement into a Keep. No
+        // private name is left beside it.
         let outcomes = execute_plan(&entries, &root, &staging).await.unwrap();
         assert_eq!(outcomes, entries);
         assert_eq!(std::fs::read(&destination).unwrap(), b"new pack bytes");
@@ -4881,9 +4740,8 @@ fn md5_of(bytes: &[u8]) -> [u8; 16] {
 
 /// A repair or update linked a file, was interrupted, and the file was then
 /// edited in place, which edits the staged original too. The resumed
-/// replacement finds no pack copy left to publish: the edit is kept and the
-/// audit says so instead of "already present", with a way to get the pack's
-/// version back.
+/// replacement keeps the edit, and the audit says so with a way to get the
+/// pack's version back.
 #[tokio::test]
 async fn a_replacement_whose_linked_source_was_edited_in_place_keeps_the_edit() {
     const PATH: &str = "/config/x.json";
@@ -4961,10 +4819,10 @@ async fn a_replacement_whose_linked_source_was_edited_in_place_keeps_the_edit() 
     }
 }
 
-/// A resumed apply never publishes a staged source that changed after the
-/// apply started, whatever the plan wants from it. A Create keeps the file
-/// absent, a replacement keeps the live file, and both say how to restore
-/// the pack's version. The staged originals stay untouched.
+/// A resumed apply never puts in place a staged source that changed after
+/// the apply started. A Create keeps the file absent, a replacement keeps the
+/// live file, and both say how to restore the pack's version. The staged
+/// originals stay untouched.
 #[tokio::test]
 async fn changed_staged_sources_are_never_published() {
     const CREATE: &str = "/config/created.json";
@@ -5117,8 +4975,8 @@ async fn a_representation_change_from_a_changed_source_is_preserved() {
 }
 
 /// Files an interrupted earlier attempt linked get their folders synced by
-/// the attempt that finishes, even when it has nothing left to publish
-/// there: committing deletes their staged names.
+/// the attempt that finishes, even with nothing left to put in place there:
+/// committing deletes their staged names.
 #[cfg(not(windows))]
 #[tokio::test]
 async fn folders_an_earlier_attempt_linked_into_are_synced_before_applied() {
@@ -5239,8 +5097,8 @@ async fn disabled_replacement_interrupted_before_the_bare_file_moves_resumes() {
     );
 }
 
-/// Destinations past 260 characters (Windows MAX_PATH) publish by link too,
-/// both a Create and a replacement through its private sibling.
+/// Destinations past 260 characters (Windows MAX_PATH) are linked too, both a
+/// Create and a replacement through its private sibling.
 #[tokio::test]
 async fn long_destinations_are_linked_into_place() {
     let (_tmp, root, staging) = long_scaffold();
@@ -5283,7 +5141,7 @@ async fn long_destinations_are_linked_into_place() {
 
 /// Run with `cargo test --release -p carbon_app -- --ignored
 /// fresh_install_of_3000_files`. Linking a fresh install costs about what
-/// 2.0.40's renames did; copying, hashing and flushing every file did not.
+/// one rename per file does.
 #[tokio::test]
 #[ignore = "timing benchmark; run in release"]
 async fn fresh_install_of_3000_files_applies_about_as_fast_as_renaming() {
@@ -5293,7 +5151,7 @@ async fn fresh_install_of_3000_files_applies_about_as_fast_as_renaming() {
         .map(|i| format!("/config/{:02}/f{i:04}.bin", i % 30))
         .collect();
 
-    // 2.0.40: one rename per staged file.
+    // The baseline: one rename per staged file.
     let (_renamed_tmp, root, staging) = scaffold();
     for path in &paths {
         write_staged(&staging, path, &bytes).await;
@@ -5417,7 +5275,7 @@ async fn reuse_moves_earlier_downloads_and_removes_their_folders() {
     assert!(current.join("instance/mods/a.jar").is_file());
 }
 
-/// A staging beside an unfinished attempt (2.0.40's, or the one a
+/// A staging beside an unfinished attempt (one 2.0.40 left, or the one a
 /// re-preparation replaces) lends its downloads by link and stays as it was.
 #[tokio::test]
 async fn reuse_links_from_staging_and_leaves_it_untouched() {
@@ -5836,10 +5694,9 @@ fn a_version_change_that_cannot_be_given_up_names_the_lost_file() {
     );
 }
 
-/// A pack file the apply could not remove, replace or
-/// install failed the update with the system's bare error, which names no
-/// file. The failure now says which file, and how to go on. The system's own
-/// error stays behind it for the log.
+/// A pack file the apply cannot remove, replace or install fails the update
+/// with a message naming the file and how to go on; the system's own error
+/// stays behind it for the log.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_file_the_apply_cannot_change_is_named_with_the_way_on() {
@@ -5901,11 +5758,9 @@ fn set_read_only(path: &std::path::Path, read_only: bool) {
     std::fs::set_permissions(path, permissions).unwrap();
 }
 
-/// Windows refuses to replace a file marked read-only, so a Repair or a
-/// pack version change over a pack file the player marked so failed, and
-/// the instance could not start until the mark was cleared by hand. The
-/// pack's file now takes its place and keeps the player's mark, and the
-/// staging it came from still goes.
+/// Windows refuses to replace a file marked read-only. The pack's file takes
+/// its place in a Repair or version change and keeps the player's mark, and
+/// the staging it came from still goes.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_read_only_pack_file_is_replaced_and_stays_read_only() {

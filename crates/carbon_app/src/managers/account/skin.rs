@@ -58,8 +58,8 @@ async fn get_skin(
     };
     let data = match fetched {
         Ok(data) => data,
-        // Recovery is display-only. Never relink a custom account to a default
-        // just because its origin is temporarily unavailable.
+        // Never relink a custom skin to a default just because its source is
+        // unavailable for now.
         Err(error) if preserve_custom => {
             let data = match validated_cache(db, default.skin_id()).await? {
                 Some(data) => data,
@@ -93,8 +93,8 @@ async fn validated_cache(
         return Ok(Some(row.skin));
     }
     if skin::evict_skin_if_unchanged(db, id, &row.skin).await? == 0 {
-        // Another writer repaired it after our read. Recheck once, never evict
-        // bytes we have not observed and never recurse through damaged defaults.
+        // Another writer repaired it after the read. Recheck once; never evict
+        // bytes not yet read and never recurse through damaged defaults.
         if let Some(current) = skin::get_skin(db, id).await? {
             if validate_skin(&current.skin).await.is_ok() {
                 return Ok(Some(current.skin));

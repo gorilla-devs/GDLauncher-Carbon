@@ -22,8 +22,8 @@ use tracing::{debug, error, info, warn};
 
 pub mod terms_and_privacy;
 
-/// The least the launcher-wide maximum memory (MB) can be: where its slider
-/// starts. A lower value never started a game, as it is below the start amount.
+/// The lowest launcher-wide maximum memory (MB), where its slider starts. A
+/// lower value is below the start amount and cannot start a game.
 pub(crate) const MIN_XMX_MB: i32 = 1024;
 
 pub(crate) struct SettingsManager {
@@ -206,9 +206,8 @@ impl ManagerRef<'_, SettingsManager> {
         }
 
         if let Some(terms_and_privacy_accepted) = incoming_settings.terms_and_privacy_accepted {
-            // The net effect on the singleton row is `termsAndPrivacyAccepted =
-            // true` plus the checksum, regardless of the incoming value. Apply
-            // that net effect atomically.
+            // Whatever the incoming value, the row ends with
+            // `termsAndPrivacyAccepted = true` plus the checksum, in one write.
             let _ = terms_and_privacy_accepted.inner();
 
             // We default to empty value in case our APIs fail so we don't block the user.
@@ -223,10 +222,9 @@ impl ManagerRef<'_, SettingsManager> {
             patch.terms_and_privacy_accepted_checksum = Some(Some(latest_consent_sha));
         }
 
-        // The old theme is read before the write, for the season's memory of
-        // what to go back to.
-        // The season guard is held from reading the old theme to recording
-        // the change, so the season check can't interleave with a pick.
+        // The old theme is read before the write so the season remembers what
+        // to go back to. The season guard is held until the change is recorded,
+        // so the season check cannot interleave with a pick.
         let season_guard = match &new_theme {
             Some(_) => Some(self.app.theme_manager().lock_season().await),
             None => None,
@@ -337,8 +335,7 @@ impl ManagerRef<'_, SettingsManager> {
     ///
     /// 1. If `gdlauncher`: clears the cache tables, except the version
     ///    metadata a launch needs offline, wipes `temp/`, `world_maps/` and
-    ///    `__gdl_logs__/`,
-    ///    then VACUUMs.
+    ///    `__gdl_logs__/`, then VACUUMs.
     /// 2. If `minecraft`: also wipes `assets/`, `libraries/`, `natives/` —
     ///    these are big and opt-in; the next launch re-downloads them and
     ///    re-runs the loader processors for generated files.
@@ -456,12 +453,9 @@ impl CacheUser {
     }
 }
 
-/// The work that uses each cache, from what the core has running.
-///
-/// The GDLauncher cache holds the temporary folder, where installs,
-/// imports, exports and copies build what they then move into place. The
-/// Minecraft cache holds the files a game is started from, which a game
-/// being prepared is still collecting and a running one may still open.
+/// The work that uses each cache, from what the core has running. The
+/// GDLauncher cache holds the temporary folder installs, imports, exports and
+/// copies build in; the Minecraft cache holds the files a game starts from.
 fn cache_users(running: &[RuntimeBlocker]) -> CacheCleanupBlockers {
     use RuntimeBlockerKind as Kind;
     let first = |users: &[(Kind, CacheUser)]| {
@@ -543,9 +537,8 @@ impl std::fmt::Display for CleanupFailures {
 impl std::error::Error for CleanupFailures {}
 /// The tables the `gdlauncher` selection empties. The version metadata tables
 /// (`VersionInfoCache`, `PartialVersionInfoCache`, `LwjglMetaCache`,
-/// `AssetsMetaCache`) are not here: a launch reads them when the meta server
-/// cannot be reached, so emptying them would stop every installed instance
-/// from starting offline. They hold one small row per version launched.
+/// `AssetsMetaCache`) are left: a launch reads them when the meta server
+/// cannot be reached, so installed instances keep starting offline.
 const CLEANUP_TABLES: &[&str] = &[
     "HTTPCache",
     "WorldDatapackCache",
@@ -677,8 +670,8 @@ async fn run_cache_cleanup(
     }
     failures.result()
 }
-/// A failed count leaves required work unknown, even after all counted units are removed.
-/// Keep real removal counts internally without publishing a complete partial ratio.
+/// Reports cleanup progress. A failed count leaves the total unknown, so
+/// progress stays opaque instead of showing a misleading ratio.
 fn publish_cleanup_progress(subtask: &Subtask, current: u32, total: Option<u32>) {
     match total {
         Some(total) => subtask.update_items(current, total),
@@ -756,11 +749,10 @@ async fn count_files_blocking(path: PathBuf) -> std::io::Result<u64> {
     .await
     .map_err(|e| std::io::Error::other(e.to_string()))?
 }
-/// Continue independent removals, counting only removed or confirmed-absent
-/// file postconditions. Iterator, metadata and directory failures remain errors.
-/// On Windows a junction or folder symlink below `path` is left in place with
-/// what it points to, and so are the folders that hold it; neither counts as
-/// removed nor as a failure.
+/// Removes what it can under `path`, counting files removed or already gone;
+/// listing, metadata and folder failures are errors. On Windows a junction or
+/// folder symlink below `path` is left in place, with the folders holding it,
+/// and counts neither as removed nor as a failure.
 async fn clear_dir_with_progress(
     path: PathBuf,
     progress: Arc<AtomicU64>,
@@ -802,11 +794,11 @@ async fn clear_dir_with_progress(
                         continue;
                     }
                 };
-                // On Windows a junction or folder symlink is neither a folder nor a file
-                // to `FileType`, and `remove_file` cannot delete it. It is the user's link,
-                // not cache: leave it and what it points to in place, as 2.0.40 did, and
-                // do not count it as removed or as a failure. Elsewhere `remove_file`
-                // unlinks a link itself; no link is ever followed.
+                // On Windows a junction or folder symlink is neither folder nor
+                // file to `FileType`, and `remove_file` cannot delete it. It is
+                // the user's link, not cache: leave it and its target alone and
+                // count it as neither removed nor failed. Elsewhere
+                // `remove_file` unlinks the link itself; links are never followed.
                 #[cfg(windows)]
                 {
                     use std::os::windows::fs::FileTypeExt;
@@ -874,10 +866,8 @@ mod tests {
     use crate::domain::vtask::Progress;
 
     /// Every table `cleanup_caches`'s `gdlauncher` selection wipes, besides
-    /// `HTTPCache` (seeded and asserted separately below). Duplicated here
-    /// rather than shared with `cleanup_caches`'s own `TABLES` const (which is
-    /// local to its background task) so this test proves the behavior from
-    /// the outside, the same way a caller observes it.
+    /// `HTTPCache` (checked separately below). Listed here rather than shared
+    /// with `cleanup_caches`'s own `TABLES` so the test checks it from outside.
     const OTHER_WIPED_TABLES: &[&str] = &[
         "CurseForgeModImageCache",
         "ModrinthModImageCache",
@@ -898,11 +888,9 @@ mod tests {
         "AssetsMetaCache",
     ];
 
-    /// Waits for `task_id` to finish, failing loudly if it errors or never
-    /// completes. `wait_with_log` returns as soon as it observes completion,
-    /// but the task-list removal that makes `get_task` start returning `None`
-    /// runs on a separate task listening to the same signal, so this polls
-    /// briefly afterward rather than racing it.
+    /// Waits for `task_id` to finish, failing if it errors or never completes.
+    /// The task list drops the task on a separate listener, so this polls
+    /// briefly after completion.
     async fn wait_for_task(app: &crate::managers::App, task_id: VisualTaskId) {
         app.task_manager().wait_with_log(task_id).await.unwrap();
         for _ in 0..50 {
@@ -919,11 +907,9 @@ mod tests {
         panic!("cache cleanup task did not finish within the poll window");
     }
 
-    /// Regression test for the cache-cleanup DB phase (dynamic chunked
-    /// `DELETE` + `count_table`, both checker-exempt `DynamicQuery` uses):
-    /// seeds a real cache table, runs `cleanup_caches`, and asserts the rows
-    /// are actually deleted and every count along the way is correct. No bug
-    /// is expected here — this closes a pure regression-protection gap.
+    /// The cache-cleanup DB phase (chunked `DELETE` and `count_table`): seeds a
+    /// real cache table, runs `cleanup_caches`, and checks the rows are deleted
+    /// and every count is right.
     #[tokio::test]
     async fn cleanup_caches_deletes_seeded_rows_and_counts_match() {
         let app = crate::setup_managers_for_test().await;
@@ -970,8 +956,7 @@ mod tests {
             "cleanup_caches must delete every seeded HTTPCache row"
         );
         // Every other wiped table stays empty: the chunked delete's fast path
-        // (COUNT = 0 => loop breaks without issuing a DELETE) must not error
-        // even though these tables were never seeded.
+        // (COUNT = 0, no DELETE) must not error on tables never seeded.
         for table in OTHER_WIPED_TABLES {
             assert_eq!(
                 count_table(&app.db, table).await,
@@ -1228,11 +1213,10 @@ mod tests {
         }
     }
 
-    /// A folder link inside a cache folder is the user's, for example an
-    /// `assets\indexes` shared with another launcher. Clearing the cache
-    /// never clears what the link points to. On Windows, where such a link
-    /// cannot be removed as a file, the link and the folders that hold it
-    /// stay, and the cleanup still succeeds.
+    /// A folder link inside a cache folder (an `assets\indexes` shared with
+    /// another launcher, say) is the user's: clearing never touches its
+    /// target. On Windows the link and the folders holding it stay, and the
+    /// cleanup still succeeds.
     #[tokio::test]
     async fn clearing_a_cache_folder_leaves_what_a_folder_link_points_to() {
         use crate::managers::server::world::link_folder;

@@ -111,7 +111,7 @@ function mount(
   return root
 }
 
-it("W02#1 an empty server list says what it was filtered by and Show all versions lists every version", async () => {
+it("an empty server list says what it was filtered by and Show all versions lists every version", async () => {
   c.query.mockImplementation(([key]: any) =>
     Promise.resolve(
       key === "server.getServerDetails"
@@ -196,7 +196,7 @@ it("a modded server's Versions tab offers a Modrinth datapack's versions instead
   ])
 })
 
-it("W02#1 an empty list without a target keeps the plain message", async () => {
+it("an empty list without a target keeps the plain message", async () => {
   c.query.mockImplementation(([key]: any) =>
     Promise.resolve(key.endsWith("getProject") ? {} : [])
   )
@@ -208,7 +208,7 @@ it("W02#1 an empty list without a target keeps the plain message", async () => {
   ).toBeNull()
 })
 
-it("W02#4 a failed target lookup names its reason under the error", async () => {
+it("a failed target lookup names its reason under the error", async () => {
   c.query.mockImplementation(([key]: any) =>
     key === "instance.getInstanceDetails"
       ? Promise.reject(new Error("Instance 7 was not found"))

@@ -102,7 +102,7 @@ it("a window loaded after the stop shows it too", async () => {
   mount({ code: null, signal: "SIGKILL" })
   await settled()
   expect(notice()).not.toBeNull()
-  // A signal is its own name: it is not an exit code.
+  // A signal is shown by name, not as an exit code.
   expect(part("core-stopped-detail").textContent).toBe("SIGKILL")
 })
 

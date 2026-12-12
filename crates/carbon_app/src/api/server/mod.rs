@@ -794,11 +794,9 @@ pub(super) fn mount() -> RouterBuilder<App> {
         }
 
         mutation UPDATE_SERVER_PROPERTIES[app, req: UpdateServerProperties] {
-            // Reject a key or value containing a raw newline outright rather than
-            // silently stripping it: written verbatim into server.properties, an
-            // embedded `\n` turns one `key=value` pair into two lines, letting an
-            // attacker-controlled value inject an arbitrary second property (e.g.
-            // a hidden `online-mode=false` disabling Mojang auth).
+            // Reject a raw newline in a key or value instead of stripping it:
+            // written into server.properties, it would add a second property
+            // (a hidden `online-mode=false`, say).
             for (key, value) in &req.properties {
                 if key.contains('\n') || key.contains('\r') || value.contains('\n') || value.contains('\r') {
                     return Err(anyhow::anyhow!(

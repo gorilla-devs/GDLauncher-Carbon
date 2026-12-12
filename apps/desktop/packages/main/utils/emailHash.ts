@@ -56,8 +56,8 @@ export interface EmailHashes {
  * - Normalized email (lowercase, trimmed, Gmail rules applied)
  * - Hex-encoded (lowercase)
  *
- * The key names are read verbatim by `setUserEmailHashes` and are case
- * sensitive, so they must match `overwolf.EmailHashes` exactly.
+ * `setUserEmailHashes` reads the key names case sensitively, so they must
+ * match `overwolf.EmailHashes`.
  *
  * @param email - Raw email address
  * @returns Object with sha1, sha256, and md5 hex hashes

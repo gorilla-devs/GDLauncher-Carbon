@@ -305,8 +305,8 @@ it("actual reset uses quit-purpose readiness and observed exit without selecting
 it("actual reset preserves sources on unresolved shutdown, retries the same request on Wait and gives it back on Keep open", async () => {
   const f = await fixture()
   const calls: { endpoint: string; requestId: string }[] = []
-  // The install is still running at first; on Try again it no longer
-  // reports anything, which waiting cannot fix, so the user is asked again.
+  // The install is still running at first; on Try again it reports nothing,
+  // which waiting cannot fix, so the user is asked again.
   const blockers = [
     [{ kind: "install", name: "unknown installer" }],
     [{ kind: "unconfirmed", name: "unknown installer" }]
@@ -484,8 +484,8 @@ it("actual core exit callback retains owned exit evidence and does not replace n
     code: 0,
     signal: null
   })
-  // A dead core can no longer arm the close warning or keep the launcher
-  // alive, and a window hidden for a game may come back: nothing is leaving.
+  // A dead core cannot arm the close warning or keep the launcher alive, and a
+  // window hidden for a game may come back: nothing is leaving.
   expect(globals.lifecycle.endCore).toHaveBeenLastCalledWith(
     "exited-session",
     false

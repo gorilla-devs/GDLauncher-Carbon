@@ -104,72 +104,19 @@ impl TSubtasksInner {
     }
 }
 
-/// Whether `tmp-packinfo.json` (the full post-apply record) must be
-/// (re)derived by walking `.setup/staging`, or is already the authoritative
-/// target record left by an earlier, possibly-interrupted pass over this
-/// exact change-pack-version session and must be preserved untouched.
-///
-/// `apply_started` (`.setup/apply-started`, written by
-/// [`process_modpack_staging`] right before it calls [`execute_plan`], the
-/// only thing that ever destructively consumes `.setup/staging`) is the
-/// discriminator — deliberately *not* `skip_overrides`, which flips true as
-/// soon as override extraction finishes, well before the mod-download phase
-/// and the `tmp-packinfo.json` write even run. A crash in that gap leaves
-/// `skip_overrides` true while `.setup/staging` is still completely
-/// untouched; keying regeneration on it alone would suppress regeneration
-/// for a record that was never even written, silently discarding the
-/// staged download and completing the launch with nothing applied. Whether
-/// `execute_plan` has actually *started* is the only thing that tells us
-/// re-walking staging might no longer be safe:
-///
-/// - `apply_started` false: staging is guaranteed unconsumed (execute_plan
-///   cannot run without a `tmp-packinfo.json` to plan against, and nothing
-///   else touches staging), so re-deriving `tmp-packinfo.json` from it is
-///   always safe — this covers a first pass, a crash before extraction
-///   finished, and a crash anywhere between extraction finishing and
-///   `execute_plan` actually starting (including a crash mid-write of
-///   `tmp-packinfo.json` itself).
-/// - `apply_started` true: `.setup/staging` may be partially or fully
-///   consumed by whatever `execute_plan` already applied before a crash.
-///   Re-deriving `tmp-packinfo.json` from it now would silently drop every
-///   already-applied path from the very record meant to describe the target
-///   state (the resumed run then treats those paths as dropped by the pack
-///   and can delete them). Leaving `tmp-packinfo.json` untouched is correct
-///   whether it currently exists (the apply is still in flight; this
-///   preserves the complete pre-apply record for
-///   [`process_modpack_staging`] to resume against) or not (the apply
-///   already finished and promoted it to `packinfo.json`;
-///   `process_modpack_staging` recognises that on its own, via the same
-///   `apply_started` marker, and skips straight to finishing cleanup — see
-///   its doc comment for the other half of this invariant).
+/// Whether `tmp-packinfo.json` is derived again from `.setup/staging`, or kept
+/// as an earlier pass left it. Once [`execute_plan`] started, staging may be
+/// partly consumed, and a record derived from it would drop applied paths.
 fn tmp_packinfo_must_be_regenerated(file_provided: bool, apply_started: bool) -> bool {
     file_provided && !apply_started
 }
 
 /// Whether [`process_modpack_staging`] finding `tmp-packinfo.json` missing
-/// proves the apply already fully completed and got promoted to
-/// `packinfo.json`, rather than simply never having started.
-///
-/// `packinfo_exists` alone is not enough: a *version change* on an
-/// already-installed modpack has an old `packinfo.json` on disk from before
-/// the change even began, so its mere presence proves nothing about whether
-/// *this* apply ran. `apply_started` (`.setup/apply-started`) is what
-/// proves it — written only right before [`execute_plan`] is first called
-/// for the record currently being applied, so its presence is proof
-/// `execute_plan` actually ran for that record; combined with `tmp` being
-/// gone (checked by the caller before this is consulted), the only way
-/// `execute_plan` can have run *and* `tmp` be gone is a successful promote.
-/// Requiring both `apply_started` and `packinfo_exists` — rather than
-/// either alone — is deliberate: `apply_started` alone can't rule out a
-/// crash between promoting (which needs `packinfo_exists`) and finishing
-/// (this function isn't reached once `packinfo_exists` when `apply_started`
-/// is false, since `tmp_packinfo_must_be_regenerated` would have already
-/// regenerated `tmp` in that case, before this function ever runs). Only
-/// `apply_started && packinfo_exists` is unambiguous proof of a completed,
-/// promoted apply; any other combination (most importantly `apply_started`
-/// false, whether or not an old `packinfo_exists`) must never be read as
-/// "already applied" — that would silently mark a change complete having
-/// applied nothing at all.
+/// means the apply finished and was promoted to `packinfo.json`, rather than
+/// never started. `packinfo.json` alone proves nothing (a version change has
+/// the old one on disk), and neither does `apply_started` alone; only both,
+/// with the record gone, mean a promoted apply. Anything else read as
+/// "already applied" would mark a change complete with nothing applied.
 fn staging_apply_already_promoted(apply_started: bool, packinfo_exists: bool) -> bool {
     apply_started && packinfo_exists
 }
@@ -277,11 +224,10 @@ async fn prepare_modpack(
     let mut setup_session = Session::load(&instance_root).await?;
     // A record that is not this instance's own (written before it had an id,
     // copied, or kept from an earlier registration of the folder; see
-    // `Session::binds_to`) from a non-pack producer has explicit kind
-    // provenance. It needs no inferred content target and never runs pack
+    // `Session::binds_to`) from a producer other than a pack says what kind of
+    // setup it is, so it needs no inferred target and never runs the pack
     // apply. A pack request (or repair) copied before its archive arrived is
-    // the same: nothing was staged, so the instance downloads the pack for
-    // itself.
+    // the same: nothing was staged, so the instance downloads the pack itself.
     if let Some(saved) = setup_session.as_ref() {
         let qualification = saved
             .copy_qualification(&instance_root, instance_id)
@@ -329,9 +275,9 @@ async fn prepare_modpack(
             }
         }
     }
-    // A pack that 2.0.40 finished applying before its game version install
-    // failed only needs that install, as in 2.0.40: it is adopted as
-    // committed, not rebuilt from its archive and applied again.
+    // A pack 2.0.40 finished applying before its game version install failed
+    // only needs that install: it is adopted as applied, not rebuilt from its
+    // archive and applied again.
     if is_setup && setup_session.is_none() && copied_session.is_none() && session_owner.is_none() {
         if let Some(adopted) =
             Session::adopt_legacy_applied_pack(&instance_root, instance_id, &config).await?
@@ -341,10 +287,9 @@ async fn prepare_modpack(
         }
     }
     let reconstruct = is_setup && setup_session.is_none();
-    // Unknown markerless state never reuses residual staging. Only original
-    // archives can qualify it, including older consumed-disabled overrides.
-    // Preparation has already adopted every untouched 2.0.40 shape under the
-    // instance gate (Session::adopt_legacy); what reaches here has no record.
+    // A setup without a record never reuses leftover staging; only its original
+    // archives can rebuild it. Preparation already adopted under the instance
+    // gate every untouched setup 2.0.40 left (Session::adopt_legacy).
     if reconstruct && !session::has_original_archive(&setup_path) {
         if session::complete_without_staging(&instance_root)? {
             let requested_pack = match tokio::fs::read_to_string(
@@ -388,9 +333,9 @@ async fn prepare_modpack(
         copied_session.as_ref(),
     )
     .await?;
-    // A previously saved reconstructed session may predate acquisition of
-    // originals needed by an unadopted transition. Resume that qualification;
-    // never demote an Applying/Applied operation to pre-apply authority.
+    // A reconstructed session saved earlier may lack original files its change
+    // needs: fetch them now. One already applying or applied never goes back
+    // to before the apply.
     let needs_originals = setup_session.as_ref().is_some_and(|session| {
         session.producer == Producer::Reconstructed
             && session.phase == Phase::Resolved
@@ -440,19 +385,13 @@ async fn prepare_modpack(
             bail!("copied setup options/target differ from their original admission");
         }
     }
-    // Named for what it's used for below (skip-optimisation oracle for the
-    // platform prep fns), not merely what it holds. A repair judges "needs
-    // download" against what is actually on disk right now, not against the
-    // record — a corrupt or missing file must be re-fetched even when the
-    // record says it was fine.
-    //
-    // The download oracle avoids fetching already-verified bytes. Staging
-    // always performs a fresh bounded old/target scan before planning;
-    // the earlier oracle never authorizes a later live-file mutation.
-    //
-    // A repair reads its own from the files once the preparation below
-    // starts, under a step of its own: that takes as long as hashing the
-    // installed pack does.
+    // What the platform prep functions may skip downloading. A repair judges
+    // "needs download" by the files on disk, not the record: a damaged or
+    // missing file is fetched again even when the record says it was fine. It
+    // reads them once the preparation below starts, under a step of its own,
+    // as that takes as long as hashing the installed pack. Staging always scans
+    // old and target files afresh before planning, so this never decides what
+    // changes on disk.
     let mut skip_oracle = match &repair_options {
         Some(_) => None,
         None => packinfo::Installed::read(&instance_root)
@@ -555,8 +494,8 @@ async fn prepare_modpack(
                 .await?,
             );
         }
-        // Only transition members need independent pristine acquisition. Keep
-        // all unrelated descriptor skips and the complete original oracle intact.
+        // Only the paths of the change need their original files fetched; every
+        // other skip stays.
         let preparation_oracle = skip_oracle.as_ref().map(|oracle| {
             let mut oracle = oracle.clone();
             for path in &transition_sources {
@@ -584,25 +523,15 @@ async fn prepare_modpack(
         // Is this required? Can we not extract them twice? Extraction should be idempotent.
         // TODO: look into this
         let skip_overrides_path = setup_path.join("modpack-skip-overrides");
-        // Private pristine reconstruction, never residual staging: every
-        // attempt extracts the overrides afresh. Only downloads an earlier
-        // attempt finished are reused, by hash (`reuse_earlier_downloads`).
+        // Every attempt extracts the overrides afresh into its own folder, never
+        // reusing leftover staging. Only downloads an earlier attempt finished are
+        // reused, by hash (`reuse_earlier_downloads`).
         let skip_overrides = false;
 
-        // Whether `process_modpack_staging` has ever started consuming
-        // `.setup/staging` for the record currently on disk — written right
-        // before it calls `execute_plan` (see there) and never removed
-        // except by `.setup` itself being wiped (full completion, or a fresh
-        // `change_modpack`/`repair_modpack`). This is deliberately a
-        // *different* signal from `skip_overrides`: `skip_overrides` flips
-        // true as soon as extraction finishes, well before the mod-download
-        // phase and the `tmp-packinfo.json` write below even run, so a crash
-        // in that gap would leave `skip_overrides` true while staging is
-        // still completely untouched — keying the regeneration decision on
-        // it alone would suppress regeneration for a record that was never
-        // even written, losing the staged download outright. Whether
-        // `execute_plan` has actually started is the only thing that tells
-        // us staging might no longer be safe to re-walk.
+        // Whether `process_modpack_staging` started consuming `.setup/staging` for
+        // the record on disk (written right before `execute_plan`, removed only
+        // with `.setup`). Not `skip_overrides`, which turns true before the record
+        // below is written (see `tmp_packinfo_must_be_regenerated`).
         let apply_started_path = setup_path.join("apply-started");
         let apply_started = false; // full target comes from original inputs below
 
@@ -929,19 +858,12 @@ async fn prepare_modpack(
                 Some(gdl_version)
             }
             Some(Modplatform::GDLPack) => {
-                // gdlpack's own skip predicate (`gdlpack.rs`'s
-                // `existing_packinfo`/`skip_path` lookup) only checks
-                // whether a path is PRESENT in the oracle, never whether its
-                // hash matches — unlike the curseforge/modrinth prep fns.
-                // Under an ordinary version change that is merely a missed
-                // optimisation (the record is trusted anyway); under repair
-                // the oracle is a live disk scan, so a merely-*existing*
-                // damaged file would be skip-optimised as-is and its
-                // corrupt hash promoted into packinfo as canonical —
-                // laundering the corruption instead of fixing it. No
-                // `Modpack` variant can select GDLPack today (making this
-                // unreachable in practice), but refuse outright rather than
-                // leave a live trap for whenever one can.
+                // gdlpack's skip check (`existing_packinfo`/`skip_path` in
+                // `gdlpack.rs`) only asks whether a path is in the oracle, not
+                // whether its hash matches. Under repair the oracle is a disk
+                // scan, so a damaged file would be kept and its hash recorded as
+                // the pack's. No `Modpack` variant selects GDLPack yet, but
+                // refuse rather than leave that trap.
                 if repair_options.is_some() {
                     bail!("repair is not supported for GDLPack-installed instances");
                 }
@@ -1123,8 +1045,8 @@ async fn prepare_modpack(
                 let total = lost.len() as u32;
                 // A version change that has changed nothing yet is given up
                 // for the installed version, which works. Every other setup
-                // has no such version to stay on, so it goes on as it always
-                // did and says what it is missing.
+                // has no such version to stay on, so it goes on and says
+                // what it is missing.
                 let gives_up = match &setup_session {
                     Some(session) => {
                         session.producer == Producer::Change
@@ -1164,10 +1086,10 @@ async fn prepare_modpack(
             let mut packinfo =
                 packinfo::scan_dir(&instance_prep_path.get_data_path(), Some(&files_refs)).await?;
 
-            // Skip-optimised files were never staged, so the scan cannot see
-            // them. "Skipped" means the oracle's hash matched the manifest's,
-            // so the oracle entry IS the target hash — merge it, or every
-            // unchanged file falls out of the record (the stale-survivor bug).
+            // Skipped files were never staged, so the scan cannot see them.
+            // Skipped means the oracle's hash matched the manifest's, so that
+            // hash is the target: merge it, or every unchanged file falls out of
+            // the record.
             for skipped in &skipped_mods {
                 if packinfo.files.contains_key(skipped) {
                     continue;
@@ -1189,8 +1111,8 @@ async fn prepare_modpack(
                         Kind::Pack,
                         repair_options.clone(),
                     )?;
-                    // Legacy configured metadata may already be pending. Such
-                    // adoption never grants cancellation back to an inferred A.
+                    // The configuration may already hold the pending metadata. A
+                    // session rebuilt this way never cancels back to a guessed one.
                     session.instance_id = Some(instance_id.0);
                     session.requested_pack = requested_pack.clone();
                     if let Some(copied) = &copied_session {
@@ -1370,11 +1292,12 @@ async fn repair_oracle(
     .await
 }
 
-/// Apply an admitted complete target, retain original sources through audit and
-/// promotion (where the volume has hard links; see [`publish_staged`]), then
-/// merge pending metadata into the current configuration. The
-/// durable Applied phase permits recovery across the promotion/config gap;
-/// neither a missing marker nor a packinfo file alone proves completion.
+/// Applies a complete staged target, keeping the staged sources through the
+/// audit and the promotion where the volume has hard links (see
+/// [`publish_staged`]), then merges the pending metadata into the instance's
+/// configuration. The saved Applied phase lets a restart recover between the
+/// promotion and the config write; neither a missing marker nor a packinfo
+/// file alone proves the apply finished.
 pub async fn process_modpack_staging(
     app: Arc<AppInner>,
     instance_id: InstanceId,
@@ -1418,8 +1341,8 @@ pub async fn process_modpack_staging(
         return Ok(told);
     }
     // The one full read of the staged pack per apply, before anything below
-    // publishes or records it. It is the first step of applying, and can take
-    // a while for a large pack, so the progress shows it.
+    // puts it in place or records it. It is the first step of applying, and can
+    // take a while for a large pack, so the progress shows it.
     t_subtasks.t_apply_staging.start_opaque();
     let sources = session
         .verify_sources(&setup_path.join("staging"), &instance_root.join("instance"))
@@ -1476,14 +1399,11 @@ pub async fn process_modpack_staging(
             if entry.is_dir {
                 continue;
             }
-            // Mirrors packinfo::scan_dir's own `.disabled` stripping
-            // (packinfo/scan.rs:30-32): a pack that ships an override
-            // disabled by default stages it under the `.disabled` name, but
-            // tmp-packinfo.json (built by scan_dir) keys it under the
-            // enabled name. `staged` has to match that key shape, or a path
-            // whose only staged copy is `.disabled`-suffixed looks unstaged
-            // to the planner and a fresh install of that path errors
-            // permanently (MissingStagedSource).
+            // Strip `.disabled` as `packinfo::scan_dir` does: a pack that
+            // ships an override disabled stages it under the `.disabled`
+            // name, but the record keys it by the enabled name. Otherwise
+            // the planner sees it as unstaged and the install fails with
+            // MissingStagedSource.
             let mut key = entry.relative_path.to_string();
             if key.ends_with(".disabled") {
                 key.truncate(key.len() - ".disabled".len());
@@ -1496,27 +1416,23 @@ pub async fn process_modpack_staging(
             .flat_map(|p| p.files.keys().cloned())
             .chain(target_packinfo.files.keys().cloned())
             .collect();
-        // The pre-download oracle is only a skip optimization. External
-        // changes and filesystem aliases require a fresh declared-path scan.
+        // The oracle only saved downloads. Changes made outside the launcher and
+        // names the file system folds together need a fresh scan of the declared paths.
         let disk_scan::DiskScan {
             states: disk,
             coexisting_disabled_twin_md5,
         } = disk_scan::scan_disk_state(&instance_root.join("instance"), &universe).await?;
 
-        // Whether this instance's data dir lives on a filesystem that folds
-        // path case together (Windows, default-configuration macOS) — see
-        // `disk_scan::probe_case_insensitive`'s own doc for the fallback
-        // semantics. Threaded into both the planner and the untracked-file
-        // walk below so a case-only rename can't lose the file it renames
-        // and a case-variant spelling of a tracked path is never treated as
-        // untracked/deletable.
+        // Whether the data folder's file system folds case (Windows, macOS by
+        // default; see `disk_scan::probe_case_insensitive`). The planner and the
+        // untracked-file walk use it, so a case-only rename keeps its file and a
+        // case variant of a tracked path is never taken as untracked.
         let fs_case_insensitive =
             disk_scan::probe_case_insensitive(&instance_root.join("instance")).await;
 
-        // Absent marker -> ordinary version-change reconciliation, unchanged
-        // from before repair mode existed. Present -> re-reconcile every
+        // No marker: an ordinary version change. A marker: reconcile every
         // pack-tracked path against `target` alone (see
-        // `apply_plan::decide_repair`), regardless of what `old` says.
+        // `apply_plan::decide_repair`), whatever `old` says.
         let mode = match &repair_options {
             Some(options) => apply_plan::ApplyMode::Repair {
                 re_enable_disabled: options.re_enable_disabled,
@@ -1598,11 +1514,10 @@ pub async fn process_modpack_staging(
         session.phase = Phase::Applying;
         session.save(&instance_root, owner).await?;
 
-        // Preserve the existing durable apply boundary for retries. New
-        // publication retains sources and owned representation outcomes where
-        // the volume has hard links; legacy setup, and publication on volumes
-        // without them, may have consumed them, so the full target record
-        // remains authoritative in every case.
+        // The apply-started marker, for retries. Putting files in place keeps the
+        // staged sources where the volume has hard links; a setup from an older
+        // version, or a volume without hard links, may have consumed them, so a
+        // retry goes by the full target record.
         {
             let marker_file = File::create(&apply_started_path).await?;
             marker_file.sync_all().await?;
@@ -1695,8 +1610,8 @@ pub async fn process_modpack_staging(
         session::sync_dir(&audit_dir).await?;
         session::sync_dir(&instance_root).await?;
 
-        // Durable Applied precedes either publication. A restart verifies the
-        // exact bound target and repeats the current-field config merge.
+        // Applied is saved before either record is written. A restart checks the
+        // target it names and merges the configuration again.
         session.phase = Phase::Applied;
         session.save(&instance_root, owner).await?;
         finish_session_commit(&app, &operation, &instance_root, &mut session).await?;
@@ -1715,12 +1630,11 @@ pub async fn process_modpack_staging(
     Ok(told)
 }
 
-// Resolved itself owns the complete target and verified source inventory.
-// Publishing the two derived records is restartable at either await boundary;
-// stale/truncated records are retained, never used as target authority.
-// Both records derive from the bound target, not from the staged bytes, so
-// the sources are not hashed here: preparation scanned them moments before
-// binding, and the apply hashes them once before it publishes anything.
+// The Resolved session holds the full target and the checked list of sources.
+// Writing the two records from it can restart at either await; a stale or
+// cut-off record is kept aside, never trusted as the target. The sources are
+// not hashed here: preparation scanned them moments ago, and the apply hashes
+// them once before it writes anything.
 async fn finish_preparation_records(
     app: &Arc<AppInner>,
     id: InstanceId,
@@ -1780,9 +1694,8 @@ async fn finish_preparation_records(
     Ok(())
 }
 
-// Original legacy/current preparation records are evidence, even when their
-// contents are truncated or stale. Preserve exact bytes before publishing the
-// independently reconstructed and session-bound complete replacement.
+// The existing record, even a cut-off or stale one, is kept byte for byte
+// before the rebuilt record bound to the session replaces it.
 async fn replace_preparation_record(
     path: &Path,
     root: &Path,
@@ -1868,15 +1781,11 @@ async fn finish_session_commit(
 }
 
 /// The apply's answer to a plan that needs a staged copy of a file the
-/// preparation never staged. Preparation skips a file that is already in
-/// place with the pack's bytes, and the apply judges the files again: one
-/// that went missing or changed in between (antivirus, or a Repair that was
-/// interrupted and retried later) has nothing to be restored from.
-///
-/// Before the apply started nothing changed, so the setup goes back to be
-/// prepared again (see [`Session::release_target`]) and the next Play
-/// downloads that file. Once it started, the setup can't be prepared again
-/// over files it may have changed, so the error names its way out instead.
+/// preparation never staged: it skipped a file already in place with the
+/// pack's bytes, and that file went missing or changed since (antivirus, or
+/// an interrupted Repair retried later). Before the apply started, the setup
+/// goes back to be prepared again (see [`Session::release_target`]) and the
+/// next Play downloads the file. Once it started, the error names a way out.
 async fn unstaged_plan_error(
     root: &Path,
     session: &mut Session,
@@ -1952,17 +1861,9 @@ impl std::fmt::Display for UpdateLostFiles {
 
 impl std::error::Error for UpdateLostFiles {}
 
-/// Which of the files this preparation itself put under `data` (each
-/// download it finished and each override it unpacked) are no longer there,
-/// as sorted `/`-separated paths inside `data`. Antivirus software removing a
-/// mod it has just seen written is the usual cause.
-///
-/// Each path is asked of the disk, never compared with a listing of the
-/// folder as text: a file system that folds case or normalises names lists
-/// a file under another spelling than it was written with. A file present
-/// under its `.disabled` twin's name, or under its own name without
-/// `.disabled`, is the same target file (see
-/// [`drop_shadowed_disabled_twins`]) and is not lost.
+/// Which files this preparation put under `data` are gone, as sorted paths
+/// (usually antivirus removing a mod it just saw written). Each path is asked
+/// of the disk, since a listing may spell names differently.
 async fn lost_pack_files(data: &Path, written: Vec<PathBuf>) -> anyhow::Result<Vec<String>> {
     let data = data.to_owned();
     Ok(tokio::task::spawn_blocking(move || {
@@ -2050,12 +1951,12 @@ fn entry_failure(entry: &apply_plan::PlanEntry, error: anyhow::Error) -> anyhow:
 }
 
 /// A pack can ship a file both enabled and as its `.disabled` twin, say a
-/// mod it downloads plus an override of the same name that is disabled. Both
-/// stand for one target path. The bare file is the one installed, as before
-/// (the apply prefers it, see [`resolve_staged`]), so the twin is removed
-/// from this attempt's own preparation and the target records the bare
-/// file's hashes. A bare file that preparation skipped because it is already
-/// installed counts the same, so an update ends where a fresh install does.
+/// mod it downloads plus a disabled override of the same name. Both stand
+/// for one target path. The bare file is installed (the apply prefers it,
+/// see [`resolve_staged`]), so the twin is removed from this attempt's
+/// preparation and the target records the bare file's hashes. A bare file
+/// skipped as already installed counts the same, so an update ends where a
+/// fresh install does.
 async fn drop_shadowed_disabled_twins(
     staged: &Path,
     files: &mut Vec<String>,
@@ -2088,20 +1989,10 @@ async fn drop_shadowed_disabled_twins(
     Ok(())
 }
 
-/// Puts the files earlier, unfinished attempts of this setup downloaded
-/// where `current`, this attempt's preparation, downloads them, then removes
-/// those attempts' folders: a retry downloads only what is still missing, and
-/// `.setup` holds at most one partial download. Best effort: a file that
-/// can't be reused is downloaded again.
-///
-/// An earlier attempt's `preparing-*` folder is never installed from (the
-/// finished one is renamed to `staging` first), so its files are moved. A
-/// `staging` beside an unfinished attempt (one 2.0.40 left, or the staging a
-/// re-preparation replaces) is only hard-linked from and stays as it was.
-/// Only downloads that carry a checksum are reused, and the caller makes the
-/// download hash every file already in place, so a reused file is kept only
-/// when its bytes are the pack's. Overrides are never reused: this attempt
-/// has extracted its own. Returns how many files were reused.
+/// Moves what earlier, unfinished attempts of this setup downloaded into
+/// `current` and removes their folders, so a retry downloads only what is
+/// missing. A `staging` (such as one 2.0.40 left) is only hard-linked from.
+/// Only checksummed downloads are reused. Returns how many were reused.
 async fn reuse_earlier_downloads(
     setup: &Path,
     current: &Path,
@@ -2226,18 +2117,12 @@ fn reuse_earlier_downloads_blocking(
     Ok(reused)
 }
 
-/// Finishes the leftover cleanup of a staging pass whose apply already fully
-/// landed — `packinfo_path` (checked by the caller before this is invoked)
-/// already fully describes the target state, so all that is left is
-/// removing the now-superfluous `staging_dir` and recording
-/// `modpack-complete` unless an entry is already there. Used both for a
-/// pass that just promoted `tmp-packinfo.json` itself and for a resumed pass
-/// that finds the promote already happened (`tmp-packinfo.json` gone,
-/// `.setup/apply-started` present, `packinfo.json` present — see
-/// `staging_apply_already_promoted`, which the caller uses to tell this
-/// apart from an apply that simply never started) — see
-/// [`process_modpack_staging`]'s doc comment for the invariant this is the
-/// tail of. Never touches `packinfo_path` or `tmp_packinfo_path` itself.
+/// Finishes a staging pass whose apply already landed: `packinfo.json` (the
+/// caller checks it) describes the target, so this removes `staging_dir` and
+/// records `modpack-complete` unless an entry is there. Used for a pass that
+/// just promoted `tmp-packinfo.json` and for a resumed one that finds it
+/// promoted (see `staging_apply_already_promoted`). Never touches either
+/// packinfo file.
 async fn finish_promoted_staging(staging_dir: &Path, setup_path: &Path) -> anyhow::Result<()> {
     match tokio::fs::remove_dir_all(staging_dir).await {
         Ok(()) => {}
@@ -2257,19 +2142,12 @@ async fn finish_promoted_staging(staging_dir: &Path, setup_path: &Path) -> anyho
     Ok(())
 }
 
-/// Fsyncs `dir`'s own directory entry (not its contents) — the other half
-/// of durably creating a file: a file's own `sync_all` only guarantees its
-/// bytes reached disk, not that the directory entry pointing at it did too.
-/// Without this, a crash can leave a freshly-created file's bytes durable on
-/// disk yet the directory listing that would make it discoverable again
-/// still unflushed, so the file appears to have never been created at all
-/// after an unclean restart — undermining `sync_all`'s own guarantee for
-/// exactly the callers (like the `apply-started` marker write) that depend
-/// on "this file exists" surviving a crash in a specific order relative to
-/// other writes.
+/// Syncs `dir`'s own entry list, not its contents: a file's `sync_all` makes
+/// its bytes durable but not the entry naming it, so after a crash a new file
+/// (such as the `apply-started` marker) could be missing.
 ///
-/// Windows currently has no directory flush here. File sync and source
-/// retention do not promise power-loss ordering on every supported volume.
+/// Windows has no directory flush here, so file sync and kept sources do not
+/// promise power-loss ordering on every volume.
 #[cfg(windows)]
 async fn fsync_dir(_dir: &Path) -> anyhow::Result<()> {
     Ok(())
@@ -2289,7 +2167,7 @@ async fn fsync_dir(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Persist each newly-created recovery edge before moving a live file.
+/// Syncs each new folder of the recovery batch before a live file is moved.
 async fn sync_recovery_hierarchy(root: &Path, batch: &Path) -> anyhow::Result<()> {
     fsync_dir(root).await?;
     fsync_dir(&root.join(".repair-recovery")).await?;
@@ -2304,17 +2182,15 @@ async fn sync_recovery_payload(payload: &Path) -> anyhow::Result<()> {
     staging_test::io_fault("sync-file", payload)?;
     let mut options = tokio::fs::OpenOptions::new();
     options.read(true);
-    // Windows FlushFileBuffers requires a write-capable handle. Do not
-    // change attributes or permissions: a flush refused for any reason other
-    // than the one below keeps the payload and reports the failure rather
-    // than claiming durable completion.
+    // Windows FlushFileBuffers needs a write-capable handle. Attributes and
+    // permissions are left alone: a flush refused for any reason but the one
+    // below keeps the payload and reports the failure.
     #[cfg(windows)]
     options.write(true);
     let file = options.open(payload).await;
-    // A file the user marked read-only keeps that attribute through the move
-    // (as 2.0.40's renames kept it), and Windows refuses it a write handle.
-    // This apply wrote none of its bytes and the move has already landed, so
-    // there is nothing of ours to flush. 2.0.40 deleted such a file outright.
+    // A file the user marked read-only keeps that mark through the move, and
+    // Windows refuses it a write handle. This apply wrote none of its bytes
+    // and the move is done, so there is nothing to flush.
     #[cfg(windows)]
     if let Err(error) = &file
         && error.raw_os_error() == Some(ERROR_ACCESS_DENIED)
@@ -2355,12 +2231,11 @@ fn source_changed_note(path: &str) -> String {
     )
 }
 
-/// Copy to a private, complete destination-volume file, verify it against
-/// the target record, then publish. Originals remain in staging until the
-/// complete target is promoted and staging is finalized. Representation
-/// changes and recovery restores publish this way; ordinary pack files are
-/// linked or moved ([`publish_staged`]) and copied only where neither
-/// reaches their folder.
+/// Copies to a private file on the destination's volume, checks it against
+/// the target record, then puts it in place. The originals stay in staging
+/// until the target is promoted. Representation changes and recovery
+/// restores go this way; ordinary pack files are linked or moved
+/// ([`publish_staged`]) and copied only where neither reaches their folder.
 async fn publish_staged_copy(
     source: &Path,
     destination: &Path,
@@ -2413,7 +2288,7 @@ async fn copy_staged(
         }
         let permissions = input.metadata()?.permissions();
         // On a drive whose files all belong to another account the copy
-        // keeps the mode the drive gives it, as 2.0.40's rename did there.
+        // keeps the mode the drive gives it, as a rename would.
         #[cfg(unix)]
         publish::copy_mode(private.as_file(), permissions, &destination)?;
         #[cfg(not(unix))]
@@ -2447,12 +2322,11 @@ enum Publication {
     /// still needs one sync before the apply is recorded as Applied.
     Linked,
     /// The destination's folder can't hold a link to the staged file
-    /// (`reason`), so the staged file itself was moved there, as 2.0.40
-    /// moved every pack file: no byte is written and no space is used, but
-    /// the staged name is gone, so a resumed apply finds the file at its
-    /// destination instead (see [`Session::verify_sources`]). The
-    /// destination's folder and the staging folder it left (`vacated`) still
-    /// need one sync each.
+    /// (`reason`), so the staged file itself was moved there: no byte is written
+    /// and no space is used, but the staged name is gone, so a resumed apply
+    /// finds the file at its destination instead (see
+    /// [`Session::verify_sources`]). The destination's folder and the staging
+    /// folder it left (`vacated`) still need one sync each.
     Moved { reason: String, vacated: PathBuf },
     /// Neither a link nor a move reached the destination (`reason`): its
     /// folder is on another drive, or the move was refused, say while
@@ -2478,24 +2352,10 @@ struct Routes {
     unmovable: HashSet<PathBuf>,
 }
 
-/// Publishes an ordinary staged file as cheaply as 2.0.40's rename did.
-///
-/// Where the destination's folder takes one, that is a hard link: it writes
-/// no bytes and needs no flush, and the staged name stays until the setup is
-/// committed, so `verify_sources` and a resumed apply still find every
-/// original. That includes a disabled replacement interrupted before its
-/// bare file is gone. A Create (`no_clobber`) links straight to
-/// `destination`, which never replaces anything that arrived there first,
-/// such as a late save. A replacement links to a private, hidden, non-`.jar`
-/// sibling and renames that over `destination`.
-///
-/// Volumes without hard links (FAT32, exFAT, some network shares) get
-/// 2.0.40's move of the staged file instead, never replacing for a Create,
-/// and `routes` remembers the folder so its later files go straight to the
-/// move. That keeps the pack's bytes on the drive once and writes none of
-/// them again. Only a folder on another drive, which no rename reaches, or a
-/// move that was refused gets a copy, checked against the target hash. std
-/// adds the Windows long-path prefix to the link and the rename itself.
+/// Puts a staged file in place by hard link, so the staged name stays for a
+/// resumed apply; a replacement links to a hidden sibling and renames it over.
+/// Volumes without hard links move the file instead (`routes` remembers the
+/// folder); only another drive or a refused move gets a verified copy.
 async fn publish_staged(
     source: &Path,
     destination: &Path,
@@ -2661,10 +2521,10 @@ fn link_staged(
     Ok(Ok(Publication::Linked))
 }
 
-/// The move half of [`publish_staged`], 2.0.40's rename of the staged file:
-/// `true` once it is at `destination`, `false` when a Create found
-/// `destination` occupied (nothing moved). The inner error is a move this
-/// folder refused, such as one to another drive; the caller copies instead.
+/// The move half of [`publish_staged`]: `true` once the staged file is at
+/// `destination`, `false` when a Create found `destination` occupied
+/// (nothing moved). The inner error is a move this folder refused, such as
+/// one to another drive; the caller copies instead.
 fn move_staged(
     source: &Path,
     destination: &Path,
@@ -2855,9 +2715,9 @@ impl Publications {
     }
 }
 
-/// One folder of the publication barrier: [`fsync_dir`], except on Apple
-/// platforms. There std's `sync_all` is F_FULLFSYNC, a flush of the whole
-/// drive cache on every call, so each folder gets a plain fsync instead and
+/// One folder sync of [`Publications::finish`]: [`fsync_dir`], except on
+/// Apple platforms. There std's `sync_all` is F_FULLFSYNC, a flush of the
+/// whole drive cache on every call, so each folder gets a plain fsync and
 /// [`Publications::finish`] flushes each drive once at the end, as SQLite
 /// does.
 #[cfg(not(target_vendor = "apple"))]
@@ -2887,10 +2747,9 @@ async fn sync_linked_folder(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-// This records one representation change in the existing setup. It is not
-// setup admission or a session identifier. This consumer is bound to its
-// sole versioned session; target/options binding already rejects re-use by
-// a changed request. No defaults turn legacy absence into ownership.
+// The record of one representation change within the existing setup, bound
+// to its session; the target and options binding refuses it for a changed
+// request. No field has a default, so a record missing one is refused.
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct RepresentationTransition {
@@ -2990,8 +2849,8 @@ fn validate_transition(
     Ok(())
 }
 
-// This pass requests original inputs only; it grants no apply authority.
-// Complete target/options/archive/manifest validation still follows extraction.
+// Only lists the original files this change needs; it does not allow the
+// apply. The full check of target, options, archive and manifest follows extraction.
 async fn reconstruction_source_requirements(
     root: &Path,
     current: Option<&Session>,
@@ -3031,10 +2890,10 @@ async fn reconstruction_source_requirements(
     Ok(paths)
 }
 
-/// Adopt only after full original-input reconstruction. Both the mutable
-/// intent and immutable retained manifest carry the new owner. An interrupted
-/// two-file adoption is recognized by comparing the same original contents;
-/// no live mutation runs until all entries are settled.
+/// Adopts a legacy setup's representation changes, only once its original
+/// files are rebuilt in full. Both the intent record and the kept manifest
+/// get the new owner; an adoption interrupted between the two is recognised
+/// by their matching contents. No live file changes until every entry is settled.
 async fn adopt_legacy_transitions(
     app: &Arc<AppInner>,
     root: &Path,
@@ -3190,9 +3049,9 @@ async fn representation_hash(path: &Path) -> anyhow::Result<Option<String>> {
     }
 }
 
-/// Owned transitions take precedence over fresh disk-derived decisions.
-/// Exclude them before pure planning, so resume never reinterprets the
-/// completed twin as a newly disabled file or demands a consumed legacy input.
+/// The setup's own representation changes win over what a fresh look at the
+/// disk would decide, so they are left out of the plan: a resume never takes
+/// the finished twin for a newly disabled file or asks for a consumed input.
 async fn plan_staging(
     inputs: apply_plan::PlanInputs<'_>,
     root: &Path,
@@ -3211,7 +3070,7 @@ async fn plan_staging(
     let mut resumed = std::collections::BTreeMap::new();
     let mut records = tokio::fs::read_dir(&directory).await?;
     while let Some(file) = records.next_entry().await? {
-        // An interrupted private tempfile is diagnostic debris, never intent.
+        // A temporary file a crash left is not a record.
         if file.path().extension().is_none_or(|ext| ext != "json") {
             continue;
         }
@@ -3309,8 +3168,8 @@ async fn execute_representation(
     let current = representation_hash(dest).await?;
     let mut source_changed = false;
     if record.completed {
-        // Never collect another live occupant after completion. The payload
-        // remains the original file, including later writes through open handles.
+        // Once finished, never move away another file found there. The payload
+        // stays the original file, writes through open handles included.
         if current != expected_hex
             || (!record.conflict && representation_hash(other).await?.is_some())
         {
@@ -3360,7 +3219,7 @@ async fn execute_representation(
         fsync_dir(&batch).await?;
         if current != expected_hex {
             if record.published || current != record.destination_before {
-                // A destination edited after intent was recorded is preserved.
+                // A destination edited after the record was written is kept.
                 record.conflict = true;
                 record.completed = true;
             } else if let Some(renamed) = reenable_in_place(
@@ -3411,12 +3270,11 @@ async fn execute_representation(
                     },
                     other,
                 );
-                // Retain the original inode rather than deleting a hash-matched
-                // pathname. A concurrent edit remains recoverable even after
-                // our post-move hash or through an already-open file handle.
-                // A mods folder linked to another drive than the instance root
-                // gets a published copy instead, and the hash below still
-                // catches an edit made before it.
+                // Move the file itself rather than delete a path whose hash
+                // matched, so an edit made meanwhile, even after the hash below
+                // or through an open handle, stays recoverable. A mods folder
+                // linked to another drive gets a copy instead, and the hash
+                // below still catches an edit made before it.
                 publish::move_noclobber_async(other, &payload).await?;
             }
             if payload.try_exists()? {
@@ -3468,18 +3326,9 @@ async fn execute_representation(
     Ok(())
 }
 
-/// Re-enables a disabled file that already holds the pack's bytes, when
-/// nothing was staged for it, by renaming it to its bare name, as 2.0.40
-/// did. The file keeps its inode, so an open handle or a write made
-/// meanwhile stays in the live file, and nothing is copied or kept in
-/// `.repair-recovery`.
-///
-/// `None` when that doesn't apply (not a re-enable, a staged copy exists,
-/// the bare name is taken, or the disabled file no longer holds the pack's
-/// bytes): the staged copy is published instead, as for every other
-/// representation change. `Some(false)` when the bare name appeared
-/// meanwhile or the renamed file doesn't hold the pack's bytes: a conflict,
-/// with whatever is there kept.
+/// Re-enables an unstaged disabled file that holds the pack's bytes by
+/// renaming it, keeping its inode. `None` when that doesn't apply;
+/// `Some(false)` on a conflict (the bare name appeared or the bytes differ).
 async fn reenable_in_place(
     record: &RepresentationTransition,
     staged: &Path,
@@ -3525,13 +3374,12 @@ pub(in crate::managers::instance) async fn execute_plan(
     .await
 }
 
-/// Carries out every [`apply_plan::PlanEntry`] against the real filesystem.
-/// Executes fresh decisions and resumes owned representation transitions;
-/// publication collisions and preserved conflicts become actual audit outcomes.
-/// `sources` is what the pre-apply source check found: files an interrupted
-/// earlier attempt already linked, and staged sources that must not be
-/// published because they changed since. `carried` is what [`same_mod::carry`]
-/// decided for this plan.
+/// Carries out every [`apply_plan::PlanEntry`] against the real filesystem,
+/// resuming the setup's own representation changes; a destination already
+/// taken and a kept conflict show in the audit. `sources` is what the
+/// pre-apply source check found: files an interrupted attempt already linked,
+/// and staged sources that changed since and are never put in place.
+/// `carried` is what [`same_mod::carry`] decided for this plan.
 #[allow(clippy::too_many_arguments)]
 async fn execute_bound_plan(
     entries: &[apply_plan::PlanEntry],
@@ -3562,9 +3410,9 @@ async fn execute_bound_plan(
     let data_path = instance_root.join("instance");
     let mut outcomes = entries.to_vec();
     let mut publications = Publications::new(data_path.clone());
-    // The attempt that linked or moved these may have stopped before its
-    // barrier. Whatever this one plans for them, their staged names go at
-    // commit.
+    // The attempt that linked or moved these may have stopped before it
+    // synced their folders. Whatever this one plans for them, their staged
+    // names go at commit.
     for published in &sources.published {
         publications.published(published);
     }
@@ -3577,23 +3425,18 @@ async fn execute_bound_plan(
             .path
             .strip_prefix('/')
             .ok_or_else(|| anyhow!("packinfo key '{}' must start with '/'", entry.path))?;
-        // Re-checked here rather than trusted from `parse_packinfo`: a `..`
-        // segment survives `Path::join` as a literal component, and
-        // `Path::starts_with` below compares components lexically without
-        // ever resolving `..` — so "mods/../../evil" joined onto the data
-        // dir would otherwise pass the containment check below even though
-        // the real, OS-resolved path escapes the data dir entirely.
+        // Checked again rather than trusted from `parse_packinfo`: `Path::join`
+        // keeps a `..` segment, and `starts_with` below compares components
+        // without resolving it, so "mods/../../evil" would pass that check.
         if packinfo::has_dotdot_segment(&entry.path) {
             bail!("packinfo key '{}' contains a '..' path segment", entry.path);
         }
         let live = instance_root.join("instance").join(rel);
         let staged = staging_dir.join("instance").join(rel);
-        // Belt-and-braces even though `parse_packinfo` already rejects a
-        // doubled leading '/': `Path::join` with an absolute argument
-        // REPLACES the base entirely, so a key like "//tmp/esc" (whose tail
-        // after stripping one '/' is itself still absolute) would otherwise
-        // point `remove_file`/`rename` below at a path outside the instance
-        // — never trust a join alone before a destructive op.
+        // `parse_packinfo` already rejects a doubled leading '/', but
+        // `Path::join` with an absolute argument replaces the base, so
+        // "//tmp/esc" would point the removal below outside the instance.
+        // Checked before any destructive step.
         if !live.starts_with(&data_path) {
             bail!(
                 "packinfo key '{}' escapes the instance data dir",
@@ -3670,15 +3513,15 @@ async fn execute_bound_plan(
                 PlanAction::Create => {
                     let (source, is_disabled) =
                         resolve_staged(&staged).ok_or_else(|| missing_staged_error(&entry.path))?;
-                    // A pack-shipped-disabled path must land disabled, not
-                    // enabled — the pack's own default is preserved. So must the
-                    // next file of a mod the player switched off.
+                    // A path the pack ships disabled lands disabled, keeping the
+                    // pack's default; so does the next file of a mod the player
+                    // switched off.
                     let is_disabled = is_disabled || carried.lands_switched_off(&entry.path);
                     let dest = if is_disabled { &twin } else { &live };
                     tokio::fs::create_dir_all(dest.parent().unwrap()).await?;
-                    // Preserve observed representation intent as well as the
-                    // destination itself. No-clobber publication closes the
-                    // destination race after this twin check.
+                    // Keep the form found on disk (enabled or disabled) as well as
+                    // the destination. Putting the file in place without replacing
+                    // closes the race after this twin check.
                     let other = if is_disabled { &live } else { &twin };
                     let publication = if other.try_exists()? {
                         Publication::Kept
@@ -3780,23 +3623,13 @@ struct CleanupRecoveryEntry {
 }
 
 /// The [`CleanupRecoveryEntry::status`] of a ticked file that left the
-/// instance exactly as the user ticked it: its payload is that file.
+/// instance as the user ticked it: its payload is that file.
 const CLEANUP_REMOVED: &str = "removed-at-user-request";
 
-/// Deletes the recovery copies in `.repair-recovery` that the setup in
-/// `setup` (the instance's `.setup`, or a retired `.setup-cancelled-*`)
-/// made and that nothing needs once a setup committed and its game install
-/// succeeded (see `session::dispose`), as 2.0.40 deleted them during its
-/// apply: files the user ticked for removal in Repair that left the instance
-/// exactly as ticked, and what a finished representation change (a re-enable,
-/// or a file the pack now ships disabled) moved out without a conflict. Its
-/// records name them: the repair marker's batch and each transition record.
-///
-/// Everything else stays: a conflict (a changed file the apply put back, or
-/// could not), an unfinished move, anything that can't be read or is not a
-/// plain folder, and what batches no record names hold. Empty batches, and
-/// an empty `.repair-recovery`, go. Callers hold the instance gate, under
-/// which Repair makes its batches. Best effort: failures are logged.
+/// Deletes the `.repair-recovery` copies that `setup` made and nothing needs
+/// once it committed: files ticked for removal in Repair and what a finished
+/// representation change moved out without a conflict. Everything else stays.
+/// Callers hold the instance gate. Best effort.
 pub(in crate::managers::instance) async fn prune_settled_recovery(root: &Path, setup: &Path) {
     let (root, setup) = (root.to_owned(), setup.to_owned());
     let pruned =
@@ -3952,8 +3785,9 @@ async fn finish_cleanup_payload(
     write_cleanup_record(entry, record).await
 }
 
-/// Selected bytes are moved into retained storage outside setup and audit.
-/// An existing entry is a retry, never consent to take a new live file.
+/// Moves the files the user ticked into a recovery batch, outside the setup
+/// and the audit. An entry already there is a retry, never a reason to take
+/// another live file.
 async fn apply_bound_cleanup(
     options: &RepairMarkerFile,
     old: Option<&packinfo::PackInfo>,
@@ -4070,8 +3904,8 @@ async fn apply_bound_cleanup(
         }
         let entry = batch.join(record_key(key));
         let payload = entry.join("payload");
-        // Do not reuse content-only ownership. The persisted entry belongs
-        // to this selected path in this admitted batch; never move twice.
+        // The saved entry belongs to this path in this batch, not to any file
+        // with the same content; never move twice.
         if entry.exists() {
             let resumed = async {
                 let mut record: CleanupRecoveryEntry =
@@ -4131,8 +3965,8 @@ async fn apply_bound_cleanup(
                 .push(format!("Cleanup preserved changed file: {key}"));
             continue;
         }
-        // create_dir is exclusive. Its deterministic per-selection name is
-        // storage within this unique batch, not a setup admission marker.
+        // create_dir is exclusive; the name is fixed per selection within
+        // this batch.
         if let Err(e) = tokio::fs::create_dir(&entry).await {
             report.notes.push(format!("Cleanup skipped {key}: {e}"));
             continue;
@@ -4171,15 +4005,11 @@ async fn apply_bound_cleanup(
     report
 }
 
-/// Resolves the physical staged file backing a plan entry, which may sit
-/// under its bare name or — when the target ships this path disabled by
-/// default — under the `.disabled`-suffixed name. `packinfo::scan_dir`
-/// strips that suffix when keying `tmp-packinfo.json`
-/// (`packinfo/scan.rs:30-32`), so a [`apply_plan::PlanEntry::path`] never
-/// carries it even when the only staged copy does; this is where that gets
-/// reconciled against what is physically on disk. The bare spelling wins
-/// when (implausibly) both exist. `Some((path, true))` means the resolved
-/// copy is the disabled spelling.
+/// The staged file behind a plan entry: under its bare name, or under the
+/// `.disabled` name when the target ships the path disabled.
+/// `packinfo::scan_dir` strips that suffix from its keys, so a
+/// [`apply_plan::PlanEntry::path`] never has it. The bare spelling wins if
+/// both exist. `Some((path, true))` means the disabled spelling.
 fn resolve_staged(staged_bare: &Path) -> Option<(PathBuf, bool)> {
     if staged_bare.is_file() {
         return Some((staged_bare.to_path_buf(), false));
@@ -4188,11 +4018,9 @@ fn resolve_staged(staged_bare: &Path) -> Option<(PathBuf, bool)> {
     twin.is_file().then_some((twin, true))
 }
 
-/// The planner already required a staged source to exist (via the same
-/// path-normalised `staged` set) before choosing an action that needs one,
-/// so `resolve_staged` failing here means that invariant broke, not a
-/// normal runtime condition — still handled as a proper error rather than a
-/// panic, since a real filesystem is involved.
+/// The planner required a staged source before choosing an action that
+/// needs one, so this means that rule broke. Still an error rather than a
+/// panic, as a real file system is involved.
 fn missing_staged_error(path: &str) -> anyhow::Error {
     anyhow!(
         "planner chose an action requiring a staged source for {path}, but neither the bare nor \
@@ -4216,12 +4044,11 @@ fn render_cleanup_audit(entries: &[apply_plan::PlanEntry], cleanup: &CleanupRepo
     audit
 }
 
-/// Renders the plain-text install audit `apps/desktop/e2e-tests/helpers/installAudit.ts`
-/// parses. Pure and unit-tested (`staging_test::render_audit_golden`) — every
-/// byte of an existing section is a format contract with that parser, so a
-/// change here must stay in lockstep with it. `entries` are expected
-/// path-sorted (guaranteed by [`apply_plan::plan`]'s own output), which is
-/// what makes each section's line order deterministic.
+/// Renders the plain-text install audit that
+/// `apps/desktop/e2e-tests/helpers/installAudit.ts` parses; the format of
+/// every existing section must stay in step with that parser. `entries` are
+/// sorted by path ([`apply_plan::plan`] returns them so), which fixes each
+/// section's line order.
 fn render_audit(entries: &[apply_plan::PlanEntry], user_removed: &[String]) -> String {
     use apply_plan::{PlanAction, PlanReason};
     let mut skipped = String::new();
@@ -4254,16 +4081,10 @@ fn render_audit(entries: &[apply_plan::PlanEntry], user_removed: &[String]) -> S
             (PlanAction::Keep, PlanReason::PreservedExisting) => {
                 skipped += &format!(" - {file}: already present\n")
             }
-            // `surviving_path` is deliberately not interpolated into this
-            // line: `installAudit.ts`'s `skipped` section parses the text
-            // after the last ": " as an exact match against a closed
-            // `REASONS` map, so the reason string has to be fixed, the same
-            // way `ModifiedByUser`'s variable md5s live on separate
-            // continuation lines rather than in the reason text itself.
-            // Belongs in `skipped`, not `unchanged`: `installAudit.ts`
-            // documents `unchanged` as "already matched the target", which a
-            // suppressed Delete did not — the file was never touched, but
-            // its old spelling and the target's spelling genuinely differ.
+            // No `surviving_path` in this line: `installAudit.ts`
+            // matches the text after the last ": " against a fixed
+            // list of reasons. It goes under `skipped`, not
+            // `unchanged`, as the old and target spellings differ.
             (PlanAction::Keep, PlanReason::CaseAliasedByTarget { .. }) => {
                 skipped += &format!(" - {file}: case-aliased with a tracked path\n")
             }

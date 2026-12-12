@@ -98,8 +98,7 @@ const ChangelogCard = (props: {
                    prose-table:text-sm
                    prose-table:border-collapse prose-th:border prose-th:border-darkSlate-500 prose-th:bg-darkSlate-600 prose-th:p-2 prose-td:border
                    prose-td:border-darkSlate-500 prose-td:p-2 max-w-none"
-            // CurseForge changelogs are attacker-controlled HTML; sanitize
-            // before injecting to prevent stored XSS in the renderer.
+            // CurseForge changelogs are untrusted HTML: sanitize to prevent XSS.
             innerHTML={parseToHtml(props.content)}
           />
         </Show>
@@ -288,7 +287,7 @@ const Changelog = () => {
     if (!routeData.isCurseforge) {
       if (routeData.modrinthProjectVersions.data) {
         if (routeData.modrinthProjectVersions.data.length === 0) {
-          // Clearing selection also revokes the previous release's async effect.
+          // Clearing the selection also cancels the previous release's effect.
           setFileId(undefined)
           setChangelog(undefined)
           setReleaseDate(undefined)

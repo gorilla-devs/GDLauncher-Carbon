@@ -22,23 +22,13 @@ const i18nKey = (key: ShutdownPromptKey) =>
   `app:_trn_shutdown_prompt.${key}` as const
 
 /**
- * Shown over the launcher when a quit, restart or update does not finish
- * within a few seconds: what it is waiting for, and Wait, a "now" action and
- * Keep GDLauncher open. Main hides it by itself once the stop finishes, and
- * sends the same prompt again (same id) as what it waits for changes. After
- * a "now" action it shows that GDLauncher is stopping, with nothing to
- * choose, until the background service has exited.
- *
- * It renders straight into the body, above everything but the ad column,
- * which it leaves visible as modals do, and not into #overlay: that layer is
- * display:none unless a modal or folder is open.
- * Main holds the window's close button while a prompt is open, and asks with
- * a native dialog instead if this does not report the prompt on screen.
+ * Shown when a quit, restart or update does not finish within a few seconds.
+ * Rendered into the body, since #overlay is hidden unless a modal is open.
  */
 export default function ShutdownPrompt() {
   const [t] = useTransContext()
   const [current, setCurrent] = createSignal<ShutdownPromptMessage>()
-  /** The last prompt answered here: what main sent for it meanwhile is late. */
+  /** The last prompt answered here; later messages for it are stale. */
   let answered = 0
 
   const stop = window.onShutdownPrompt?.((message) => {
@@ -52,8 +42,7 @@ export default function ShutdownPrompt() {
   })
   onCleanup(() => stop?.())
 
-  // Main shows a native dialog when no App can show this one (a startup
-  // error screen after a crash, a reload); this keeps its text translated.
+  // Keeps the native fallback dialog's text translated.
   createEffect(() => {
     window.setShutdownPromptText?.(
       Object.fromEntries(keys.map((key) => [key, t(i18nKey(key))]))
@@ -69,8 +58,7 @@ export default function ShutdownPrompt() {
   }
 
   return (
-    // Keyed by id: a new prompt is shown from scratch, an update to the one
-    // on screen only changes what it says.
+    // Keyed by id: a new prompt renders fresh, an update only changes the text.
     <Show when={current()?.id} keyed>
       {(id) => {
         let last = current()!.view!
@@ -80,9 +68,7 @@ export default function ShutdownPrompt() {
           return last
         }
         const lines = () => shutdownPromptLines(view())
-        // The ad column is drawn above this prompt, so while a page shows it
-        // the content is centred in the area to its left, as modals are;
-        // 32 px is p-8. The login page has no ad column.
+        // Centred beside the ad column like modals (32 px is p-8).
         const paddingRight = () =>
           adLayoutMounted() ? `${adSize.width + 32}px` : undefined
         let root!: HTMLDivElement

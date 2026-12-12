@@ -155,9 +155,8 @@ const HomeGridInner = () => {
     }
   })
 
-  // Sync tile size from settings (shared across instances and servers): the
-  // size the user picked, or else the theme's default. Waits for both queries,
-  // so a picked size doesn't flash the theme's first.
+  // Tile size from settings (shared by instances and servers), else the theme's
+  // default. Waits for both queries so the theme's size does not flash first.
   const prefs = rspc.createQuery(() => ({
     queryKey: ["themes.getPreferences"]
   }))
@@ -405,9 +404,8 @@ const HomeGridInner = () => {
           sib = sib.previousElementSibling as HTMLElement | null
         }
       }
-      // The ledge and other panel decorations stay on top while the list
-      // switches, and the gutter band takes the panel's own color
-      // (index.html, modeTransitions.css).
+      // Panel decorations stay on top during the switch and the gutter takes
+      // the panel's colour (index.html, modeTransitions.css).
       const root = document.documentElement
       root.classList.add("gdl-library-switch")
       if (scrollEl) {

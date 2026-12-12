@@ -1,9 +1,6 @@
-//! Pins the WAL snapshot-isolation semantics `ReadGuard::snapshot()` provides:
-//! reads inside one snapshot observe a single database world even while the
-//! writer commits concurrently, and reads WITHOUT a snapshot observe the
-//! writer's commit between statements. The channel choreography makes the
-//! interleaving deterministic: the read closure blocks its reader-actor thread
-//! while the writer (a separate thread) commits.
+//! Reads inside one `ReadGuard::snapshot()` all see the same database state
+//! while the writer commits; reads without a snapshot see the commit between
+//! statements. Channels make the read closure wait while the writer commits.
 
 use std::sync::mpsc;
 

@@ -93,8 +93,8 @@ it("resolves server defaults, disables pending targets and ignores late old reso
   c.context.setOverrideEnabled(true)
   c.context.setQuery({ gameVersion: null, modLoaderType: null })
   setAddon(undefined)
-  // The addon kind comes from the actual lookup; unchanged defaults keep
-  // the deliberate override after this new current lookup settles.
+  // The addon kind comes from this lookup; unchanged defaults keep the user's
+  // override once it settles.
   resolves.get(2)!({ modloaderType: "forge", gameVersion: "1.20.1" })
   await flush()
   await c.options().queryFn({ pageParam: 0, queryKey: c.options().queryKey })

@@ -25,8 +25,8 @@ fn latest(dir: &Path) -> Connection {
     conn
 }
 
-/// The first `count` migrations applied by hand, as a pre-floor build left
-/// them: no `_migrations` table and `user_version` 0.
+/// The first `count` migrations applied by hand, as older builds left them:
+/// no `_migrations` table and `user_version` 0.
 fn first_migrations(dir: &Path, count: usize) -> Connection {
     let conn = Connection::open(dir.join(SOURCE)).unwrap();
     conn.pragma_update(None, "journal_mode", "WAL").unwrap();
@@ -299,8 +299,7 @@ fn the_copy_includes_rows_still_in_the_wal_and_leaves_the_source_alone() {
 
 #[test]
 fn a_row_whose_parent_is_gone_is_copied_as_it_is() {
-    // Older builds left such rows behind; a copy that refused them would leave
-    // exactly those users without one.
+    // Older builds left such rows behind; the copy must accept them.
     let dir = tempfile::tempdir().unwrap();
     let source = latest(dir.path());
     source.pragma_update(None, "foreign_keys", "OFF").unwrap();

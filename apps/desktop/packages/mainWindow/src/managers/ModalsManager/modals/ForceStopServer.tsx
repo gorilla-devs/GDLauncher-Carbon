@@ -11,8 +11,8 @@ export interface ForceStopServerData {
 }
 
 /**
- * Confirms ending a server that is still shutting down, which the launcher
- * never does by itself. It closes by itself once the server stopped.
+ * Confirms ending a server that is still shutting down (never done
+ * automatically). Closes by itself once the server stopped.
  */
 function ForceStopServer(props: ModalProps) {
   const [t] = useTransContext()
@@ -29,7 +29,7 @@ function ForceStopServer(props: ModalProps) {
   }))
 
   createEffect(() => {
-    // Null: the server is no longer stopping, so there is nothing to force.
+    // Null: no longer stopping, nothing to force.
     if (progress.isSuccess && progress.data === null && !killMutation.isPending)
       modalsContext?.closeModal()
   })
@@ -40,7 +40,7 @@ function ForceStopServer(props: ModalProps) {
       await killMutation.mutateAsync(data().id)
       modalsContext?.closeModal()
     } catch {
-      // Shown by the global error toast; the dialog stays for a retry.
+      // The global error toast shows it; the dialog stays for a retry.
     }
   }
 

@@ -23,8 +23,8 @@ pub struct JavaProfileRow {
     pub java_id: Option<String>,
 }
 
-/// A single `Java.path` value, used to collect the set of java paths a profile
-/// links to without materializing whole `JavaRow`s.
+/// A single `Java.path` value, for collecting the paths a profile links to
+/// without reading whole `JavaRow`s.
 #[derive(carbon_macro::FromRow, Debug, Clone, PartialEq)]
 pub struct JavaPathRow {
     pub path: String,
@@ -69,15 +69,14 @@ queries! {
         "DELETE FROM JavaProfile WHERE name = :name";
 }
 
-/// The `INSERT` executed by `insert_java` and validated by `INSERT_JAVA_CHECK`.
-/// Shared by both so the checker always covers the exact SQL the fn runs — a
-/// second verbatim copy could drift and silently void the guarantee.
+/// The `INSERT` run by `insert_java` and checked by `INSERT_JAVA_CHECK`, shared
+/// so the checker covers the SQL that runs.
 const INSERT_JAVA_SQL: &str =
     "INSERT INTO Java (id, path, major, fullVersion, type, os, arch, vendor, isValid)
          VALUES (:id, :path, :major, :fv, :ty, :os, :arch, :vendor, :valid)";
 
-/// Inserts a `Java` row. Hand-written (not macro-generated) because the
-/// macro's arg list only takes scalar params, not a struct.
+/// Inserts a `Java` row. Hand-written because the macro takes scalar params,
+/// not a struct.
 pub fn insert_java_conn(
     conn: &impl crate::db_exec::WriteAccess,
     j: &JavaRow,
@@ -89,15 +88,14 @@ pub fn insert_java_conn(
     })
 }
 
-/// Pool-routing wrapper for [`insert_java_conn`]: takes the row by value (the
-/// executor closure is `'static`) and routes to the writer.
+/// Pool-routing wrapper for [`insert_java_conn`]. Takes the row by value
+/// because the executor closure is `'static`.
 pub async fn insert_java(db: &crate::db_exec::Db, j: JavaRow) -> crate::db_error::DbResult<usize> {
     db.write(move |conn| Ok(insert_java_conn(&conn, &j)?)).await
 }
 
-/// `QueryCheck` entry for `insert_java`, covering the hand-written fn above so
-/// the checker validates it against the migrated schema like every
-/// macro-generated query.
+/// `QueryCheck` entry for `insert_java`, so the checker validates the
+/// hand-written fn above.
 const INSERT_JAVA_CHECK: crate::registry::QueryCheck = crate::registry::QueryCheck {
     name: "insert_java",
     sql: INSERT_JAVA_SQL,

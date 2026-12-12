@@ -17,8 +17,7 @@ function ConfirmWorldDeletion(props: ModalProps) {
   const worldName = () => props.data?.worldName as string
   const onConfirm = () => props.data?.onConfirm as () => void
 
-  // With "Deletion through Recycle Bin" on the world can be taken back out,
-  // so the dialog must not say it is gone for good.
+  // With "Deletion through Recycle Bin" on, the world is not gone for good.
   const settings = rspc.createQuery(() => ({
     queryKey: ["settings.getSettings"]
   }))
@@ -26,12 +25,8 @@ function ConfirmWorldDeletion(props: ModalProps) {
 
   const { busy, confirm, cancel } = createConfirm(() => ({
     onConfirm: async () => {
-      // Persist the dismissal before running the delete, so a fast
-      // follow-up delete cannot land before the upsert is durable, as
-      // `InsufficientMemory` orders its own dismissal.
-      //
-      // A rejected upsert must not stop the delete: it is the action the
-      // user confirmed, while the dismissal is only a preference.
+      // Save the dismissal first so a quick second delete sees it (as
+      // `InsufficientMemory` does). A failed save must not stop the delete.
       try {
         if (dontAskAgain()) {
           await dismissWarningMutation.mutateAsync(true)

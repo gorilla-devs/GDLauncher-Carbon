@@ -40,10 +40,7 @@ afterEach(() => {
   setAdLayoutMounted(false)
   setAdSize({ width: 400 })
 })
-/**
- * The launcher page's own #overlay, as index.html ships it: hidden
- * (display: none) unless a modal or an expanded folder is open.
- */
+/** index.html's #overlay, which is display:none unless a modal or folder is open. */
 function shippedOverlay() {
   const html = fs.readFileSync(
     path.resolve(__dirname, "../../../index.html"),
@@ -117,8 +114,7 @@ it("shows over the launcher while no modal is open, outside the hidden #overlay,
 })
 
 it("keeps its content clear of the ad column while a page with the ad is shown, as modals do", () => {
-  // The ad column is drawn above the prompt, so its content is centred in
-  // the area to the ad's left: the ad's 400 px plus the prompt's own 32 px.
+  // Centred beside the ad column: the ad's 400 px plus the prompt's 32 px.
   setAdLayoutMounted(true)
   const ui = mount()
   ui.deliver({ id: 9, view: blocked })

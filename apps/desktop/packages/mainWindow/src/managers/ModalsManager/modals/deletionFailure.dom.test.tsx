@@ -6,8 +6,8 @@ import { queryClient } from "@/utils/rspcClient"
 import ConfirmInstanceDeletion from "./ConfirmInstanceDeletion"
 import ConfirmServerDeletion from "./ConfirmServerDeletion"
 
-// The real rspc client and query client, so the global error handler runs
-// with the dialog's own mutation options; only the core's reply is faked.
+// Real rspc and query clients, so the global error handler runs with the
+// dialog's mutation options; only the core's reply is faked.
 const c = vi.hoisted(() => ({ close: vi.fn(), navigate: vi.fn() }))
 vi.mock("@gd/ui", async () => import("@/test/uiFormsRealButton.fixture"))
 vi.mock("@gd/i18n", () => ({
@@ -31,9 +31,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, "error").mockImplementation(() => {})
   vi.stubGlobal("fetch", fetchMock)
-  // The core refuses the delete: rspc's error body, whose message is the
-  // core's error with its debug text and backtrace. What the server dialog
-  // reads first (the settings and the server list) is answered.
+  // The core refuses the delete with rspc's error body (message, debug text,
+  // backtrace). The server dialog's initial reads are answered.
   fetchMock.mockImplementation(async (url: unknown) => ({
     ok: true,
     json: async () =>

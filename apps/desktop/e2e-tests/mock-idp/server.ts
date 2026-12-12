@@ -79,39 +79,16 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 }
 
 /**
- * electron-updater's generic provider asks for `<channel>.yml` on Windows
- * (`getChannelFilePrefix()` returns "" for win32) and `<channel>-<platform>
- * [-<arch>].yml` everywhere else — `latest.yml`, `latest-linux.yml`,
- * `latest-linux-arm64.yml`, and the `beta-`/`alpha-` variants the release
- * channel picks between (`autoUpdater.ts` sets `autoUpdater.channel`). All of
- * them get the same answer here; which one a run asks for depends on the host
- * and the settings row, and none of that changes what this feed is for.
+ * electron-updater asks for `<channel>.yml` on Windows and
+ * `<channel>-<platform>[-<arch>].yml` elsewhere (`latest-linux.yml`,
+ * `beta-mac.yml`, ...). All of them get the same answer.
  */
 const UPDATE_CHANNEL_FILE = /^\/updates\/[a-z0-9]+(?:-[a-z0-9]+)*\.yml$/
 
 /**
- * A channel file reporting the lowest version semver has.
- *
- * The app under test compares this against its own version and finds nothing
- * newer, so `checkForUpdates` resolves to `update-not-available` instead of
- * erroring — which is the point: a failed check raises an 8-second error
- * toast (`utils/updater.tsx`'s `case "error"`) that sits over the login
- * screen's continue button, and Playwright's click waits out the whole toast
- * before the button can receive the pointer event.
- *
- * `0.0.0` rather than the packaged version because nothing here knows what
- * that is: electron-builder stamps it into the app at package time. Reporting
- * the floor works against any build. It reads as a downgrade rather than an
- * update, which is equally "nothing to do" while `allowDowngrade` is false —
- * and it is false on the stable channel, since `autoUpdater.ts` derives it
- * from `selectedChannelNumber < currentChannelNumber`.
- *
- * The `files`/`path`/`sha512`/`releaseDate` fields are here because
- * electron-updater parses this into an `UpdateInfo` before it compares
- * versions. A file missing them throws out of the parse, which surfaces as
- * the same error toast this exists to prevent. Their values are never
- * dereferenced on the no-update path — nothing is ever downloaded — so the
- * digest is a placeholder rather than a real hash of anything.
+ * A channel file reporting version `0.0.0`, so the update check finds nothing
+ * instead of failing with a toast over the login screen. electron-updater
+ * parses the whole `UpdateInfo`, so every field must be present.
  */
 const UPDATE_CHANNEL_YAML = `version: 0.0.0
 files:
@@ -247,9 +224,7 @@ export async function startMockServer(
       json(res, 200, {
         signature: signEntitlementJwt(privateKeyPem, {
           entitlements: [{ name: "product_minecraft" }],
-          // jsonwebtoken's default Validation requires `exp` to be present,
-          // even though the mock signs a token that never actually expires
-          // within a test run's lifetime.
+          // jsonwebtoken's default Validation requires `exp`.
           exp: Math.floor(Date.now() / 1000) + SECONDS_IN_A_DAY
         })
       })
@@ -275,9 +250,8 @@ export async function startMockServer(
     if (route.startsWith("/gdl/")) {
       const gdlRoute = route.slice("/gdl".length)
 
-      // The one hop a mock must own: enderium verifies the Microsoft id_token
-      // against Microsoft's live JWKS, so a locally minted one is always
-      // rejected there.
+      // Answered locally: enderium checks the Microsoft id_token against
+      // Microsoft's live JWKS, so a mock token is always rejected there.
       if (gdlRoute === "/v1/auth/token") {
         json(res, 200, {
           access_token: opts.gdlToken,
@@ -316,11 +290,8 @@ export async function startMockServer(
     res.end(`mock-idp has no handler for ${req.method} ${route}`)
   }
 
-  // A rejection out of `handle` (a malformed control-plane body, a client
-  // aborting mid-request while `readBody` awaits `end`, ...) must fail only
-  // the request it belongs to. Left uncaught, Node's default
-  // `--unhandled-rejections=throw` would tear down the whole process, and
-  // every later request the launcher makes would hit a closed port.
+  // A rejection out of `handle` must fail only its own request; uncaught, it
+  // would end the whole process.
   const server: Server = createServer((req, res) => {
     handle(req, res).catch((err) => {
       if (res.headersSent || res.destroyed) {

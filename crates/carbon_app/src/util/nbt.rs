@@ -1,7 +1,7 @@
 //! Reader and writer for uncompressed NBT (big-endian, as Minecraft stores it).
 //!
 //! Strings and compound keys stay raw bytes so that writing back what was read
-//! reproduces the input exactly, even for text that is not valid modified UTF-8.
+//! reproduces the input byte for byte, even for text that is not valid modified UTF-8.
 
 use std::fmt;
 

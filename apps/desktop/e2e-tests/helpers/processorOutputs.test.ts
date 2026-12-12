@@ -7,15 +7,9 @@ import {
   type SidedDataEntry
 } from "./processorOutputs.js"
 
-// Copied verbatim from `processor_outputs.rs`'s own test fixtures
-// (`FORGE_1_20_1_PROCESSORS`/`_DATA`, `NEO_26_PROCESSORS`/`_DATA`) rather
-// than re-derived, so a divergence between this TS port and the Rust source
-// it mirrors shows up as a failing assertion here instead of surfacing for
-// the first time against a real, seeded-random loader build in
-// `loaderInstall.spec.ts`. See that Rust module's own doc comments for what
-// each fixture is trimmed from and what it covers (a server-only processor
-// that must be excluded, declared outputs with SHAs, a sides-less processor
-// without a SHA, and the K/K_SHA data-pairing fallback).
+// Copied from the test fixtures in `processor_outputs.rs`
+// (`FORGE_1_20_1_PROCESSORS`/`_DATA`, `NEO_26_PROCESSORS`/`_DATA`), which
+// document what each one covers.
 const FORGE_1_20_1_PROCESSORS = `[
     {"jar":"net.minecraftforge:installertools:1.3.0","classpath":[],
      "args":["--task","BUNDLER_EXTRACT","--input","{MINECRAFT_JAR}","--output","{MC_UNPACKED}","--jar-only"],
@@ -194,14 +188,8 @@ describe("requiredLibraryPaths", () => {
   })
 
   it("matches the real, live-fetched forge 1.20.1-47.4.22 shape (informational fixture)", () => {
-    // Not asserted against a fixed count: real meta.gdl.gg payloads gain
-    // processors over time (this one has 10, vs the trimmed fixture's 4)
-    // and unrelated ones (MCP_DATA, DOWNLOAD_MOJMAPS, MERGE_MAPPING) resolve
-    // to zero extra paths because their args reference keys absent from
-    // `data` ({SIDE}) or the resolved refs collapse via `upsert`'s
-    // deduplication. The real regression guard is that this does not throw
-    // and does not return an empty set — confirmed by hand against a live
-    // fetch.
+    // No fixed count: real payloads gain processors over time. It must not
+    // throw and must not return an empty set.
     const realProcessors: Processor[] = JSON.parse(`[
       {"jar":"net.minecraftforge:installertools:1.4.1","classpath":[],
        "args":["--task","MCP_DATA","--input","[de.oceanlabs.mcp:mcp_config:1.20.1-20230612.114412@zip]","--output","{MAPPINGS}"]},
@@ -235,7 +223,7 @@ describe("requiredLibraryPaths", () => {
     expect(required.length).toBeGreaterThan(0)
     find(required, "forge-1.20.1-47.4.22-client.jar")
     find(required, "mcp_config-1.20.1-20230612.114412-mappings-merged.txt")
-    // {SIDE} has no entry in `data` — DOWNLOAD_MOJMAPS's --side arg must not
+    // {SIDE} has no entry in `data`: DOWNLOAD_MOJMAPS's --side arg must not
     // fabricate a path or throw.
     expect(required.some((f) => f.relativePath.includes("undefined"))).toBe(
       false

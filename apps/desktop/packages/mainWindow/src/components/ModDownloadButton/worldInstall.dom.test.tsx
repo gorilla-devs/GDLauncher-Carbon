@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { render } from "solid-js/web"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 
-// Real query/mutation observers and task progress; transport, toast and the
-// leaf controls are stubbed.
+// Real queries, mutations and task progress; transport, toasts and leaf
+// controls are stubbed.
 const c = vi.hoisted(() => ({
   query: vi.fn(),
   mutate: vi.fn(),

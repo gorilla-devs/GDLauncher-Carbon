@@ -103,7 +103,7 @@ async fn replace_modrinth_checks_real_artifact_and_kind() {
     )
     .await
     .unwrap();
-    // A separate kind no longer overwrites this disabled mod's owner row.
+    // A separate kind does not overwrite this disabled mod's row.
     assert!(resource.is_already_installed(&app, id).await.unwrap());
     assert_eq!(
         mfcdb::get_mod_files_by_instance(&app.db, *id)
@@ -131,10 +131,8 @@ async fn replace_modrinth_checks_real_artifact_and_kind() {
     assert!(!resource.is_already_installed(&app, id).await.unwrap());
 }
 
-/// The addon's cache row, not only its file, was committed by the update:
-/// the same row is still there, enabled, and now records the new bytes.
-/// `is_already_installed` alone does not show this, because it accepts
-/// matching bytes under the name even without a row.
+/// The update commits the addon's cache row too: the same row is still there,
+/// enabled, and records the new bytes.
 async fn assert_row_records_the_update(
     app: &std::sync::Arc<crate::managers::AppInner>,
     before: &mfcdb::ModFileCacheRow,
@@ -151,9 +149,8 @@ async fn assert_row_records_the_update(
     );
 }
 
-/// Staging lives in the data folder; an instance junctioned or linked to
-/// another drive makes both renames of a replacement cross volumes. They
-/// become copies, and the receipt must still own (and commit) what landed.
+/// With the instance linked to another drive, both renames of a replacement
+/// cross volumes and become copies; the receipt still commits what landed.
 #[tokio::test]
 async fn cross_volume_replacement_publishes_copies_and_commits() {
     use crate::util::publish::fault::{CROSS_DEVICE, Step, inject, pending};
@@ -189,10 +186,8 @@ async fn cross_volume_replacement_publishes_copies_and_commits() {
     assert_row_records_the_update(&app, &row).await;
 }
 
-/// The same update onto a drive whose files all belong to another account
-/// (FAT, exFAT or an SMB share mounted without `uid=`): the copy there
-/// cannot take the staged file's mode, and the update still commits instead
-/// of leaving the mods folder with neither version.
+/// The same update onto a drive that refuses to set file modes (FAT, exFAT,
+/// an SMB share without `uid=`) still commits.
 #[cfg(unix)]
 #[tokio::test]
 async fn cross_volume_update_lands_on_a_drive_that_keeps_its_own_modes() {
@@ -650,11 +645,9 @@ async fn reserve_refusing_world(dir: &std::path::Path) -> publication::ReservedW
         .unwrap()
 }
 
-/// A data folder on a macOS network share refuses std's F_FULLFSYNC (the SMB
-/// client answers ENOTSUP), and 2.0.40 installed worlds there. The install
-/// marker is synced through `util::durable`, which falls back to the plain
-/// fsync such a share supports, so the world still installs. The test stands
-/// in for that share on every platform.
+/// A macOS network share refuses std's F_FULLFSYNC (ENOTSUP); `util::durable`
+/// falls back to a plain fsync, so the world still installs. Simulated on
+/// every platform.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_world_installs_on_a_drive_that_refuses_a_full_flush() {
@@ -676,8 +669,7 @@ async fn a_world_installs_on_a_drive_that_refuses_a_full_flush() {
 }
 
 /// World files copied onto such a share (saves on another drive) land as
-/// well: a copied world file gets no flush of its own, as on 2.0.40, so a
-/// refused full flush cannot stop it.
+/// well, since a copied world file gets no flush of its own.
 #[cfg(unix)]
 #[tokio::test]
 async fn copied_world_files_land_where_the_drive_refuses_a_full_flush() {
@@ -783,11 +775,8 @@ async fn replace_locked_refuses_before_mutation() {
     assert_eq!(std::fs::read(path).unwrap(), b"v1");
 }
 
-/// Which saves an archive becomes. 2.0.40 extracted it into the saves
-/// folder as it was, so every world folder in it became a save; extras
-/// beside a world (a README, `__MACOSX` from Finder's Compress, a resource
-/// pack) are left out now, and a world at the archive's root is no longer
-/// spilled into the saves folder.
+/// Which saves an archive becomes: every world folder is a save, and extras
+/// beside a world (a README, `__MACOSX`, a resource pack) are left out.
 #[tokio::test]
 async fn world_root_and_wrapper_layouts_and_invalid_archives() {
     type Files<'a> = Vec<(&'a str, &'a [u8])>;
@@ -1100,11 +1089,9 @@ async fn world_install_that_fails_part_way_leaves_nothing_and_a_retry_installs_i
     assert!(!target.join(publication::WORLD_INCOMPLETE).exists());
 }
 
-/// A save an install left unfinished when GDLauncher quit or crashed during
-/// it is hidden from the world list. The next install of the same world
-/// replaces it when it holds nothing but that world's files, whole or cut
-/// short; one that was opened or changed since, or that an install still
-/// running owns, stays as it is and the world goes in beside it.
+/// A save an interrupted install left is replaced by the next install of the
+/// same world when it holds only that world's files; one opened or changed
+/// since, or still in use by a running install, stays and the world goes beside it.
 #[tokio::test]
 async fn an_unfinished_world_install_is_replaced_by_a_retry_unless_it_was_used() {
     let dir = tempfile::tempdir().unwrap();
@@ -1328,8 +1315,7 @@ async fn a_world_whose_save_name_is_taken_installs_beside_it_and_says_where() {
     );
 }
 
-/// A large map unpacks before the install takes the instance, so Play,
-/// addon changes and scans of that instance do not wait for it.
+/// A large map unpacks before the install takes the instance lock.
 #[tokio::test]
 async fn a_world_unpacks_without_holding_the_instance() {
     let app = crate::setup_managers_for_test().await;
@@ -1452,7 +1438,7 @@ async fn unrecorded_same_jar(
 }
 
 /// Fails the test, with how the worker ended, when an install that should
-/// have finished at admission started a download instead.
+/// have finished at once started a download instead.
 async fn assert_finished_without_download(
     installer: &Installer,
     app: &Arc<AppInner>,
@@ -1576,11 +1562,9 @@ async fn an_identical_unrecorded_disabled_copy_stays_disabled_and_gets_its_row()
     assert!(!mods_row(&app, id, "same.jar").await.unwrap().enabled);
 }
 
-/// Runs shader setup's loader install, as `ensure_shader_loader` does (with
-/// dependencies), for an instance whose mods folder holds the identical loader
-/// that no scan has recorded, enabled or not, and that the platforms' hash
-/// lookups miss. Asserts the loader is then ready for the setup's final check
-/// and keeps its Modrinth project.
+/// Runs shader setup's loader install, as `ensure_shader_loader` does, with
+/// the identical loader already in mods/ but unrecorded and missed by the hash
+/// lookups. The loader is then ready and keeps its Modrinth project.
 async fn shader_setup_over_unrecorded_loader(name: &str, enabled: bool) {
     let app = crate::setup_managers_for_test().await;
     let (id, row, path) = super::super::mods::tests::addon_fixture(
@@ -1739,9 +1723,8 @@ async fn scanner_ignores_saves_files_and_refreshes_changed_mod() {
     for name in ["README.txt", ".DS_Store", "old.zip"] {
         std::fs::write(saves.join(name), b"unrelated").unwrap();
     }
-    // Strict child-probe failures remain errors; the scanner filters the candidate.
-    // Windows reports a path below a file as missing, so there the probe just
-    // finds no marker.
+    // A failed check below a file is an error, though the scanner filters the
+    // candidate. Windows reports such a path as missing, so there it finds no marker.
     let probe = publication::world_install_incomplete(&saves.join("README.txt")).await;
     if cfg!(windows) {
         assert!(matches!(probe, Ok(false)), "{probe:?}");
@@ -1773,11 +1756,8 @@ async fn scanner_ignores_saves_files_and_refreshes_changed_mod() {
     );
 }
 
-/// A platform's hash lookup can come back without a file it just served (seen
-/// in CI as a successful Modrinth response missing the entry), and the file
-/// is then left out of lookups for a while. An install still lists with the
-/// project and version it installed, which the addon page's Download button
-/// and the installer's own checks for what the instance has match on.
+/// A hash lookup can come back without a file the platform just served. The
+/// install still lists with the project and version it installed.
 #[tokio::test]
 async fn an_install_keeps_its_platform_identity_when_the_lookup_misses() {
     let app = crate::setup_managers_for_test().await;
@@ -2207,8 +2187,8 @@ async fn world_copy_reserves_past_occupied_and_late_destinations() {
         task.name,
         Translation::InstanceTaskInstallWorldCopy { .. }
     ));
-    // External save edits never authorize retiring this save. Another actor can
-    // also arrive after preparation; only exclusive reservation selects a name.
+    // An edited save is never replaced, and a file that appears after the
+    // download takes its name too: only the reservation picks a name.
     std::fs::write(old.join("level.dat"), b"edited while downloading").unwrap();
     std::fs::write(saves.join("World (copy 2)"), b"late file").unwrap();
     pause.release.notify_one();
@@ -2248,7 +2228,7 @@ async fn world_copy_suffix_limit_retains_all_occupants() {
         std::fs::write(saves.join(format!("World (copy {n})")), b"occupied").unwrap();
     }
     let prepared = publication::prepare_world(&archive, "world").await.unwrap();
-    // The same bounded reservation primitive is used by the explicit-version worker.
+    // The world version worker uses the same reservation.
     assert!(
         prepared
             .reserve_copy(&saves)
@@ -2321,7 +2301,7 @@ async fn installer_abort_awaits_owned_file_work() {
         .await
         .spawn(move |cancel| async move {
             cancel.cancelled().await;
-            // Explicit barrier represents already-owned work that must settle before rollback.
+            // Stands for work already running that must finish before rollback.
             arrive.send(()).unwrap();
             released.await.unwrap();
             tokio::fs::write(worker_path, b"settled").await.unwrap();
@@ -2341,7 +2321,7 @@ async fn installer_abort_awaits_owned_file_work() {
     abort.await.unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"settled");
     assert!(installer.abort_handle.lock().await.aborted);
-    // Repeat callers also observe the same settled completion without an AbortHandle race.
+    // A repeated call sees the same finished result.
     installer.abort(None).await.unwrap();
 }
 
@@ -2553,8 +2533,8 @@ mod dependency_graph_tests {
             satisfaction: if mode == "mid-error" {
                 Satisfaction::Error
             } else if mode == "satisfied-mid" || mode == "success" {
-                // The success control uses an actually satisfied no-artifact
-                // ancestor; ACK alone is no longer semantic satisfaction.
+                // The success case needs an ancestor that is really satisfied;
+                // a finished worker alone does not count.
                 Satisfaction::Present
             } else {
                 Satisfaction::Missing
@@ -2777,8 +2757,8 @@ mod dependency_graph_tests {
             "parent must observe actual leaf worker ACK"
         );
         assert!(leaf.cancel.is_cancelled());
-        // Socket closure is observed before fixture release; it is a concrete transport
-        // consequence of actual descendant cancellation, not an injected graph ACK.
+        // The socket closes before the fixture is released, which shows the
+        // descendant was really cancelled.
         let stopped = tokio::time::timeout(Duration::from_millis(300), async {
             while !closed.load(std::sync::atomic::Ordering::SeqCst) {
                 tokio::task::yield_now().await;
@@ -2944,8 +2924,8 @@ mod dependency_graph_tests {
         }
     }
 
-    /// Each member's finalization pass trusts unchanged addons on their
-    /// stamps, and hashes what it must with the instance gate released.
+    /// Each member's final scan trusts unchanged addons on their stamps and
+    /// hashes the rest without the instance lock.
     #[tokio::test]
     async fn dependency_chain_reads_no_existing_addon_and_leaves_play_free() {
         let app = crate::setup_managers_for_test().await;
@@ -3053,12 +3033,9 @@ mod dependency_graph_tests {
         assert!(rows.iter().all(|row| row.filename != "broken.jar"));
     }
 
-    /// People link an instance, its `instance` folder or its `mods` folder
-    /// elsewhere (a symlink, or a junction on Windows) to share mods between
-    /// instances or to move one big instance to another drive, and 2.0.40
-    /// followed those links. Installing with dependencies, updating,
-    /// disabling, enabling and deleting all keep working through each link,
-    /// the files land in its target, and the link itself stays.
+    /// Through a linked instance, `instance` folder or `mods` folder (symlink
+    /// or junction), install, update, disable, enable and delete all work, the
+    /// files land in the target, and the link stays.
     async fn assert_addons_work_through_link(
         link_dir: fn(&std::path::Path, &std::path::Path),
         linked: &str,
@@ -3209,11 +3186,9 @@ mod dependency_graph_tests {
         );
     }
 
-    /// Saves shared between instances through a link (a symlink, or a
-    /// junction on Windows): a world installs into the link's target, another
-    /// version of a world installs beside it as a copy, a copy a failed
-    /// install rolls back leaves the target again, and Delete removes a world
-    /// from there. The link itself stays.
+    /// Saves shared through a link: worlds install into the link's target, a
+    /// rolled-back copy leaves it again, Delete removes a world there, and the
+    /// link stays.
     async fn assert_worlds_work_through_linked_saves(
         link_dir: fn(&std::path::Path, &std::path::Path),
     ) {
@@ -3326,9 +3301,8 @@ mod dependency_graph_tests {
     }
 
     /// The copy an update, a version switch or an install would replace is
-    /// there twice (as `name` and `name.disabled`, one row): GDLauncher does
-    /// not pick one, says so, and points to Delete, which removes one copy
-    /// at a time. Nothing changes.
+    /// there twice (`name` and `name.disabled`): the action is refused and
+    /// points to Delete. Nothing changes.
     #[tokio::test]
     async fn updating_or_installing_over_two_copies_explains_the_way_out() {
         let app = crate::setup_managers_for_test().await;
@@ -3374,11 +3348,9 @@ mod dependency_graph_tests {
         assert_eq!(std::fs::read(&disabled).unwrap(), b"old");
     }
 
-    /// A mod that is a link to a jar shared with other instances is not
-    /// replaced in place (the jar it points to may be in use elsewhere):
-    /// updating it, switching its version or installing over it says it is
-    /// a link and points to Delete, which removes only the link. Nothing
-    /// changes, and the shared jar stays.
+    /// A mod that is a link to a shared jar is not replaced: update, version
+    /// switch and install over it are refused and point to Delete. Nothing
+    /// changes.
     #[cfg(unix)]
     #[tokio::test]
     async fn updating_or_installing_over_a_linked_mod_explains_the_way_out() {
@@ -3761,11 +3733,9 @@ async fn receipt_rollback_restores_old_and_preserves_later_edits() {
         if mode == "equal-later-occupant" {
             let other = stage.path().join("other");
             std::fs::write(&other, b"new").unwrap();
-            // Windows has no inode in the stamp, only the times. NTFS keeps
-            // them at clock-tick resolution and tunnels the replaced name's
-            // creation time onto this file, so equal bytes written within the
-            // same tick look like the publication; a real later file was
-            // written at another time.
+            // Windows has no inode in the stamp, and NTFS tunnels the replaced
+            // name's creation time, so equal bytes within one clock tick look
+            // like the installed file; a real later file has another time.
             #[cfg(windows)]
             std::fs::OpenOptions::new()
                 .write(true)
@@ -3891,8 +3861,7 @@ async fn setup_policy_preserves_initial_and_imported_but_refuses_pending() {
     );
     std::fs::remove_file(ambiguous_target).unwrap();
     // The first install of a new instance, or Play, holds no addon folder:
-    // edits go ahead while it is queued or preparing, as in 2.0.40. A
-    // deletion still holds them.
+    // edits go ahead while it is queued or preparing. A deletion holds them.
     for state in [
         super::super::run::LaunchState::Queued(VisualTaskId(900)),
         super::super::run::LaunchState::Preparing(VisualTaskId(900)),
@@ -3920,9 +3889,8 @@ async fn setup_policy_preserves_initial_and_imported_but_refuses_pending() {
     }
 }
 
-/// Play pressed while an addon still downloads: the install was admitted on
-/// an idle instance, so it publishes and commits while the game prepares, as
-/// in 2.0.40, instead of failing and removing the new file again.
+/// Play pressed while an addon still downloads: the install started on an
+/// idle instance, so it commits while the game prepares.
 #[tokio::test]
 async fn install_admitted_before_play_finishes_while_the_game_prepares() {
     let app = crate::setup_managers_for_test().await;
@@ -3994,9 +3962,8 @@ fn staging_left(app: &Arc<AppInner>) -> Vec<String> {
         .collect()
 }
 
-/// Every update and every install that fails after its download used to
-/// leave a hidden `.addon-install-*` folder in the data folder, the failed
-/// ones with the whole download in it. Neither leaves one now.
+/// Neither an update nor an install that fails after its download leaves an
+/// `.addon-install-*` folder in the data folder.
 #[tokio::test]
 async fn updates_and_failed_installs_leave_no_staging_in_the_data_folder() {
     let app = crate::setup_managers_for_test().await;
@@ -4500,9 +4467,8 @@ mod graph {
             b"old",
         )
         .await;
-        // The shared fixture seeds synthetic metadata; settle its real bytes before
-        // capture so a descendant's normal whole-instance cache scan is not a
-        // manufactured replacement-identity change.
+        // The fixture seeds synthetic metadata; record its real bytes first, so
+        // a later scan does not look like the replaced copy changing.
         let manager = app.instance_manager();
         let operation = manager.lock_instance(id).await;
         app.meta_cache_manager()
@@ -4760,10 +4726,8 @@ mod graph {
         run("conflict").await;
     }
 
-    /// Two installs on one instance at once can share a dependency: the
-    /// second finds the one the first published, not yet committed, and
-    /// relies on it. When the first then fails late, its rollback keeps that
-    /// dependency (2.0.40 never removed one) instead of breaking the second.
+    /// Two installs at once can share a dependency the first put in place and
+    /// has not committed. When the first fails late, its rollback keeps it.
     #[tokio::test]
     async fn late_failure_keeps_a_dependency_another_install_relies_on() {
         let app = crate::setup_managers_for_test().await;
@@ -5076,10 +5040,9 @@ async fn required_exact_pin_matches_physical_enabled_artifact() {
     );
 }
 
-/// Modrinth's hash lookup links a jar to one version, and some libraries
-/// attach the same jar to several versions (libjf on 26.1.2 and 26.2). A
-/// dependency the plan downloaded at v2 whose row the lookup linked to v1 is
-/// the planned artifact, so the graph that published it keeps it.
+/// Some libraries attach one jar to several versions (libjf on 26.1.2 and
+/// 26.2). A dependency downloaded at v2 whose row the lookup linked to v1 is
+/// still the planned file, so the graph keeps it.
 #[tokio::test]
 async fn a_dependency_linked_to_another_version_of_the_same_jar_is_kept() {
     let app = crate::setup_managers_for_test().await;
@@ -5232,14 +5195,12 @@ impl ResourceInstaller for PlanningResource {
         DependencyIterator::new(vec![getter].into_iter())
     }
 }
-/// Dependency planning settles like the rest of an addon install:
-/// - "abort": abort drains it, and the install reports the cancellation.
-/// - "drop-request", "drop-request-quit": since the install is retained by the
-///   runtime (b8e8cf7af), a caller that stops waiting for `install` does not
-///   abandon the planning. It keeps running under the retained owner, with a
-///   known settlement, until abort or quitting the app drains it.
-/// - "drop-admission": dropping the admission future itself drops the planning
-///   and leaves its settlement unknown, so abort refuses to certify it.
+/// Dependency planning finishes like the rest of an addon install:
+/// - "abort": abort waits for it, and the install reports the cancellation.
+/// - "drop-request", "drop-request-quit": a caller that stops waiting does not
+///   stop the planning; it runs until abort or quitting the app.
+/// - "drop-admission": dropping the start future drops the planning and leaves
+///   its state unknown, so abort reports an error.
 #[tokio::test]
 async fn planning_uses_existing_admission_settlement_and_unknown() {
     use crate::managers::runtime_lifecycle::{ShutdownPhase, ShutdownPurpose};
@@ -5623,11 +5584,8 @@ async fn addon_lost_tree_ack_retains_runtime_unknown() {
     );
 }
 
-/// One dependency rule (installed-dependency-revalidated): an enabled copy
-/// satisfies, a disabled-only copy refuses a fresh install but counts as
-/// present on an update, and an unresolvable missing dependency is skipped
-/// with a named warning. Getters run against a recording stand-in for the
-/// platform APIs, so "no request" is asserted rather than assumed.
+/// The dependency rules (see `dependency.rs`). Getters run against a recording
+/// stand-in for the platform APIs, so "no request" is checked.
 mod dependency_rule {
     use super::*;
     use crate::domain::instance::info::{GameVersion, ModLoader, ModLoaderType, StandardVersion};
@@ -6262,7 +6220,7 @@ mod dependency_rule {
             "{message}"
         );
         assert!(message.contains("Enable it in Addons"), "{message}");
-        // The addon installs next to it, as in 2.0.40, and the user is told.
+        // The addon installs next to it, and the user is told.
         let parent = cf_parent("parent.jar", b"parent", 42, &catalogue);
         let root_id = parent.id();
         let resolution = plan(&app, id, parent, false).await.unwrap();
@@ -6946,8 +6904,7 @@ mod dependency_rule {
         assert!(resolution.skipped.is_empty());
         // The replacement is not the declared pin, so it binds no other dependant.
         assert!(!child_is_exact(&resolution, &root_id).await);
-        // Only if nothing fits is the dependency skipped, and then truly has no
-        // version for this game and loader.
+        // Only if nothing fits is the dependency skipped.
         let catalogue = Arc::new(sodium_fixture(&[("ygf8cVZg", &["1.20.1"])]));
         let indium = mr_parent(
             "mod",
@@ -7644,7 +7601,7 @@ mod dependency_rule {
     async fn update_only_resolves_requirements_the_new_version_introduces() {
         let app = crate::setup_managers_for_test().await;
         let id = instance(&app, "update-new", "1.20.1", Some(ModLoaderType::Fabric)).await;
-        // The old version already required Sodium: left to the user, as 2.0.40.
+        // The old version already required Sodium: left to the user.
         let mut fixture = sodium_fixture(&[("OihdIimA", &["1.20.1"])]);
         old_parent(&mut fixture, modrinth_requires(Some(SODIUM), None));
         let catalogue = Arc::new(fixture);
@@ -7863,8 +7820,8 @@ mod dependency_rule {
             b"new parent"
         );
         assert_eq!(std::fs::read(&sodium_path).unwrap(), sodium_bytes);
-        // The post-install scan refreshes the fixture's synthetic metadata; the
-        // dependency's own row is kept, never replaced or retired.
+        // The post-install scan refreshes the fixture's synthetic metadata;
+        // the dependency's own row is kept.
         assert_eq!(identity(&app, &sodium.id).await, identity_of(&sodium));
         assert!(catalogue.calls().is_empty(), "{:?}", catalogue.calls());
     }
@@ -7921,8 +7878,8 @@ mod dependency_rule {
 
     #[tokio::test]
     async fn installing_next_to_a_disabled_library_completes_and_names_it() {
-        // 2.0.40 installed the addon next to a library the user disabled; so
-        // does this, and it now also says the library is off.
+        // The addon installs next to a library the user disabled, and the
+        // warning says the library is off.
         let app = crate::setup_managers_for_test().await;
         let id = instance(
             &app,
@@ -7978,12 +7935,9 @@ mod dependency_rule {
         );
     }
 
-    /// Updates `parent.jar`, whose new version newly requires Sodium, where
-    /// its row records `row_enabled` and its file on disk is `file_enabled`
-    /// (a rename the scan has not recorded yet when they differ). The update
-    /// follows the file: Sodium is added only next to an enabled copy, also
-    /// when the caller asks for dependencies (`install_deps`), as a version
-    /// picked in the addon's Versions list does.
+    /// Updates `parent.jar`, whose new version newly requires Sodium, with its
+    /// row at `row_enabled` and its file at `file_enabled`. Sodium is added
+    /// only beside an enabled file, even with `install_deps`.
     async fn update_to_a_new_requirement(
         app: &Arc<AppInner>,
         base: &str,
@@ -8008,9 +7962,9 @@ mod dependency_rule {
             Some(("parent", "parent-1", "Parent")),
         )
         .await;
-        // The fixture seeds synthetic metadata; settle the parent's real
-        // bytes first, so the scan that follows the library's publication
-        // does not look like the replaced copy changing under the update.
+        // The fixture seeds synthetic metadata; record the parent's real
+        // bytes first, so a later scan does not look like the replaced copy
+        // changing.
         let manager = app.instance_manager();
         let mods = publication::current_path(app, id)
             .await
@@ -8183,11 +8137,8 @@ mod dependency_rule {
 
     #[tokio::test]
     async fn an_update_adds_libraries_by_the_file_on_disk_not_a_stale_row() {
-        // The user renamed the jar in the file manager and updated it before
-        // the scan recorded the rename. The update is published as the file
-        // is, so its libraries follow the file too: Sodium next to an enabled
-        // Iris whose row still says disabled, none next to a disabled one
-        // whose row still says enabled.
+        // The jar was renamed and updated before the scan recorded the
+        // rename: libraries follow the file, not the row.
         let app = crate::setup_managers_for_test().await;
         let base = super::dependency_graph_tests::serve_artifacts().await;
         for file_enabled in [true, false] {
@@ -8409,8 +8360,7 @@ mod dependency_rule {
 
 /// A scanner that holds every new or renamed file for a moment, without
 /// delete sharing: an update whose new version stays held fails, and the
-/// earlier version, held for a moment once moved aside, goes back. Before,
-/// one refused put-back left the instance with neither.
+/// earlier version goes back.
 #[tokio::test]
 async fn an_update_refused_by_a_scanner_puts_the_old_version_back() {
     use crate::util::publish::fault::{SHARING_VIOLATION, Step, inject, inject_lasting, pending};

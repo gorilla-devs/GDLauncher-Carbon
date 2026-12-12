@@ -43,7 +43,7 @@ export function recoverRestoreClick(
     button.style.opacity = "1"
   }
 }
-/** Success remains busy through relaunch; failures are safe text and retryable. */
+/** Success stays busy through the restart; a failure shows as text and can be retried. */
 export function restoreSnapshotClick(
   button: Pick<HTMLButtonElement, "disabled" | "textContent" | "style">,
   error: Pick<HTMLElement, "textContent">,

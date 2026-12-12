@@ -1,6 +1,6 @@
 import type { DuplicatedMod, ModVersion } from "./ModSelectionStep"
 
-/** Validate the whole choice before dispatching any destructive operation. */
+/** Validates the whole choice before any destructive operation runs. */
 export function duplicateResolutionPlan(
   groups: readonly DuplicatedMod[],
   selected: Readonly<Record<string, string>>

@@ -1,4 +1,4 @@
-/** Byte transport stays exact until deliberately rounded for display. */
+/** Byte counts, kept whole until they are rounded for display. */
 export type ByteCount = string | bigint | number
 export function parseByteCount(value: ByteCount): bigint {
   if (typeof value === "bigint") {
@@ -34,7 +34,7 @@ export function formatByteUnit(
     ? rounded.toString()
     : `${rounded / scale}.${(rounded % scale).toString().padStart(decimals, "0")}`
 }
-/** Binary units; existing safe numeric cache-size callers remain supported. */
+/** Binary units. Plain numbers (cache sizes) are accepted too. */
 export function formatBytes(
   bytes: ByteCount,
   rounding: ByteRounding = "nearest"

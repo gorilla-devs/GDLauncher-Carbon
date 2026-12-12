@@ -90,8 +90,7 @@ function button(root: HTMLElement, suffix: string) {
 }
 function edit(
   limit: any = 42,
-  // The list read again after saving; by default the server stored what it
-  // was asked.
+  // The list read after saving; by default the server stored what was asked.
   listed: (share: any, asked: any) => any = (share, asked) => ({
     ...share,
     ...asked
@@ -109,7 +108,7 @@ function edit(
   return { root, onUpdated }
 }
 function share() {
-  // This constructor records the produced URL; it never creates a stream/transport.
+  // Records the URL; never opens a stream.
   vi.stubGlobal(
     "EventSource",
     class {
@@ -343,7 +342,7 @@ it.each([
   "ShareInstance revalidates a stale programmatic draft %j at the URL boundary",
   async (raw, value) => {
     const root = share()
-    // Simulate a stale draft admitted before normalization without changing the real schema/parser.
+    // Simulate a stale draft that skipped normalization.
     vi.spyOn(validation, "validateMaxDownloads").mockReturnValueOnce(raw)
     input(root.querySelector<HTMLInputElement>("input[type=number]")!, "42")
     button(root, "_trn_instance_share.share_button").click()
@@ -448,8 +447,8 @@ it("lists what the instance holds, with worlds and their backups unticked", asyn
   // The list took the place of the switch.
   expect(root.textContent).not.toContain("include_saves")
 
-  // Left as it is, the share names nothing and the core shares its default
-  // set, which leaves out worlds and their backups.
+  // Untouched, the share names nothing and the core shares its default set
+  // (without worlds and backups).
   button(root, "_trn_instance_share.share_button").click()
   await flush()
   const params = new URL(io.streams[0].url, "https://fixture.invalid")

@@ -1233,13 +1233,9 @@ pub(crate) mod tests {
         assert_eq!(tree(&saves.join("B")), before);
     }
 
-    /// The instance-level copy of a project a world also holds, updated
-    /// as `update_mod` does it, against stand-in platforms: the update is
-    /// found with `find_mod_update_from` and installed by the installer
-    /// `update_mod` starts, replacing that addon. The newer build lands in
-    /// the instance's own `datapacks` folder; the world's copy, its file
-    /// and its row stay as they were. Asked with the world copy's id,
-    /// `update_mod` is refused before any platform is asked.
+    /// An update of the instance-level copy, through `update_mod`, lands in the
+    /// instance's own `datapacks` folder and leaves the world's copy, file and
+    /// row alone. Asked with the world copy's id, `update_mod` refuses at once.
     #[tokio::test]
     async fn an_instance_level_update_never_reaches_a_world_copy() {
         use crate::managers::instance::installer::{IntoInstaller, ModrinthModInstaller};
@@ -1559,11 +1555,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// On an instance without a mod loader the worlds are updated for what
-    /// the instance itself is. The same file as the instance's own data pack
-    /// and in a world still gets an answer for each, whichever is saved
-    /// first: both show the arrow for a newer data pack build, and neither
-    /// for a newer build tagged `minecraft`, which is a resource pack.
+    /// Without a mod loader, a pack that is both the instance's own and in a world
+    /// gets an answer for each, whichever is saved first: a newer data pack build
+    /// is an update, a newer build tagged `minecraft` (a resource pack) is not.
     #[tokio::test]
     async fn a_world_copy_and_the_instance_copy_each_get_their_answer_without_a_mod_loader() {
         use crate::managers::metadata::cache::{

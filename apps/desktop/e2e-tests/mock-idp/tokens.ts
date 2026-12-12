@@ -10,9 +10,8 @@ export function base64url(input: string | Buffer): string {
  * A JWT with a well-formed header and payload and a placeholder signature.
  *
  * Carbon reads the Microsoft tokens with `jwt::Token::parse_unverified`, which
- * needs three segments and ignores the signature entirely. The entitlement
- * response is the one place a genuine signature is required — see
- * `signEntitlementJwt`.
+ * needs three segments and ignores the signature. Only the entitlement
+ * response needs a real signature (see `signEntitlementJwt`).
  */
 export function unsignedJwt(claims: Record<string, unknown>): string {
   const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))
@@ -46,8 +45,7 @@ export function generateEntitlementKeypair(): {
  * An RS256-signed JWT for the entitlement response.
  *
  * `McEntitlement::mojang_jwt_key` verifies this offline, so redirecting hosts
- * is not enough on its own — the launcher must also be started with the
- * matching public key.
+ * is not enough: the launcher must also be started with the matching public key.
  */
 export function signEntitlementJwt(
   privateKeyPem: string,

@@ -208,8 +208,8 @@ describe("buildJavaOptions", () => {
       t
     )
 
-    // Newest first would put 8.0.492 on top; it can't run Forge 1.16.5. The
-    // header names the cap, and Forge rather than Minecraft.
+    // 8.0.492 is newest but cannot run Forge 1.16.5. The header names the cap
+    // and Forge rather than Minecraft.
     expect(outline(sections)[1]).toEqual([
       "Java 8 older than 8.0.312 · Forge 1.16.5",
       ["java:z8", "java:l8"]

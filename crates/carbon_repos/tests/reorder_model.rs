@@ -1,14 +1,10 @@
-//! Model-based execution tests for the instance/server reordering queries.
+//! Model-based tests for the instance and server reordering queries.
 //!
-//! Every operation is applied to BOTH the real database (through the repo
-//! fns, real binds, real pool) and an in-memory model of the tables; after
-//! each step the full table state is compared. Randomized layouts plus
-//! boundary-heavy parameters drive the range arithmetic of the `shift_*`
-//! family, so an off-by-one in any WHERE clause, a missing group scope, or a
-//! mistyped bind diverges from the model within a few steps.
-//!
-//! Seeds are fixed, so failures reproduce exactly; every assertion message
-//! carries `(seed, step, op)`.
+//! Each random operation runs against the real database (through the repo
+//! functions and pool) and an in-memory model, and the tables are compared
+//! after every step, so an off-by-one in a `shift_*` WHERE clause or a missing
+//! group scope shows up quickly. Seeds are fixed; failures print
+//! `(seed, step, op)`.
 
 use carbon_repos::db_exec::Db;
 use carbon_repos::dbtypes::{DbDateTime, from_millis};
@@ -17,7 +13,7 @@ use carbon_repos::repos::server as srv;
 use rusqlite::Connection;
 
 // ---------------------------------------------------------------------------
-// Deterministic RNG (SplitMix64) — no external dev-dependency.
+// Deterministic RNG (SplitMix64), to avoid a dev-dependency.
 // ---------------------------------------------------------------------------
 
 struct Rng(u64);
@@ -41,10 +37,8 @@ impl Rng {
     }
 }
 
-/// Migrated tempfile DB opened through the real pool, foreign keys ON to
-/// match the production `db_bootstrap` configuration (`Instance.groupId` /
-/// `Server.groupId` are `ON DELETE RESTRICT`, so group deletes in the op mix
-/// only ever target empty groups, like the managers do).
+/// Migrated temp DB opened through the real pool with foreign keys on, as in
+/// `db_bootstrap`.
 async fn migrated_db() -> (tempfile::TempDir, Db) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("t.db");
@@ -57,7 +51,7 @@ async fn migrated_db() -> (tempfile::TempDir, Db) {
     (dir, db)
 }
 
-/// The assertion boundary consumed by each of the six ordered getters.
+/// What the ordered getters are compared on.
 fn assert_ordered_rows<R: Clone, M: Clone + std::fmt::Debug + PartialEq, K: PartialOrd>(
     rows: &[R],
     expected: &[M],
@@ -66,7 +60,7 @@ fn assert_ordered_rows<R: Clone, M: Clone + std::fmt::Debug + PartialEq, K: Part
     ctx: &str,
 ) {
     assert_eq!(rows.len(), expected.len(), "{ctx}");
-    // Remove exactly one full-row match at a time: sets would erase multiplicity.
+    // Remove one matching row at a time: a set would hide duplicates.
     let mut unmatched: Vec<M> = rows.iter().cloned().map(model).collect();
     for wanted in expected {
         let position = unmatched.iter().position(|actual| actual == wanted)
@@ -205,8 +199,7 @@ async fn check_instance_state(db: &Db, insts: &[MInst], grps: &[MGrp], ctx: &str
     assert_eq!(got_g, want_g, "group rows diverged at {ctx}");
 }
 
-/// Upper bound for boundary-heavy parameter draws: one past the largest value
-/// currently in play, so shifted values never drift out of the tested range.
+/// Upper bound for parameter draws: one past the largest value in use.
 fn hi_bound(values: impl Iterator<Item = i32>) -> i32 {
     values.max().unwrap_or(6).max(6) + 1
 }
@@ -216,8 +209,7 @@ async fn instance_reordering_matches_model() {
     for seed in [1u64, 2, 3] {
         let (_d, db) = migrated_db().await;
         let mut rng = Rng(seed);
-        // Start the model from the migrated state, not from empty — the
-        // migration chain is allowed to seed rows.
+        // Start the model from the migrated state: migrations may seed rows.
         let mut insts: Vec<MInst> = inst::get_all_instances(&db)
             .await
             .unwrap()
@@ -710,10 +702,9 @@ async fn instance_reordering_matches_model() {
 
                 // ---- deletes ----
                 23 => {
-                    // FKs are ON with `ON DELETE RESTRICT`, so only ever delete
-                    // empty groups (as `delete_group_tx` guarantees by moving
-                    // the members first). If none is empty, exercise the
-                    // no-match path instead.
+                    // Group FKs are `ON DELETE RESTRICT`, so delete only
+                    // empty groups, as `delete_group_tx` does. If none is
+                    // empty, delete a missing id instead.
                     let empty: Vec<i32> = grps
                         .iter()
                         .filter(|g| !insts.iter().any(|r| r.group == g.id))
@@ -739,8 +730,8 @@ async fn instance_reordering_matches_model() {
 
                 // ---- transaction helpers ----
                 25 => {
-                    // arrange_library_tx: restamp a random subset of groups and
-                    // instances, mirroring what the drag&drop arrange does.
+                    // arrange_library_tx: renumber a random subset of groups
+                    // and instances, as drag and drop does.
                     let mut garr = Vec::new();
                     for g in grps.iter_mut() {
                         if rng.flag() {
@@ -784,7 +775,7 @@ async fn instance_reordering_matches_model() {
                     inst::arrange_library_tx(&db, garr, iarr).await.unwrap();
                 }
                 26 => {
-                    // set_instance_indexes_tx: bulk index restamp.
+                    // set_instance_indexes_tx: renumber indexes in bulk.
                     let mut updates = Vec::new();
                     for r in insts.iter_mut() {
                         if rng.flag() {
@@ -872,7 +863,6 @@ async fn instance_reordering_matches_model() {
                     let want = grps.iter().filter_map(|g| g.lib).min();
                     assert_eq!(got.and_then(|g| g.library_position), want, "{ctx}");
 
-                    // Each ordered result is checked independently of the later plain listing.
                     let rows = inst::get_all_instances_ordered_by_index(&db).await.unwrap();
                     assert_ordered_rows(&rows, &insts, model_instance, |r| r.index, &ctx);
                     let rows = inst::get_all_groups_ordered_by_group_index(&db)
@@ -1009,7 +999,7 @@ async fn server_reordering_matches_model() {
     for seed in [11u64, 12, 13] {
         let (_d, db) = migrated_db().await;
         let mut rng = Rng(seed);
-        // Start the model from the migrated state — the `add_servers`
+        // Start the model from the migrated state: the `add_servers`
         // migration seeds a `Default` ServerGroup.
         let mut servers: Vec<MSrv> = srv::get_all_servers(&db)
             .await

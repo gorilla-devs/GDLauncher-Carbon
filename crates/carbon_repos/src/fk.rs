@@ -1,25 +1,7 @@
-//! Foreign-key enablement sweep.
-//!
-//! Foreign keys have been OFF for the app's entire life: SQLite defaults FKs
-//! off per connection, no pragma ever turned them on, and referential integrity
-//! was kept manually by manager code. This module turns FKs ON behind a
-//! fail-safe sweep.
-//!
-//! [`sweep_and_decide`] runs after migrations, on a dedicated connection whose
-//! FKs are OFF (so repair deletes do not themselves cascade). It runs
-//! `PRAGMA foreign_key_check`; a clean check means the runtime pools open with
-//! FKs ON. Otherwise it logs every violating row, applies the least-destructive
-//! repair for every edge (parent-first, in one transaction), and re-checks. A
-//! clean re-check still yields FKs ON; a still-dirty result commits the
-//! (independently valid) repairs anyway and falls back to FKs OFF for the
-//! session — identical to today's behavior — so startup never fails on
-//! integrity grounds.
-//!
-//! The definitive edge list in [`EDGES`] is derived from the migrated schema's
-//! `pragma_foreign_key_list`, each edge tagged with the
-//! repair class its parent/child relationship permits. Destructive repair
-//! (DELETE) is allowed only on cache-class tables; user-data tables are only
-//! null-fixed or reassigned to a default group.
+//! Foreign-key enablement sweep: databases from older versions ran with foreign
+//! keys off and may hold orphan rows. [`sweep_and_decide`] repairs every edge in
+//! [`EDGES`] (only cache tables lose rows) and turns foreign keys on when the
+//! check is clean; otherwise the session runs with them off.
 
 use crate::db_error::DbResult;
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -28,13 +10,13 @@ use tracing::{error, warn};
 /// The least-destructive repair an edge's parent/child relationship permits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepairClass {
-    /// Regenerable cache/derived child row — delete the orphan.
+    /// Regenerable cache child row: delete the orphan.
     CacheDelete,
-    /// Declared `ON DELETE SET NULL` edge — null the dangling reference, never
-    /// delete the row (a `JavaProfile` / the `AppConfiguration` singleton).
+    /// Declared `ON DELETE SET NULL` edge: null the dangling reference, never
+    /// delete the row (a `JavaProfile`, the `AppConfiguration` singleton).
     SetNull,
-    /// User-data child pointing at a group — reassign to a get-or-created
-    /// default group, never delete the `Instance` / `Server`.
+    /// User-data child pointing at a group: move it to the default group
+    /// (created if needed), never delete the `Instance` or `Server`.
     ReassignDefaultGroup,
 }
 
@@ -52,14 +34,13 @@ pub struct FkEdge {
     pub class: RepairClass,
 }
 
-/// The complete FK edge list of the latest migrated schema, derived
-/// from `pragma_foreign_key_list`, ordered so that repairs run parent-first:
-/// reassigns and null-fixes keep `Instance`/`Server` rows alive for their file
-/// caches; first-level cache deletes precede the image caches that hang off
-/// them, so a delete that orphans a grandchild is caught in the same pass.
+/// Every FK edge of the latest migrated schema, in repair order: reassigns and
+/// null-fixes first so `Instance`/`Server` rows survive for their file caches,
+/// then first-level cache deletes before the image caches under them, so a
+/// grandchild orphaned by a delete is caught in the same pass.
 pub const EDGES: &[FkEdge] = &[
-    // User-data child → group: reassign (run first so the rows survive for the
-    // file-cache edges below).
+    // User-data child → group: reassign first so the rows survive for the
+    // file-cache edges below.
     FkEdge {
         child: "Instance",
         child_cols: &["groupId"],
@@ -208,10 +189,10 @@ pub struct Violation {
 /// Outcome of the sweep, deciding whether the runtime pools enable FKs.
 #[derive(Debug)]
 pub enum SweepOutcome {
-    /// `foreign_key_check` is clean (before or after repair) — open with FKs ON.
+    /// `foreign_key_check` is clean, before or after repair: open with FKs on.
     Enabled,
-    /// Violations survived repair — open with FKs OFF for this session (repairs
-    /// were still committed). `violations` are the rows that remained.
+    /// Violations remain after repair: open with FKs off for this session
+    /// (repairs still committed). `violations` are the remaining rows.
     DisabledFallback { violations: Vec<Violation> },
 }
 
@@ -235,7 +216,7 @@ fn join_and(parts: impl IntoIterator<Item = String>) -> String {
 }
 
 /// `NOT EXISTS (SELECT 1 FROM parent p WHERE p.pc = child.cc AND ...)` for one
-/// edge — the orphan predicate (child cols all non-null, no matching parent).
+/// edge: child columns all non-null and no matching parent.
 fn orphan_predicate(edge: &FkEdge) -> String {
     let not_null = join_and(
         edge.child_cols
@@ -267,9 +248,8 @@ fn count_orphans(tx: &Transaction, edge: &FkEdge) -> rusqlite::Result<i64> {
 }
 
 /// Returns the id of a usable default group for `config_col`/`group_table`,
-/// creating a `"localize➽default"` group (and pointing the singleton config row
-/// at it) if none exists. Mirrors the app's get-or-create default-group flow so
-/// reassigned rows land where new user-created rows would.
+/// creating a `"localize➽default"` group (and pointing the config row at it)
+/// if none exists, the same way the app gets or creates its default group.
 fn get_or_create_default_group(
     tx: &Transaction,
     group_table: &str,
@@ -319,8 +299,8 @@ fn get_or_create_default_group(
         }
     };
 
-    // Point the singleton config row at the chosen group (no-op if id != 0 row
-    // is absent — a DB with orphaned instances always has one).
+    // Point the singleton config row at the chosen group (a database with
+    // orphaned instances always has that row).
     tx.execute(
         &format!(
             "UPDATE AppConfiguration SET \"{col}\" = ?1 WHERE id = 0",
@@ -357,8 +337,7 @@ fn apply_repair(tx: &Transaction, edge: &FkEdge) -> rusqlite::Result<usize> {
             )
         }
         RepairClass::ReassignDefaultGroup => {
-            // Only create the default group when there is actually work to do,
-            // so a clean group edge never spawns a spurious default group.
+            // Create the default group only when something is orphaned.
             if count_orphans(tx, edge)? == 0 {
                 return Ok(0);
             }
@@ -387,10 +366,9 @@ fn default_group_config(group_table: &str) -> &'static str {
     }
 }
 
-/// Runs the FK sweep and decides whether the runtime should enable foreign
-/// keys. See the module docs for the full contract. Repairs are always
-/// committed (each is independently valid); only the pragma decision changes on
-/// a still-dirty re-check.
+/// Runs the FK sweep and decides whether the runtime enables foreign keys.
+/// Repairs always commit (each is valid on its own); only the pragma decision
+/// depends on the second check.
 pub fn sweep_and_decide(conn: &mut Connection) -> DbResult<SweepOutcome> {
     let violations = foreign_key_check(conn)?;
     if violations.is_empty() {
@@ -407,13 +385,10 @@ pub fn sweep_and_decide(conn: &mut Connection) -> DbResult<SweepOutcome> {
         );
     }
 
-    // Repair every edge in parent-first order. `CacheDelete`/`SetNull` are
-    // idempotent no-ops when an edge is clean, and `ReassignDefaultGroup`
-    // self-guards against creating a spurious default group when nothing is
-    // orphaned — so running the whole list unconditionally is safe and is
-    // required to catch grandchildren orphaned mid-pass (a cache delete can
-    // orphan the image cache hanging off it, whose edge was clean at check
-    // time and would otherwise be skipped).
+    // Repair every edge in parent-first order. Clean edges are no-ops, so
+    // running the whole list is safe, and it catches grandchildren orphaned
+    // mid-pass (a cache delete can orphan the image cache under it, whose
+    // edge was clean at check time).
     let tx = conn.transaction()?;
     for edge in EDGES {
         apply_repair(&tx, edge)?;
@@ -448,8 +423,8 @@ mod tests {
         let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
         let (m, _n) = crate::get_migrations();
         m.to_latest(&mut conn).unwrap();
-        // Sweep/repair must see FKs OFF (as the migration connection does) so
-        // repair deletes do not cascade under us.
+        // Sweep and repair run with FKs off, as on the migration
+        // connection, so repair deletes do not cascade.
         conn.pragma_update(None, "foreign_keys", &"OFF").unwrap();
         (dir, conn)
     }
@@ -458,8 +433,8 @@ mod tests {
         foreign_key_check(conn).unwrap().len()
     }
 
-    /// The DB is left FK-consistent: turning enforcement ON reports zero
-    /// violations, i.e. the runtime pools could open with FKs ON.
+    /// Turning enforcement on reports zero violations, so the runtime pools
+    /// could open with FKs on.
     fn assert_fk_on_consistent(conn: &Connection) {
         conn.pragma_update(None, "foreign_keys", &"ON").unwrap();
         assert_eq!(
@@ -541,10 +516,8 @@ mod tests {
         assert_fk_on_consistent(&conn);
     }
 
-    /// Every `(child table, parent table, child column)` foreign key the live
-    /// schema declares, read from `pragma_foreign_key_list` over every user
-    /// table — the ground truth both directions of `edge_list_matches_schema`
-    /// compare `EDGES` against.
+    /// Every `(child table, parent table, child column)` foreign key the schema
+    /// declares, from `pragma_foreign_key_list` over every user table.
     fn schema_fk_triples(conn: &Connection) -> Vec<(String, String, String)> {
         let tables: Vec<String> = {
             let mut st = conn
@@ -581,12 +554,9 @@ mod tests {
 
     #[test]
     fn edge_list_matches_schema() {
-        // Bidirectional completeness: the
-        // encoded `EDGES` list must be exactly the set of foreign keys the live
-        // schema declares. Checking only one direction would let a schema FK
-        // silently fall out of the sweep (a new migration adds a reference the
-        // sweep never repairs) or an encoded edge point at a reference the
-        // schema no longer has.
+        // `EDGES` must equal the set of foreign keys the schema declares, in both
+        // directions: a new FK the sweep never repairs, or an edge the schema no
+        // longer has, both fail.
         let (_d, conn) = migrated();
         let schema = schema_fk_triples(&conn);
 
@@ -600,8 +570,7 @@ mod tests {
             assert!(found, "encoded edge {edge:?} not present in live schema");
         }
 
-        // Reverse: every foreign key in the live schema is encoded in EDGES, so
-        // no reference can silently fall out of the repair sweep.
+        // Reverse: every foreign key in the live schema is in EDGES.
         for (child, parent, from) in &schema {
             let encoded = EDGES.iter().any(|edge| {
                 edge.child == child
@@ -793,8 +762,8 @@ mod tests {
 
     #[test]
     fn clean_group_edge_does_not_create_spurious_default_group() {
-        // A cache violation triggers the sweep, but no instance/server is
-        // orphaned — the reassign path must not fabricate a default group.
+        // A cache violation triggers the sweep, but no instance or server is
+        // orphaned, so no default group is created.
         let (_d, mut conn) = migrated();
         conn.execute(
             "INSERT INTO CurseForgeModCache (metadataId, murmur2, projectId, fileId, name, version, urlslug, summary, authors, releaseType, updatePaths, cachedAt)
@@ -854,9 +823,9 @@ mod tests {
 
     #[test]
     fn unrepairable_violation_falls_back_and_still_commits_repairs() {
-        // A synthetic table with an FK to a table the sweep does not know about:
-        // its orphan cannot be repaired, forcing the OFF fallback. A concurrent,
-        // repairable cache orphan must still be fixed (repairs commit anyway).
+        // A table with an FK the sweep does not know: its orphan cannot be
+        // repaired, which forces the fallback. A repairable cache orphan next to
+        // it is still fixed.
         let (_d, mut conn) = migrated();
         conn.execute_batch(
             "CREATE TABLE Widget (id INTEGER PRIMARY KEY);

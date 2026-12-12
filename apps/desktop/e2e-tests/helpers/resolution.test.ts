@@ -141,15 +141,8 @@ describe("channel mapping", () => {
   })
 
   it("throws on a numeric releaseType rather than coercing it", () => {
-    // The Rust `ReleaseType` enum is `#[repr(i32)]`, so reading the source
-    // suggests an integer reaches the renderer. Confirmed live that
-    // it does not — it arrives as a string. If that ever changes, this must
-    // fail loudly rather than silently mapping to an unintended channel.
-    //
-    // A bare `.toThrow()` can't tell this `typeof` guard apart from
-    // `(1).toLowerCase` throwing its own native `TypeError` regardless —
-    // pinned to the guard's own message so this only passes when the guard
-    // itself actually fired.
+    // `ReleaseType` is `#[repr(i32)]` in Rust but reaches the renderer as a
+    // string. An integer must fail with the guard's own message.
     expect(() => curseforgeChannel(1 as unknown as string)).toThrow(
       /expected a string/i
     )

@@ -3,9 +3,8 @@ use carbon_repos::dbtypes::{DbDateTime, from_millis};
 use carbon_repos::repos::http_cache as hc;
 use rusqlite::Connection;
 
-/// Migrates a fresh tempfile via a plain connection, then opens the async `Db`
-/// pool over it. `replace_cached` is a write-pool transaction wrapper, so these
-/// tests drive it (and the `get_cached` read wrapper) through the real pool.
+/// Migrates a temp file, then opens the async `Db` pool over it, so
+/// `replace_cached` and `get_cached` run through the real pool.
 async fn migrated_db() -> (tempfile::TempDir, Db) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("t.db");
@@ -139,16 +138,14 @@ async fn replace_cached_replaces_existing_row_atomically() {
     assert_eq!(row.last_modified.as_deref(), Some("lm"));
     assert_eq!(row.etag.as_deref(), Some("et"));
 
-    // The delete+insert transaction never leaves a stale duplicate keyed by
-    // the primary key -- exactly one row survives the replace.
+    // The delete and insert leave exactly one row for the url.
     assert_eq!(count_for_url(&db, "https://example.com").await, 1);
 }
 
 #[tokio::test]
 async fn replace_cached_is_atomic_across_delete_and_insert() {
-    // Same url replaced repeatedly with different status codes proves the tx
-    // sequence (DELETE then INSERT) never surfaces a transient "row missing"
-    // state: the final state is exactly the last write, never a mix or empty.
+    // Replacing the same url repeatedly with different status codes ends in
+    // the last write, never a mix or nothing.
     let (_d, db) = migrated_db().await;
     for i in 0..5 {
         hc::replace_cached(

@@ -16,9 +16,8 @@ const app = {
   }
 }
 /**
- * The library's own deb or rpm updater with an update downloaded, on a system
- * whose graphical password prompt is pkexec. `prompt` answers each prompt: it
- * returns for a typed password and throws pkexec's exit for anything else.
+ * The library's deb or rpm updater with a download ready, using pkexec.
+ * `prompt` returns for a typed password and throws pkexec's exit otherwise.
  */
 function packaged(
   Updater: typeof DebUpdater | typeof RpmUpdater,
@@ -68,8 +67,7 @@ describe("installing a deb or rpm update while GDLauncher runs", () => {
     ])
   })
   it("asks for the password once when it is refused", () => {
-    // The library answers a failed dpkg with apt-get, behind a prompt of its
-    // own: a person who closed the first prompt would get a second one.
+    // The library retries a failed dpkg with apt-get behind a second prompt.
     const f = packaged(DebUpdater, () => exit(126))
     expect(systemPackageInstall(f.updater)!.install()).toBe(false)
     expect(f.prompts).toHaveLength(1)

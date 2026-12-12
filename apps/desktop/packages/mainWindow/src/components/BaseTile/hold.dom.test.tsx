@@ -118,7 +118,7 @@ it("letting go after holding Stop does not press the Play it has become", () => 
   vi.advanceTimersByTime(1200)
   expect(tile.play).toHaveBeenCalledTimes(1)
   expect(tile.control.textContent).toBe("PLAY")
-  // It stops being a focusable Stop while the mouse is still down.
+  // It blurs as it turns into Play while the mouse is still down.
   tile.control.dispatchEvent(new FocusEvent("blur"))
   vi.advanceTimersByTime(700)
   tile.pointer("pointerup")

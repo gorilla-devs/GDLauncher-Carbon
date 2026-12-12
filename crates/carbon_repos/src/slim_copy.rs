@@ -36,8 +36,8 @@ pub const CACHE_TABLES: &[&str] = &[
 ];
 
 /// Tables whose rows the copy keeps. A table on neither list is kept too, so a
-/// table added later is never dropped from the copy by accident; this list
-/// exists so a test can make every table's side a deliberate choice.
+/// table added later is never left out by accident; a test makes every table
+/// pick a side.
 pub const KEPT_TABLES: &[&str] = &[
     "Account",
     "ActiveDownloads",
@@ -63,14 +63,9 @@ const EPOCH_2020: Duration = Duration::from_secs(1_577_836_800);
 const APPLICATION_ID_OFFSET: usize = 68;
 pub(crate) const HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
-/// Writes every object of `source`'s schema and the rows of every table not in
-/// [`CACHE_TABLES`] to `target`, atomically: the copy is written under a name of
-/// its own, synced, then renamed over `target`, so `target` is always either
-/// the previous copy or a complete new one.
-///
-/// The rows come from one read of `source` as this connection sees it,
-/// including what is still in its WAL. The source database is only read; the
-/// connection's settings are put back as they were.
+/// Writes `source`'s schema and the rows of every table not in
+/// [`CACHE_TABLES`] to `target` atomically (temp file, sync, rename), from one
+/// read that includes the WAL. The connection's settings are put back.
 pub fn write_slim_copy(source: &Connection, target: &Path, taken_at: SystemTime) -> DbResult<()> {
     let temp = temp_path(target);
     // SQLite takes the file name as text. A path that is not valid Unicode
@@ -342,11 +337,9 @@ fn journal_of(path: &Path) -> PathBuf {
 fn publish(temp: &Path, target: &Path) -> DbResult<()> {
     {
         // Windows flushes a file (FlushFileBuffers) only through a handle with
-        // write access, so a read-only handle fails every sync there. Opened
-        // without truncate or create, the copy is left byte for byte. SQLite
-        // holds no handle on it any more: the copy was detached before this.
-        // The handle is closed before the rename, which Windows refuses while
-        // the file is open.
+        // write access. Opened without truncate or create, the copy is left
+        // as is; SQLite already detached it. The handle closes before the
+        // rename, which Windows refuses while the file is open.
         let file = OpenOptions::new().write(true).open(temp)?;
         sync_file(&file)?;
     }

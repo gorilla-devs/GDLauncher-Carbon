@@ -4,9 +4,10 @@ import { toast } from "@gd/ui"
 import { refusalText } from "../../../../../utils/refusalText"
 import { labelOfFolder } from "../../../../../utils/worldLabel"
 
-/** One toast naming every place "Update everywhere" did not update, with the
- *  first error beneath, worded from its code when it has one. Nothing when
- *  every copy was updated. */
+/**
+ * One toast naming every place "Update everywhere" missed, with the first
+ * error (worded from its code if any). Nothing when all copies updated.
+ */
 export function toastUpdateFailures(
   results: readonly FEDatapackUpdateResult[],
   worlds?: readonly Pick<FEWorld, "name" | "title">[]

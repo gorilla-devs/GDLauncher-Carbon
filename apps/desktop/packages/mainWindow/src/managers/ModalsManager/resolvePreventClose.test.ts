@@ -3,9 +3,8 @@ import { resolvePreventClose } from "./preventClose"
 
 describe("resolvePreventClose", () => {
   it("blocks when only the instance's live accessor says so (busy confirm case)", () => {
-    // The Java confirm dialogs have no registry entry (undefined) but pass
-    // preventClose as a ModalLayout prop while busy — the bug this fixes
-    // was Escape only ever consulting the registry, which was undefined here.
+    // The Java confirm dialogs have no registry entry but pass preventClose
+    // as a ModalLayout prop while busy.
     expect(
       resolvePreventClose(undefined, { preventCloseAccessor: () => true })
     ).toBe(true)
@@ -18,8 +17,7 @@ describe("resolvePreventClose", () => {
   })
 
   it("blocks when only the static registry says so (AccountBanned case)", () => {
-    // AccountBanned never registers an accessor at all (its ModalLayout is
-    // never passed a preventClose prop) — the registry alone must still work.
+    // AccountBanned registers no accessor; the registry alone must work.
     expect(resolvePreventClose(true, {})).toBe(true)
   })
 

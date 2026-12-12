@@ -10,8 +10,8 @@ import Wrapper from "@/components/InfiniteScrollVersionsQueryWrapper"
 import Navbar from "@/components/ExploreVersionsNavbar"
 import Versions from "./index"
 
-// The real versions wrapper, list and target bar for a Modrinth data pack
-// that also ships as a mod, as the platform really returns it.
+// The real versions wrapper, list and target bar, for a Modrinth data pack
+// that also ships as a mod.
 const c = vi.hoisted(() => ({ query: vi.fn(), params: {} as any }))
 const project = {
   id: "P",

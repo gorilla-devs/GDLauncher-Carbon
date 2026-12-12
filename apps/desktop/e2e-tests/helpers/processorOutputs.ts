@@ -1,26 +1,7 @@
 /**
- * Derives the set of library files a Forge/NeoForge install's client-side
- * processors must have produced, straight from the loader's own version
- * JSON — the same JSON the Rust core caches in `PartialVersionInfoCache` and
- * merges via `daedalus::modded::merge_partial_version` before running
- * `execute_processors` (`crates/carbon_app/src/managers/minecraft/forge.rs` /
- * `neoforge.rs`).
- *
- * This is a line-for-line port of
- * `crates/carbon_app/src/managers/minecraft/processor_outputs.rs`'s
- * `required_files` (plus the `GradleSpecifier` parsing/path-building it
- * depends on, from the `daedalus` crate's `lib.rs`), not a reimplementation
- * from the task description — the loader version installed is seeded-random
- * per run (see `helpers/instances.ts`'s `pickSeededOption`), so there is no
- * fixed set of paths to hardcode; the required set has to be computed from
- * whatever `processors`/`data` the actually-installed build's JSON contains.
- * `processorOutputs.test.ts` pins this port against the exact fixture JSON
- * the Rust module's own tests use, so a divergence between the two
- * implementations is caught in CI rather than discovered by this module
- * silently under- or over-asserting during a real install.
- *
- * Pure and I/O-free like `installVerify.ts`, so it is testable without a
- * Page or a live app.
+ * The library files a Forge/NeoForge install's client processors must have
+ * produced, computed from the loader's version JSON (a port of the core's
+ * `required_files`).
  */
 
 import path from "node:path"
@@ -42,12 +23,11 @@ export interface SidedDataEntry {
 }
 
 export interface RequiredLibrary {
-  /** Relative to `<runtimePath>/libraries` — pass straight to
-   *  `verifyLibrariesPresent`. */
+  /** Relative to `<runtimePath>/libraries`, as `verifyLibrariesPresent`
+   *  takes it. */
   relativePath: string
-  /** Known expected SHA-1 (lowercase hex), when the metadata declares one.
-   *  Unused by this e2e suite (existence is the assertion that matters
-   *  here), kept for parity with the Rust `RequiredFile` shape. */
+  /** Expected SHA-1 (lowercase hex) when the metadata declares one. Unused
+   *  here; kept to match the Rust `RequiredFile`. */
   expectedSha1?: string
 }
 
@@ -76,8 +56,8 @@ function dataKeysIn(s: string): string[] {
 /**
  * SHA data entries are single-quoted 40-char hex literals, e.g.
  * `'de86b035d2da0f78940796bb95c39a932ed84834'`. Mirrors
- * `processor_outputs.rs`'s `strip_sha_literal`, including its use of
- * `trim_matches` (trims every leading/trailing quote, not just one).
+ * `processor_outputs.rs`'s `strip_sha_literal`, which trims every leading
+ * and trailing quote, not just one.
  */
 function stripShaLiteral(s: string): string | undefined {
   let start = 0
@@ -108,8 +88,8 @@ interface GradleSpecifier {
 /**
  * Mirrors `daedalus`'s `impl FromStr for GradleSpecifier`
  * (`pkg:artifact:version[:identifier][-identifier...][@ext]`). Returns
- * `undefined` on anything that does not have at least package:artifact:version,
- * exactly like the Rust parser's `Err`.
+ * `undefined` without at least package:artifact:version, where the Rust
+ * parser returns `Err`.
  */
 function parseGradleSpecifier(specifier: string): GradleSpecifier | undefined {
   const atParts = specifier.split("@")
@@ -136,7 +116,7 @@ function gradleSpecifierFilename(spec: GradleSpecifier): string {
     : `${spec.artifact}-${spec.version}.${spec.extension}`
 }
 
-/** Mirrors `GradleSpecifier::into_path` — package dots become path segments. */
+/** Mirrors `GradleSpecifier::into_path`: package dots become path segments. */
 function gradleSpecifierToPath(spec: GradleSpecifier): string {
   return path.join(
     ...spec.package.split("."),
@@ -148,9 +128,8 @@ function gradleSpecifierToPath(spec: GradleSpecifier): string {
 
 /**
  * Resolves a `[group:artifact:version...]`-bracketed maven reference to a
- * path relative to `libraries/`. Mirrors `processor_outputs.rs`'s
- * `resolve_ref`, minus the `libraries_path.join` (callers join
- * `libraries/<this>` themselves, e.g. via `verifyLibrariesPresent`).
+ * path relative to `libraries/`. Mirrors `resolve_ref` in
+ * `processor_outputs.rs`, without the `libraries/` prefix.
  */
 function resolveRef(mavenRef: string): string | undefined {
   if (!isMavenRef(mavenRef)) return undefined
@@ -159,20 +138,10 @@ function resolveRef(mavenRef: string): string | undefined {
 }
 
 /**
- * Resolves a bare (non-bracketed) maven coordinate — `daedalus::minecraft::
- * Library`'s own `name` field, e.g. `"net.fabricmc:fabric-loader:0.15.6"` —
- * to a path relative to `libraries/`. This is the same maven-path derivation
- * `resolveRef` uses for `[...]`-bracketed processor data refs, exposed
- * separately because a `Library.name` is never bracketed (only the
- * `data`/output refs `requiredLibraryPaths` resolves are).
- *
- * `libraries_into_vec_downloadable`'s `library.url` fallback branch
- * (`crates/carbon_app/src/domain/minecraft/minecraft.rs`) derives the exact
- * same path for any library that declares a bare maven `url` instead of an
- * explicit `downloads.artifact.path` — which, confirmed against a live
- * meta.gdl.gg fetch, is every library a Fabric or Quilt loader-version JSON
- * declares, the loader's own jar included. `loaderInstall.spec.ts` uses this
- * to verify that jar landed on disk without hardcoding its path.
+ * Resolves a bare maven coordinate such as a `Library.name`
+ * (`"net.fabricmc:fabric-loader:0.15.6"`) to a path relative to `libraries/`.
+ * The core derives the same path for libraries that give a maven `url` instead
+ * of `downloads.artifact.path`, as every Fabric and Quilt library does.
  */
 export function mavenCoordinateToPath(coordinate: string): string | undefined {
   const spec = parseGradleSpecifier(coordinate)
@@ -194,15 +163,10 @@ function upsert(
 }
 
 /**
- * Port of `processor_outputs.rs`'s `required_files`. Walks every
- * client-side processor's args and declared outputs, resolving each maven
- * reference or `{DATA_KEY}` token against `data`, and returns the
- * deduplicated set of library paths (relative to `libraries/`) the install
- * must have produced.
- *
- * `data` absent (undefined) mirrors the Rust call sites passing `None` —
- * only direct maven-ref args/outputs resolve in that case, exactly like
- * `required_files(&procs, None, ...)`.
+ * Port of `required_files` in `processor_outputs.rs`: resolves every
+ * client-side processor's args and outputs against `data` and returns the
+ * library paths (relative to `libraries/`) the install must have produced.
+ * Without `data`, only direct maven refs resolve, as with `None` in Rust.
  */
 export function requiredLibraryPaths(
   processors: Processor[],

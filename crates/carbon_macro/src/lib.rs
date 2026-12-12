@@ -2,18 +2,10 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Fields, parse_macro_input};
 
-/// Derives name-based row mapping and `COLUMNS` schema metadata.
-///
-/// Each field is read by column name (never positional index). Column names
-/// default to the field name mapped snake_case → camelCase, matching how PCR
-/// mapped the schema; `#[column("explicitName")]` overrides the default.
-/// `DateTime<FixedOffset>` fields route through `carbon_repos::dbtypes::DbDateTime`.
-///
-/// `#[nullable(true|false)]` explicitly declares a column's nullability instead
-/// of inferring it from the field being `Option<T>`. SQL expression / aggregate
-/// columns (`(x IS NOT NULL) AS flag`, `COUNT(*)`, …) have no resolvable origin
-/// column, so the origin-based nullability lint requires them to either be
-/// `Option` or carry this attribute.
+/// Derives name-based row mapping and `COLUMNS` schema metadata. The column
+/// name defaults to the field name in camelCase (`#[column("name")]` overrides
+/// it). `#[nullable(true|false)]` sets nullability for columns with no origin,
+/// such as `COUNT(*)`, which the nullability lint needs.
 #[proc_macro_derive(FromRow, attributes(column, nullable))]
 pub fn derive_from_row(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -61,7 +53,6 @@ pub fn derive_from_row(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
     .into()
 }
 
-/// Explicit nullability from `#[nullable(true|false)]`, if present.
 fn nullable_override(field: &syn::Field) -> Option<bool> {
     for attr in &field.attrs {
         if attr.path().is_ident("nullable") {
@@ -118,9 +109,8 @@ fn classify(ty: &syn::Type) -> (syn::Ident, bool, syn::Type) {
 
 /// Maps a concrete (non-Option) type to its `TypeClass` variant ident.
 ///
-/// `Vec` maps to `Blob` only for `Vec<u8>`; any other element type is a
-/// compile error (a blob column is raw bytes — `Vec<i32>` etc. never round-trip
-/// through a SQLite BLOB and would silently mis-decode).
+/// Only `Vec<u8>` maps to `Blob`; any other `Vec` is a compile error, since a
+/// SQLite BLOB holds raw bytes and would decode other element types wrongly.
 fn class_of(ty: &syn::Type) -> syn::Ident {
     let seg = last_segment(ty)
         .unwrap_or_else(|| panic!("FromRow: unsupported field type (expected a named type)"));
@@ -143,7 +133,6 @@ fn class_of(ty: &syn::Type) -> syn::Ident {
     syn::Ident::new(variant, seg.ident.span())
 }
 
-/// True when `seg` is `Vec<u8>` (element type's last path segment is `u8`).
 fn is_vec_u8(seg: &syn::PathSegment) -> bool {
     if let syn::PathArguments::AngleBracketed(args) = &seg.arguments {
         if let Some(syn::GenericArgument::Type(inner)) = args.args.first() {
@@ -155,7 +144,6 @@ fn is_vec_u8(seg: &syn::PathSegment) -> bool {
     false
 }
 
-/// Inner type of `Option<T>`, if `ty` is an `Option`.
 fn option_inner(ty: &syn::Type) -> Option<&syn::Type> {
     if let syn::Type::Path(tp) = ty {
         if let Some(seg) = tp.path.segments.last() {
@@ -171,7 +159,6 @@ fn option_inner(ty: &syn::Type) -> Option<&syn::Type> {
     None
 }
 
-/// Last path segment of a `Type::Path`.
 fn last_segment(ty: &syn::Type) -> Option<&syn::PathSegment> {
     if let syn::Type::Path(tp) = ty {
         tp.path.segments.last()
@@ -180,12 +167,10 @@ fn last_segment(ty: &syn::Type) -> Option<&syn::PathSegment> {
     }
 }
 
-/// Last path segment ident of a `Type::Path`.
 fn last_segment_ident(ty: &syn::Type) -> Option<&syn::Ident> {
     last_segment(ty).map(|s| &s.ident)
 }
 
-/// True when the type's last path segment is `DateTime`.
 fn is_datetime(ty: &syn::Type) -> bool {
     last_segment_ident(ty)
         .map(|i| i == "DateTime")

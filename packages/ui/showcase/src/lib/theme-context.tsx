@@ -36,7 +36,7 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType>()
 
-// The built-in theme packages are the single source of truth
+// The themes come from the built-in theme packages.
 const manifests = import.meta.glob<Manifest>(
   "../../../themes/*/manifest.json",
   { eager: true, import: "default" }

@@ -120,8 +120,8 @@ export function lockedDates<T extends string>(
 
 /**
  * A startup query's answer as the seasonal dialog's gate reads it: still
- * loading (undefined) blocks, but a query that failed no longer does, so one
- * failed read can't hold the dialog back for the whole session.
+ * loading (undefined) blocks, a failed query does not, so one failed read
+ * can't hold the dialog back for the whole session.
  */
 export function gateAnswer(q: {
   data: boolean | undefined

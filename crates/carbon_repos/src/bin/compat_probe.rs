@@ -1,25 +1,8 @@
-//! `compat_probe` — the cross-version harness's entrypoint into *this* binary's
-//! compatibility machinery.
-//!
-//! The cross-version tests (`tests/cross_version.rs`) drive an *old* checkout's
-//! binary against a database written by a *new* checkout. Because this release
-//! is the permanent compatibility floor, "the old binary" a future release
-//! tests against is a checkout of this very code — so the entrypoints that
-//! future harness needs must ship here, now. This bin is that stable surface:
-//!
-//! - `compat_probe open <db_path>` runs the bidirectional runner
-//!   ([`carbon_repos::compat::MigrationSet::open`]) against `<db_path>` with this
-//!   binary's own migration list, printing the verdict and exiting non-zero on
-//!   any refusal. This is T8: the *old* release's runner performing a down-run
-//!   from a database a *newer* release created.
-//! - `compat_probe check <db_path>` opens `<db_path>` and runs the full query
-//!   checker (structural checks + lints) for every registered query against the
-//!   live on-disk schema, exiting non-zero on any violation. This is T7: the
-//!   *old* release's own checker verifying its queries still compile against a
-//!   *newer* release's overlaid schema.
-//!
-//! Both subcommands print a machine-greppable `PROBE:<RESULT>` line so the
-//! harness can assert on the outcome without depending on exact prose.
+//! `compat_probe`: what `tests/cross_version.rs` runs from an older checkout
+//! against a newer database, so these subcommands must stay stable:
+//! `open <db_path>` runs [`carbon_repos::compat::MigrationSet::open`] and
+//! `check <db_path>` runs the query checker; both exit non-zero on a refusal
+//! or violation and print a `PROBE:<RESULT>` line.
 
 use carbon_repos::checker::{
     check_classification, check_insert_datetime_columns, check_manifests, check_module,
@@ -95,23 +78,18 @@ fn probe_check(db_path: &Path) -> ExitCode {
     };
     let queries = all_registered_queries();
     let mut violations = Vec::new();
-    // Every rule shaped `(conn, queries) -> Vec<String>` runs here — the full
-    // set `checker.rs` exports for validating registered queries against a
-    // live schema (`tests/module_registration.rs` mechanically asserts this
-    // list stays complete against checker.rs's exports). `check_handwritten_sql`
-    // is deliberately excluded: it lints source files for un-registered SQL,
-    // not registered queries against a schema, so it does not fit this probe's
-    // "does this query still work against this database" purpose.
+    // Every checker rule shaped `(conn, queries) -> Vec<String>` runs here;
+    // `tests/module_registration.rs` checks the list is complete.
+    // `check_handwritten_sql` lints source files, not queries against a
+    // schema, so it is left out.
     violations.extend(check_module(&conn, &queries));
     violations.extend(check_manifests(&conn, &queries));
     violations.extend(check_nullability(&conn, &queries));
     violations.extend(check_query_plans(&conn, &queries));
     violations.extend(check_classification(&conn, &queries));
     violations.extend(check_insert_datetime_columns(&conn, &queries));
-    // Schema-independent (no `Connection` needed), so it isn't part of the
-    // mechanically-tracked set above, but it's cheap and worth running here
-    // too: a shape/verb pool-routing mismatch is exactly the kind of static
-    // fact an old binary's checker should still catch against a newer schema.
+    // Needs no schema, so the completeness test does not track it, but a
+    // shape and pool mismatch is worth catching here too.
     violations.extend(check_pool_routing(&queries));
 
     if violations.is_empty() {
@@ -126,11 +104,8 @@ fn probe_check(db_path: &Path) -> ExitCode {
     }
 }
 
-/// Every registered `QueryCheck` across every repo module — delegates to
-/// `carbon_repos::repos::all_queries()`, the single shared source of truth
-/// also used by the in-process checker tests, so the probe covers the
-/// identical query set without hand-maintaining a second copy of the module
-/// list (spec L9).
+/// Every registered `QueryCheck`, from the same aggregator the in-process
+/// checker tests use.
 fn all_registered_queries() -> Vec<QueryCheck> {
     carbon_repos::repos::all_queries()
 }

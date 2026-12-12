@@ -1,27 +1,17 @@
-//! Byte-identical schema baseline (spec Plan 3 §T2).
+//! Applies all migrations to a fresh DB, dumps the schema through
+//! [`carbon_repos::schema_dump`] and compares it byte for byte with
+//! `baseline/baseline.sql`.
 //!
-//! Applies all migrations to a fresh DB, dumps the normalized
-//! `sqlite_master` schema through the shared [`carbon_repos::schema_dump`]
-//! normalizer, and byte-compares it against the committed snapshot. This is
-//! the acceptance test for the rusqlite/SQLite version bump: the bundled
-//! SQLite jumps ~3.35 -> 3.4x, and this test proves the migrations still
-//! produce the identical logical schema before and after.
-//!
-//! The committed snapshot lives at `baseline/baseline.sql` — the one file with
-//! two consumers: this test byte-compares it as a dump,
-//! and the fresh-install runner (`src/compat.rs`) replays it as executable
-//! DDL. `tests/baseline.rs` is the CI-fatal equivalence test covering that
-//! second consumer.
+//! The fresh-install runner (`src/compat.rs`) also replays that file as DDL;
+//! `tests/baseline.rs` covers that use.
 
 use carbon_repos::schema_dump::dump_schema;
 use rusqlite::Connection;
 
 const SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/baseline/baseline.sql");
 
-/// Writes the current normalized dump straight to the committed snapshot
-/// path so it can be generated and eyeballed. Not part of the regular suite;
-/// run manually with `cargo test -p carbon_repos --test schema_snapshot --
-/// --ignored generate_snapshot`.
+/// Writes the current dump to `baseline/baseline.sql`. Run with
+/// `cargo test -p carbon_repos --test schema_snapshot -- --ignored generate_snapshot`.
 #[test]
 #[ignore]
 fn generate_snapshot() {

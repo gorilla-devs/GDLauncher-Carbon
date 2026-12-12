@@ -57,20 +57,9 @@ interface VideoEl {
 }
 
 /**
- * The video's error handling: warns as warnOnLoadError does, and reloads the
- * element once per URL after a short delay. A cut stream (a failed theme
- * replace) leaves the same URL, and Solid skips an unchanged `src`, so
- * without this the video would stay frozen for the session. `load()` leaves
- * the element paused, so `onReload` lets the owner put the playback state
- * back. A successful load re-arms the URL (a later failed replace recovers
- * too). A stream that loads its first frame and then fails every time would
- * repeat about once a second, so each URL is also capped at MAX_VIDEO_RETRIES
- * reloads for the session.
- *
- * Like the sound bank's reloads, the delay runs only under `run`: a failure
- * under `pause` or `off` warns at once and owes its reload, and the delay
- * starts when motion is back to `run`. Leaving `run` drops the timer and
- * keeps the reload owed.
+ * Warns on a video error and reloads the element once per URL after a short
+ * delay (Solid skips an unchanged `src`, so a cut stream would stay frozen),
+ * up to MAX_VIDEO_RETRIES per URL per session.
  */
 export function retryVideoOnce(
   motion: MotionState,

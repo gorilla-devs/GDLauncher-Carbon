@@ -1,11 +1,10 @@
 //! Repository queries for the `Instance` and `InstanceGroup` tables.
 //!
-//! The library ordering the launcher exposes rests on two parallel systems
-//! kept in sync: the legacy non-null `groupIndex`/`index` and the nullable
-//! `libraryPosition`. `libraryPosition IS NOT NULL` is used as a deliberate
-//! proxy for "belongs to the default group / library root" so a query never
-//! has to resolve the default group id (which would re-enter `get_default_group`
-//! and deadlock on `index_lock`).
+//! The library order rests on two systems kept in sync: the non-null
+//! `groupIndex`/`index` and the nullable `libraryPosition`.
+//! `libraryPosition IS NOT NULL` stands for "in the default group / library
+//! root", so no query needs the default group id (resolving it would re-enter
+//! `get_default_group` and deadlock on `index_lock`).
 
 use crate::db_error::DbResult;
 use crate::db_exec::{Db, ReadAccess, WriteAccess};
@@ -160,9 +159,8 @@ const INSERT_GROUP_SQL: &str = "INSERT INTO InstanceGroup (name, groupIndex, lib
 const UPDATE_APP_CONFIG_DEFAULT_INSTANCE_GROUP_SQL: &str =
     "UPDATE AppConfiguration SET defaultInstanceGroup = :group_id WHERE id = 0";
 
-/// One index shift to run inside `move_instance_tx`, mapping to a registered
-/// `shift_instance_indexes_*` query. Encodes the conditional index shift
-/// applied alongside the final instance update.
+/// One index shift run inside `move_instance_tx`, mapping to a registered
+/// `shift_instance_indexes_*` query.
 #[derive(Debug, Clone, Copy)]
 pub enum IndexShift {
     DownExclusive { group_id: i32, gt: i32, lt: i32 },
@@ -308,9 +306,9 @@ pub async fn set_instance_indexes_tx(db: &Db, updates: Vec<(i32, i32)>) -> DbRes
     .await
 }
 
-/// Register a new identity without deleting an existing owner of shortpath.
-/// A uniqueness conflict is an error and leaves the existing row intact. The
-/// manager coordinates filesystem publication separately with its path lock.
+/// Registers a new instance without deleting an existing row at its shortpath:
+/// a uniqueness conflict is an error and leaves that row intact. The manager
+/// handles the folder separately under its path lock.
 pub async fn register_instance_tx(
     db: &Db,
     name: String,
@@ -362,9 +360,9 @@ pub async fn add_instance_tx(
     .await
 }
 
-/// Return members to the root using its separate legacy and library coordinates.
-/// Allocation, movement and deletion share one writer transaction; no row count
-/// or sparse source index is treated as a free destination coordinate.
+/// Moves the group's members to the root, with separate group-index and
+/// library positions. Allocation, moves and deletion share one write
+/// transaction; a row count or gap in the indexes is never taken as free.
 pub async fn delete_group_tx(db: &Db, group_id: i32, default_group_id: i32) -> DbResult<()> {
     db.write(move |mut conn| {
         let tx = conn.transaction()?;
@@ -478,18 +476,13 @@ pub fn all_queries() -> Vec<QueryCheck> {
     all
 }
 
-/// Deletes an instance together with the mod-file cache rows that belong to
-/// it, in one write-pool transaction.
+/// Deletes an instance and its mod-file cache rows in one write transaction.
 ///
-/// The `ON DELETE CASCADE` edge does this itself whenever foreign keys are
-/// enforced, but `fk::sweep_and_decide` falls back to leaving them off for the
-/// whole session when it meets a violation it cannot repair, and
-/// `GDL_DISABLE_FK_ENFORCEMENT=1` selects the same state. Issuing the delete
-/// here rather than leaving it to the caller keeps the two halves together —
-/// without it, an FK-off session leaks `ModFileCache` rows for every deleted
-/// instance, which in turn keeps their referenced `ModMetadata` rows (and
-/// transitively the CurseForge/Modrinth caches) alive, since
-/// `gc_orphan_metadata` only reclaims metadata nothing still references.
+/// The `ON DELETE CASCADE` edge does this when foreign keys are on, but
+/// `fk::sweep_and_decide` can leave them off for a session (and
+/// `GDL_DISABLE_FK_ENFORCEMENT=1` does the same). Leftover `ModFileCache` rows
+/// would keep their `ModMetadata` and platform cache rows alive, since
+/// `gc_orphan_metadata` only removes metadata nothing references.
 pub async fn delete_instance_tx(db: &Db, id: i32) -> DbResult<usize> {
     db.write(move |mut conn| {
         let tx = conn.transaction()?;

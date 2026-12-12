@@ -205,9 +205,8 @@ mod tests {
     }
 
     /// `println!` panics once the launcher is gone, in whatever task runs it
-    /// and with whatever lock that task holds: it poisoned the lock of the
-    /// running-instances rows and ended the install that held it. Everything
-    /// the core says on standard output goes through [`tell`].
+    /// and with whatever lock that task holds, so everything the core says on
+    /// standard output goes through [`tell`].
     #[test]
     fn nothing_the_core_ships_prints_to_standard_output_by_itself() {
         fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {

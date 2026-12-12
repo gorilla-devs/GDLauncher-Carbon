@@ -17,8 +17,7 @@ interface InstanceItemProps {
   isLoading: boolean
   isInstalled: boolean
   staged?: boolean
-  /** Set when a link's file does not fit this instance: the game versions it
-   *  lists. */
+  /** Set when a link's file does not fit this instance: its game versions. */
   linkedFileMismatch?: readonly string[]
   hoveredInstanceId: number | null
   onSelect: (instanceId: number) => void

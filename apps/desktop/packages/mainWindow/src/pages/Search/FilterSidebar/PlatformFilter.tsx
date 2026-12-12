@@ -7,13 +7,8 @@ import ModrinthLogo from "/assets/images/icons/modrinth_logo.svg"
 import { PlatformLogo } from "@/components/PlatformLogo"
 
 interface PlatformFilterProps {
-  /** Set only by the docked panel instance (see `FilterSidebar/index.tsx`'s
-   *  `ExpandedPanel`, which is mounted twice at once — docked panel and
-   *  hover flyout — so its subtree is always duplicated in the DOM, just
-   *  toggled between the two via opacity/pointer-events rather than a real
-   *  unmount). Anchoring both copies would give every test-id here two
-   *  matches; only the docked copy (the default, `sidebarExpanded` starts
-   *  `true`) renders one. */
+  /** Set only on the docked panel. `ExpandedPanel` is mounted twice (docked
+   *  and flyout), so only one copy carries the test ids. */
   testAnchors?: boolean
 }
 
@@ -61,10 +56,8 @@ export function PlatformFilter(props: PlatformFilterProps) {
       }}
     >
       <div class="flex flex-col px-2">
-        {/* The div wrapper (not a prop on Radio) carries the anchor: Radio
-            takes no extra props, and its native `<input type="radio">` lets
-            clicks through to its label, so an anchor there would never be
-            clickable. */}
+        {/* The test id sits on a wrapper: Radio takes no extra props, and its
+            native input passes clicks on to its label. */}
         <div
           data-testid={
             props.testAnchors ? "search-platform-curseforge" : undefined

@@ -12,17 +12,9 @@ fn shared_client_builder(
             env!("APP_VERSION")
         ))
         .connect_timeout(connect)
-        // Bounds the gap between reads, not the whole transfer: a stalled
-        // connection dies fast while a slow, still-moving large body
-        // survives. Server-side downloads (server packs and mrpacks in
-        // server/modpack.rs, modloader installer jars in
-        // server/modloader_install.rs) stream multi-hundred-MB bodies
-        // straight through this client, so the budget must tolerate
-        // transfers that take minutes as long as bytes keep arriving.
-        // Vanilla server.jar bytes do not go through this client -- they
-        // stream through carbon_net's own downloader instead, and
-        // server/jars.rs only uses this client for two small JSON metadata
-        // GETs (the version manifest and version details).
+        // Bounds the gap between reads, not the whole transfer: server packs,
+        // mrpacks and modloader installer jars stream hundreds of MB through
+        // this client, which can take minutes while bytes keep arriving.
         .read_timeout(read)
 }
 
@@ -339,8 +331,8 @@ mod test {
             .build()
     }
 
-    /// On a dead network every request paid four tries and their pauses, one
-    /// request after another; now only the first one to a host does.
+    /// On a dead network only the first request to a host pays all four tries
+    /// and their pauses.
     #[tokio::test]
     async fn a_host_that_failed_every_try_is_tried_once_until_it_answers() {
         let (url, tries, answers) = stand_in_host().await;
@@ -503,15 +495,8 @@ mod test {
 
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.expect("accept failed");
-            // Drain the request before responding. Nothing here needs its
-            // contents, but leaving it unread means this socket still holds
-            // received data when the task ends and drops it, and closing a
-            // socket with unread data in its receive buffer sends an RST
-            // rather than a FIN. That RST discards what the peer has not yet
-            // consumed, so the client surfaces `ConnectionReset` partway
-            // through decoding instead of the complete body asserted below —
-            // deterministically so on Windows, where the reset wins the race
-            // against the last chunks every time.
+            // Drain the request first: closing a socket with unread data sends
+            // an RST, which on Windows cuts the body off with `ConnectionReset`.
             let mut request = [0u8; 2048];
             let _ = socket.read(&mut request).await;
             socket
@@ -524,13 +509,9 @@ mod test {
                 )
                 .await
                 .expect("failed to write headers");
-            // A chunk every 100ms for 3s. What is under test is that the
-            // budget applies per read gap and not to the transfer as a whole,
-            // so the total has to exceed it while no single gap comes close.
-            // The gap budget below is 2s against a 100ms cadence: a loaded CI
-            // box has to stall a sleep by 20x before this reports a cap that
-            // did not happen. At 500ms it only took a 5x stall, which a
-            // Windows runner under a full parallel suite does hit.
+            // A chunk every 100ms for 3s: the total exceeds the budget while no
+            // single gap comes close. With a 2s gap budget, a loaded CI runner
+            // has to stall a sleep 20x before it reports a cap that did not happen.
             for _ in 0..CHUNK_COUNT {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 socket
@@ -562,8 +543,8 @@ mod test {
 
 /// How long a server-declared rate-limit window may be before the request is
 /// handed back instead of waited out. Both platforms limit per minute, so a
-/// genuine window never exceeds ~60s; beyond that, holding the caller is
-/// worse than surfacing the 429.
+/// real window never exceeds ~60s; past that, holding the caller is worse than
+/// returning the 429.
 const MAX_HONOURED_RATE_LIMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(70);
 
 /// Separate from the middleware so the policy can be asserted without
@@ -572,38 +553,13 @@ fn exceeds_honoured_rate_limit_wait(declared_wait: Option<std::time::Duration>) 
     declared_wait.is_some_and(|wait| wait > MAX_HONOURED_RATE_LIMIT_WAIT)
 }
 
-/// The wait a 429 response asks for, from `Retry-After` (delta-seconds) or
-/// Modrinth's `X-Ratelimit-Reset` (seconds until the window rolls over).
-///
-/// Both platforms rate-limit on a per-minute window, so a fixed sub-second
-/// backoff lands inside the same window and is spent for nothing: the retry is
-/// refused too, the caller still ends up with a 429, and the extra traffic
-/// pushes the window further out.
-///
-/// The two headers are tried in order, and the first one that actually
-/// parses as a plain integer wins -- not just the first one present. This
-/// matters because `Retry-After` may be sent in HTTP-date form (RFC 9110),
-/// which is not parsed here: if a response carries an HTTP-date
-/// `Retry-After` alongside a numeric `X-Ratelimit-Reset`, the reset header is
-/// now the one honoured instead of the pair reading as no declared wait at
-/// all.
-///
-/// A parsed value is normally delta-seconds, but some servers reuse the same
-/// field for an absolute reset instant (Unix epoch seconds) instead. The two
-/// readings are told apart by size: `EPOCH_LIKE_THRESHOLD` (10^6 seconds,
-/// ~11.5 days) is far beyond any rate-limit window either platform actually
-/// declares, so a value that large can only be a timestamp, never a genuine
-/// relative wait -- and it's converted to a delta against the current time
-/// and clamped to `MAX_HONOURED_RATE_LIMIT_WAIT`. Values at or under that
-/// line are always taken as a relative wait exactly as before, even ones
-/// that exceed `MAX_HONOURED_RATE_LIMIT_WAIT`: that excess is handled by the
-/// caller, which gives up and surfaces the response rather than waiting.
+/// The wait a 429 response asks for, from the first of `Retry-After` or
+/// Modrinth's `X-Ratelimit-Reset` that is a plain integer (HTTP dates are not
+/// parsed). A Unix timestamp becomes a delta clamped to
+/// `MAX_HONOURED_RATE_LIMIT_WAIT`.
 fn rate_limit_wait(headers: &reqwest::header::HeaderMap) -> Option<std::time::Duration> {
-    /// Below this, a parsed header value is taken as a relative wait in
-    /// seconds, however large; at or above it, it can only be a Unix epoch
-    /// timestamp -- no real rate-limit window is anywhere close to 10^6
-    /// seconds (~11.5 days), so this can never misclassify a legitimate
-    /// relative wait as an absolute one.
+    /// Below this a header value is a relative wait in seconds; at or above it
+    /// (10^6 s, about 11.5 days, far past any window) it is a Unix timestamp.
     const EPOCH_LIKE_THRESHOLD: u64 = 1_000_000;
 
     let parsed = ["retry-after", "x-ratelimit-reset"]
@@ -688,10 +644,7 @@ mod tests {
 
     #[test]
     fn http_date_retry_after_falls_through_to_a_parseable_reset_header() {
-        // Regression: picking the first *present* header rather than the
-        // first *parseable* one used to make this pair read as no declared
-        // wait at all, even though x-ratelimit-reset is right there and
-        // perfectly usable.
+        // The first header that parses wins, not the first one present.
         assert_eq!(
             rate_limit_wait(&headers(&[
                 ("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT"),
@@ -721,11 +674,8 @@ mod tests {
 
     #[test]
     fn epoch_style_reset_yields_a_delta_from_now() {
-        // Some servers send an absolute reset instant instead of
-        // delta-seconds. A value this far above any real rate-limit window
-        // can only be a Unix timestamp, so it must convert to a sane
-        // (small, non-negative) wait rather than being handed to the caller
-        // as a multi-decade delay.
+        // An absolute reset instant instead of delta-seconds converts to a
+        // small, non-negative wait, not a multi-decade delay.
         let reset_at = current_epoch_secs() + 5;
         let wait = rate_limit_wait(&headers(&[("x-ratelimit-reset", &reset_at.to_string())]))
             .expect("an epoch-style reset must still be honoured");
@@ -769,10 +719,8 @@ mod tests {
 
     #[test]
     fn large_relative_wait_under_the_epoch_threshold_is_not_treated_as_a_timestamp() {
-        // 600,000 seconds (~6.9 days) is a huge wait, but it is well under
-        // the 10^6-second epoch-like threshold, so it must still read as a
-        // plain relative delta -- not get reinterpreted as a Unix timestamp
-        // and collapse to a near-zero or saturated delta.
+        // 600,000 s (about 6.9 days) is under the 10^6 s threshold, so it stays
+        // a relative wait.
         assert_eq!(
             rate_limit_wait(&headers(&[("retry-after", "600000")])),
             Some(Duration::from_secs(600000))

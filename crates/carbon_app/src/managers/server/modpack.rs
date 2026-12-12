@@ -136,8 +136,8 @@ pub async fn process_curseforge_server_pack(
     let temp_dir = tempfile::Builder::new()
         .prefix("gdl-server-pack-")
         .tempdir()?;
-    // Its own name, never the one CurseForge sends: that is not checked and
-    // could point out of this download's own folder.
+    // Our own file name, never the one CurseForge sends: that is unchecked and
+    // could point out of this folder.
     let zip_path = temp_dir.path().join("server-pack.zip");
 
     let mut request = app.reqwest_client.get(download_url);
@@ -293,8 +293,8 @@ pub async fn process_modrinth_server_pack(
 
     anyhow::ensure!(!cancel.is_cancelled(), "Server archive download cancelled");
     let temp_dir = tempfile::Builder::new().prefix("gdl-mrpack-").tempdir()?;
-    // Its own name, never the one Modrinth sends: that is not checked and
-    // could point out of this download's own folder.
+    // Our own file name, never the one Modrinth sends: that is unchecked and
+    // could point out of this folder.
     let mrpack_path = temp_dir.path().join("server-pack.mrpack");
 
     let response = crate::managers::runtime_lifecycle::wait_or_cancel(cancel, async {
@@ -489,14 +489,12 @@ pub async fn process_modrinth_server_pack(
 }
 
 /// Where a pack entry goes, or `None` when it must not be written: a world or
-/// a folder the save check could not open (see
-/// [`super::world::SaveProtection`]), the operator's own files, `eula.txt`,
-/// or a path through a link, one the filesystem cannot place or a name this
-/// OS cannot store (`:` on Windows). The last are skipped with a warning, as
-/// 2.0.40 skipped unsafe paths, so one odd entry does not fail a whole
-/// install; a link is also recorded in `destinations` to tell the user (see
-/// [`warn_skipped_links`]). A path that leaves the server folder is an
-/// error; the caller decides whether that fails the install.
+/// a folder the save check could not open, the operator's own files,
+/// `eula.txt`, a path through a link, one the filesystem cannot place, or a
+/// name this OS cannot store (`:` on Windows). The last kinds are skipped with
+/// a warning so one odd entry does not fail the install; links are recorded in
+/// `destinations` for [`warn_skipped_links`]. A path that leaves the server
+/// folder is an error, and the caller decides whether that fails the install.
 fn pack_destination(
     protection: &super::world::SaveProtection,
     destinations: &mut super::world::Destinations<'_>,
@@ -522,10 +520,9 @@ fn pack_destination(
             return Ok(None);
         }
     };
-    // Lowercase identifies a canonical operator name only. Preserve it only
-    // when filesystem lookup resolves that name to this same checked path
-    // (or cannot tell); an unrelated case-distinct Linux file keeps its own
-    // destination.
+    // An operator file is matched by its lowercase name, but only when that name
+    // resolves to this same path (or the lookup cannot tell); a case-distinct
+    // file on Linux keeps its own destination.
     let canonical = relative.to_ascii_lowercase();
     let operator_file = !is_dir
         && is_preserved_config_file(&canonical)
@@ -612,7 +609,6 @@ fn extract_mrpack_overrides_protected(
         let mut entry = archive.by_index(i)?;
         let name = entry.name().to_string();
 
-        // Extract from both overrides/ and server-overrides/
         let strip_prefix = if name.starts_with("server-overrides/") {
             Some("server-overrides/")
         } else if name.starts_with("overrides/") {
@@ -781,16 +777,13 @@ async fn detect_game_version_from_files(_data_path: &Path, cf_game_versions: &[S
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-/// Read the newest loader version directory under `libraries/<vendor_path>/`
-/// that actually contains the platform argument file, mirroring
-/// `modloader_install::find_loader_args_file`'s own evidence requirement so
-/// pack-detection never accepts a version the launch-time lookup would not.
+/// The newest loader version folder under `libraries/<vendor_path>/` that
+/// holds the platform argument file, the same check
+/// `modloader_install::find_loader_args_file` makes at launch.
 ///
-/// Modern Forge (1.17+) and every NeoForge version install into a Maven-style
-/// tree with the loader version as the leaf directory
-/// (`libraries/net/neoforged/neoforge/21.1.77/`), and ship no versioned jar at
-/// the data root at all. Server packs distributed pre-installed therefore have
-/// to be recognised from this path.
+/// Forge 1.17+ and NeoForge install into a Maven-style tree
+/// (`libraries/net/neoforged/neoforge/21.1.77/`) with no versioned jar at the
+/// data root, so preinstalled server packs are recognised from this path.
 async fn loader_version_from_libraries(data_path: &Path, vendor_path: &str) -> Option<String> {
     let file_name = super::modloader_install::platform_args_file_name();
 
@@ -806,9 +799,8 @@ async fn loader_version_from_libraries(data_path: &Path, vendor_path: &str) -> O
         if !entry.path().is_dir() {
             continue;
         }
-        // A version directory can exist without the installer having
-        // finished (e.g. an interrupted extraction) — require the argfile
-        // itself, not just the directory, before accepting the version.
+        // A version folder can exist without a finished install (an
+        // interrupted extraction), so require the argument file itself.
         if !entry.path().join(file_name).exists() {
             continue;
         }
@@ -825,8 +817,8 @@ async fn loader_version_from_libraries(data_path: &Path, vendor_path: &str) -> O
 /// `neoforge-21.1.77-installer.jar` or `forge-1.20.1-47.4.10-universal.jar`.
 fn loader_version_from_jar_name(name: &str, prefix: &str) -> Option<String> {
     let rest = name.strip_prefix(prefix)?.strip_suffix(".jar")?;
-    // Installer/universal/shim jars all encode the same version; strip the role
-    // suffix so we are left with something the installer URLs accept.
+    // Installer, universal and shim jars carry the same version; strip the role
+    // suffix to get what the installer URLs accept.
     let rest = ["-installer", "-universal", "-shim", "-server"]
         .iter()
         .find_map(|suffix| rest.strip_suffix(suffix))
@@ -835,20 +827,17 @@ fn loader_version_from_jar_name(name: &str, prefix: &str) -> Option<String> {
     (!rest.is_empty()).then(|| rest.to_string())
 }
 
-/// Detect modloader type and version from extracted server pack files.
+/// Detect modloader type and version from extracted server pack files, either
+/// already installed (under `libraries/`, or a Fabric/Quilt launcher jar) or
+/// bare (only the installer jar at the root).
 ///
-/// Handles both shapes a server pack arrives in: already installed (the loader
-/// unpacked under `libraries/`, or a self-contained Fabric/Quilt launcher jar),
-/// and bare (only the installer jar shipped at the root).
-///
-/// Errors if both a Forge and a NeoForge tree are present with a valid argfile:
-/// that is not a state any real install produces, and silently preferring one
-/// risks installing/launching the wrong loader entirely.
+/// Errors when both a Forge and a NeoForge tree have an argument file, since
+/// no real install produces that and picking one could run the wrong loader.
 async fn detect_modloader_from_files(
     data_path: &Path,
 ) -> anyhow::Result<(Option<String>, Option<String>)> {
-    // Pre-installed Forge/NeoForge — check before the root-jar scan, since these
-    // packs frequently ship no versioned jar at the root whatsoever.
+    // Preinstalled Forge/NeoForge first: these packs often ship no versioned
+    // jar at the root.
     let mut neoforge = None;
     for vendor_path in super::pack_loader::NEOFORGE_VENDOR_PATHS {
         if neoforge.is_none() {
@@ -1001,10 +990,8 @@ mod tests {
 
     #[test]
     fn server_pack_eula_is_never_extracted_verbatim() {
-        // A pack's own eula.txt must never auto-accept the EULA on the
-        // operator's behalf, even on a brand new install where the
-        // "already exists" guard that protects the other preserved config
-        // files doesn't apply yet (this is a fresh, empty target dir).
+        // A pack's own eula.txt must never accept the EULA for the operator,
+        // even on a fresh install with an empty target folder.
         use std::io::Write;
 
         let src_dir = tempfile::tempdir().unwrap();
@@ -1078,9 +1065,9 @@ mod tests {
         assert!(!is_save_path("dimension-config"));
     }
 
-    /// Layout produced by `neoforge-<ver>-installer.jar --installServer`, which
-    /// is what a pre-installed NeoForge server pack contains: libraries tree,
-    /// run scripts, and no versioned jar at the data root.
+    /// What `neoforge-<ver>-installer.jar --installServer` produces, as in a
+    /// preinstalled NeoForge server pack: libraries tree, run scripts, and no
+    /// versioned jar at the data root.
     fn write_preinstalled_neoforge(data_path: &Path, version: &str) {
         let loader_dir = data_path
             .join("libraries/net/neoforged/neoforge")
@@ -1095,10 +1082,8 @@ mod tests {
 
     #[tokio::test]
     async fn detects_preinstalled_neoforge_server_pack() {
-        // Regression: NeoForge server packs ship no `neoforge-*.jar` at the
-        // root, so filename sniffing reported them as vanilla. The server then
-        // booted vanilla and modded clients were rejected with "you are trying
-        // to connect to a server that is not running NeoForge".
+        // NeoForge server packs ship no `neoforge-*.jar` at the root; the
+        // libraries tree must be enough to detect the loader.
         let dir = tempfile::tempdir().unwrap();
         write_preinstalled_neoforge(dir.path(), "21.1.77");
 
@@ -1133,7 +1118,7 @@ mod tests {
         let (loader, version) = detect_modloader_from_files(dir.path()).await.unwrap();
 
         assert_eq!(loader.as_deref(), Some("neoforge"));
-        // The `-installer` suffix must not leak into the version, or the maven
+        // The `-installer` suffix must not end up in the version, or the Maven
         // URL built from it 404s.
         assert_eq!(version.as_deref(), Some("21.1.77"));
     }
@@ -1177,10 +1162,8 @@ mod tests {
 
     #[tokio::test]
     async fn loader_version_dir_without_argfile_is_not_detected() {
-        // Regression: a version directory can exist without the installer
-        // having finished (e.g. an interrupted extraction) — the old scan
-        // accepted any directory under libraries/, so this used to falsely
-        // report the loader as installed.
+        // A version folder can exist without a finished install (an
+        // interrupted extraction); without the argument file it does not count.
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("libraries/net/neoforged/neoforge/21.1.77"))
             .unwrap();
@@ -1194,9 +1177,8 @@ mod tests {
 
     #[tokio::test]
     async fn ambiguous_forge_and_neoforge_trees_are_rejected() {
-        // A data dir with both loader trees fully installed is not a state
-        // any real install produces — treat it as corrupt rather than
-        // silently preferring NeoForge.
+        // No real install has both loader trees; treat it as corrupt rather
+        // than picking one.
         let dir = tempfile::tempdir().unwrap();
         write_preinstalled_neoforge(dir.path(), "21.1.77");
         let forge_dir = dir
@@ -1386,10 +1368,9 @@ mod odd_entry_tests {
     }
 
     /// One odd entry (a path that leaves the server folder, one through a
-    /// folder linked elsewhere, a name the filesystem cannot place) is
-    /// skipped with a warning, as 2.0.40 skipped unsafe paths, and the rest
-    /// of the pack is still installed; on a Repair the pack's mods were
-    /// already deleted, so failing here left the server without them.
+    /// linked folder, a name the filesystem cannot place) is skipped with a
+    /// warning and the rest of the pack is installed. On a Repair the pack's
+    /// mods are already deleted, so failing would leave the server without them.
     #[test]
     fn odd_entries_are_skipped_and_the_rest_installed() {
         for mr in [false, true] {
@@ -1535,10 +1516,9 @@ mod odd_entry_tests {
         }
     }
 
-    /// A pack file with `:` in its name is written as 2.0.40 wrote it outside
-    /// Windows, where it is an ordinary character. Windows reads it as a
-    /// stream, so skips it instead of failing the whole install; only a path
-    /// that leaves the server folder is an error for the caller.
+    /// Outside Windows a pack file with `:` in its name is written as it is.
+    /// Windows reads `:` as a stream, so skips the file instead of failing the
+    /// install; only a path that leaves the server folder is an error.
     #[test]
     fn a_colon_in_a_pack_path_does_not_fail_the_install() {
         let root = tempfile::tempdir().unwrap();
@@ -1690,8 +1670,8 @@ mod operator_tests {
         component: &str,
         entries: &[String],
     ) -> anyhow::Result<bool> {
-        // Inject only component lookup. The same production resolver and archive
-        // writers still select and mutate real temporary files on Linux.
+        // Only the component lookup is swapped; the real resolver and archive
+        // writers still work on real temporary files.
         Ok(entries
             .iter()
             .any(|entry| entry.eq_ignore_ascii_case(component)))
@@ -1863,8 +1843,6 @@ mod operator_tests {
     }
 }
 
-/// Shared direct archive writer. The owner retains entered writes and flushes.
-
 #[cfg(test)]
 mod stream_cancel_tests {
     use super::*;
@@ -2020,8 +1998,8 @@ where
     let result: anyhow::Result<u64> = async {
         let mut downloaded = 0u64;
         loop {
-            // Only pending transport waits are cancelable. An entered write is
-            // always awaited before observing cancellation at the next boundary.
+            // Only a pending network wait can be cancelled. A started write is
+            // always finished before cancellation is checked.
             let chunk =
                 crate::managers::runtime_lifecycle::wait_or_cancel(cancel, stream.next()).await?;
             let Some(chunk) = chunk else {
@@ -2037,8 +2015,8 @@ where
         Ok(downloaded)
     }
     .await;
-    // Drain entered file work before returning cancellation/error; caller drops
-    // the handle before its owned private archive directory is cleaned up.
+    // Finish pending file writes before returning the cancellation or error;
+    // the caller drops the handle before its temporary folder is cleaned up.
     let flushed = file.flush().await;
     let closed = file.shutdown().await;
     let downloaded = result?;
@@ -2185,7 +2163,7 @@ mod phase_tests {
     }
 }
 
-/// Byte counter publication is separate from stream IO and preserves its final flush.
+/// Reports archive download progress to the subtask, apart from the stream IO.
 struct ArchiveProgress<'a> {
     task: &'a crate::managers::vtask::Subtask,
     total: Option<u64>,
@@ -2351,7 +2329,7 @@ mod undetected_loader_tests {
     }
 
     #[tokio::test]
-    async fn a_pack_whose_server_jar_is_its_own_launcher_installs_as_before() {
+    async fn a_pack_whose_server_jar_is_its_own_launcher_detects_no_loader() {
         let dir = pack_with_mods();
         server_jar(dir.path(), "net.fabricmc.installer.ServerLauncher");
         assert_eq!(

@@ -14,7 +14,7 @@ interface ImagePickerProps {
   fileExtensions?: string[]
   placeholderIcon?: string
   class?: string
-  /** Theme hooks for the picker's box. */
+  /** Theme hooks for the picker box. */
   hooks?: string
 }
 

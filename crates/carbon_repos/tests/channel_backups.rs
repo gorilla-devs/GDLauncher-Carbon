@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// The real floor list (the first 25 historical migrations), the "old binary".
+/// The 25 historical migrations: the "old binary".
 fn base() -> MigrationSet {
     let mut set = carbon_repos::get_migrations().0;
     assert!(set.migrations.len() >= 25);
@@ -852,9 +852,9 @@ fn a_clock_that_went_backwards_still_gives_a_usable_backup() {
 #[test]
 fn a_backup_with_no_record_of_when_it_was_taken_is_not_chosen() {
     let (_d, path) = temp_db();
-    // A database this build opens as it is, but not a copy this code wrote:
-    // its header carries no taken-at. Left in the default rollback journal
-    // mode, so a read-only open succeeds and only the missing date can skip it.
+    // A database this build opens as is, but without the taken-at date in
+    // its header. In the default rollback journal mode, so a read-only open
+    // works and only the missing date can skip it.
     let mut undated = Connection::open(backup_path(&path, Channel::Beta)).unwrap();
     base().to_latest(&mut undated).unwrap();
     drop(undated);

@@ -10,7 +10,7 @@ test.describe("Init", () => {
     await page.waitForSelector("#root")
 
     // The startup error screen covers the app entirely, so its absence is
-    // the real assertion — #root renders either way. Checked once the login
+    // the real assertion: #root renders either way. Checked once the login
     // page shows, when the core's startup result is in.
     await expect(page.locator("#auth-flow")).toBeVisible()
     await expect(

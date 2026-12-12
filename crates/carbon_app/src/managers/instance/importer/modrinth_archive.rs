@@ -220,9 +220,8 @@ impl InstanceImporter for ModrinthArchiveImporter {
         let instance_version_source =
             version_source(GameVersion::Standard(gdl_version), instance.meta.as_ref());
 
-        // The icon is decorative and its URL is whatever the pack was
-        // published with, so a rotted link costs the instance its artwork
-        // rather than the whole import — see `try_download_icon`.
+        // A dead icon link costs only the artwork, not the import
+        // (`try_download_icon`).
         let icon = match &instance.meta {
             Some(MrMetadata {
                 image_url: Some(image_url),
@@ -266,8 +265,7 @@ impl InstanceImporter for ModrinthArchiveImporter {
 
 /// A pack file that matches a version published on Modrinth is paired with
 /// it, so its updates show and Change Modpack Version works. It stays
-/// unlocked, as a `.mrpack` import always was (and as a CurseForge `.zip`
-/// import is), so its mods can still be edited.
+/// unlocked, like a CurseForge `.zip` import, so its mods can still be edited.
 fn version_source(version: GameVersion, meta: Option<&MrMetadata>) -> InstanceVersionSource {
     match meta {
         Some(meta) => InstanceVersionSource::ModpackWithKnownVersion(
@@ -334,7 +332,7 @@ mod tests {
     }
 
     /// A `.mrpack` that matches a published version is paired with it but
-    /// stays editable, as `.mrpack` imports were in 2.0.40.
+    /// stays editable.
     #[test]
     fn matched_mrpack_is_paired_but_unlocked() {
         use crate::domain::instance::info::StandardVersion;

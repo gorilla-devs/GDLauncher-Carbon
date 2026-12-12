@@ -1,8 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron"
 import { AD_VIEW } from "../main/adView/channels"
 
-// Deliberately limited: the page can only provide labels and react to clicks.
-// There is no way to show or hide the ad view from the renderer.
+// The page can only provide labels and react to clicks. It has no way to show
+// or hide the ad view.
 function subscribe(channel: string, cb: () => void) {
   const listener = () => cb()
   ipcRenderer.on(channel, listener)

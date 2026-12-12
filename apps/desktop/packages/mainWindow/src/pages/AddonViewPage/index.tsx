@@ -71,8 +71,8 @@ const ModsInfiniteScrollQueryWrapper = (props: { children?: any }) => {
   const params = useParams<{ id: string; platform: string }>()
   const platform = () => params.platform as FEUnifiedPlatform
 
-  // Hoisted project query to pass the addon's type and the loaders and game
-  // versions it declares to InfiniteScrollVersionsQueryWrapper
+  // Hoisted so the addon's type and declared loaders and game versions reach
+  // InfiniteScrollVersionsQueryWrapper.
   const project = rspc.createQuery(() => ({
     queryKey: [
       "modplatforms.unifiedGetProject",
@@ -188,7 +188,7 @@ const AddonExplore = (props: { children?: any }) => {
               project.data?.id,
               requestedFileQuery.data?.data
             ),
-            // The global toast carries the cause; here, what to do next.
+            // The global toast gives the cause; this says what to do next.
             error: requestedFileQuery.error
               ? t("search:_trn_selected_version_failed")
               : undefined
@@ -204,19 +204,17 @@ const AddonExplore = (props: { children?: any }) => {
               : undefined
           }
     } catch {
-      // The validators only refuse a version that is malformed, unavailable
-      // or owned by another project; one translated reason covers all three.
+      // Validators only refuse malformed, unavailable or foreign versions; one
+      // reason covers all three.
       return {
         id: undefined,
         error: t("search:_trn_selected_version_unavailable")
       }
     }
   })
-  // A CurseForge link's file that cannot be loaded (deleted, unavailable,
-  // wrong project or a failed lookup) only blocks a modpack, whose link exists
-  // to create that exact pack version. Other addons drop the pin and install
-  // the version resolved for each target, as 2.0.40 did, and say so. A
-  // Modrinth version link is a deliberate pick, so its failure keeps Retry.
+  // A CurseForge link's file that cannot be loaded only blocks a modpack (its
+  // link exists for that exact version). Other addons drop the pin and install
+  // the version resolved per target. Modrinth version links keep Retry.
   const linkedFileUnavailable = () =>
     platform() === "curseforge" &&
     !!requestedVersion() &&
@@ -226,9 +224,8 @@ const AddonExplore = (props: { children?: any }) => {
     project.data.type !== "modpack"
   const selectionReady = () =>
     !requestedVersion() || !!selection().id || linkedFileUnavailable()
-  // A requested CurseForge file comes from a link (often the website's
-  // Install button, which pins the main file). Non-modpack installs keep it
-  // only where it fits the instance; see utils/linkedFile.ts.
+  // A requested CurseForge file comes from a link (often the website's Install
+  // button). Non-modpacks keep it only where it fits; see utils/linkedFile.ts.
   const linkedFile = createMemo(() => {
     const id = selection().id
     const file = requestedFileQuery.data?.data
@@ -724,11 +721,8 @@ const AddonExplore = (props: { children?: any }) => {
                         }
                       >
                         <div class="flex items-center">
-                          {/* Sticky-header duplicate of the button above, for
-                            the same addon — deliberately not given a
-                            `testId`, since both are mounted at once (only
-                            toggled via width/opacity as the header sticks) and
-                            a shared anchor would give tests two matches. */}
+                          {/* Sticky-header copy of the button above: no
+                              `testId`, since both are mounted at once. */}
                           <ModpackDownloadButton
                             addon={project.data}
                             fileId={selection().id}
@@ -755,11 +749,8 @@ const AddonExplore = (props: { children?: any }) => {
                           project.data?.type && project.data?.type !== "modpack"
                         }
                       >
-                        {/* Sticky-header duplicate of the button above, for
-                          the same addon — deliberately not given a
-                          `testId`, since both are mounted at once (only
-                          toggled via width/opacity as the header sticks) and
-                          a shared anchor would give tests two matches. */}
+                        {/* Sticky-header copy of the button above: no
+                            `testId`, since both are mounted at once. */}
                         <ModDownloadButton
                           addon={project.data}
                           fileId={selection().id}

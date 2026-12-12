@@ -472,8 +472,8 @@ fn stage_and_swap(
 }
 
 /// Extracts the zip into `<stage>/.incoming`, checks every file and the
-/// manifest, moves it to `<stage>/<id>` and loads it exactly as an installed
-/// theme is loaded. Install and inspect both run this, so they can't disagree.
+/// manifest, moves it to `<stage>/<id>` and loads it as an installed theme is
+/// loaded. Install and inspect both run this, so they cannot disagree.
 /// Returns the id, the staged folder and what loaded.
 fn stage_theme(
     stage: &Path,
@@ -934,7 +934,7 @@ impl ManagerRef<'_, ThemeManager> {
         tokio::spawn(async move {
             let themes = app.theme_manager();
             let _ops = themes.ops.clone().lock_owned().await;
-            // The saved setting is the authority on what is active.
+            // The saved setting decides what is active.
             let active = app.settings_manager().get_settings().await?.theme;
             let was_active = active == format!("user:{id}");
             // The settings move to "main" before the folder goes, so a renderer
@@ -1708,7 +1708,7 @@ mod tests {
             Some(ThemeError::Invalid(m)) => assert!(m.contains("too large"), "{m}"),
             other => panic!("expected Invalid, got {other:?}"),
         }
-        // Exactly at the cap is not "too large" (it fails later, as a bad zip).
+        // A file at the cap itself is not "too large" (it fails later, as a bad zip).
         fs::write(&zip, vec![0u8; 110]).unwrap();
         let e = install_theme_zip(&zip, &env.root, &limits, &env.streams)
             .await

@@ -10,13 +10,11 @@ const tones: Record<TextLinkTone, string> = {
   muted: "text-lightSlate-700 hover:text-lightSlate-50"
 }
 
-/** The one recipe for a quiet text link, for elements that can't be a plain
- *  `TextLink` (a Kobalte trigger, an anchor). */
+/** The quiet link style, for elements that cannot be a `TextLink` (a Kobalte trigger, an anchor). */
 export const textLinkClass = (tone: TextLinkTone): string =>
   `${base} ${tones[tone]}`
 
-/** A quiet underlined link that does something, such as a dialog's "Cancel"
- *  beside its one primary button. */
+/** A quiet underlined action link, such as a dialog's Cancel. */
 export const TextLink = (props: {
   tone?: TextLinkTone
   disabled?: boolean

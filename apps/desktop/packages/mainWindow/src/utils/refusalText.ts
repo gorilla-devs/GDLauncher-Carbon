@@ -1,15 +1,10 @@
 import type { QueryClient } from "@tanstack/solid-query"
 import { i18n, type NamespacedTranslationKey } from "@gd/i18n"
 
-// ---------------------------------------------------------------------------
 // The core's refusals of a change to a world or its data packs, in the
-// player's language.
-//
-// The core sends each refusal with a code, its data and an English sentence.
-// It reaches the player as a refused request, a failed task, a place of
-// "Update everywhere" or an addon of a deleted selection: every one of those
-// words it here, from the code.
-// ---------------------------------------------------------------------------
+// player's language. The core sends each with a code, its data and an English
+// sentence; every place that shows one (a refused request, a failed task, a
+// place of "Update everywhere", an addon of a deleted selection) words it here.
 
 interface Refusal {
   key: NamespacedTranslationKey

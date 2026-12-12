@@ -12,14 +12,10 @@ export interface CoreExit {
 export const CORE_EXIT_SETTLE_MS = 1000
 
 /**
- * Decides whether the window is told that the core stopped by itself: it
- * stays on a core that answers nothing, and only a restart helps.
- *
- * Nothing is said when the core never became ready (the startup error screen
- * covers that), or while `expected` holds: something is stopping the core on
- * purpose, or GDLauncher or the session is ending. `expected` is asked when
- * the core exits and again after the wait, and once more for each window
- * that loads later.
+ * Decides whether the window is told that the core stopped by itself. Nothing
+ * is said when the core never became ready (the startup error screen covers
+ * that) or while `expected` holds, which is asked at the exit, after the
+ * wait, and for each window that loads later.
  */
 export function createCoreExitNotice(io: {
   expected: () => boolean

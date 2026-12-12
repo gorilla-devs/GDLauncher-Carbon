@@ -178,7 +178,7 @@ describe("attachAdView", () => {
       expect(lastVisible()).toBe(false)
       win.emitWc("did-navigate", {}, "http://localhost/#/library")
       expect(lastVisible()).toBe(false)
-      // labels after the reload show the view again (fatal was cleared)
+      // Labels after the reload show the view again (fatal was cleared).
       ipc.emit(AD_VIEW.setLabels, win.webContents, { whyAds: "x" })
       expect(lastVisible()).toBe(true)
     })
@@ -190,7 +190,7 @@ describe("attachAdView", () => {
       attachAdView(win, LAYOUT, { ipc })
       ipc.emit(AD_VIEW.setLabels, win.webContents, { whyAds: "x" })
       expect(lastVisible()).toBe(true)
-      // will-navigate cancels it, so no did-navigate ever follows
+      // will-navigate cancels it, so no did-navigate follows.
       win.emitWc("did-start-navigation", {
         isMainFrame: true,
         isSameDocument: false

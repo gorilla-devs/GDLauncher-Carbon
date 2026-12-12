@@ -108,11 +108,8 @@ fn needs_legacy_fixed_1(version: &StandardVersion) -> bool {
             .any(|loader| loader.type_ == ModLoaderType::Forge)
 }
 
-/// The requirement that caps the build within a major for an instance of
-/// `version`, if it has one. Only [`effective_profile`]'s patch does: Forge
-/// 1.16.5 needs Java 8 below update 312. So moving the instance to another
-/// build of the same major can only break it here, and that needs no version
-/// data.
+/// The requirement that caps the build within a major for an instance of `version`, if it
+/// has one: only Forge 1.16.5, which needs Java 8 below update 312.
 pub fn bounded_requirement(version: &StandardVersion) -> Option<JavaRequirement> {
     needs_legacy_fixed_1(version).then(|| requirement_for(SystemJavaProfileName::LegacyFixed1))
 }
@@ -239,15 +236,10 @@ pub fn need_requirement(profile: SystemJavaProfileName, floor: Option<u8>) -> Ja
     }
 }
 
-/// The Javas an instance that needs `profile` runs on. This decides what
-/// fits an instance, for the mismatch check, the dropdown and the launch's
-/// warning alike:
-/// - with a Java `floor`, every major from [`floor_major`] up, the cap on
-///   its builds kept (Forge 1.16.5);
-/// - otherwise the profile's own requirement, and the one
-///   [`effective_major`] swaps in where a catalog lacks the major. So
-///   Minecraft 1.17 takes Java 16 or 17 on every platform, and every other
-///   profile only its own.
+/// The Javas an instance that needs `profile` runs on, for the mismatch check, the dropdown
+/// and the launch's warning alike: with a Java `floor`, every major from [`floor_major`] up
+/// (Forge 1.16.5's cap kept); otherwise the profile's own requirement plus the one
+/// [`effective_major`] swaps in, so Minecraft 1.17 takes Java 16 or 17 everywhere.
 pub fn accepted_requirements(
     profile: SystemJavaProfileName,
     floor: Option<u8>,
@@ -282,13 +274,10 @@ pub enum AutomaticPick {
 }
 
 /// The Java Automatic uses for `req`:
-/// 1. the user's default for the major, when that Java exists, is valid and
-///    meets the requirement;
-/// 2. otherwise the best valid managed Java that meets it: native to this
-///    computer first, then one with no known issue (`flagged` holds the ids
-///    that have one), then the newest;
+/// 1. the user's default for the major, when it exists, is valid and meets `req`;
+/// 2. otherwise the best valid managed Java that meets it: native first, then one with no
+///    known issue (`flagged`), then the newest;
 /// 3. otherwise a download.
-///
 /// Found and user-added Javas are only ever used as a default.
 pub fn pick_automatic(
     req: &JavaRequirement,
@@ -1242,7 +1231,7 @@ mod tests {
             alpha(&[], &[], false),
             (req(17), AutomaticPick::Download { major: 17 })
         );
-        // Elsewhere Java 16 downloads as before.
+        // Elsewhere Java 16 downloads.
         assert_eq!(
             alpha(&only_17, &[], true),
             (req(16), AutomaticPick::Download { major: 16 })

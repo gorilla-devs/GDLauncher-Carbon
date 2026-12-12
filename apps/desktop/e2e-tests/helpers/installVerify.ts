@@ -1,46 +1,14 @@
 /**
- * Verifies that a Minecraft install under a GDL runtime path is genuinely
- * correct on disk, independent of anything the app itself reported. Pure
- * Node: no Playwright, no DOM, so it can be exercised directly against
- * synthetic trees in unit tests and reused from Playwright specs alike.
- *
- * Layout is taken from the Rust runtime-path source, not inferred:
+ * Verifies that a Minecraft install under a runtime path is correct on disk,
+ * independent of what the app reported. Layout (see `carbon_rt_path`):
  * - client jar: `libraries/net/minecraft/client/<id>/<id>.jar`
- *   (`LibrariesPath::get_mc_client`, crates/carbon_rt_path/src/lib.rs:27-32)
  * - asset indexes: `assets/indexes/<indexId>.json`
- *   (`AssetsPath::get_indexes_path`, crates/carbon_rt_path/src/lib.rs:49-51)
  * - asset objects (modern): `assets/objects/<hash[0..2]>/<hash>`
- *   (`AssetsPath::get_objects_path` + `asset_object_location`,
- *   crates/carbon_rt_path/src/lib.rs:57-59 and
- *   crates/carbon_app/src/domain/minecraft/minecraft.rs:273-276)
  * - asset objects (legacy/virtual): `assets/virtual/<indexId>/<name>`
- *   (`AssetsPath::get_virtual_path`, crates/carbon_rt_path/src/lib.rs:53-55)
  * - libraries: `libraries/<maven-style-relative-path>`
- *   (`LibrariesPath::get_library_path`, crates/carbon_rt_path/src/lib.rs:33-35)
  *
- * Legacy vs. modern asset layout is not guessed from the version id: it is
- * read straight off the asset index JSON's own `"virtual"` field, exactly
- * like the app does. `daedalus::minecraft::AssetsIndex` deserializes that
- * field into `map_virtual` (`#[serde(rename = "virtual")]`,
- * daedalus/src/minecraft.rs:930-940), and
- * `crates/carbon_app/src/managers/minecraft/assets.rs:143-153` (`get_assets_dir`)
- * and `:189-199` (`reconstruct_assets`) both branch on
- * `assets_index.map_virtual` to decide between the virtual/legacy path and
- * the content-addressed objects path. 1.6.4's index sets `"virtual": true`
- * (its index id is literally `legacy`, shared with the rest of the 1.6.x
- * release line), which is what puts its assets under
- * `assets/virtual/legacy/<name>` instead of `assets/objects/..`. Confirmed
- * directly against live Mojang data, not assumed from the version number:
- * 1.7.10 and every later version checked (1.12.2, 1.16.5, 1.20.1) resolve to
- * their own non-virtual index instead — `legacy` is exactly this old. This
- * module mirrors the JSON's own branch rather than special-casing any
- * version id, which is what keeps it correct regardless of which id Mojang
- * currently routes through that branch.
- *
- * `map_to_resources` (assets copied into the instance's own resources dir)
- * is a third layout the same JSON field set can select, but it addresses a
- * per-instance directory outside the shared runtime asset store this module
- * verifies, so it is out of scope here.
+ * The asset layout follows the index's own `"virtual"` field, never the
+ * version id.
  */
 
 import { createHash } from "node:crypto"
@@ -162,10 +130,8 @@ export async function verifyClientJar(
 }
 
 /**
- * Deterministically picks up to `sampleSize` keys out of `keys` by sorting
- * them and striding across the sorted list. Depends only on the key set
- * itself (never on wall-clock time or PRNG state), so two runs over the same
- * asset index sample exactly the same objects.
+ * Picks up to `sampleSize` keys by sorting `keys` and striding across them,
+ * so two runs over the same index sample the same objects.
  */
 export function sampleKeys(
   keys: readonly string[],
@@ -211,7 +177,7 @@ export async function verifyAssetIndex(
     ])
   }
 
-  // Bind identity and parsing to the same single physical read.
+  // Hash and parse the same read of the file.
   let raw: Buffer
   try {
     raw = await fs.readFile(indexPath)
@@ -235,14 +201,8 @@ export async function verifyAssetIndex(
     ])
   }
 
-  // A missing `objects` key and an empty `objects` map are distinct failure
-  // shapes worth telling apart when diagnosing: a missing key points at a
-  // truncated or wrong-shaped file (e.g. a partial write cut off mid-JSON
-  // before the key was ever written, or the wrong document entirely), while
-  // a present-but-empty map points at something that wrote a
-  // valid-but-hollow index. No legitimate Minecraft asset index — legacy or
-  // modern — has zero objects, so treat both as problems rather than
-  // trivially verifying clean on zero objects to check.
+  // A missing `objects` key (a truncated or wrong file) and an empty map (a
+  // hollow index) are reported separately. No real index has zero objects.
   if (
     parsed === null ||
     typeof parsed !== "object" ||
@@ -266,8 +226,7 @@ export async function verifyAssetIndex(
     ])
   }
 
-  // Mirrors AssetsIndex::map_virtual (daedalus `"virtual"` field): only that
-  // flag decides the layout, never the version id.
+  // Only the index's `"virtual"` flag decides the layout, never the version id.
   const isVirtual = parsed.virtual === true
 
   const resolveObjectPath = (name: string, hash: string): string =>
@@ -278,14 +237,8 @@ export async function verifyAssetIndex(
   const problems: string[] = []
   const missingNames = new Set<string>()
 
-  // An index entry that is `null` or has no string `hash` can't be resolved
-  // to a path at all (the modern layout needs `hash.slice(0, 2)`, the legacy
-  // layout needs a real hash to compare a sampled object against) — reported
-  // as a problem for that one name rather than thrown out of `mapConcurrent`,
-  // which would abort the whole call and, in a spec, replace a per-version
-  // problem list with an unhelpful exception. Same never-throw contract this
-  // module already keeps one level up, at the whole-file JSON parse (see the
-  // "invalid JSON" test above).
+  // An entry that is `null` or has no string `hash` cannot be resolved to a
+  // path; report it for that name instead of throwing out of `mapConcurrent`.
   const validNames: string[] = []
   for (const name of names) {
     const obj = objects[name] as { hash?: unknown } | null | undefined
@@ -319,9 +272,8 @@ export async function verifyAssetIndex(
     }
   }
 
-  // Hash a deterministic sample of the objects that do exist. Existence is
-  // still checked for every object above; hashing all of them would dominate
-  // the cost of a test whose point is the install, not this check.
+  // Existence is checked for every object above; hashing them all would
+  // dominate the test's cost, so hash a fixed sample.
   const presentNames = validNames.filter((name) => !missingNames.has(name))
   const sample = sampleKeys(presentNames)
 
@@ -369,14 +321,8 @@ export async function verifyLibrariesPresent(
 }
 
 /**
- * The counterpart to `verifyLibrariesPresent`: asserts that none of
- * `relativePaths` exists under `runtimePath/libraries`.
- *
- * Exists so a test can prove a deletion actually happened before asserting
- * that something restored it. Without that middle assertion, a "regenerated
- * after being wiped" test passes exactly as happily in the case where the
- * wipe never occurred and the files were simply never touched — which is the
- * failure mode, not the success one.
+ * Asserts that none of `relativePaths` exists under `runtimePath/libraries`,
+ * so a test can prove a deletion happened before asserting a restore.
  */
 export async function verifyLibrariesAbsent(
   runtimePath: string,
@@ -405,7 +351,7 @@ export async function verifyLibrariesAbsent(
   return problems.length ? failResult(problems) : okResult()
 }
 
-/** Shared by both install specs; expected index identity comes from cached metadata. */
+/** Used by both install specs; the expected index hash comes from cached metadata. */
 export async function verifyCachedVanillaInstall(
   runtimePath: string,
   versionId: string,

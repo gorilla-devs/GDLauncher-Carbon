@@ -102,14 +102,14 @@ const Installing = (props: StepProps) => {
       try {
         outcome = await ctx.client.query(["vtask.getTaskOutcome", taskId])
       } catch {
-        // A read failure does not retire the accepted attempt or offer a retry.
+        // A failed read neither ends the attempt nor offers a retry.
         await new Promise((r) => setTimeout(r, 200))
         continue
       }
       if (destroyed()) return
       if (outcome.type === "Running" || outcome.type === "Failed")
         setCurrentTask(outcome.value)
-      // This dialog shows the failure and offers the retry: no notice.
+      // This dialog shows the failure and the retry, so no notice.
       if (outcome.type === "Failed") quietAddonFailure(taskId)
       const { action } = resolveTaskPoll(outcome, null, false)
       if (action.kind === "completed") {
@@ -302,8 +302,8 @@ const Installing = (props: StepProps) => {
     setShaderInstallRunning(true)
     try {
       const stage = activeStage
-      // A rejected RPC may have started retained work without returning its ID.
-      // Repeating that mutation would duplicate an operation we cannot observe.
+      // A rejected request may have started work without returning its id, so
+      // repeating it could run the operation twice.
       if (
         stage?.uncertain &&
         stage.task === undefined &&

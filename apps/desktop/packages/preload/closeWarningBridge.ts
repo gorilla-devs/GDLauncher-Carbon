@@ -10,7 +10,7 @@ export interface CloseWarningReasons {
   installs: boolean
 }
 /** Only the three known flags reach the page. A warning sent without them
- *  (an older main) is the game warning, as it was. */
+ *  (by an older main) is the game warning. */
 export function closeWarningReasons(value: unknown): CloseWarningReasons {
   const reasons = (value ?? {}) as Record<string, unknown>
   const servers = reasons.servers === true

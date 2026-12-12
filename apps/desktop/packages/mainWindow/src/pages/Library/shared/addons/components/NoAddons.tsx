@@ -8,7 +8,7 @@ interface NoAddonsProps {
   onAddAddons: () => void
   /** Add-ons are installed, but the search or the type filters hide them. */
   hidden?: boolean
-  /** Given while a search is typed. */
+  /** Set while a search is typed. */
   onClearSearch?: () => void
 }
 

@@ -57,7 +57,7 @@ it("already-linked account exits without a found/restore prompt", async () => {
   expect(f.state().phase).toBe("exiting")
   expect(f.trace.some((row) => row[0] === "save")).toBe(false)
 })
-// Source-derived exact handler expression; no App/AuthFlow render or transport.
+// The handler expression as written in the source; no App/AuthFlow render or transport.
 const path = resolve(
   process.cwd(),
   "packages/mainWindow/src/pages/Login/AuthFlow.tsx"

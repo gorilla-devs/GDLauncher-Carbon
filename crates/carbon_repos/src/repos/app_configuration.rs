@@ -61,17 +61,15 @@ queries! {
         "SELECT COUNT(*) FROM AppConfiguration";
 }
 
-/// The `INSERT` executed by `insert_app_configuration` and validated by
-/// `INSERT_APP_CONFIGURATION_CHECK`. Shared so the checker covers the exact
-/// SQL the fn runs. `id` is pinned to the singleton value 0; every column not
-/// listed takes its DDL default.
+/// The `INSERT` run by `insert_app_configuration` and checked by
+/// `INSERT_APP_CONFIGURATION_CHECK`. `id` is the singleton value 0; unlisted
+/// columns take their DDL defaults.
 const INSERT_APP_CONFIGURATION_SQL: &str =
     "INSERT INTO AppConfiguration (id, releaseChannel, xmx, installationId)
          VALUES (0, :release_channel, :xmx, :installation_id)";
 
 /// Inserts the singleton `AppConfiguration` row (id = 0). Hand-written because
-/// the macro's arg list only takes scalar params and the remaining columns rely
-/// on their DDL defaults.
+/// the other columns rely on their DDL defaults.
 pub fn insert_app_configuration_conn(
     conn: &impl crate::db_exec::WriteAccess,
     release_channel: &str,
@@ -121,10 +119,9 @@ pub fn all_queries() -> Vec<crate::registry::QueryCheck> {
 }
 
 /// A partial update to the `AppConfiguration` singleton. Each present field
-/// becomes one `SET col = :param` clause; absent fields are left untouched.
-/// `Option<Option<T>>` fields target nullable columns — outer `Some` means
-/// "write this column", inner value (`Some`/`None`) is the value/NULL to store.
-/// `default_server_group` is intentionally absent: it has no writer.
+/// becomes one `SET col = :param` clause. For nullable columns,
+/// `Option<Option<T>>`: outer `Some` writes the column, the inner value is the
+/// value or NULL. `default_server_group` has no writer, so it is not here.
 #[derive(Debug, Default, Clone)]
 pub struct AppConfigurationPatch {
     pub theme: Option<String>,

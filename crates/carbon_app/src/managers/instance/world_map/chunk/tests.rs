@@ -866,7 +866,7 @@ fn the_padded_packing_is_read() {
 
 #[test]
 fn where_the_packings_agree_either_is_read() {
-    // 4 and 8 bits fill a long exactly: both packings are the same longs.
+    // 4 and 8 bits fill a long with no bits left: both packings are the same longs.
     let sixteen = &TWENTY[..16];
     let unknown: Vec<String> = (0..200).map(|i| format!("minecraft:x{i}")).collect();
     let mut wide: Vec<&str> = vec!["minecraft:air"];

@@ -6,7 +6,7 @@ import { ModalProps, useModal } from ".."
 import { extractErrorCode, rspc } from "@/utils/rspcClient"
 import { themeRefusalKey, type ThemeErrorKey } from "@/themes/errors"
 
-// Removing asks first: a folder placed by hand may be its author's only copy.
+// Asks first: a folder placed by hand may be its author's only copy.
 const ThemeRemove = (props: ModalProps) => {
   const [t] = useTransContext()
   const modals = useModal()

@@ -5,23 +5,20 @@ import {
   type SearchedType
 } from "../../utils/worldTarget"
 
-/** The target scope a version list is filtered by. `undefined` on either
- *  field means "no filter", which is what an addon page opened outside any
- *  target legitimately resolves to — distinct from the scope not being
- *  known yet, which `TargetScope | undefined` carries instead. */
+/**
+ * `undefined` on a field means "no filter" (e.g. a page opened outside any
+ * target). A scope not yet known is `TargetScope | undefined` instead.
+ */
 export interface TargetScope {
   modLoaderType: string | null | undefined
   gameVersion: string | null | undefined
 }
 
-/** How the selected instance or server scopes an addon's versions:
- *  - "loader": by its Minecraft version and mod loader (mods, plugins, and
- *    any type not known yet);
- *  - "gameOnly": by its Minecraft version only. Resource packs, shaders,
- *    worlds and datapacks carry no mod loader;
- *  - "none": not at all. A modpack is installed as a new instance or server,
- *    never into the selected one, so the selected one's version and loader
- *    say nothing about which pack versions fit. */
+/**
+ * How the selected target scopes an addon's versions: "loader" by game
+ * version and loader; "gameOnly" by game version (resource packs, shaders,
+ * worlds, datapacks); "none" for modpacks, which install as a new target.
+ */
 export type ScopeMode = "loader" | "gameOnly" | "none"
 
 const LOADERLESS_TYPES: readonly FEUnifiedSearchType[] = [
@@ -36,17 +33,19 @@ export function scopeMode(type: FEUnifiedSearchType | undefined): ScopeMode {
   return type && LOADERLESS_TYPES.includes(type) ? "gameOnly" : "loader"
 }
 
-/** What the selected instance or server runs, as its details report it.
- *  A missing value is not known: an instance whose modpack has not finished
- *  installing has no game version yet, a vanilla one has no loader. */
+/**
+ * Missing means unknown: an instance whose modpack is still installing has no
+ * game version, a vanilla one no loader.
+ */
 export interface TargetFacts {
   loader?: string | null
   gameVersion?: string | null
 }
 
-/** What the addon's project declares: the loaders and Minecraft versions its
- *  files are tagged with, as the platform summarises them on the project.
- *  A missing or empty list means "not known yet", never "supports nothing". */
+/**
+ * The loaders and game versions the platform lists for the project. Missing
+ * or empty means unknown, never "supports nothing".
+ */
 export interface AddonSupport {
   loaders?: readonly string[]
   gameVersions?: readonly string[]
@@ -65,37 +64,21 @@ const sameList = (
   return x.length === y.length && x.every((value, i) => value === y[i])
 }
 
-/** Whether two support summaries would scope a list the same way. The
- *  project query hands out new arrays on every refetch. */
+/** The project query returns new arrays on every refetch. */
 export const sameAddonSupport = (a: AddonSupport, b: AddonSupport) =>
   sameList(a.loaders, b.loaders) && sameList(a.gameVersions, b.gameVersions)
 
 /**
- * The filters a target's version list opens with: the target's own Minecraft
- * version and loader, adjusted to what the addon declares.
+ * The filters a target's version list opens with: its game version and loader,
+ * adjusted to what the addon declares.
  *
- * - When the addon declares no builds for the target's own loader but does
- *   for one the target also runs, that one is used: Fabric builds on a Quilt
- *   instance or server, Forge builds on NeoForge 1.20.1.
- * - On an instance, a loader or Minecraft version the addon declares nothing
- *   for is dropped, as 2.0.40 did, so the list shows the addon's other
- *   versions rather than none (an addon tagged "1.20" but not "1.20.1", a
- *   snapshot instance, a Fabric-only mod on Forge).
- * - A server keeps its own version and loader: its list only offers versions
- *   it can run. The empty list then says what it was filtered by and offers
- *   every version, as the Override checkbox does. A datapack that declares
- *   none of the server's loaders is listed by its datapack versions, which
- *   any server runs.
+ * - A loader the target also runs stands in when the addon has no builds for
+ *   its own (Fabric on Quilt, Forge on NeoForge 1.20.1).
+ * - An instance drops a loader or version the addon declares nothing for.
+ * - A server keeps both, since it can only run matching versions.
+ * - `intoWorld` and data pack installs list datapack versions only.
  *
- * - `intoWorld`, a world of the instance as the target, takes data packs
- *   only: where the addon tags its datapack versions (Modrinth), the list is
- *   kept to those whatever loader the instance runs. The same goes for the
- *   instance itself where an install into it is the addon's data pack build,
- *   which for an addon that is not only a data pack depends on `searched`,
- *   the addon type of the search the page was opened from.
- *
- * A target value that is not known filters nothing, so an instance whose
- * game version is not known yet lists every game version instead of failing.
+ * Unknown target values filter nothing.
  */
 export function targetDefaults(
   kind: "none" | "instance" | "server",
@@ -129,9 +112,8 @@ export function targetDefaults(
     const pick = declared
       ? runnable.find((value) => declared.includes(value.toLowerCase()))
       : loader
-    // Modrinth types a datapack project "mod" and tags its datapack
-    // versions "datapack". Those run on any server, so a server whose
-    // loaders the project declares nothing for lists them, not none.
+    // Modrinth types a datapack project "mod" and tags its datapack versions
+    // "datapack". Those run on any server.
     const strict = declared?.includes("datapack") ? "datapack" : loader
     modLoaderType = pick ?? (lenient ? undefined : strict)
   }
@@ -146,10 +128,10 @@ export function targetDefaults(
   }
 }
 
-/** Whether two scopes filter a list the same way. Every "no filter" spelling
- *  is one value: this module resolves a missing filter to `undefined`,
- *  `versionsDefaultQuery` starts it at `null`, and `ExploreVersionsNavbar`
- *  clears it back to `null`. */
+/**
+ * Treats every "no filter" spelling as one: `undefined` here, `null` from
+ * `versionsDefaultQuery` and `ExploreVersionsNavbar`.
+ */
 export const sameFilter = (
   a: string | null | undefined,
   b: string | null | undefined

@@ -28,10 +28,9 @@ const nativeIO: ProcessIdentityIO = {
     }).trim()
 }
 
-/** Unknown, permission errors and observed identity changes cannot certify a PID.
- * macOS ps lstart has second precision; same-second reuse may be indistinguishable.
- * No environment substring or image-name inventory is used as ownership proof.
- */
+/** The executable and start time of process `pid`, or null when they cannot
+ * be read or change while read. macOS `ps` gives the start to the second, so
+ * a PID reused within that second looks the same. */
 export function observeMainProcess(
   pid: number,
   platform: NodeJS.Platform = process.platform,
@@ -72,8 +71,8 @@ export function observeMainProcess(
       }
     }
     if (platform === "win32") {
-      // A numeric PID is the only interpolated input; full executable and
-      // creation ticks come from CIM, never tasklist's image basename.
+      // Only the numeric PID is interpolated. Executable and start time come
+      // from CIM, not tasklist's image name.
       const script = `$p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p) { [pscustomobject]@{ executable=$p.ExecutablePath; start=$p.CreationDate.ToUniversalTime().Ticks.ToString(); command=$p.CommandLine } | ConvertTo-Json -Compress }`
       const read = () =>
         JSON.parse(
@@ -133,7 +132,7 @@ export function observeMainProcess(
       }
     }
   } catch {
-    /* No inference from inaccessible native state. */
+    /* Unreadable process state counts as unknown. */
   }
   return null
 }

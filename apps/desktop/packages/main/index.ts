@@ -1,9 +1,9 @@
 // Intentionally putting this on top to catch any potential error in dependencies as well
 
 declare const __SHOWCASE_MODE__: boolean
-/** True only in builds produced by the public `GDL_E2E` build switch — the Electron
- *  counterpart of the core's `e2e` cargo feature. See this file's use of it
- *  and `packages/main/vite.config.mjs`. */
+/** True only in builds made with the `GDL_E2E` build switch, the Electron
+ *  counterpart of the core's `e2e` cargo feature (see
+ *  `packages/main/vite.config.mjs`). */
 declare const __E2E_BUILD__: boolean
 
 console.log("Initializing application...")
@@ -290,13 +290,10 @@ function validateArgument(arg: string): Argument | null {
 }
 
 /**
- * `arg`'s CLI value, falling back to `envVar` in e2e builds.
- *
- * ow-electron 39.8.11 on Windows exits before Node initialises as soon as two
- * argv tokens contain `://` (upstream; a minimal Electron app reproduces it).
- * The e2e harness needs three URLs, so it passes them by environment instead.
- * CLI still wins, and the fallback is `__E2E_BUILD__`-only so released builds
- * gain no new redirect vector.
+ * `arg`'s CLI value, falling back to `envVar` in e2e builds. ow-electron
+ * 39.8.11 on Windows exits before Node starts when two argv tokens contain
+ * `://`, and the e2e harness needs three URLs. The fallback exists only in e2e
+ * builds, so released builds take no URL from the environment.
  */
 function argumentOrE2EEnv(arg: string, envVar: string): Argument | null {
   const fromCli = validateArgument(arg)
@@ -411,15 +408,10 @@ const overrideBaseApi = argumentOrE2EEnv(
 )
 const e2eAuthBase = argumentOrE2EEnv("--gdl_e2e_auth_base", "GDL_E2E_AUTH_BASE")
 const e2eEntitlementKey = validateArgument("--gdl_e2e_entitlement_key")
-// Gated at the build, not merely parsed and ignored. Unlike the two flags
-// above — which are forwarded to the core and are inert unless it was built
-// with the `e2e` cargo feature — this one is consumed by this process and
-// hands electron-updater a new feed URL. In a shipped build that is an
-// update-channel redirect available to anyone who can influence the
-// launcher's command line (an edited shortcut or .desktop file), and on
-// Linux the integrity check is the sha512 from that same feed, so it does
-// not help. `__E2E_BUILD__` is false in every released artifact, and the
-// argument is not even read there.
+// Read only in e2e builds. Unlike the flags above, which the core ignores
+// unless built with the `e2e` feature, this one gives electron-updater a new
+// feed URL: in a released build anyone who can edit the launcher's shortcut
+// could redirect updates, and on Linux the checksum comes from that same feed.
 const e2eUpdateFeed = __E2E_BUILD__
   ? argumentOrE2EEnv("--gdl_e2e_update_feed", "GDL_E2E_UPDATE_FEED")
   : null
@@ -470,7 +462,7 @@ export type CoreModule = () => Promise<
         apiToken: string
         kill: () => void
       }
-      // Sanitized startup capture bounded to 1MiB, frozen at the first outcome.
+      // Startup output, sanitized, capped at 1 MiB and kept from the first outcome.
       logs: Log[]
     }
   | {
@@ -526,11 +518,10 @@ const coreExitNotice = createCoreExitNotice({
 
 const loadCoreModule: CoreModule = async () => {
   // Nothing here may await before the spawn below. Called while this module
-  // loads, the core starts before Chromium launches any child process, as in
-  // 2.0.40. Spawned later, it inherits Chromium's IPC sockets (Node passes
-  // every descriptor not marked close-on-exec) and keeps a child's end open:
-  // a GPU process that then exits is never noticed, no fallback starts, and
-  // the window never paints.
+  // loads, the core starts before Chromium launches any child process.
+  // Spawned later, it inherits Chromium's IPC sockets (Node passes every
+  // descriptor not marked close-on-exec) and keeps a child's end open: a GPU
+  // process that then exits is never noticed and the window never paints.
   try {
     assertDatabaseRestoreReadySync(CURRENT_RUNTIME_PATH!)
   } catch (error) {
@@ -590,14 +581,9 @@ const loadCoreModule: CoreModule = async () => {
         }
       })
       coreProcessHandle = coreModule
-      // Exposed for the e2e harness (`e2e-tests/fixtures/electronApp.ts`'s
-      // `relaunchApp`), which runs in a separate OS process from this one and
-      // has no other way to read this process's own module-scope state. It
-      // reads this via Playwright's `ElectronApplication.evaluate`, which
-      // executes directly in this main process, to confirm the core process
-      // it just closed has genuinely exited before relaunching onto the same
-      // database — see that file for why a fixed sleep isn't good enough
-      // here. Harmless outside a test: just an OS pid number on `globalThis`.
+      // For the e2e harness: `relaunchApp` reads it through
+      // `ElectronApplication.evaluate` to wait until the core it closed has
+      // exited before relaunching onto the same database.
       ;(globalThis as Record<string, unknown>).__gdlCoreProcessId =
         coreModule.pid ?? null
       console.log("Core module spawned successfully")
@@ -687,7 +673,7 @@ const loadCoreModule: CoreModule = async () => {
         shutdownInFlight !== undefined || shutdownApproved
       )
       coreOutput.end()
-      // Retain this launcher-owned handle: its observed exit is recovery evidence.
+      // Keep the handle: recovery needs to see this core exit.
       coreOutput.fail(
         `Core module exited unexpectedly with code ${code} before READY`
       )
@@ -726,7 +712,7 @@ let adSizeFallbackTimeout: NodeJS.Timeout | null = null
 
 let isSpawningWindow = false
 
-// Every ingress is queued even while the loading window exists.
+// Every link is queued, also while the loading window is up.
 for (const url of process.argv.filter(isSupportedProtocol))
   protocolQueue.enqueue(url)
 // A restart must not queue those links again once the App has acted on them.
@@ -814,10 +800,8 @@ function spawnWindow(): BrowserWindow {
   // A reload or renderer crash replaces the App, taking its protocol
   // subscription and close-warning acknowledgement with it; the next App
   // gives both again once it mounts. 'did-navigate' fires only when a
-  // main-frame, cross-document navigation commits. Not 'did-start-navigation':
-  // that also fires for every link click will-navigate below cancels, which
-  // the App survives without subscribing again, so every later deep link
-  // would wait in the queue until a restart.
+  // main-frame, cross-document navigation commits; 'did-start-navigation'
+  // also fires for links will-navigate cancels, which keep the App.
   const documentReplaced = () => {
     protocolQueue.revoke(contents)
     lifecycle.warningReceiver(contents, false)
@@ -1053,8 +1037,8 @@ function spawnWindow(): BrowserWindow {
 }
 
 // Handlers
-// Restart shares ordinary shutdown/game-survival when a READY owned core
-// exists; if it does not finish, the user decides (utils/shutdownFlow).
+// A restart stops a ready core like a quit does, games kept running; if that
+// does not finish, the user decides (utils/shutdownFlow).
 ipcMain.handle("relaunch", async () =>
   withRuntimeOperation(async () => {
     console.log("relaunching app...")
@@ -1363,8 +1347,8 @@ ipcMain.handle(
               )
                 recovery = "restart"
               else if (error instanceof ShutdownRefusedError) {
-                // Refused or released before commit: the core never froze,
-                // so the game, servers and downloads keep running.
+                // Refused or released before commit: the core kept taking
+                // work, so the game, servers and downloads keep running.
                 recovery = "none"
                 refused = { blockers: error.blockers }
               }
@@ -1377,9 +1361,9 @@ ipcMain.handle(
         })
         for (const warning of outcome.warnings) console.warn(warning)
         // Whatever stayed in the old folder is named, in the user's language, on every
-        // start from the new one until the user acknowledges it. Main restarts now, as
-        // 2.0.40 did, so a window closed or crashed during the move cannot leave the
-        // launcher on a stopped core.
+        // start from the new one until the user acknowledges it. Main restarts now, so a
+        // window closed or crashed during the move cannot leave the launcher on a
+        // stopped core.
         await recordRuntimeMoveNotice(
           app.getPath("userData"),
           leftInOldFolder(source, newPath, outcome)
@@ -1492,9 +1476,8 @@ ipcMain.handle("getCoreModule", async () => {
 
   return {
     type: cm.type,
-    // Present for every outcome, not only `"error"`: the only record of a
-    // non-fatal status line (`DB_DOWNGRADED` chief among them) once startup
-    // has moved on, since nothing else threads it anywhere observable.
+    // For every outcome, not only `"error"`: the only record of a non-fatal
+    // status line such as `DB_DOWNGRADED` once startup has moved on.
     logs: cm.logs,
     backup: cm.type === "error" ? cm.backup : undefined,
     dbRecovery: cm.type === "error" ? cm.dbRecovery : undefined,
@@ -1530,11 +1513,9 @@ app.whenReady().then(async () => {
     applyPendingEmail()
   }
 
-  // Electron allows exactly one listener per webRequest event per session —
-  // a later registration silently replaces an earlier one — so all header
-  // rewriting for the renderer session lives in this single pair. See
-  // ./utils/headerRewrite.ts for what each listener does and why both guard
-  // against missing headers and always invoke `callback` exactly once.
+  // Electron allows one listener per webRequest event per session (a later
+  // one replaces the earlier), so all header rewriting for the renderer
+  // session lives in this pair (./utils/headerRewrite.ts).
   session.defaultSession.webRequest.onBeforeSendHeaders(handleBeforeSendHeaders)
   session.defaultSession.webRequest.onHeadersReceived(handleHeadersReceived)
 
@@ -1664,11 +1645,10 @@ function startedCore(signal: AbortSignal) {
 }
 /**
  * One attempt to stop the launcher-owned core for `action`. An external
- * development core is left running, as before, except for a reset or restore,
- * which must see the exit. A core that never reported READY is ended for
- * every action: a restart, reset or restore waits to see it exit, a quit or
- * update ends it without holding the user up. One that was never started has
- * nothing to end.
+ * development core is left running, except for a reset or restore, which must
+ * see the exit. A core that never reported READY is ended for every action: a
+ * restart, reset or restore waits to see it exit, a quit or update does not
+ * wait. One that was never started has nothing to end.
  */
 async function stopOwnedCore(
   action: ShutdownAction,
@@ -1701,14 +1681,10 @@ async function stopOwnedCore(
   else if (action !== "quit" && action !== "update")
     await terminateAndObserveCoreExit(owned)
   else
-    // The core never reported READY (it took too long to start, or its
-    // READY line was unusable) and may still be running. Left alone it would
-    // outlive the launcher and the next start would run a second core on the
-    // same data folder. It has nothing to save, so it is asked to stop and
-    // ended shortly after, well inside the time a stop may take before the
-    // prompt comes up: the window is already gone and stays gone. The user
-    // is quitting from an error screen, so a core that cannot be seen to end
-    // does not hold the quit up either.
+    // The core never reported READY and may still be running; left alone it
+    // would outlive the launcher and the next start would run a second core
+    // on the same data folder. It has nothing to save, so it is asked to stop
+    // and ended shortly after, without holding the quit up.
     await forceTerminateCore(owned, 1500, 1000).catch((error) =>
       console.warn("Could not end the core that never became ready", error)
     )
@@ -1796,13 +1772,11 @@ function quitAgain() {
 }
 app.on("window-all-closed", quitUnlessKeptAlive)
 /**
- * The core exited while its Close Window games kept the launcher from
- * quitting once windowless, so it could reopen when they exit. A dead core
- * cannot report that, so a launcher without a window would stay invisible
- * for good: take the quit decision 'window-all-closed' deferred. It quits
- * only when no window is left (a relaunch during the game may have opened
- * one) and no quit, restart or update is already under way. The games keep
- * running, and the next launch starts a fresh core that adopts them.
+ * The core exited while its Close Window games kept the windowless launcher
+ * running so it could reopen when they exit. A dead core cannot report that,
+ * so take the quit 'window-all-closed' deferred: quit when no window is left
+ * and no quit, restart or update is under way. The games keep running, and
+ * the next launch adopts them.
  */
 function quitAfterCoreExit() {
   if (

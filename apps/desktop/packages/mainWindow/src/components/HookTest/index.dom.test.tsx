@@ -133,8 +133,7 @@ it("runs what the box holds now and tells it in one notice, without moving the p
     kind: "PostExit",
     command: "backup.sh --now"
   })
-  // While it runs: a notice, and Stop in place of Test. Nothing else is
-  // added to the page.
+  // While it runs: a notice, and Stop in place of Test. Nothing else is added.
   expect(io.loading).toHaveBeenCalledWith(
     "settings:_trn_hook_test_title_post",
     {
@@ -158,8 +157,7 @@ it("runs what the box holds now and tells it in one notice, without moving the p
     )
   )
   await flush()
-  // The same notice turns into the outcome, and stays while there is
-  // something to read.
+  // The same notice turns into the outcome and stays while there is output.
   const [title, options] = io.success.mock.calls[0]
   expect(title).toBe("settings:_trn_hook_test_title_post")
   expect(options.id).toBe(notice())
@@ -224,8 +222,7 @@ it("lets a test that printed nothing go by itself, and keeps every failure", asy
 })
 
 it("gives each test a notice of its own and puts the last one away", async () => {
-  // A notice reused would keep the last result under the spinner, and stay
-  // behind any notice shown since.
+  // A reused notice would keep the last result under the spinner.
   io.test.mockResolvedValueOnce(
     result({ type: "Failed", value: { code: 1 } }, { stderr: "no\n" })
   )

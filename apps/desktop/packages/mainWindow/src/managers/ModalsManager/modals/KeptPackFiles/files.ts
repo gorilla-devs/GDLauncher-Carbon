@@ -1,6 +1,7 @@
-/** A kept file's name and the folder it is in, both as the modpack spells
- * them ("config/jei/jei-client.ini" is "jei-client.ini" in "config/jei"). A
- * file directly in the game folder has no folder to name. */
+/**
+ * "config/jei/jei-client.ini" is "jei-client.ini" in "config/jei". A file in
+ * the game folder itself has an empty folder.
+ */
 export function splitPath(path: string): { name: string; folder: string } {
   const cut = path.lastIndexOf("/")
   return cut < 0
@@ -8,9 +9,7 @@ export function splitPath(path: string): { name: string; folder: string } {
     : { name: path.slice(cut + 1), folder: path.slice(0, cut) }
 }
 
-/** The files a replacement left the player's, given what the core answered
- * for each one asked: the ones it could not replace, and the ones the player
- * did not ask for. */
+/** Files still the player's: those the core could not replace and those not asked for. */
 export function remaining(
   files: readonly string[],
   results: readonly { path: string; error: string | null }[]

@@ -16,7 +16,7 @@ export interface AccountsStatus {
   key: string
 }
 
-/** What the top bar and the rail both show: the route's tab and the accounts. */
+/** Shared by the top bar and the rail: the route's tab and the accounts. */
 export function useNavState(): {
   isLogin: () => boolean
   selectedValue: () => "settings" | "news" | ""

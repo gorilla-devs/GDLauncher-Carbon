@@ -927,10 +927,8 @@ mod tests {
         );
     }
 
-    /// A `-XX` setting the player's Java does not know, from a typo in the feed
-    /// or a setting only some Java versions have, must not stop every game on
-    /// that Java, so Java is told to skip such settings; it is said once, also
-    /// when the feed says it too.
+    /// Java is told to skip `-XX` settings it does not know, once, also when the feed
+    /// lists that setting itself.
     #[test]
     fn mitigation_args_tell_java_to_skip_settings_it_does_not_know() {
         let mut advisories = feed().advisories;

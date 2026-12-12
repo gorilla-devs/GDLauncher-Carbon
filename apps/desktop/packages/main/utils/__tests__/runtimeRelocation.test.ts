@@ -629,7 +629,7 @@ describe("runtime relocation transaction controls", () => {
     expect(await f.rawMove(null, f.target)).toMatchObject({
       type: "failed",
       recovery: "restart",
-      // Shown exactly as the underlying failure.
+      // Shown as the underlying failure.
       message: "Error: copy interrupted",
       incompleteTarget: false,
       copyRemoved: true
@@ -1117,7 +1117,7 @@ describe("a move refused by the core", () => {
         if (steps.at(-1) !== p.action) steps.push(p.action)
       }
     })
-    // From "scan" on, closing the app no longer ends the move, so the UI
+    // From "scan" on, closing the app does not end the move, so the UI
     // shows its do-not-close warning before the core is asked to stop.
     expect(steps.slice(0, 4)).toEqual([
       "check core",
@@ -1411,7 +1411,7 @@ describe("read-only files in the data folder", () => {
     await fs.chmod(jsa, 0o444)
     return { ...f, jsa, copy: path.join(f.target, relativeJsa) }
   }
-  // Root opens 0444 files for writing anyway, which would hide the bug.
+  // Root opens 0444 files for writing anyway, so the check would pass for it.
   it.skipIf(process.getuid?.() === 0)(
     "moves a read-only file and keeps it read-only at the new location",
     async () => {
@@ -1592,8 +1592,8 @@ describe("unfinished moves are named, not just refused", () => {
       )
     }
   })
-  it("a folder a 2.0.40 user switched into keeps a way out instead of 'Delete it'", async () => {
-    // 2.0.40 left empty markers behind after a crash and let users switch into them.
+  it("a used folder with an empty 2.0.40 marker keeps a way out instead of 'Delete it'", async () => {
+    // An empty marker, as 2.0.40 left after a crash in a folder users could switch into.
     const f = await fixture()
     const marker = path.join(f.target, MIGRATION_MARKER)
     await fs.writeFile(marker, "")
@@ -1676,7 +1676,7 @@ describe("unfinished moves are named, not just refused", () => {
   })
 })
 
-// 2.0.40 let users switch into a folder an interrupted move had marked, and keep using it.
+// A data folder chosen in 2.0.40 may still hold the marker of an interrupted move.
 describe("a data folder in use that still holds an old move's marker", () => {
   for (const [kind, contents] of [
     ["an empty 2.0.40 marker", ""],
@@ -1693,7 +1693,7 @@ describe("a data folder in use that still holds an old move's marker", () => {
       expect(await fs.readFile(path.join(f.target, "save"), "utf8")).toBe(
         "old save"
       )
-      // The published folder holds no marker: neither the stale one nor this move's.
+      // The new folder holds no marker: neither the stale one nor this move's.
       expect(await fs.readdir(f.target)).toEqual(["save"])
       // The stale marker is neither copied nor deleted, and is not named as left behind.
       expect(await fs.readdir(f.source)).toEqual([MIGRATION_MARKER])
@@ -1751,7 +1751,7 @@ describe("a data folder in use that still holds an old move's marker", () => {
   })
 })
 
-// 2.0.40 deleted each original after copying it; a move must free the old drive again.
+// A move deletes each original once its copy is in use, so the old drive is freed.
 describe("a move frees the old folder", () => {
   async function populated() {
     const f = await fixture()
@@ -1948,7 +1948,7 @@ describe("a move frees the old folder", () => {
 })
 
 // The remove phase deletes an original only while it holds its copy's bytes. A new inode
-// number or change time alone is not a change, so these were kept and listed by mistake.
+// number or change time alone is not a change.
 describe("unchanged originals are deleted even when their inode data moves", () => {
   const move = (
     f: Awaited<ReturnType<typeof fixture>>,
@@ -1981,8 +1981,8 @@ describe("unchanged originals are deleted even when their inode data moves", () 
 
   it("a database restored from its snapshot (two names for one file) is moved whole", async () => {
     const f = await fixture()
-    // databaseRestore publishes the staged snapshot as gdl_conf.db with a hard link and
-    // keeps its bundle beside it.
+    // databaseRestore puts the staged snapshot in place as gdl_conf.db with a hard link
+    // and keeps its bundle beside it.
     const bundle = "gdl_conf.restore-originals-1b2c"
     await fs.mkdir(path.join(f.source, bundle))
     await fs.writeFile(
@@ -2134,7 +2134,7 @@ describe("the move's result on the extracted IPC callback", () => {
     expect(await f.rawMove(closedWindow, f.target)).toEqual({
       type: "relaunching"
     })
-    // Main restarts by itself, as 2.0.40 did: nothing waits on a window.
+    // Main restarts by itself: nothing waits on a window.
     expect(f.relaunch).toHaveBeenCalledTimes(1)
     expect(f.dialog.showMessageBox).not.toHaveBeenCalled()
     expect(closedWindow.sender.send).not.toHaveBeenCalled()
@@ -2406,7 +2406,7 @@ function serveVirtual(
   }) as any)
 }
 
-// Folders 2.0.40 accepted as a data folder stay accepted, and a refused one says why.
+// Which folders can be a data folder, and why a refused one is refused.
 describe("data folder destinations", () => {
   const mapped = {
     "Z:\\GDL": "\\\\nas\\share\\GDL",
@@ -3406,7 +3406,7 @@ describe("a switch to a folder already in use", () => {
     )
   })
 
-  it("switches to a folder that holds links, as 2.0.40 did", async () => {
+  it("switches to a folder that holds links", async () => {
     const f = await fixture()
     await fs.writeFile(path.join(f.target, "gdl_conf.db"), "complete")
     await fs.symlink(f.root, path.join(f.target, "shared"))

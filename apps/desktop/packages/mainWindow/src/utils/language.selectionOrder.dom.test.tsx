@@ -31,8 +31,8 @@ vi.mock("./rspcClient", () => ({
       const save = async (patch: any) => {
         const language = patch.language.Set
         control.writes.push(language)
-        // Persistence happens when this synthetic operation commits, before its
-        // response. A gate permits an attempted reverse commit schedule.
+        // The save commits when its gate opens, before its response, so a test
+        // can try to commit saves in reverse order.
         await control.saves.get(language)?.promise
         control.persisted = language
       }

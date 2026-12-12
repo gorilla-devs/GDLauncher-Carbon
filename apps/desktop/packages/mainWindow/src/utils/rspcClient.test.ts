@@ -112,7 +112,7 @@ describe("handleGlobalError", () => {
     expect(toastError.mock.calls[0][0]).toBe("null")
   })
 
-  it("a genuinely unparsable message still toasts the raw text", () => {
+  it("an unparsable message still toasts the raw text", () => {
     handleGlobalError(new Error("not json at all"), "mutation")
     expect(toastError).toHaveBeenCalledWith(
       "not json at all",
@@ -388,7 +388,7 @@ describe("a coded cause with a mutation's own toast", () => {
   })
 
   // The global handler's toasts and dialogs (dispatched as window events),
-  // plus the mutation's own toast, must come to exactly one.
+  // plus the mutation's own toast, must add up to one.
   it.each([
     ["ACCOUNT_BANNED", undefined],
     [

@@ -1,20 +1,14 @@
 /**
- * Picks which Minecraft versions the e2e install suite exercises on a given
- * run: a fixed set of pinned versions (each straddling a real format
- * boundary, confirmed against live Mojang data rather than assumed from the
- * version number — see `helpers/installVerify.ts`'s top comment — 1.6.4 is
- * the newest release whose asset index still sets `"virtual": true` (id
- * literally `legacy`), the actual legacy/virtual-vs-content-addressed asset
- * boundary; 1.7.10 and 1.12.2 sit on the pre-1.13-flattening, LWJGL-2 side;
- * 1.16.5 and 1.20.1 sit on the post-1.13, LWJGL-3 side) plus a seeded random
- * sample of additional releases, so runs are reproducible from a single seed
- * while still covering the wider version surface over time.
+ * Picks the Minecraft versions an install suite run covers: pinned versions on
+ * real format boundaries plus a seeded random sample of other releases, so a
+ * run is reproducible from its seed. 1.6.4 is the newest release whose asset
+ * index is virtual (`legacy`); 1.7.10 and 1.12.2 are pre-1.13 on LWJGL 2;
+ * 1.16.5 and 1.20.1 are post-1.13 on LWJGL 3.
  */
 
 /**
- * The manifest's own newest release is resolved at pick time (see
- * `pickMatrix`) and added on top of this list — never hardcode a "latest"
- * id here, since it goes stale the moment Mojang ships a new version.
+ * `pickMatrix` adds the manifest's newest release on top of this list, so no
+ * "latest" id belongs here.
  */
 export const PINNED_VERSIONS: readonly string[] = [
   "1.6.4",
@@ -35,11 +29,8 @@ export interface MatrixEntry {
 }
 
 /**
- * Deterministic PRNG (mulberry32). Given the same seed it produces the same
- * sequence of floats in [0, 1) on every platform, which is what makes
- * `pickMatrix` reproducible. Exported so any other seeded draw in the e2e
- * suite (e.g. `helpers/instances.ts`'s `pickSeededOption`) reuses this
- * implementation instead of a second, divergent PRNG.
+ * Seeded PRNG (mulberry32): the same seed gives the same floats in [0, 1) on
+ * every platform. Every seeded draw in the e2e suite uses it.
  */
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0

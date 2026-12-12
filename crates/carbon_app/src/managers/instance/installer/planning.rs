@@ -1,4 +1,5 @@
-//! Resolve exact constraints to a stable reachable graph before artifact IO.
+//! Resolves an addon and its dependencies to a stable set of versions before
+//! anything is downloaded.
 use super::dependency::{ConflictingPin, DependencyGap, ReplacedPin, SkippedDependency};
 use super::*;
 use crate::domain::vtask::DependencyPlatform;
@@ -36,14 +37,12 @@ fn named(key: &str) -> (DependencyPlatform, String) {
 }
 
 /// `replacing`: the root replaces an installed version of itself (an update).
-/// A dependency the instance only has disabled counts as present either way
-/// and stays disabled. A fresh install names it in a warning; an update says
-/// nothing, since it only adds dependencies that are missing entirely.
+/// A dependency the instance only has disabled counts as present and stays
+/// disabled; a fresh install warns about it, an update does not.
 ///
-/// Two dependants may pin different versions of one missing dependency. Only
-/// one copy can be installed, so the newest pinned version is, for both, and
-/// the user is told (the root's own version always stays what the user
-/// picked). Server installs do the same.
+/// When dependants pin different versions of one missing dependency, the
+/// newest is installed for all and the user is told. The root keeps the
+/// version the user picked.
 pub(super) async fn resolve(
     root: SharedResource,
     app: &Arc<AppInner>,
@@ -230,10 +229,8 @@ pub(super) async fn resolve(
                 .iter()
                 .all(|(key, identity)| identities.get(key) == Some(identity));
         if satisfies && next == hints {
-            // A provisional choice may have used a graph hint to avoid treating
-            // the explicitly replaced root as an installed dependency. Before
-            // accepting the closure, check every other final choice against
-            // installed dependants; a hint grants no replacement authority.
+            // A hint only kept the replaced root from counting as installed.
+            // Check every other final choice against installed dependants.
             for (key, resource) in &selected {
                 if key != &root_key {
                     validate_required_resource(&**resource.lock().await, app, instance_id).await?;
@@ -281,8 +278,8 @@ pub(super) async fn resolve(
                 conflicting,
             });
         }
-        // Discard all resources/edges from the old provisional pass. Exact
-        // requirements belonging only to now-unreachable metadata disappear.
+        // Start the next pass from scratch, so requirements of versions no
+        // longer chosen drop out.
         let signature = format!(
             "{:?}:{:?}",
             identities.iter().collect::<BTreeMap<_, _>>(),

@@ -9,10 +9,9 @@ import type { useAddonTableState } from "../hooks"
 interface AddonsPageLayoutProps<T extends AddonTableItem> {
   isLoading: boolean
   filteredAddons: Accessor<T[]>
-  /** Whether any add-on is listed before the search and filters. */
+  /** Any add-on listed before search and filters apply. */
   anyAddons: Accessor<boolean>
-  // Apart from `filterProps`: each read of those builds them again, with
-  // the tab's extra actions.
+  // Separate from `filterProps`, which are rebuilt with the tab's actions on each read.
   searchQuery: Accessor<string>
   onClearSearch: () => void
   filterProps: AddonFiltersProps

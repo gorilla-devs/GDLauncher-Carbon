@@ -1,38 +1,8 @@
 /**
- * Leftover process records from an earlier session never keep the launcher
- * from closing.
- *
- * Two records a crash or a reused PID leaves behind used to make the core
- * refuse every quit, restart and update install with "Shutdown incomplete":
- *
- * - an empty `.gdl_instance.pid`, as a power loss right after a launch
- *   leaves it (the marker is not written atomically);
- * - a `__gdl_runtime_writers` record whose PID now belongs to some other,
- *   non-Java process that is still running.
- *
- * Both are seeded before the first launch. Closing the window must then exit
- * with code 0 within the normal quit time, stop the core and leave the
- * unrelated process alone. The empty marker stays where it is: it only keeps
- * a move of the runtime folder from starting. What happens to the reused-PID
- * record depends on the platform, exactly as the core's own
- * `an_update_install_commits_despite_leftover_process_records` asserts:
- * Windows and macOS report a creation time that never moves, so a different
- * start time proves the PID was reused and the startup check removes the
- * record (`recorded_identity_status` in managers/runtime_lifecycle.rs). Linux
- * derives the start time from the wall clock, which a clock step can move,
- * so there the record is kept as unconfirmed.
- *
- * Not covered here: the update install. It runs the same core handshake
- * under purpose "update" (`prepareOwnedShutdown("update")` in main/index.ts)
- * before electron-updater installs, but the e2e update feed only ever
- * reports "no update", so this spec cannot reach an install. Its pieces are
- * tested on their own: updaterController.test.ts (install sends an "update"
- * shutdown and installs only after the core exited) and the core's
- * api/runtime.rs an_update_install_commits_despite_leftover_process_records
- * (the same requests commit with these leftover records present).
- *
- * Own harness: the app quits itself, so the shared fixtures' `app.close()`
- * teardown would wait on an exit that has already happened.
+ * An empty `.gdl_instance.pid` and a writer record whose PID now belongs to
+ * another process never keep the launcher from closing. Linux keeps the
+ * reused-PID record (its creation time comes from the wall clock); Windows and
+ * macOS remove it. Own harness: the app quits itself.
  */
 
 import crypto from "node:crypto"

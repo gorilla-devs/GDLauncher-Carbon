@@ -13,11 +13,9 @@ import { LOCALES, DEFAULT_LOCALE } from "../../../lib/i18n"
 
 export async function getStaticPaths() {
   const posts = await getCollection("docs")
-  // Astro derives a collection slug by running every path segment through
-  // github-slugger, which lowercases it — `pt-BR/x.md` arrives as `pt-br/x`.
-  // Both the directory check and the lookup below therefore match on the
-  // lowercased locale; the locale itself is only used verbatim in the route it
-  // emits.
+  // Astro runs every path segment of a collection slug through
+  // github-slugger, which lowercases it (`pt-BR/x.md` becomes `pt-br/x`), so
+  // the checks below match on the lowercased locale.
   const localeDirs = new Set(LOCALES.map((loc) => loc.toLowerCase()))
 
   // Map of slug → entry, used for both English (slug) and locale lookup

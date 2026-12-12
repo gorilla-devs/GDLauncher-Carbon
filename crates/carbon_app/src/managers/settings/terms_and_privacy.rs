@@ -214,8 +214,8 @@ mod startup_check_tests {
         asked.assert_async().await;
     }
 
-    /// What a start without a network looks like. With the shared client's
-    /// retries this took 3.5 seconds of backoff on every such start.
+    /// A start without a network: the check answers at once, with no retry
+    /// backoff.
     #[tokio::test]
     async fn a_refused_connection_is_not_tried_again() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -261,7 +261,7 @@ mod startup_check_tests {
     }
 
     /// The loading screen stays for all of this on a network that drops
-    /// packets; it was 90 seconds.
+    /// packets, so it must stay short.
     #[test]
     fn a_start_waits_three_seconds_for_the_terms_at_most() {
         assert!(STARTUP_CONSENT_CHECK_BUDGET <= Duration::from_secs(3));

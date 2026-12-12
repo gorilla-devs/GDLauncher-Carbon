@@ -387,8 +387,8 @@ describe("the record of an interrupted restore", () => {
     let calls = 0
     const files = {
       ...fs,
-      // Fails the publication, then the put back of one original, so the
-      // intent stays.
+      // Fails the final rename, then putting back one original, so the
+      // restore record stays.
       rename: async (from: string, to: string) => {
         if (path.basename(from) === "gdl_conf.db-shm" && calls++ > 0)
           throw Object.assign(Error("drive gone"), { code: "EIO" })

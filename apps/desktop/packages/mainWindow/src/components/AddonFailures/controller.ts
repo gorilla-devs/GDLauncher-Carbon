@@ -1,7 +1,6 @@
 import type { FETask, FETaskOutcome } from "@gd/core_module/bindings"
 
-// The core keeps a failure until the player is done with it: its notice or
-// its details dialog closed, or a retry.
+// The core keeps a failure until its notice or details dialog closes, or a retry.
 export function retainedAddonFailures(tasks: readonly FETask[]): FETask[] {
   return tasks.filter(
     (task) =>
@@ -28,8 +27,10 @@ export async function acknowledgeCapturedFailure(
   await dismiss(taskId)
 }
 
-/** Retry is explicit acknowledgement of the captured failed attempt, before
- * another attempt is accepted. Read/dismiss failures do not start a retry. */
+/**
+ * Retry acknowledges the failed attempt before a new one starts. Failed reads
+ * or dismissals do not start a retry.
+ */
 export async function retryCapturedAddonFailure(
   taskId: number | null,
   read: (id: number) => Promise<FETaskOutcome>,

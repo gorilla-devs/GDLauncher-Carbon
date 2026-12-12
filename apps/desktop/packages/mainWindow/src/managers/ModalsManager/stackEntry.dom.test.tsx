@@ -66,10 +66,8 @@ vi.mock("./modals/InsufficientMemory", () => ({
 }))
 
 let dispose: (() => void) | undefined
-// The manager loads the modal with `lazy(() => import(...))`. Loading it here,
-// under the hook timeout, keeps the first test's short `vi.waitFor` from
-// racing a cold transform of the whole modal module graph when the suite
-// runs alongside the other projects.
+// The manager lazy-loads the modal; loading it here under the hook timeout
+// keeps the first `vi.waitFor` from racing a cold transform.
 beforeAll(async () => {
   await import("./modals/WhyAreAdsNeeded")
 })
@@ -84,8 +82,7 @@ beforeEach(() => {
 afterEach(async () => {
   dispose?.()
   dispose = undefined
-  // Let the actual manager's bounded overlay transitions settle before
-  // discarding this synthetic DOM; no native timers or listeners are used.
+  // Let the manager's overlay transitions finish before clearing the DOM.
   await new Promise((resolve) => setTimeout(resolve, 110))
   document.body.textContent = ""
   vi.clearAllMocks()

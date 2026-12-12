@@ -387,8 +387,7 @@ mod test {
         }
     }
 
-    /// A distributed packwiz zip used to scan as importable and then fail on
-    /// Import; now the row warns up front and the import goes through.
+    /// A distributed packwiz zip shows a warning on its row and imports.
     #[tokio::test]
     async fn zip_with_launcher_variable_commands_warns_at_scan_time() {
         let tmp = tempfile::tempdir().unwrap();

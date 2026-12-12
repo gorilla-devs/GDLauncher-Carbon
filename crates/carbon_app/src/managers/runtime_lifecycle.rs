@@ -1,8 +1,7 @@
-//! Relocation admission owns external writers independently of UI/map state.
-//! Lock order: briefly acquire lifecycle mutex before instance/server operation gates;
-//! never hold it across awaits. Abandoned external ownership remains a relocation
-//! blocker. Quit, restart and update wait only for this core's own work: records
-//! from an earlier session, readable or not, never keep the launcher from closing.
+//! Tracks the work and child processes that write to the data folder, so a move of the
+//! folder, a quit, a restart or an update knows what to wait for. Lock order: take the
+//! lifecycle mutex briefly before instance or server gates, never across an await. Processes
+//! from an earlier session block a folder move, but never a quit, restart or update.
 use super::orphan_pid::{self, IdentityStatus, ProcessRecord};
 use anyhow::{Context, Result, bail};
 use std::{
@@ -12,19 +11,16 @@ use std::{
 };
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
-/// How long shutdown waits for in-flight operations other than server runs,
-/// concurrently with the server drain. The drain itself has no limit: a
-/// local server is given as long as it takes to save and exit, never killed
-/// on a timer. Handing running games over afterwards adds up to
-/// [`FOLLOWER_SETTLE_BUDGET`]. Electron polls each attempt for 60 s, shows
-/// the user what it waits for after 3 s, and keeps waiting or ends the core
-/// as the user chooses.
+/// How long shutdown waits for in-flight operations other than server runs, alongside the
+/// server drain. The drain has no limit: a local server is given as long as it needs to save
+/// and exit, never killed on a timer. Handing running games over adds up to
+/// [`FOLLOWER_SETTLE_BUDGET`]. Electron polls each attempt for 60 s, tells the user what it
+/// waits for after 3 s, and keeps waiting or ends the core as the user chooses.
 const OPERATION_SETTLE_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
-/// How long shutdown waits for the session workers of running games, and for
-/// the watcher of games from an earlier session, once they are cancelled.
-/// They only stop reading logs, bank playtime and hand the game over, which
-/// takes about the 2 s log grace. It runs after the drain, so a quit that
-/// cannot finish never stops tracking a running game.
+/// How long shutdown waits for the session workers of running games, and for the watcher of
+/// games from an earlier session, once they are cancelled. They only stop reading logs, bank
+/// playtime and hand the game over (about the 2 s log grace). It runs after the drain, so a
+/// quit that cannot finish never stops tracking a running game.
 const FOLLOWER_SETTLE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 /// How many cancelled or replaced shutdown request ids are remembered.
 const RETIRED_SHUTDOWNS_KEPT: usize = 32;
@@ -121,14 +117,12 @@ struct State {
     /// running beside a spawn skips them: they belong to this core's own
     /// activities, not to an earlier session.
     own_records: std::collections::HashSet<PathBuf>,
-    /// Relocation ids the launcher cancelled or the core refused. The
-    /// launcher never reuses either, so a prepare-relocation for one of them
-    /// that the core only gets to now (its sender gave up waiting and asked
-    /// again) must not grant a lease that nobody owns.
+    /// Relocation ids the launcher cancelled or the core refused. The launcher never reuses
+    /// either, so a late prepare-relocation for one of them (its sender gave up and asked again)
+    /// must not grant a lease nobody holds.
     cancelled_relocations: std::collections::VecDeque<String>,
-    /// Shutdown request ids the launcher cancelled, or that a later request
-    /// replaced. A prepare-shutdown for one of them that the core only gets
-    /// to now must not freeze the core again for a request nobody owns.
+    /// Shutdown request ids the launcher cancelled, or that a later request replaced. A late
+    /// prepare-shutdown for one of them must not freeze the core again.
     retired_shutdowns: std::collections::VecDeque<String>,
     /// Tests shorten [`OPERATION_SETTLE_BUDGET`] with this.
     #[cfg(test)]
@@ -168,10 +162,9 @@ impl State {
         }
         stops
     }
-    /// Tells the launcher, on stdout, what a quit would stop whenever that
-    /// changed, so it can ask before closing. Called under the state lock by
-    /// everything that changes an activity's policy or phase or removes one,
-    /// which also keeps the rows in order.
+    /// Tells the launcher on stdout what a quit would stop whenever that changes, so it can ask
+    /// before closing. Called under the state lock by everything that changes an activity's
+    /// policy or phase or removes one, which also keeps the rows in order.
     fn publish_stops(&mut self) {
         let stops = self.shutdown_stops();
         if stops == self.published_stops {
@@ -191,8 +184,8 @@ impl State {
         #[cfg(test)]
         self.stops_rows.push(row);
     }
-    /// Every writer and every unverified state that keeps the runtime folder
-    /// from being moved, in admission order. Empty means the move may start.
+    /// Every writer and every unverified state that keeps the runtime folder from being moved,
+    /// in the order they started. Empty means the move may start.
     fn relocation_blockers(&self) -> Vec<RuntimeBlocker> {
         use RuntimeBlockerKind as Kind;
         let mut blockers = vec![];
@@ -384,12 +377,10 @@ impl ActivityEntry {
     }
 }
 
-/// One thing that keeps the runtime folder from being moved, or a quit,
-/// restart or update from finishing, in a form the launcher can show: a kind
-/// it translates and a name. For running work the name is the internal
-/// owner, kept for logs; for earlier-session processes it is the folder or
-/// record they belong to, and for a failed startup check or server drain
-/// its error.
+/// One thing that keeps the runtime folder from being moved, or a quit, restart or update
+/// from finishing, in a form the launcher can show: a kind it translates and a name. For
+/// running work the name is the internal owner, kept for logs; for earlier-session processes
+/// it is the folder or record they belong to; for a failed startup check or drain, its error.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeBlocker {
@@ -537,8 +528,8 @@ enum Settlement {
     Complete,
     Unknown,
 }
-/// Relocation is not a shutdown purpose: it goes through the refuse-first
-/// `begin_relocation` lease, which never freezes, cancels or drains anything.
+/// Relocation is not a shutdown purpose: it goes through the `begin_relocation` lease, which
+/// refuses rather than freeze, cancel or drain anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ShutdownPurpose {
@@ -622,8 +613,8 @@ pub struct RuntimeActivity {
     owns_child: bool,
 }
 impl RuntimeActivity {
-    /// Final no-await spawn authorization shares the freeze mutex. The caller
-    /// persists intent first; failed authorization must explicitly finish it.
+    /// Spawns a child under the state lock, so it cannot race a freeze. The caller writes the
+    /// child record first, and must finish the activity itself when this fails.
     pub fn spawn<T>(
         &mut self,
         policy: ActivityPolicy,
@@ -661,8 +652,8 @@ impl RuntimeActivity {
             .activities
             .get_mut(&self.id)
             .context("Preparation ownership disappeared")?;
-        // The game may survive ordinary shutdown. Its enclosing worker still
-        // owns readers, playtime and publication and must acknowledge settlement.
+        // The game may outlive a normal shutdown. This worker still reads its logs and banks its
+        // playtime, and must report when it is done.
         own.policy = ActivityPolicy::CoreWork;
         own.phase = ActivityPhase::Running;
         own.follows = Some(child.id);
@@ -692,8 +683,8 @@ impl RuntimeActivity {
         }
         state.publish_stops();
     }
-    /// Detachment preserves Game/Running and durable recovery evidence. It is
-    /// neither child exit nor permission to run exit-only cleanup.
+    /// Leaves a game running past this core: it stays Game/Running with its record on disk.
+    /// This is not the child exiting, so cleanup that runs on exit does not run.
     pub fn detach_surviving_game(mut self) -> Result<()> {
         let state = self.lifecycle.state.lock().unwrap();
         let entry = state
@@ -719,13 +710,13 @@ impl RuntimeActivity {
         }
         state.publish_stops();
     }
-    /// Call immediately before spawning an external writer. Drop/cancellation is
-    /// no longer completion. Only observed exit (or a proven spawn failure) clears it.
+    /// Call right before spawning an external writer. From then on, dropping or cancelling the
+    /// activity does not complete it; only an observed exit (or a spawn that failed) does.
     pub fn external(&mut self) {
         self.retain_on_drop = true;
     }
-    /// All external writers retain a durable relocation record. Persist intent
-    /// before spawn so a core crash cannot turn an orphan into apparent quiescence.
+    /// Writes a child record before the spawn, so a core crash cannot make a still-running
+    /// orphan look like nothing is running.
     pub fn external_child(&mut self) -> std::result::Result<(), ChildBookkeepingFailed> {
         let lifecycle = self.lifecycle.clone();
         if let Some(root) = &lifecycle.child_records {
@@ -739,9 +730,8 @@ impl RuntimeActivity {
     fn persist_intent(&mut self, root: &Path) -> Result<()> {
         let new_folder = create_records_folder(root)?;
         let record = root.join(format!("{}.json", uuid::Uuid::new_v4()));
-        // Claimed before the file exists, so the startup reconcile that
-        // runs beside the startup Java scan never reads this still-empty
-        // intent as a record from an earlier session.
+        // Claimed before the file exists, so the startup reconcile that runs beside the startup
+        // Java scan never reads this still-empty record as one from an earlier session.
         self.lifecycle
             .state
             .lock()
@@ -765,7 +755,7 @@ impl RuntimeActivity {
             }
         };
         self.record = Some(record);
-        // The empty record is explicitly Unknown, never completion.
+        // An empty record reads as Unknown, never as finished.
         sync_new_record(&file, root, new_folder)
     }
     /// Writes a started child's identity into its record. Private: a game or
@@ -792,15 +782,13 @@ impl RuntimeActivity {
         if let (Some(record), Some(identity)) = (&self.record, identity) {
             persist_child_record(record, identity)?;
         }
-        // No identity leaves the pre-spawn empty intent Unknown.
+        // Without an identity the empty record stays, and reads as Unknown.
         Ok(())
     }
-    /// [`Self::record_child_pid`] for a game or server that has started.
-    /// A record that cannot be written leaves the empty intent on disk, which
-    /// a later start reads as Unknown, as when no identity can be captured.
-    /// The program runs on and stays supervised through its live handle and
-    /// the identity kept in memory: failing the start here would drop a
-    /// running game or server untracked, free to be started a second time.
+    /// [`Self::record_child_pid`] for a game or server that has started. A record that cannot be
+    /// written leaves the empty one on disk, which a later start reads as Unknown. The program
+    /// stays supervised through its handle and the identity kept in memory; failing the start
+    /// here would leave a running game or server untracked and free to start twice.
     pub fn record_spawned_child(&self, pid: Option<u32>) {
         if let Err(error) = self.record_child_pid(pid) {
             // Through anyhow, so the line names the cause (disk full, access
@@ -817,13 +805,10 @@ impl RuntimeActivity {
     pub fn finish(mut self) {
         self.retain_on_drop = false;
     }
-    /// Settles this activity once the worker that owned it panicked and
-    /// unwound. If it never started a child process, or got ready to, the
-    /// unwinding dropped everything it was doing, so it completes like a
-    /// worker that returned an error: one panic must not leave an
-    /// unconfirmed task that holds up every quit and refuses data folder
-    /// moves until GDLauncher restarts. One that did start a child, or was
-    /// already unconfirmed, stays unconfirmed: that process may still run.
+    /// Settles this activity after the worker that owned it panicked. Without a child started
+    /// (or about to be), it completes like a worker that returned an error, so one panic does not
+    /// hold up every quit and folder move until a restart. With one, or when already unconfirmed,
+    /// it stays unconfirmed: that process may still run.
     fn settle_after_panic(self) {
         let (owner, unknown) = {
             let state = self.lifecycle.state.lock().unwrap();
@@ -878,9 +863,8 @@ impl Drop for RuntimeActivity {
 }
 
 fn relocation_process_absent(observed_start: Option<u64>, _recorded_start: u64) -> bool {
-    // Epoch start times may change after a wall-clock correction.
-    // This is the absence probe only: a present PID is never absence proof.
-    // Whether a present PID was reused is `classify_observed`'s decision.
+    // Epoch start times can change after a clock correction, so this only answers absence: a
+    // present pid is never proof. Whether a present pid was reused is `classify_observed`'s call.
     observed_start.is_none()
 }
 
@@ -890,7 +874,7 @@ fn confirmed_absent(pid: u32, observed_start: Option<u64>, recorded_start: u64) 
     }
     #[cfg(target_os = "linux")]
     {
-        // A partial/permission-limited sysinfo refresh must not free a live owner.
+        // A partial or permission-limited sysinfo refresh must not count a live process as gone.
         if std::fs::metadata("/proc/self").is_err() {
             return false;
         }
@@ -949,7 +933,7 @@ pub(crate) fn recorded_process_confirmed_absent(pid: u32, start: u64) -> bool {
     )
 }
 
-/// Versioned durable records cannot accidentally decode as old epoch tuples.
+/// A versioned child record, so it never decodes as an older record shape.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChildRecord {
@@ -996,21 +980,12 @@ fn create_records_folder(root: &Path) -> Result<bool> {
     std::fs::create_dir_all(root)?;
     Ok(new_folder)
 }
-/// Syncs a record just created in `root`: the file, the folder's entry for
-/// it, and the folder's own entry in the data folder when it is new.
-///
-/// Plain syncs: these records name programs that may outlive the launcher,
-/// never the computer. A power cut ends every program they could name, so
-/// F_FULLFSYNC's drive-cache flush on Apple platforms would buy nothing and
-/// cost every Java check, hook and launch a full flush. Windows and Linux
-/// have no lighter flush (see [`crate::util::durable`]), so there a record
-/// still gets a full flush of its file, twice per child (the empty record,
-/// then the identity), as before. That flush is also what lets a record
-/// written just before the computer stopped be read and cleared at the next
-/// start, rather than kept as unreadable, which holds up moving the data
-/// folder until it is deleted.
-/// A volume that does not sync folders (a VirtualBox shared folder, some
-/// network mounts) leaves the entries to the system.
+/// Syncs a record just created in `root`: the file, the folder's entry for it, and the
+/// folder's own entry when it is new. Plain syncs: these records name programs that cannot
+/// outlive the computer, so a drive-cache flush (F_FULLFSYNC on Apple platforms) buys
+/// nothing. Windows and Linux have no lighter flush (see [`crate::util::durable`]). A volume
+/// that does not sync folders (a VirtualBox shared folder, some network mounts) is left to
+/// the system.
 fn sync_new_record(file: &std::fs::File, root: &Path, new_folder: bool) -> Result<()> {
     use crate::util::durable;
     durable::sync_file_plain(file)?;
@@ -1022,15 +997,11 @@ fn sync_new_record(file: &std::fs::File, root: &Path, new_folder: bool) -> Resul
     }
     Ok(())
 }
-/// What a process record from an earlier session names right now.
-///
-/// `GoneOrReused` means the process ended, or its PID belongs to another
-/// process: one that is not Java when `require_java` (game and server
-/// markers), one with a different boot/ticks identity on Linux, or one with
-/// a different creation time on Windows and macOS. `Same` and `Unknown`
-/// keep the record. On Linux a legacy record without boot/ticks identity
-/// whose epoch start differs from a live Java process stays `Unknown`: a
-/// wall-clock step moves that epoch.
+/// What a process record from an earlier session names now. `GoneOrReused` means the process
+/// ended or its pid belongs to another process (not Java when `require_java`, another Linux
+/// boot/ticks identity, or another creation time on Windows and macOS). `Same` and `Unknown`
+/// keep the record. On Linux a record without boot/ticks whose start time differs stays
+/// `Unknown`, since a clock step moves it.
 pub(crate) fn recorded_identity_status(
     record: ProcessRecord,
     require_java: bool,
@@ -1098,11 +1069,10 @@ impl RuntimeLifecycle {
             process_observer: Arc::new(RealProcessAbsenceObserver),
         }
     }
-    /// Adopts the durable child records an earlier session left behind and
-    /// removes those whose process is confirmed gone. Each record is handled
-    /// on its own: one that cannot be read, decoded, verified or removed is
-    /// left in place and listed as unresolved, which blocks only relocation.
-    /// Only a failure to list the folder itself is an error.
+    /// Adopts the child records an earlier session left and removes those whose process is
+    /// confirmed gone. A record that cannot be read, decoded, verified or removed stays in place
+    /// and is listed as unresolved, which blocks only a folder move. Only a failure to list the
+    /// folder itself is an error.
     pub async fn reconcile_children(&self) -> Result<()> {
         let Some(root) = &self.child_records else {
             return Ok(());
@@ -1192,14 +1162,11 @@ impl RuntimeLifecycle {
     pub(crate) fn marker_status(&self, record: ProcessRecord) -> IdentityStatus {
         self.process_observer.status(record, true)
     }
-    /// Forgets a server marker the user resolved from the launcher: its
-    /// process was stopped, or the user cleared a marker that could not be
-    /// verified. The caller has already removed the marker file. This drops
-    /// it from the unreadable list, drops the process it named (`record`,
-    /// when it could be read) from the adopted processes, and removes the
-    /// copy `reconcile_root` kept of it, so a move of the runtime folder no
-    /// longer waits on it and the next start does not adopt it again. A
-    /// copy that cannot be removed stays listed and keeps refusing a move.
+    /// Forgets a server marker the user resolved from the launcher (the process was stopped, or
+    /// an unverifiable marker cleared). The caller already removed the file. This drops it from
+    /// the unreadable list, drops its process (`record`) from the adopted ones and removes the
+    /// copy `reconcile_root` kept, so a folder move stops waiting on it and the next start does
+    /// not adopt it again. A copy that cannot be removed stays listed.
     pub(crate) fn release_marker(&self, marker: &Path, record: Option<ProcessRecord>) {
         let released: Vec<ProcessRecord> = {
             let mut state = self.state.lock().unwrap();
@@ -1265,11 +1232,9 @@ impl RuntimeLifecycle {
             }
         }
     }
-    /// Keeps a record or marker that cannot be read, decoded, verified or
-    /// removed exactly where it is, and lists it so a move of the runtime
-    /// folder is refused until `refresh_adopted` finds it resolved. It never
-    /// blocks quit, restart or update: those leave earlier-session processes
-    /// alone anyway. `path` is always that file, never the folder holding it.
+    /// Keeps a record or marker that cannot be read, decoded, verified or removed where it is,
+    /// and lists it so a folder move is refused until `refresh_adopted` finds it resolved. It
+    /// never blocks a quit, restart or update. `path` is always that file, never its folder.
     fn unresolved_evidence(&self, path: PathBuf, error: anyhow::Error) {
         tracing::warn!(
             "Cannot verify the process record {}: {error:#}. It is kept and only blocks moving the runtime folder until it is deleted",
@@ -1322,8 +1287,8 @@ impl RuntimeLifecycle {
         drop(state);
         Ok(activity)
     }
-    /// Whole-operation producer ownership. Dropping a producer,
-    /// including before spawn, retains Unknown; only explicit finish settles it.
+    /// [`Self::admit`] for a whole operation. Dropping it, even before a spawn, leaves it
+    /// Unknown; only an explicit finish settles it.
     pub fn admit_owned(
         self: &Arc<Self>,
         owner: impl Into<String>,
@@ -1351,13 +1316,10 @@ impl RuntimeLifecycle {
             }
         }
     }
-    /// Refuse-first relocation lease. It checks every writer before it changes
-    /// anything, so a refusal leaves games, servers, downloads and admission
-    /// exactly as they were. The same request id re-joins its own lease, also
-    /// after commit, so a retry after a lost ACK or a slow exit finishes it.
-    /// A refused id is retired like a cancelled one: the launcher drops it on
-    /// a refusal, so an earlier duplicate of it that the core only gets to
-    /// later cannot take a lease once the blockers are gone.
+    /// Takes the relocation lease after checking every writer first, so a refusal leaves games,
+    /// servers, downloads and new work as they were. The same request id joins its own lease
+    /// again, also after commit, so a retry after a lost reply or a slow exit finishes it. A
+    /// refused id is retired like a cancelled one, so a late duplicate cannot take a lease later.
     pub fn begin_relocation(&self, request: &str) -> std::result::Result<(), RelocationRefused> {
         let mut state = self.state.lock().unwrap();
         if state
@@ -1367,8 +1329,8 @@ impl RuntimeLifecycle {
         {
             return Ok(());
         }
-        // A cancelled id never gets a lease, so a request that reaches the
-        // core only after its sender cancelled it cannot freeze admission.
+        // A cancelled id never gets a lease, so a request that arrives after its sender cancelled
+        // it cannot freeze new work.
         if state.cancelled_relocations.iter().any(|id| id == request) {
             return Err(RelocationRefused {
                 blockers: vec![],
@@ -1405,25 +1367,10 @@ impl RuntimeLifecycle {
         }
         state.relocation_blockers()
     }
-    /// Starts a quit, restart or update. It never waits on the startup check
-    /// or on records from an earlier session: quitting leaves those processes
-    /// exactly as they are, so a check that is still running, has failed or
-    /// found a record it cannot read keeps only a move of the runtime folder
-    /// from starting (`begin_relocation`).
-    ///
-    /// Freezes admission and cancels this core's work, except running games,
-    /// their session workers and the watcher of games from an earlier
-    /// session: those are cancelled only once everything else has settled
-    /// (`release_followers_or_settle`), so an attempt that ends unresolved or is
-    /// cancelled never stops tracking a running game. Pre-launch and
-    /// post-exit hooks are not cancelled at all: they run to their end (or
-    /// their own timeout) and are named as hooks until then.
-    ///
-    /// The same request re-joins its own attempt, and retries it once it is
-    /// unresolved. A new request of either purpose takes the place of an
-    /// unresolved one, whose id is then retired; one that is still draining,
-    /// ready or committed is never replaced. Returns whether a drain has to
-    /// run.
+    /// Starts a quit, restart or update: freezes new work and cancels this core's work. Running
+    /// games and their watchers are released last (`release_followers_or_settle`); launch hooks
+    /// run to their end. A new request replaces only an unresolved one. Returns whether a drain
+    /// has to run.
     pub fn begin_shutdown(&self, request: &str, purpose: ShutdownPurpose) -> Result<bool> {
         let mut state = self.state.lock().unwrap();
         if request.is_empty() {
@@ -1454,8 +1401,8 @@ impl RuntimeLifecycle {
             let replaced = status.request_id.clone();
             state.retire_shutdown(&replaced);
         }
-        // A relocation lease never pins quit, restart or update: it was only
-        // granted with nothing running, and admission has stayed frozen since.
+        // A relocation lease never holds up a quit, restart or update: it was only granted with
+        // nothing running, and new work has stayed frozen since.
         state.shutdown = Some(ShutdownStatus {
             request_id: request.into(),
             purpose,
@@ -1485,10 +1432,9 @@ impl RuntimeLifecycle {
             let owned = self.clone();
             let request = request.to_owned();
             tokio::spawn(async move {
-                // Only the drain's own outcome is passed on. The operation wait
-                // is a bounded grace period; settle_shutdown re-checks every
-                // live activity under the mutex afterwards, so anything still
-                // running or Unknown is still named.
+                // Only the drain's own result is passed on. The operation wait is a bounded grace;
+                // settle_shutdown checks every activity under the mutex afterwards, so anything still
+                // running or Unknown is named.
                 let (server, ()) = tokio::join!(tokio::spawn(drain), owned.wait_for_operations());
                 let result = server.map_err(anyhow::Error::from).and_then(|r| r);
                 // A request cancelled or replaced meanwhile matches nothing.
@@ -1500,15 +1446,10 @@ impl RuntimeLifecycle {
         }
         self.shutdown_status(request, purpose)
     }
-    /// Gives in-flight operations up to [`OPERATION_SETTLE_BUDGET`] to settle
-    /// while the drain runs. Returns early once every watched activity is
-    /// Complete, or as soon as one turns Unknown or loses its sender, since the
-    /// final check will report it anyway. Running games may survive and are not
-    /// watched, and neither are their session workers or the watcher of games
-    /// from an earlier session, which are not cancelled yet. Server runs are
-    /// not watched either: the drain stops, kills and finalizes them within
-    /// its own bound and fails if an exit stays unconfirmed, and a save can
-    /// legitimately take longer than this budget.
+    /// Gives in-flight operations up to [`OPERATION_SETTLE_BUDGET`] to settle while the drain
+    /// runs, returning early once all are Complete or one turns Unknown or loses its sender.
+    /// Running games, their session workers, the watcher of earlier games and server runs are not
+    /// watched: the drain stops servers within its own bound, and a save can take longer.
     async fn wait_for_operations(&self) {
         let (receivers, budget) = {
             let state = self.state.lock().unwrap();
@@ -1530,14 +1471,11 @@ impl RuntimeLifecycle {
         };
         wait_for_settlement(receivers, budget).await;
     }
-    /// Ends the drain of `request`. Once the drain succeeded and nothing but
-    /// running games, their session workers and the watcher of games from an
-    /// earlier session is left of this core's work, it cancels those workers
-    /// and the watcher and returns their settlements: the caller waits for
-    /// them and then settles. Otherwise it settles right away, under the same
-    /// lock as the check, so the attempt ends unresolved with every running
-    /// game still tracked. A request cancelled or replaced meanwhile matches
-    /// nothing and is left alone.
+    /// Ends the drain of `request`. When it succeeded and only running games, their session
+    /// workers and the watcher of earlier games are left, it cancels the workers and the watcher
+    /// and returns their settlements for the caller to wait on. Otherwise it settles at once, so
+    /// the attempt ends unresolved with every running game still tracked. A request cancelled or
+    /// replaced meanwhile matches nothing.
     fn release_followers_or_settle(
         &self,
         request: &str,
@@ -1579,14 +1517,11 @@ impl RuntimeLifecycle {
     pub(crate) fn set_settle_budget(&self, budget: std::time::Duration) {
         self.state.lock().unwrap().settle_budget = Some(budget);
     }
-    /// Lets the launcher go back to normal after a quit, restart or update
-    /// that the user chose not to force: admission opens again, and a drain
-    /// still running for `request` no longer changes anything: it does not
-    /// settle, and it leaves alone every server it had not asked to stop yet
-    /// (also one started after this). Work that was cancelled stays
-    /// cancelled and servers that were asked to stop stay stopped, but
-    /// running games keep being tracked, as their session workers are
-    /// cancelled last. The id is retired either way.
+    /// Lets the launcher go back to normal after a quit, restart or update the user chose not to
+    /// force: new work is allowed again, and a drain still running for `request` changes nothing
+    /// more (it leaves alone every server it had not asked to stop yet). Cancelled work stays
+    /// cancelled and stopped servers stay stopped; running games are still tracked. The id is
+    /// retired either way.
     pub fn cancel_shutdown(&self, request: &str) -> std::result::Result<(), CancelShutdownError> {
         let mut state = self.state.lock().unwrap();
         let result = match &state.shutdown {
@@ -1674,14 +1609,10 @@ impl RuntimeLifecycle {
         }
         Ok(status)
     }
-    /// Final blocker check follows retained operation ACKs and server drain.
-    /// Child absence alone never acknowledges a producer or its entered writes.
-    /// Only this core's own work counts. Processes adopted from an earlier
-    /// session keep running whether the core stays or goes, as games this
-    /// core started do, so they never refuse a quit, restart or update.
-    /// The session workers of running games are named only once nothing
-    /// else is left: until `release_followers_or_settle` cancels them they
-    /// are not in the way, they just still have to settle.
+    /// The final check, after the operations' replies and the server drain. Only this core's own
+    /// work counts: processes from an earlier session keep running whether the core stays or
+    /// goes, so they never refuse a quit, restart or update. The session workers of running games
+    /// are named only once nothing else is left.
     pub fn settle_shutdown(
         &self,
         request: &str,
@@ -1698,13 +1629,9 @@ impl RuntimeLifecycle {
         }
         Ok(Self::settle_locked(&mut state, server_result))
     }
-    /// [`Self::settle_shutdown`] for the draining request in `state`.
-    ///
-    /// A server drain that failed is over: it already asked, waited, killed
-    /// and gave up (an exit it could not confirm, a supervisor that went
-    /// away, a marker it could not retire). Trying the same request again
-    /// only repeats that, so the failure is named as Unconfirmed, which the
-    /// launcher does not wait on, rather than as a server still stopping.
+    /// [`Self::settle_shutdown`] for the draining request in `state`. A failed server drain
+    /// already asked, waited, killed and gave up; trying again only repeats that, so the failure
+    /// is named as Unconfirmed, which the launcher does not wait on.
     fn settle_locked(state: &mut State, server_result: Result<()>) -> ShutdownStatus {
         let (mut blockers, followers) = state.shutdown_blockers();
         if let Err(error) = server_result {
@@ -1746,8 +1673,8 @@ impl RuntimeLifecycle {
         status.phase = ShutdownPhase::Committed;
         Ok(())
     }
-    /// Called only after the existing instance reconciler verifies and publishes
-    /// an adopted game. Recovered generic child records cannot grant this policy.
+    /// Called only after the instance reconciler verified an adopted game and listed it. Child
+    /// records recovered from disk cannot grant this.
     pub(crate) fn adopted_record_published(&self, record: ProcessRecord) {
         let mut state = self.state.lock().unwrap();
         state
@@ -1781,10 +1708,9 @@ impl RuntimeLifecycle {
                 .is_some_and(|(_, committed)| *committed)
     }
 
-    /// Releases an uncommitted lease, which restores admission. A committed
-    /// lease is reported as such so the caller knows the move must go on.
-    /// Either way an uncommitted id is remembered as cancelled, so a
-    /// prepare-relocation with it that arrives later is refused.
+    /// Releases an uncommitted lease, so new work is allowed again. A committed lease is reported
+    /// so the caller knows the move goes on. Either way an uncommitted id is remembered as
+    /// cancelled, so a later prepare-relocation with it is refused.
     pub fn cancel_relocation(
         &self,
         request: &str,
@@ -1819,14 +1745,11 @@ impl RuntimeLifecycle {
             .as_ref()
             .is_some_and(|(_, shutdown)| *shutdown)
     }
-    /// Snapshot process identities outside the admission mutex. Removal only ever
-    /// affects captured identities; a concurrent admission still blocks begin_relocation.
-    /// Each unresolved file is checked again, so Try again moves once the
-    /// user deleted it, once a launch of its instance replaced it and the
-    /// game exited, or once it reads again and names a process that is gone.
-    /// A game or server record whose PID a program other than Java now holds
-    /// is gone. For each record that stays, the program now holding its PID
-    /// is remembered, so a refused move names it next to the PID.
+    /// Checks the adopted processes outside the state lock; new work started meanwhile still
+    /// blocks `begin_relocation`. Each unresolved file is checked again, so Try again moves on once
+    /// the user deleted it or it names a process that is gone. A game or server record whose pid
+    /// a program other than Java holds is gone. For each record that stays, the program holding
+    /// its pid is remembered so a refused move can name it.
     pub fn refresh_adopted(&self) {
         let (captured, unresolved): (Vec<_>, Vec<_>) = {
             let state = self.state.lock().unwrap();
@@ -1872,11 +1795,9 @@ impl RuntimeLifecycle {
             state.unresolved.remove(&path);
         }
     }
-    /// Whether an unresolved file no longer stands for a process that may
-    /// still run. It changes nothing on disk: the next start's check still
-    /// removes what is stale. A file that now reads as a process which may
-    /// be running stays listed; it can be a game this session started, as a
-    /// launch rewrites its instance's marker, and it clears once that ends.
+    /// Whether an unresolved file no longer stands for a process that may still run. Changes
+    /// nothing on disk. A file that reads as a possibly running process stays listed; it may be a
+    /// game this session started (a launch rewrites its marker) and clears once that ends.
     fn evidence_resolved(&self, path: &Path) -> bool {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -1951,11 +1872,10 @@ impl RuntimeLifecycle {
         sync_new_record(&file, root, new_folder)
     }
 
-    /// Runs before best-effort UI reconciliation can discard corrupt pidfiles.
-    /// Each folder's marker is handled on its own: one that cannot be read or
-    /// parsed stays in place and is listed as unresolved, which blocks only
-    /// relocation, and the other folders are still reconciled. Only a failure
-    /// to list `root` itself is an error.
+    /// Runs before the instance and server scans can discard damaged pidfiles. Each folder's
+    /// marker is handled on its own: one that cannot be read or parsed stays in place and is
+    /// listed as unresolved, which blocks only a folder move. Only a failure to list `root` itself
+    /// is an error.
     pub async fn reconcile_root(&self, root: &Path, marker: &str) -> Result<()> {
         let listing = || format!("Cannot list {}", root.display());
         let mut entries = match tokio::fs::read_dir(root).await {
@@ -2064,10 +1984,10 @@ async fn wait_for_settlement(
     }
 }
 
-/// Borrowed setup cannot be moved into a retained worker. Only a returned future
-/// acknowledges its IO/destructors; abandonment conservatively retains Unknown.
-/// A panic settles the activity unless it started a child process
-/// ([`RuntimeActivity::settle_after_panic`]), then carries on unwinding.
+/// Runs borrowed setup that cannot move into a retained worker. Only a future that returns
+/// completes the activity; one that is dropped leaves it Unknown. A panic settles the activity
+/// unless it started a child process ([`RuntimeActivity::settle_after_panic`]), then keeps
+/// unwinding.
 pub async fn run_borrowed_owned<T>(
     activity: RuntimeActivity,
     work: impl std::future::Future<Output = T>,
@@ -2085,8 +2005,8 @@ pub async fn run_borrowed_owned<T>(
     }
 }
 
-/// Cancellation is selected only while waiting to enter a gate/permit. Once
-/// entered, callers keep ownership until actual writes and cleanup return.
+/// Cancellation applies only while waiting for a gate or permit. Once inside, the caller
+/// keeps going until its writes and cleanup return.
 pub async fn wait_or_cancel<T>(
     cancel: &tokio_util::sync::CancellationToken,
     wait: impl std::future::Future<Output = T>,
@@ -2114,8 +2034,8 @@ pub async fn lookup_or_cancel<T>(
     }
 }
 
-/// A lazy next-phase boundary inside an already-owned operation. Once started,
-/// this future must settle; cancellation must never drop its entered IO.
+/// Starts the next phase of an operation lazily. Once started, the future must finish;
+/// cancellation never drops writes already under way.
 pub async fn run_owned_phase<T, F, W>(
     cancel: &tokio_util::sync::CancellationToken,
     start: F,
@@ -2131,12 +2051,11 @@ where
     start().await
 }
 
-/// Retain the SAME admitted operation across requester loss. The factory may
-/// transfer its activity slot to the next retained worker; otherwise its normal
-/// return (including handled errors) explicitly acknowledges complete owned work.
-/// A panic settles an activity still in the slot unless it started a child
-/// process ([`RuntimeActivity::settle_after_panic`]); the task still ends in
-/// that panic. A raw abort drops an unacknowledged owner and retains Unknown.
+/// Keeps an operation running after the requester goes away. The work may hand its activity
+/// to the next retained worker; otherwise its return (handled errors included) completes it.
+/// A panic settles an activity still in the slot unless it started a child process
+/// ([`RuntimeActivity::settle_after_panic`]); the task still ends in that panic. An abort
+/// leaves the activity Unknown.
 pub fn spawn_retained<T, F>(mut activity: RuntimeActivity, work: F) -> tokio::task::JoinHandle<T>
 where
     T: Send + 'static,
@@ -2191,11 +2110,9 @@ pub fn child_settlement_unknown(error: &anyhow::Error) -> bool {
     })
 }
 
-/// The launcher's own record of a child process could not be kept in the
-/// data folder: the ownership record before the spawn, or the started
-/// child's identity after it. It says nothing about the program, so a caller
-/// must never read it as a verdict on that program (a Java probe that fails
-/// this way is inconclusive, not proof of a broken Java).
+/// The launcher's own record of a child process could not be written to the data folder:
+/// the record before the spawn, or the child's identity after it. It says nothing about the
+/// program (a Java probe that fails this way is inconclusive, not proof of a broken Java).
 #[derive(Debug, thiserror::Error)]
 #[error(
     "{stage}. Check that the drive holding the GDLauncher data folder is writable and has free space"
@@ -2233,8 +2150,8 @@ pub fn child_bookkeeping_failed(error: &anyhow::Error) -> bool {
     })
 }
 
-/// Owns an external command independently of the future invoking it. Cancellation
-/// or wait failure leaves an explicit uncertain writer; timeout/kill is not reap.
+/// Runs an external command apart from the future awaiting it. Cancellation or a failed wait
+/// leaves the writer unconfirmed; a timeout or kill is not a reap.
 pub async fn tracked_output(
     lifecycle: &Arc<RuntimeLifecycle>,
     command: &mut tokio::process::Command,
@@ -2279,7 +2196,7 @@ pub async fn tracked_output_observed(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     if let Err(error) = activity.external_child() {
-        // No spawn was attempted; cleanup of a partial intent is proven safe.
+        // No spawn was attempted, so cleaning up the empty record is safe.
         activity.finish();
         return Err(std::io::Error::other(error));
     }
@@ -2299,8 +2216,8 @@ pub async fn tracked_output_observed(
     let output =
         temporary_child::collect_observed(activity, temporary_child::NativeChild(child), progress)
             .await;
-    // Preserve an unconfirmed-cleanup error so installation owners cannot mistake
-    // a record-write failure for permission to delete a still-owned directory.
+    // A failure to write the record is returned, so an installer never takes it as leave to
+    // delete a folder a child may still use.
     let output = output?;
     record_result?;
     Ok(output)
@@ -2671,13 +2588,10 @@ mod tests {
         activity.finish();
     }
 
-    /// A data folder on a volume that does not sync folders (a VirtualBox
-    /// shared folder answers EINVAL, network mounts ENOTSUP or ENOTTY) still
-    /// gets process records, so Play, servers and Java checks work there as
-    /// they did before records existed. The records folder's own entry in
-    /// the data folder is synced only when the folder is new, so a Java
-    /// check does not pay for it every time. A real I/O error still refuses
-    /// the start.
+    /// A data folder on a volume that does not sync folders (a VirtualBox shared folder answers
+    /// EINVAL, network mounts ENOTSUP or ENOTTY) still gets process records, so Play, servers and
+    /// Java checks work there. The records folder's entry is synced only when it is new. A real
+    /// I/O error still refuses the start.
     #[cfg(unix)]
     #[test]
     fn process_records_work_where_folders_cannot_be_synced() {
@@ -2718,11 +2632,9 @@ mod tests {
         lifecycle.begin_relocation("move").unwrap();
     }
 
-    /// A game or server whose identity cannot be recorded once it started
-    /// stays tracked: its activity keeps running with the identity in
-    /// memory, nothing reads it as unconfirmed, and its exit settles it as
-    /// usual. The empty record stays behind as Unknown evidence in case the
-    /// launcher crashes before that, and the log says why it stayed empty.
+    /// A game or server whose identity cannot be recorded after it started stays tracked: its
+    /// activity keeps the identity in memory and its exit settles it as usual. The empty record
+    /// stays on disk as Unknown in case the launcher crashes first, and the log says why.
     #[tracing_test::traced_test]
     #[test]
     fn a_started_program_whose_record_cannot_be_written_stays_tracked() {
@@ -2783,7 +2695,7 @@ mod tests {
         let record = child.record.clone().unwrap();
         drop(child);
         let restarted = Arc::new(RuntimeLifecycle::with_runtime_path(root.path()));
-        // The empty intent is kept as evidence; it does not fail the check.
+        // The empty record is kept; it does not fail the check.
         restarted.reconcile_children().await.unwrap();
         restarted.reconciliation_finished(Ok(()));
         assert_eq!(
@@ -3587,9 +3499,8 @@ mod settlement_tests {
     }
 }
 
-/// Relocation refuses before it changes anything. A move attempted while a
-/// game, server, download or unverified process exists must leave the game's
-/// session worker, the servers and admission exactly as they were.
+/// A refused relocation changes nothing: with a game, server, download or unverified process,
+/// the game's session worker, the servers and new work stay as they were.
 #[cfg(test)]
 mod relocation_refusal_tests {
     use super::*;
@@ -3689,7 +3600,7 @@ mod relocation_refusal_tests {
                 blocker(Kind::Install, "addon installation tree"),
                 blocker(Kind::Unconfirmed, "lost deletion"),
                 blocker(Kind::Task, "instance export"),
-                // A game published without a folder is named by its PID alone.
+                // A game listed without a folder is named by its pid alone.
                 blocker(Kind::PreviousGame, "").with_pid(43),
                 blocker(Kind::PreviousProcess, "recovered server").with_pid(42),
             ]
@@ -3777,9 +3688,8 @@ mod relocation_refusal_tests {
         lifecycle.begin_relocation("move").unwrap();
     }
 
-    /// A prepare-relocation the core gets to only after the launcher gave up
-    /// on it and cancelled the id must not grant a lease nobody owns: that
-    /// lease would refuse every launch and every later move until a restart.
+    /// A prepare-relocation that arrives after the launcher cancelled its id does not grant a
+    /// lease, which would refuse every launch and later move until a restart.
     #[test]
     fn a_cancelled_id_never_gets_a_lease() {
         // Cancelled before the core saw the prepare: nothing was held.
@@ -3810,11 +3720,8 @@ mod relocation_refusal_tests {
         lifecycle.cancel_relocation("fresh").unwrap();
     }
 
-    /// The launcher's first prepare goes unanswered, its retry with the same
-    /// id is refused while a download finishes, and the user sees the busy
-    /// view. If the first prepare reaches the core only once the download is
-    /// done, it must not take a lease nobody owns: that lease would refuse
-    /// every launch and every later move until a restart.
+    /// A first prepare that goes unanswered, then is refused on retry while a download finishes,
+    /// does not take a lease when it reaches the core after the download is done.
     #[test]
     fn a_refused_id_never_gets_a_lease_later() {
         let lifecycle = ready();
@@ -3952,8 +3859,8 @@ mod shutdown_drain_budget_tests {
         lifecycle.reconciliation_finished(Ok(()));
         lifecycle
     }
-    /// A running local server as start_server_impl and the supervisor leave it:
-    /// admitted, spawned as Server/Running, retained until finalize_run.
+    /// A running local server as start_server_impl and the supervisor leave it: spawned as
+    /// Server/Running and kept until finalize_run.
     fn server_run(lifecycle: &Arc<RuntimeLifecycle>, owner: &str) -> RuntimeActivity {
         let mut run = lifecycle.admit(owner).unwrap();
         run.external();
@@ -3987,8 +3894,8 @@ mod shutdown_drain_budget_tests {
         let started = Instant::now();
         lifecycle
             .prepare_shutdown("quit", ShutdownPurpose::Quit, async move {
-                // 'stop' sent; the world saves, the process exits, finalize_run
-                // publishes the logs and finishes the run.
+                // 'stop' sent; the world saves, the process exits, and finalize_run saves the logs and
+                // finishes the run.
                 tokio::time::sleep(stop).await;
                 run.finish();
                 Ok(())
@@ -4117,9 +4024,8 @@ mod shutdown_drain_budget_tests {
                 "a server run the drain did not finish is still named: {:?}",
                 status.blockers
             );
-            // A failed drain is not a server still stopping: retrying the
-            // request only repeats it, so it is named as unconfirmed, which
-            // the launcher does not wait on.
+            // A failed drain is named as unconfirmed, which the launcher does not wait on, not as a
+            // server still stopping.
             assert_eq!(
                 status.blockers.iter().any(|blocker| {
                     blocker.kind == RuntimeBlockerKind::Unconfirmed
@@ -4486,9 +4392,8 @@ mod failed_shutdown_tests {
         copy.finish();
     }
 
-    /// The note that servers were stopped is only shown once the drain
-    /// asked one to stop: a server that is running while the drain still
-    /// waits for something else was not stopped yet.
+    /// The servers-stopped note shows only once the drain asked a server to
+    /// stop, not while it still waits for something else.
     #[tokio::test(start_paused = true)]
     async fn servers_count_as_stopped_only_once_the_drain_asked_them() {
         let lifecycle = ready();
@@ -4661,9 +4566,8 @@ mod failed_shutdown_tests {
         drop(next.exit);
     }
 
-    /// The end of a drain decides under one lock whether running games are
-    /// handed over, so work that ends between the check and the settlement
-    /// can never leave an unreleased session worker named as the blocker.
+    /// The end of a drain decides under one lock whether running games are handed over, so work
+    /// that ends in between never leaves a session worker named as the blocker.
     #[tokio::test]
     async fn a_drain_hands_games_over_only_when_it_succeeded_and_nothing_else_is_left() {
         let lifecycle = ready();
@@ -4897,7 +4801,7 @@ mod durable_record_tests {
         *observer.0.lock().unwrap() = orphan_pid::ProcessObservation::Unknown;
         lifecycle.refresh_adopted();
         assert!(lifecycle.begin_relocation("unknown".into()).is_err());
-        // A requested Stop changes no authority; only observed exit/reuse releases.
+        // A requested Stop changes nothing; only an observed exit or reuse releases the record.
         let mut replacement = record;
         replacement.identity = Some(orphan_pid::ProcessIdentity::LinuxBootTicks {
             boot_id: uuid::Uuid::new_v4(),
@@ -5151,9 +5055,8 @@ mod ownership_evidence_tests {
         files
     }
 
-    /// (a) A runtime folder that could not be listed fails the startup check
-    /// for the session. A move is refused and names that folder; quitting
-    /// and installing an update still go through.
+    /// A runtime folder that cannot be listed fails the startup check for the session. A move is
+    /// refused and names that folder; quitting and installing an update still go through.
     #[tokio::test]
     async fn a_failed_startup_check_refuses_a_move_but_not_quit_or_update() {
         for purpose in [ShutdownPurpose::Quit, ShutdownPurpose::Update] {
@@ -5198,9 +5101,8 @@ mod ownership_evidence_tests {
         }
     }
 
-    /// (b) Quitting in the first seconds, before the startup check is done,
-    /// still stops servers and closes, through Electron's prepare/commit and
-    /// through the core's own termination signal handler alike.
+    /// Quitting before the startup check is done still stops servers and closes, through
+    /// Electron's prepare/commit and through the core's own signal handler alike.
     #[tokio::test]
     async fn a_quit_while_the_startup_check_runs_goes_through() {
         let drained = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -5248,15 +5150,15 @@ mod ownership_evidence_tests {
         );
     }
 
-    /// (d) One bad entry in __gdl_runtime_writers no longer fails the whole
-    /// check. Files the launcher never writes are skipped, records it cannot
-    /// read are kept in place and named, and a valid record is still adopted.
+    /// Bad entries in __gdl_runtime_writers do not fail the check: files the launcher never
+    /// writes are skipped, records it cannot read are kept and named, and a valid record is
+    /// still adopted.
     #[tokio::test]
     async fn bad_writer_entries_are_kept_and_named_while_valid_records_are_adopted() {
         let root = tempfile::tempdir().unwrap();
         let writers = root.path().join("__gdl_runtime_writers");
         std::fs::create_dir_all(&writers).unwrap();
-        // Left empty by a crash between the spawn intent and the PID write.
+        // Left empty by a crash between writing the record and writing the pid.
         let empty = writers.join("3f1c2b7e-7a51-4c55-9a0e-2d4b6f0c8e11.json");
         std::fs::write(&empty, b"").unwrap();
         let garbage = writers.join("8b0d7c3a-15e2-4f4b-a6a3-91e5c2d7f402.json");
@@ -5325,8 +5227,8 @@ mod ownership_evidence_tests {
         lifecycle.cancel_relocation("move 2").unwrap();
     }
 
-    /// (e) A record removed while the check reads it is gone, whether it was
-    /// removed after the folder was listed or between the two reads.
+    /// A record removed while the check reads it is gone, whether it was removed after the
+    /// folder was listed or between the two reads.
     #[tokio::test]
     async fn a_record_removed_during_the_check_is_gone() {
         let root = tempfile::tempdir().unwrap();
@@ -5367,10 +5269,9 @@ mod ownership_evidence_tests {
         }
     }
 
-    /// (e) The startup reconcile runs beside the startup Java scan. A probe
-    /// this core is spawning right then has an empty intent on disk; it is
-    /// this session's own work, so it is neither evidence nor touched, and
-    /// the probe still records its PID afterwards.
+    /// The startup reconcile runs beside the startup Java scan. A probe this core is spawning
+    /// right then has an empty record on disk; it is this session's own, so it is left alone, and
+    /// the probe still records its pid afterwards.
     #[tokio::test]
     async fn this_cores_own_spawn_intent_is_not_earlier_session_evidence() {
         let root = tempfile::tempdir().unwrap();
@@ -5402,9 +5303,8 @@ mod ownership_evidence_tests {
         lifecycle.begin_relocation("move").unwrap();
     }
 
-    /// (f) One bad instance or server marker no longer fails the whole check:
-    /// the folders after it are still reconciled, so running games are still
-    /// adopted, and the bad markers are kept in place and named.
+    /// Bad instance or server markers do not fail the check: the folders after them are still
+    /// reconciled, so running games are adopted, and the bad markers are kept and named.
     #[tokio::test]
     async fn bad_markers_are_kept_and_named_while_valid_ones_are_adopted() {
         const MARKER: &str = ".gdl_instance.pid";
@@ -5461,7 +5361,7 @@ mod ownership_evidence_tests {
         // Kept, not renamed: a restart sees them again.
         assert!(std::fs::read(&empty).unwrap().is_empty());
         assert!(locked.exists());
-        // The running game's durable copy survives its marker being cleaned up.
+        // The running game's copy survives its marker being cleaned up.
         assert!(lifecycle.reconciled_record_path(record).unwrap().is_file());
 
         lifecycle
@@ -5571,9 +5471,8 @@ mod ownership_evidence_tests {
     }
 }
 
-/// Server and game markers from an earlier session whose PID now belongs to
-/// another process are retired, as 2.0.40 did, instead of being kept as a
-/// live owner for as long as that unrelated process runs.
+/// Server and game markers from an earlier session whose pid now belongs to another process
+/// are removed, not kept as a live owner while that unrelated process runs.
 #[cfg(test)]
 mod stale_marker_tests {
     use super::*;
@@ -5604,8 +5503,7 @@ mod stale_marker_tests {
             start_ticks,
         }
     }
-    /// A two-line marker as 2.0.40 wrote it: PID and epoch start, no
-    /// boot/ticks identity.
+    /// A two-line marker as 2.0.40 wrote it: pid and epoch start, no boot/ticks identity.
     fn legacy() -> ProcessRecord {
         ProcessRecord::legacy(4242, 1_700_000_000)
     }
@@ -5645,7 +5543,7 @@ mod stale_marker_tests {
             ),
             GoneOrReused
         );
-        // The server JVM itself, orphaned when 2.0.40 was closed.
+        // The server JVM itself, left running when the launcher was closed.
         assert_eq!(
             classify(
                 record,
@@ -5987,10 +5885,9 @@ mod stale_marker_tests {
             .collect()
     }
 
-    /// Try again stops refusing a move once a program other than Java holds
-    /// the PID of a recorded game or server, wherever the record came from:
-    /// the marker, the instance check that published its game, or the copy
-    /// a later start reads. 2.0.40 removed such a marker on the same verdict.
+    /// Try again stops refusing a move once a program other than Java holds the pid of a recorded
+    /// game or server, wherever the record came from: the marker, the instance check that listed
+    /// its game, or the copy a later start reads.
     #[tokio::test]
     async fn try_again_retires_a_record_whose_pid_a_program_other_than_java_holds() {
         let root = tempfile::tempdir().unwrap();
@@ -6029,12 +5926,10 @@ mod stale_marker_tests {
         assert!(refused_pids(&next).is_empty());
     }
 
-    /// A JVM that may still be the recorded game or server keeps refusing
-    /// a move, also on Try again: one whose start matches, one whose start
-    /// a one-line marker does not record, and one this look cannot read. So
-    /// does a JVM whose start differs on Linux, where a clock step moves the
-    /// start a legacy marker recorded; Windows and macOS keep creation times
-    /// stable, so there it is another JVM that reused the PID.
+    /// A JVM that may still be the recorded game or server keeps refusing a move, also on Try
+    /// again: a matching start, a one-line marker with no start, or a process that cannot be read.
+    /// So does a different start on Linux, where a clock step moves it; on Windows and macOS that
+    /// is another JVM that reused the pid.
     #[tokio::test]
     async fn a_java_process_with_a_matching_or_unknown_start_keeps_refusing_a_move() {
         let root = tempfile::tempdir().unwrap();

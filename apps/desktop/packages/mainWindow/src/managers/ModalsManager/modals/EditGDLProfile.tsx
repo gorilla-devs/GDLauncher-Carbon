@@ -131,10 +131,8 @@ const EditGDLProfile = () => {
     const certified = ownerProof.capture()
     const user = certified?.profile
     if (user && (!formOwner() || ownerProof.current(formOwner()))) {
-      // Seed the editable text fields only once. A background refetch of the
-      // GDL account (e.g. after requesting a verification email or changing the
-      // avatar in this same dialog) must not overwrite an unsaved display-name
-      // or recovery-email edit the user is still typing.
+      // Seed the text fields once, so a refetch (e.g. after a verification
+      // email or avatar change) does not overwrite unsaved edits.
       if (!textFieldsInitialized) {
         textFieldsInitialized = true
         setFormOwner(certified)
@@ -182,12 +180,10 @@ const EditGDLProfile = () => {
     }
   })
 
-  // What the dialog may do with the profile it shows. Routine refetches keep
-  // the owner. If the owner is lost but the same account is still shown, Retry
-  // can confirm it again; if another account is shown now, only reopening the
-  // dialog loads it, so the typed text never lands on someone else. With no
-  // valid account shown any more (it became invalid or was unlinked) there is
-  // no Edit Profile to reopen, so the dialog points to Settings > Accounts.
+  // Routine refetches keep the owner. If it is lost but the same account is
+  // shown, Retry confirms it again; another account needs the dialog
+  // reopened so typed text never lands on it; with no valid account left,
+  // point to Settings > Accounts.
   const ownerState = createMemo(
     (): SavedGdlOwnerStatus | "changed" | "gone" => {
       const owner = formOwner()
@@ -208,9 +204,8 @@ const EditGDLProfile = () => {
     } finally {
       setRetryingOwner(false)
     }
-    // Without a form owner the seeding effect captures on its own. With one,
-    // only the very same account is admitted again, and the fields keep what
-    // the user typed. A save still awaiting the old owner stays retired.
+    // Without an owner the seeding effect captures one. With one, only the
+    // same account is accepted again and the fields keep the typed text.
     const owner = formOwner()
     const fresh = ownerProof.capture()
     if (
@@ -416,7 +411,7 @@ const EditGDLProfile = () => {
       if (ownerProof.current(owner) && !hasChanges())
         modalsContext?.closeModal()
     } catch {
-      // The shared mutation error path already supplies global feedback.
+      // The global mutation error handler already reports it.
       if (ownerProof.current(owner)) {
         if (submitted.changeName && nameBaseline() !== submitted.name)
           setDisplayNameError(t("accounts:_trn_display_name_change_failed"))

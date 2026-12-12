@@ -19,14 +19,10 @@ pub(super) const DESCRIPTOR_LIMIT: u64 = 16 * 1024 * 1024;
 /// The most that is read of a mod's icon.
 pub(super) const ICON_LIMIT: u64 = 64 * 1024 * 1024;
 
-/// Reads an archive entry whole, or gives `None` when it cannot be read or
-/// holds more than `limit` bytes.
-///
-/// The size an archive declares for an entry is whatever its author wrote
-/// there, and a few KB of deflate can inflate to gigabytes. So nothing is
-/// reserved from the declared size (an allocation the machine cannot give
-/// aborts the process instead of returning an error) and nothing past the
-/// limit is read.
+/// Reads an archive entry whole, or `None` when it cannot be read or holds more than `limit`
+/// bytes. The declared size is whatever the author wrote and a few KB of deflate can inflate
+/// to gigabytes, so nothing is reserved from it (a failed allocation aborts the process) and
+/// nothing past the limit is read.
 fn read_entry(entry: impl Read, limit: u64) -> Option<Vec<u8>> {
     let mut content = Vec::new();
     entry
@@ -854,7 +850,7 @@ pub fn parse_metadata(reader: &mut (impl Read + Seek)) -> anyhow::Result<Option<
         }
 
         let file = file.expect("we just checked this");
-        // One that cannot be read counts as an empty one, as it always has.
+        // One that cannot be read counts as an empty one.
         let content = read_descriptor(file).unwrap_or_default();
 
         let sanitized_content = sanitize_json_content(&content);
@@ -979,8 +975,7 @@ pub(in crate::managers::metadata) mod test {
             assert_eq!(
                 parse_metadata(&mut Cursor::new(&bomb)).unwrap(),
                 if path == "mcmod.info" {
-                    // An unreadable mcmod.info has always counted as an
-                    // empty one.
+                    // An unreadable mcmod.info counts as an empty one.
                     parsemeta("mcmod.info", "").unwrap()
                 } else {
                     None

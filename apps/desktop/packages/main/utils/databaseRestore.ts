@@ -72,12 +72,9 @@ export async function resolveRuntimeRoot(
   return resolved
 }
 /**
- * How a volume says it does not sync folders, rather than that data did not
- * reach the drive: VirtualBox shared folders answer EINVAL; network and FUSE
- * mounts answer ENOTSUP, EOPNOTSUPP, ENOTTY or ENOSYS; some systems answer
- * EBADF for a folder opened read-only. This is the set the core's
- * util/durable.rs folder_sync_unsupported uses. Node has no name for macOS's
- * EOPNOTSUPP, so the number is compared as well.
+ * Errors meaning a volume does not sync folders (VirtualBox shares, network
+ * and FUSE mounts), not that data was lost; the same set as the core's
+ * `folder_sync_unsupported`. Node has no name for macOS's EOPNOTSUPP.
  */
 const FOLDER_SYNC_UNSUPPORTED = [
   "EINVAL",
@@ -100,7 +97,7 @@ let folderSyncRefusalLogged = false
  * error fails.
  */
 export async function syncDirectory(files: typeof fs, directory: string) {
-  // Node does not support a portable Windows directory flush. File sync remains required.
+  // Node has no portable folder sync on Windows; files are still synced.
   if (process.platform === "win32") return
   const handle = await files.open(directory, "r")
   try {
@@ -138,11 +135,10 @@ export async function assertRoomForCopy(
       `${action} needs ${inMegabytes(bytes)} free on the drive of ${root} to keep a copy of the database, and it has ${inMegabytes(free)}. Free up some space, then retry.`
     )
 }
-// Only inability to create a hard link permits exclusive-copy compatibility.
-// EPERM (Linux FAT and exFAT), EISDIR (Windows FAT and exFAT) and EINVAL are how
-// volumes without hard links answer, as util/publish.rs no_replace_unsupported
-// knows. A real permission problem among them fails the guarded copy the same way.
-// Disk/IO failures, EACCES and EEXIST are never treated as capability errors.
+// The answers of a volume without hard links, which fall back to an exclusive
+// copy: EPERM (Linux FAT and exFAT), EISDIR (Windows FAT and exFAT), EINVAL and
+// the rest, as util/publish.rs no_replace_unsupported knows. A real permission
+// problem among them fails the copy the same way. EACCES, EEXIST and IO errors fail.
 const LINK_UNAVAILABLE = new Set([
   "ENOTSUP",
   "EOPNOTSUPP",
@@ -161,9 +157,8 @@ async function publishNoClobber(io: typeof fs, from: string, to: string) {
   } catch (error) {
     if (!LINK_UNAVAILABLE.has((error as NodeJS.ErrnoException).code ?? ""))
       throw error
-    // Not atomic complete-file publication: the owned intent remains until
-    // this destination is byte/size verified and synced. A failed/partial copy
-    // is never deleted speculatively; startup remains guarded.
+    // Not atomic: the INTENT file stays until the copy is verified and
+    // synced, and a failed or partial copy is left for recovery.
     await io.copyFile(from, to, constants.COPYFILE_EXCL)
   }
   const destination = await plain(io, to)
@@ -178,8 +173,8 @@ async function publishNoClobber(io: typeof fs, from: string, to: string) {
 }
 /**
  * Whether the data folder's volume can hard-link. Asked before a restore starts:
- * without links, publishing the snapshot takes a second whole copy. Any other
- * failure (EACCES, EIO) comes out here, before an original has moved.
+ * without links, putting the snapshot in place takes a second whole copy. Any
+ * other failure (EACCES, EIO) comes out here, before an original has moved.
  */
 async function canHardLink(io: typeof fs, root: string) {
   const probe = path.join(root, `gdl_conf.restore-link-probe-${randomUUID()}`)
@@ -241,8 +236,8 @@ const restoreNeedsRecovery = () =>
     `Database restore needs recovery. Database files may be split between the data folder and a gdl_conf.restore-originals-* folder. Restart GDLauncher if you do not see Recover Database on this screen, then choose it. Preserve both locations and ${INTENT}; if it cannot recover them, contact support.`
   )
 
-/** Called before actual core startup. Multi-file interrupted moves must never
- * let SQLite create/open a partial original. Retain the intent and bundle. */
+/** Called before the core starts. An interrupted restore keeps its INTENT file
+ * and bundle, and SQLite must never open a partial original meanwhile. */
 export async function assertDatabaseRestoreReady(
   root: string,
   io: typeof fs = fs
@@ -320,12 +315,9 @@ async function removeRestoredMarker(files: typeof fs, root: string) {
 }
 
 /**
- * Restores the backup beside the runtime named by `snapshot`, only when it is
- * the one the core offered in this start (`offer`): the same file name in the
- * same folder, compared as `runtimeBackupName` compares. The backup is copied,
- * never moved or changed. The replaced files are kept in a bundle, and the
- * restore is recorded in RESTORED_MARKER, with the offer's date, before any of
- * them moves.
+ * Restores `snapshot` only if it is the backup the core offered in this start.
+ * The backup is copied, never changed; the replaced files are kept, and
+ * RESTORED_MARKER is written before any of them moves.
  */
 export async function restoreDatabaseSnapshot(
   givenRoot: string,
@@ -371,9 +363,9 @@ export async function restoreDatabaseSnapshot(
         message:
           "The copy of the previous database is missing, so it can't be restored."
       }
-    // Validate before stopping; recapture only after observed core exit.
+    // Check before stopping; capture the files again once the core exited.
     for (const name of NAMES) await plain(files, path.join(root, name))
-    // The staged copy, and on a volume without hard links its publication too.
+    // The staged copy, and on a volume without hard links the copy into place.
     await assertRoomForCopy(
       files,
       root,
@@ -424,7 +416,7 @@ export async function restoreDatabaseSnapshot(
     })
     ownsMarker = true
     await syncDirectory(files, root)
-    // Every original is retained, including WAL/SHM. Required failures stop publication.
+    // Every original goes to the bundle, WAL and SHM included.
     for (const [name, identity] of captured) {
       const original = path.join(root, name)
       const stat = await plain(files, original)
@@ -441,8 +433,8 @@ export async function restoreDatabaseSnapshot(
     for (const name of NAMES)
       if (await exists(files, path.join(root, name)))
         throw new Error("Database path became occupied during restore")
-    // The active namespace is now empty. Prefer atomic no-clobber linking;
-    // link-unavailable fallback retains guarded intent through complete copy.
+    // No database file is left in the folder. Link the snapshot in place
+    // without replacing anything, or copy it when links are not available.
     await publishNoClobber(files, staged, path.join(root, DATABASE))
     published = true
     await retireIntent(files, root)
@@ -476,9 +468,9 @@ export async function restoreDatabaseSnapshot(
           recoveryNeeded = true
         }
       }
-      // Failed publication may have entered the active namespace before its
-      // verified completion. Reconcile every captured presence AND absence,
-      // including originals that never moved, before retiring startup intent.
+      // A failed copy into place may have left part of a file. Check every
+      // captured file and absence, unmoved originals included, before the
+      // INTENT file goes.
       for (const name of NAMES) {
         try {
           const original = path.join(root, name)

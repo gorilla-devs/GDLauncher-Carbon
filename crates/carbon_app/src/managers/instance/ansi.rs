@@ -5,17 +5,10 @@ use vte::{Parser, Perform};
 /// Removes colour codes and other terminal control sequences from output
 /// that arrives in pieces.
 ///
-/// A game's output is read a piece at a time, and a piece ends wherever the
-/// read did: in the middle of a character of several bytes, or of a colour
-/// code. What is unfinished at the end of one piece is kept and completed by
-/// the next, so neither is damaged by where the read happened to stop.
-///
-/// Line breaks and tabs are kept (a stack trace is indented with tabs);
-/// every other control character, the carriage return included, is dropped.
-///
-/// Nothing is carried over a line break: a control sequence that never ends
-/// (a stray `ESC ]`, say) hides the rest of its own line at most, not the
-/// output that follows.
+/// A piece can end inside a multi-byte character or a colour code; the
+/// unfinished part is kept for the next piece. Line breaks and tabs are kept,
+/// every other control character is dropped. An unterminated sequence hides
+/// at most the rest of its own line.
 pub struct AnsiStripper {
     parser: Parser,
     /// The first bytes of a character that the last piece ended inside.

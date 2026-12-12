@@ -47,7 +47,7 @@ async function fixture(expected: unknown = sha1(rawOriginal)) {
   await write(assetObjectPath(runtime, sha1("b")), "b")
   return readVersionInfo(runtime, "fixture-version")
 }
-// Expected identity is retained independently of the suspect disk file.
+// The expected index, kept apart from the disk copy under test.
 const rawOriginal = JSON.stringify({
   objects: { a: { hash: sha1("a"), size: 1 }, b: { hash: sha1("b"), size: 1 } }
 })
@@ -78,7 +78,7 @@ it.each([undefined, "", "malformed", 42])(
   "keeps optional persisted metadata readable but fails missing/invalid identity %s",
   async (expected) => {
     const cached = await fixture(expected)
-    // default parameters would replace undefined; deliberately remove it from persisted JSON instead.
+    // A default parameter would replace undefined, so remove the key from the stored JSON.
     if (expected === undefined) {
       const db = new DatabaseSync(path.join(runtime, "gdl_conf.db"))
       try {

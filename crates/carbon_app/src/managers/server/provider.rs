@@ -34,18 +34,12 @@ impl ServerHandle {
 /// (`local::POST_EXIT_OUTPUT_GRACE`), which must stay shorter than this.
 pub(crate) const FORCED_EXIT_CONFIRM: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Bounded channels and confirmed completion; disappearance is never success.
+/// Stops a server and waits until its exit is confirmed; a closed channel is
+/// never taken as success while the exit is unconfirmed.
 ///
-/// A stop that is not forced asks the server to stop and waits for it. With
-/// no `graceful` limit it waits for as long as the server takes to save and
-/// exit: a kill is then only ever the user's own choice (a forced drain of
-/// the same run ends this wait too). With a limit, a server still running
-/// after it is killed.
-///
-/// A run whose exit is already confirmed is drained: its supervisor closes
-/// the stdin and kill channels once it has published the exit, which can be
-/// before the exit watcher clears the handle. Closed channels are an error
-/// only while the exit is still unconfirmed.
+/// A stop that is not forced asks the server to stop. With no `graceful` limit
+/// it waits as long as the server takes to save, so a kill is only ever the
+/// user's choice; with a limit, a server still running then is killed.
 pub async fn drain(
     handle: &ServerHandle,
     force: bool,
@@ -89,13 +83,9 @@ pub async fn drain(
 
 /// "The server process has exited", readable by any number of waiters.
 ///
-/// Level-triggered, which is the whole point: waiters attach at unpredictable
-/// times — the crash watcher spawns behind a servers-map write, a database
-/// write and a full process-table scan, and a stop can be requested at any
-/// moment — and a JVM that dies on a bad `-X` flag can be gone before any of
-/// them. An edge-triggered wake delivered into that gap reaches nobody and is
-/// never redelivered, leaving the server displayed as Running forever and
-/// every later stop waiting out its full timeout.
+/// Level-triggered because waiters attach late (the crash watcher starts after
+/// several writes and a process scan) and a JVM that dies on a bad `-X` flag
+/// can be gone before any of them; an edge-triggered wake would be lost.
 #[derive(Debug, Clone)]
 pub struct ExitSignal(watch::Receiver<bool>);
 
@@ -108,7 +98,7 @@ impl ExitSignal {
             .map_err(|_| anyhow::anyhow!("Server supervisor disappeared without confirmed exit"))
     }
 
-    /// Compatibility alias; sender loss remains an explicit error.
+    /// Same as [`Self::wait_confirmed`]; sender loss is an error.
     pub async fn wait(&mut self) -> anyhow::Result<()> {
         self.wait_confirmed().await
     }
@@ -119,9 +109,9 @@ impl ExitSignal {
     }
 }
 
-/// Creates an [`ExitSignal`] and the sender that resolves it. The sender
-/// belongs to the supervisor. Dropping it without true wakes waiters with an
-/// error; only a true value confirms the child's exit (a successful wait).
+/// Creates an [`ExitSignal`] and the sender, owned by the supervisor, that
+/// resolves it. Only `true` confirms the exit; dropping the sender wakes
+/// waiters with an error.
 pub fn exit_signal() -> (watch::Sender<bool>, ExitSignal) {
     let (tx, rx) = watch::channel(false);
     (tx, ExitSignal(rx))
@@ -150,25 +140,19 @@ pub trait ServerProvider: Send + Sync {
     async fn send_command(&self, handle: &ServerHandle, command: &str) -> Result<()>;
 }
 
-/// Filename of the on-disk marker recording a server's current JVM pid.
-/// Lives directly under the server's root directory (`ServerPath::get_root`,
-/// the parent of the `server/` data dir) rather than inside the data dir, so
-/// it sits outside anything the modloader installer or world save touches.
+/// Filename of the marker recording a server's current JVM pid. It lives in
+/// the server's root (the parent of the `server/` data dir), outside anything
+/// the installer or a world save touches.
 pub const PID_FILE_NAME: &str = ".gdl_server.pid";
 
-/// Path to a server's pidfile given its root directory. Both the writer
-/// (`local::start`, right after spawning the JVM) and the reader
-/// (`ServerManager::load_servers`, on every core startup) compute this from
-/// the same `ServerPath::get_root()`, so they always agree on the location.
+/// Path to a server's pidfile given its root directory.
 pub fn pid_file_path(server_root: &Path) -> PathBuf {
     orphan_pid::pid_file_path(server_root, PID_FILE_NAME)
 }
 
-/// Record `pid` and its `start_time` (seconds since epoch, from sysinfo
-/// right after spawning it) as this server's current JVM. Best-effort: a
-/// write failure is only logged. Losing the pidfile just means an unclean
-/// exit during this run won't be auto-cleaned up on the next launch — it
-/// must never block or fail the launch itself.
+/// Record `pid` and its `start_time` (seconds since epoch) as this server's
+/// current JVM. Best-effort: a failed write is only logged and must never
+/// block the launch.
 pub async fn write_process_file(server_root: &Path, record: orphan_pid::ProcessRecord) {
     orphan_pid::write_process_file(server_root, PID_FILE_NAME, record).await;
 }
@@ -191,12 +175,9 @@ pub async fn remove_pid_file(server_root: &Path) {
     orphan_pid::remove_pid_file(server_root, PID_FILE_NAME).await;
 }
 
-/// Read and parse a server's pidfile. `Ok(None)` means no pidfile exists —
-/// there is nothing to reconcile for this server. Any other I/O or parse
-/// failure comes back as `Err` so the caller can log it and fall back to
-/// treating it exactly like "no pidfile"; this must never fail startup. The
-/// inner `Option<u64>` is the recorded start time, `None` for a legacy
-/// pid-only pidfile — see `orphan_pid::read_pid_file`.
+/// Read a server's pidfile. `Ok(None)` means there is none. Other failures come
+/// back as `Err` for the caller to log and treat as no pidfile. The inner
+/// `Option<u64>` is the start time, `None` for an old pid-only file.
 pub async fn read_pid_file(server_root: &Path) -> Result<Option<(u32, Option<u64>)>> {
     orphan_pid::read_pid_file(server_root, PID_FILE_NAME).await
 }
@@ -226,10 +207,8 @@ mod tests {
     async fn exit_signalled_before_a_waiter_attaches_is_still_observed() {
         let (exited_tx, mut exited) = exit_signal();
 
-        // The JVM dies before anything waits on it. That window is real: the
-        // crash watcher only attaches after a servers-map write, a database
-        // write and a process-table scan, and a bad `-X` flag kills the JVM in
-        // about the time the scan alone takes.
+        // The JVM dies before anything waits on it, which happens when a bad
+        // `-X` flag kills it before the crash watcher attaches.
         exited_tx.send(true).unwrap();
 
         tokio::time::timeout(std::time::Duration::from_secs(1), exited.wait())
@@ -285,7 +264,7 @@ mod tests {
         assert_eq!(read_pid_file(root).await.unwrap(), None);
         assert!(!pid_file_path(root).exists());
 
-        // Removing an already-gone pidfile is not an error (best-effort).
+        // Removing an already-gone pidfile is not an error.
         remove_pid_file(root).await;
     }
 
@@ -313,9 +292,8 @@ mod tests {
 
     #[tokio::test]
     async fn write_pid_file_failure_does_not_panic() {
-        // Point at a root whose parent doesn't exist, so the write fails —
-        // this must be swallowed (logged) rather than panicking, since
-        // `write_pid_file` is best-effort and must never block a launch.
+        // A root whose parent does not exist makes the write fail; that is
+        // logged, never a panic.
         let bogus_root = std::path::Path::new("/nonexistent/gdl-test-pidfile-root");
         write_pid_file(bogus_root, 123, 1000).await;
     }
@@ -378,9 +356,8 @@ mod stop_tests {
 
     #[tokio::test]
     async fn drain_after_a_published_exit_is_ok_even_with_closed_channels() {
-        // The supervisor closes stdin and kill once it has published the
-        // exit. A Stop, Kill or quit landing before the watcher clears the
-        // handle must not report "kill channel closed; exit Unknown".
+        // The supervisor closes stdin and kill once it has published the exit.
+        // A Stop, Kill or quit before the watcher clears the handle succeeds.
         let (exit_tx, exited) = exit_signal();
         exit_tx.send(true).unwrap();
         drop(exit_tx);
@@ -438,7 +415,7 @@ mod stop_tests {
             async move { drain(&handle, false, None).await }
         });
         assert_eq!(stdin_rx.recv().await.as_deref(), Some("stop"));
-        // Ten minutes of saving: far past the 30 s that used to end in a kill.
+        // Ten minutes of saving, and the stop is still waiting.
         tokio::time::sleep(std::time::Duration::from_secs(600)).await;
         assert!(!stop.is_finished());
         assert!(kill_rx.try_recv().is_err(), "the server was never killed");

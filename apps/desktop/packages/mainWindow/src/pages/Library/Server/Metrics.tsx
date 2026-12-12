@@ -6,11 +6,7 @@ import { createEffect, createSignal, onCleanup, Show } from "solid-js"
 interface MetricsProps {
   serverId: number
   isRunning: boolean
-  /**
-   * Running from an earlier session of the launcher, which kept no handle
-   * on it: there is nothing to start, so the hint says why there are no
-   * metrics instead.
-   */
+  /** Running from an earlier session, with no handle: the hint explains the missing metrics. */
   isRecovered?: boolean
   xmx: number
 }

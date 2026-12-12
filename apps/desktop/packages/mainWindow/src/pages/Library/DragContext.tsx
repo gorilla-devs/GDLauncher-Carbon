@@ -542,7 +542,7 @@ export function DragProvider(props: { children: JSX.Element }) {
         onDropHandler(target, ids, type, dragOrigin)
       }
 
-      // A synchronous handler may have started or cancelled another gesture.
+      // A synchronous handler may have started or cancelled another drag.
       if (generation !== dragGeneration) return
 
       // Animated exit for favorites unfavorite — keep ghost alive during animation

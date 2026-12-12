@@ -66,7 +66,7 @@ it("fast cached install waits for accepted target prepare and positive outcome b
         return { type: "Succeeded" }
       }
     )
-    // An old response has no prearmed request event and cannot authorize completion.
+    // A response to a request sent before arming must not count.
     d.respond(d.request("instance.prepareInstance", 7), {
       type: "response",
       data: 29

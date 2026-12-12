@@ -210,7 +210,7 @@ it("invalid selected membership is refused locally without negative index or clo
   await settle()
   expect(c.submit).not.toHaveBeenCalled()
   expect(c.close).not.toHaveBeenCalled()
-  // The translated guidance alone, without the English cause under it.
+  // Only the translated guidance, without the English cause.
   const alert = root.querySelector('[role="alert"]')?.textContent
   expect(alert).toContain("_trn_import_batch_uncertain")
   expect(alert).not.toContain("Error:")

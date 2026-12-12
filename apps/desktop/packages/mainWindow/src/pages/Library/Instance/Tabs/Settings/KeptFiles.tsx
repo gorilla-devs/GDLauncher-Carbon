@@ -4,13 +4,14 @@ import { rspc } from "@/utils/rspcClient"
 import { useModal } from "@/managers/ModalsManager"
 import { TextLink } from "@/components/TextLink"
 
-/** The way back to the files the last modpack update kept, once the notice
- * that offered them is closed or GDLauncher restarted. Shown only while the
- * pack's copy of one of them still waits to be taken. */
+/**
+ * Reopens the files the last modpack update kept, after its notice is gone.
+ * Shown while the pack's copy of one of them is still untaken.
+ */
 const KeptFiles = (props: {
   instanceId: number
   instanceName?: string
-  /** The installed modpack version, which ships the other copies. */
+  /** The installed modpack version, which has the other copies. */
   version?: string
 }) => {
   const [t] = useTransContext()

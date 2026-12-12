@@ -19,7 +19,7 @@ import type { ReadableWorld } from "../hooks/useDatapackWorlds"
 
 const ICON = "i-hugeicons:add-circle h-5 w-5 transition-colors"
 
-/** The "Add to a world" icon of a data pack row and its menu of worlds. */
+/** A data pack row's "Add to a world" icon and its menu of worlds. */
 export const AddToWorldMenu = (props: {
   worlds: readonly ReadableWorld[]
   loading: boolean

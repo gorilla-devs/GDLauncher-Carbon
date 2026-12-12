@@ -107,9 +107,8 @@ const modrinthHybrid = {
   loaders: ["datapack", "fabric", "forge", "neoforge", "quilt"]
 }
 const plainMod = { ...modrinthPack, id: "M", loaders: ["fabric"] }
-// Projects Modrinth also types "mod" that no mod loader runs: a resource
-// pack that is also a data pack, and a data pack that is also a plugin. They
-// are data packs only where data packs are what is searched.
+// Projects Modrinth types "mod" that no loader runs (a resource pack or plugin
+// that is also a data pack): data packs only in a data pack search.
 const resourceAndDataPack = {
   ...modrinthPack,
   loaders: ["datapack", "minecraft"]
@@ -478,8 +477,8 @@ it("a version picked in the Versions tab installs into the instance at once", as
   ])
   expect(worldsRead()).toBe(false)
 })
-// With nothing to choose the button is the plain button it always was: a
-// menu trigger would act on pointer down, before the click.
+// With nothing to choose it is a plain button: a menu trigger would act on
+// pointer down, before the click.
 const trigger = () => document.querySelector("[aria-haspopup]")
 const pointerDown = async () => {
   button().dispatchEvent(
@@ -527,8 +526,8 @@ it("once every place holds the data pack the button is plain again", async () =>
   )
   expect(trigger()).toBeNull()
 })
-// While the worlds are read nobody knows yet whether there is a choice: the
-// click is kept, shown as busy, and answered once they are read.
+// Until the worlds are read it is unknown whether there is a choice: the
+// click is kept, shown as busy, and answered once they arrive.
 function serveLater() {
   let answer!: (worlds: any[]) => void
   c.query.mockImplementation(([key]: any) =>
@@ -1304,8 +1303,8 @@ it.each([
   expect(disabledItems()).toEqual(ticked)
 })
 
-// Outside a data pack search a project that lists more than the datapack
-// loader is what that search shows: one click, and the core picks the file.
+// Outside a data pack search, a project listing more than the datapack loader
+// installs with one click and the core picks the file.
 const outsideDataPacks = [
   [
     "a resource pack that is also a data pack, in a resource pack search",
@@ -1400,7 +1399,6 @@ it.each(outsideDataPacks)(
   }
 )
 
-// A click must land on what the player saw when clicking.
 it("a click on a linked version that is still being read installs nothing, and the read version then replaces its own kind", async () => {
   let answer!: (version: object) => void
   c.query.mockImplementation(([key]: any) =>

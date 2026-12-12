@@ -453,7 +453,7 @@ mod scan_tests {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("Synthetic");
         std::fs::create_dir(&root).unwrap();
-        // Malformed recognized metadata remains a named Invalid row, not absence.
+        // Malformed metadata gives a named Invalid row, not a missing one.
         let config = root.join("config.json");
         std::fs::write(&config, b"invalid synthetic metadata").unwrap();
         for path in [root.clone(), config] {
@@ -526,8 +526,8 @@ mod entry_failure_tests {
     use super::super::ImportEntry;
     use super::*;
 
-    /// One config that cannot be read (here: not UTF-8) used to stop the scan
-    /// and hide every instance after it; now it is its own row.
+    /// A config that cannot be read (here: not UTF-8) gets its own row and
+    /// does not hide the instances after it.
     #[tokio::test]
     async fn an_unreadable_config_gets_its_own_row_and_the_scan_goes_on() {
         let t = tempfile::tempdir().unwrap();
@@ -566,8 +566,8 @@ mod entry_failure_tests {
         )));
     }
 
-    /// A folder without a name of its own (a drive root such as `E:\`) used to
-    /// panic the scanner and break every importer until GDLauncher restarted.
+    /// A folder without a name of its own (a drive root such as `E:\`) is
+    /// scanned without a panic.
     #[tokio::test]
     async fn a_folder_without_a_name_does_not_panic() {
         let t = tempfile::tempdir().unwrap();

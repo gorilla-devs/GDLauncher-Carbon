@@ -24,8 +24,7 @@ const ModsUpdater = (props: ModalProps) => {
   const captured = { ...data(), mods: [...data().mods] }
   const [modsUpdated, setModsUpdated] = createSignal(0)
   const [isDestroyed, setIsDestroyed] = createSignal(false)
-  // Updates sent so far, and those still waiting for their outcome, oldest
-  // first: several run at once.
+  // Updates sent so far, and those still running (oldest first; several run at once).
   let started = 0
   const [running, setRunning] = createSignal<Mod[]>([])
   // One pending read per running update.
@@ -52,10 +51,8 @@ const ModsUpdater = (props: ModalProps) => {
       waiter.release()
     }
     waiters.clear()
-    // Closing the dialog stops the batch: updates already sent finish in the
-    // core (a failure shows as a notice), the rest
-    // never start. Say how many, since their update badges are the only
-    // other sign.
+    // Closing stops the batch: sent updates finish in the core, the rest never
+    // start. Say how many, since badges are the only other sign.
     const notStarted = captured.mods.length - started
     if (notStarted > 0)
       toast.warning(
@@ -64,9 +61,8 @@ const ModsUpdater = (props: ModalProps) => {
       )
   })
 
-  // A refused update is reported once per mod, by name, through `settled`
-  // below (with the global toast keeping the core's sentence even after this
-  // dialog closes), so there is no third toast here.
+  // Refusals are reported once per mod through `settled` below (the global
+  // toast keeps the core's text), so no toast here.
   const updateModMutation = rspc.createMutation(() => ({
     mutationKey: ["instance.updateMod"],
     onError: (err) => {

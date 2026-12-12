@@ -377,7 +377,7 @@ impl From<carbon_platforms::RemoteVersion> for RemoteVersion {
     }
 }
 
-// Shared production orchestration boundary; injected futures avoid any provider IO in tests.
+// Shared by the route and its tests; the futures are passed in so tests make no provider calls.
 async fn resolve_categories(
     curseforge_categories: impl std::future::Future<
         Output = anyhow::Result<

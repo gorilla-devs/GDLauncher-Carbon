@@ -39,9 +39,8 @@ interface Props {
 const BeginExport = (props: Props) => {
   const [t] = useTransContext()
   const modalsContext = useModal()
-  // One export per press: a second click while the first is starting would
-  // start another export to the same file, and the progress screen follows
-  // only the first.
+  // One export per press: a second click would start another export to the
+  // same file that the progress screen does not follow.
   const [starting, setStarting] = createSignal(false)
   const exportInstanceMutation = rspc.createMutation(() => ({
     mutationKey: ["instance.export"],

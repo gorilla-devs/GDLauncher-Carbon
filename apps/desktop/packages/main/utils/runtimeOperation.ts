@@ -41,11 +41,10 @@ export async function withRuntimeOperation<T>(
 }
 
 /**
- * Lets the user's quit or last-window close end the running operation while
- * it has not changed anything yet. `signal` aborts on such a request. Call
- * `commit()` right before the first change: it throws the abort reason if the
- * request already came, and from then on a quit waits for the operation.
- * Only valid inside `withRuntimeOperation`, which drops it when it ends.
+ * Lets a quit or last-window close end the running operation until it changes
+ * something: `signal` aborts on such a request. Call `commit()` right before
+ * the first change; it throws if the request already came, and after it a quit
+ * waits. Only valid inside `withRuntimeOperation`.
  */
 export function interruptibleUntilCommitted(): {
   signal: AbortSignal

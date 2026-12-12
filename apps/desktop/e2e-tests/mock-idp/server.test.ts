@@ -168,8 +168,7 @@ describe("minecraft services", () => {
     )
     // The launcher looks for this exact product name to decide ownership.
     expect(claims.entitlements).toContainEqual({ name: "product_minecraft" })
-    // jsonwebtoken's default Validation rejects a token with no `exp`
-    // before the launcher ever inspects the entitlements list.
+    // jsonwebtoken's default Validation rejects a token with no `exp`.
     expect(claims.exp).toBeGreaterThan(Math.floor(Date.now() / 1000))
   })
 
@@ -180,7 +179,7 @@ describe("minecraft services", () => {
     expect(res.status).toBe(200)
     expect(body.id).toBeTruthy()
     expect(body.name).toBe("e2e_6789ab")
-    // get_profile picks the skin whose state is exactly "ACTIVE".
+    // get_profile picks the skin whose state is "ACTIVE".
     expect(
       body.skins.some((s: { state: string }) => s.state === "ACTIVE")
     ).toBe(true)
@@ -220,8 +219,7 @@ describe("control plane", () => {
 
     expect(broken.status).toBeGreaterThanOrEqual(500)
 
-    // The assertion that matters: the server process is still alive and
-    // answering, not just that the bad request itself got a 5xx.
+    // The server must still answer after the bad request.
     const recovered = await fetch(`${mock.url}/mc/minecraft/profile`)
     expect(recovered.status).toBe(200)
   })
@@ -250,8 +248,8 @@ describe("identityFromOid", () => {
 
 describe("gdl token exchange", () => {
   it("answers the exchange with the provisioned token", async () => {
-    // enderium validates a real Microsoft id_token against Microsoft's live
-    // JWKS, so this hop can never reach api-test with a mock-minted token.
+    // enderium checks the id_token against Microsoft's live JWKS, so this hop
+    // can't go to api-test with a mock token.
     const res = await fetch(`${mock.url}/gdl/v1/auth/token`, {
       method: "POST",
       headers: { authorization: "Bearer mock-id-token" }
@@ -289,13 +287,8 @@ interface UpstreamRequest {
 describe("gdl proxy to api-test", () => {
   let upstream: Server
   let upstreamPort: number
-  // Written by the upstream's own request handler below, from inside the
-  // "strips hop-by-hop headers" test's raw http.request callbacks — a
-  // closure TypeScript's flow analysis doesn't see into. Resetting this
-  // with a same-type cast (rather than a bare `= undefined`) keeps it typed
-  // as `UpstreamRequest | undefined` at the read site instead of narrowing
-  // it to `undefined` (and then `never` on property access) for the rest of
-  // the test, which would silently defeat the assertions that read it.
+  // Set from inside request callbacks. The tests reset it with a cast so
+  // TypeScript doesn't narrow it to `undefined` at the read sites.
   let upstreamRequest: UpstreamRequest | undefined
   let proxied: MockServer
 
@@ -357,19 +350,12 @@ describe("gdl proxy to api-test", () => {
   })
 
   it("strips hop-by-hop headers instead of relaying them to the upstream", async () => {
-    // A plain `fetch()` can't set most of these — building the request by
-    // hand is what actually exercises the strip logic in forwardToApiTest,
-    // since undici's own fetch either silently drops or outright refuses to
-    // send several of them itself.
+    // Built by hand: `fetch()` drops or refuses several of these headers.
     const body = JSON.stringify({ hello: "world" })
     const { port: proxiedPort } = proxied
 
-    // If forwardToApiTest fails to strip a header `fetch` itself rejects on
-    // (transfer-encoding, upgrade), the promise below still resolves — it's
-    // the mock's own `handle().catch()` answering 500, not a hang — so a
-    // status assertion is what actually catches that case; leftover state in
-    // `upstreamRequest` from an earlier call would make a bare header check
-    // pass by accident.
+    // A header `fetch` rejects makes the mock answer 500, so check the status
+    // too; `upstreamRequest` may still hold an earlier call.
     function rawPost(
       headers: Record<string, string | number>
     ): Promise<number> {
@@ -396,10 +382,7 @@ describe("gdl proxy to api-test", () => {
     const statusA = await rawPost({
       "content-type": "application/json",
       "content-length": Buffer.byteLength(body),
-      // A value `fetch` would never independently produce (its own default
-      // for an outgoing HTTP/1.1 call is "keep-alive"), so seeing it survive
-      // on the upstream side would mean this request's original header
-      // leaked through unstripped.
+      // `fetch` sends "keep-alive" itself, so "close" upstream means a leak.
       connection: "close",
       "keep-alive": "timeout=5",
       te: "trailers",
@@ -410,13 +393,8 @@ describe("gdl proxy to api-test", () => {
     expect(statusA).toBe(201)
     // `host` must name the upstream the mock dialed, not the mock itself.
     expect(upstreamRequest?.headers.host).toBe(`127.0.0.1:${upstreamPort}`)
-    // `fetch` always sets its own "connection" and "content-length" for an
-    // outgoing request with a known-length body, so their absence isn't the
-    // right signal — what matters is that neither carries this request's
-    // original values through: a leaked "close" would mean the upstream
-    // connection gets torn down after one call, and a leaked, unrecomputed
-    // content-length is exactly what causes the truncated/hung requests this
-    // function exists to avoid.
+    // `fetch` sets its own "connection" and "content-length", so check that
+    // neither carries the original value.
     expect(upstreamRequest?.headers.connection).not.toBe("close")
     expect(upstreamRequest?.headers["content-length"]).toBe(
       String(Buffer.byteLength(body))
@@ -430,10 +408,8 @@ describe("gdl proxy to api-test", () => {
       expect(upstreamRequest?.headers[stripped]).toBeUndefined()
     }
 
-    // transfer-encoding, upgrade, and trailer get their own request: any of
-    // them alongside a fixed content-length produces an ambiguous or
-    // trailer-without-chunking request that Node itself refuses to send, so
-    // this has to be a second, chunked call.
+    // A second, chunked request: Node refuses to send transfer-encoding,
+    // upgrade or trailer alongside a fixed content-length.
     upstreamRequest = undefined as UpstreamRequest | undefined
     const statusB = await rawPost({
       "content-type": "application/json",
@@ -442,10 +418,8 @@ describe("gdl proxy to api-test", () => {
       trailer: "X-Foo"
     })
 
-    // A leaked transfer-encoding or upgrade header makes the forwarded
-    // `fetch` call reject synchronously; the mock's catch-all then answers
-    // 500 instead of relaying the upstream's 201, which is exactly the
-    // regression this assertion exists to catch.
+    // A leaked transfer-encoding or upgrade header makes `fetch` reject, and
+    // the mock answers 500 instead of the upstream's 201.
     expect(statusB).toBe(201)
     expect(upstreamRequest?.headers["transfer-encoding"]).toBeUndefined()
     expect(upstreamRequest?.headers.upgrade).toBeUndefined()
@@ -477,9 +451,7 @@ describe("gdl proxy to api-test mounted under a base path", () => {
     proxied = await startMockServer({
       identity: identityFromOid(OID, `e2e-${OID}@e2e.invalid`, "e2e_6789ab"),
       gdlToken: "gdl-token-under-test",
-      // A mount path of its own, the way a real api-test deployment reached
-      // through a reverse proxy might be configured — `new URL(route, base)`
-      // would silently drop this and dial the upstream's root instead.
+      // A base with its own path, which `new URL(route, base)` would drop.
       apiTestBase: `http://127.0.0.1:${upstreamPort}/api-base`
     })
   })
@@ -495,8 +467,7 @@ describe("gdl proxy to api-test mounted under a base path", () => {
     )
 
     expect(res.status).toBe(200)
-    // Both halves of the bug this guards against: dropping `apiTestBase`'s
-    // own path (`/api-base`) and dropping the query string entirely.
+    // Keeps both the base's path and the query string.
     expect(upstreamRequest?.url).toBe(
       "/api-base/v1/instance-share/my-shares?limit=10&offset=20"
     )
@@ -510,17 +481,11 @@ describe("update feed", () => {
 
     expect(res.status).toBe(200)
     expect(res.headers.get("content-type")).toContain("text/yaml")
-    // 0.0.0 is the lowest semver there is, so electron-updater compares it
-    // against whatever version the packaged app under test reports and
-    // concludes there is nothing newer — without this file having to know
-    // that version. `allowDowngrade` is false on the stable channel
-    // (`autoUpdater.ts` sets it from the channel comparison), so a lower
-    // remote version means "no update", not "downgrade".
+    // 0.0.0 is never newer than the app, and `allowDowngrade` is false on
+    // the stable channel, so the check finds no update.
     expect(body).toMatch(/^version:\s*0\.0\.0$/m)
-    // electron-updater parses this into an UpdateInfo before it compares
-    // versions; a channel file missing the fields it dereferences throws
-    // instead of resolving to "up to date", which is the same error toast
-    // this feed exists to prevent.
+    // electron-updater parses an UpdateInfo before comparing versions and
+    // throws if these fields are missing.
     expect(body).toMatch(/^files:$/m)
     expect(body).toMatch(/^\s+-\s+url:\s+\S+$/m)
     expect(body).toMatch(/^\s+sha512:\s+\S+$/m)
@@ -537,10 +502,8 @@ describe("update feed", () => {
   })
 
   it("serves the suffix-less channel file electron-updater asks for on Windows", async () => {
-    // getChannelFilePrefix() returns "" for win32, so the generic provider
-    // requests the bare channel name with no -<platform> segment. Missing
-    // this route means every Windows run hits the unmatched-route 501,
-    // which is the failed check that raises the login-blocking error toast.
+    // On Windows the generic provider asks for the bare channel name, with no
+    // -<platform> segment.
     const res = await fetch(`${mock.url}/updates/latest.yml`)
 
     expect(res.status).toBe(200)

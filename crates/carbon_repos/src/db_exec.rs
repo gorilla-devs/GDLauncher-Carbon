@@ -1,6 +1,6 @@
-//! Owned sqlite executor: one dedicated writer thread + a small read pool.
-//! Closures run entirely on the owning thread, so holding a connection
-//! across an .await is impossible by construction.
+//! SQLite executor: one dedicated writer thread and a small read pool.
+//! Closures run on the owning thread, so a connection cannot be held across
+//! an `.await`.
 
 use crate::db_error::{DbError, DbResult};
 use rusqlite::{Connection, OpenFlags};
@@ -37,9 +37,8 @@ impl Actor {
     {
         let (otx, orx) = tokio::sync::oneshot::channel();
         let job: Job = Box::new(move |conn| {
-            // A panic inside a job must not tear down the executor thread: catch
-            // it here, convert it to a `Conversion` error reply, and let the
-            // thread keep serving later jobs. `AssertUnwindSafe` is required
+            // A panicking job must not take down the executor thread: catch it,
+            // reply with a `Conversion` error, and keep serving. `AssertUnwindSafe`
             // because neither `f` nor `&mut Connection` is `UnwindSafe`.
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(conn)));
             let reply = outcome.unwrap_or_else(|payload| {
@@ -66,41 +65,26 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Typed connection guards
-//
-// `Db::read` hands a closure a `ReadGuard`, `Db::write` a `WriteGuard`. The two
-// access traits below split the mirrored `Connection` surface so that a
-// write-class `_conn` fn (which takes `&impl WriteAccess`) can never be called
-// through a read guard: the read-only pool's connection is unreachable from a
-// write signature at compile time, not merely rejected at runtime.
-//
-// Writability is orthogonal to transaction-ness: `ReadGuard::snapshot()` yields
-// a `ReadTx` (a WAL read snapshot — `ReadAccess` only), while
-// `WriteGuard::transaction()` yields a `WriteTx` (`ReadAccess + WriteAccess`, so
-// a write transaction can read but a read snapshot can never write).
+// Typed connection guards: a write-class `_conn` fn takes `&impl WriteAccess`,
+// so it cannot be called through a `ReadGuard` or its `ReadTx`.
 // ---------------------------------------------------------------------------
 
-/// Read-only access surface shared by every connection guard. Mirrors just the
-/// `rusqlite::Connection` methods the repository layer needs for reads. All four
-/// guards (`ReadGuard`, `ReadTx`, `WriteGuard`, `WriteTx`) implement it — write
-/// access is a strict superset of read access.
+/// Read access shared by every connection guard: the `rusqlite::Connection`
+/// methods the repository layer needs for reads. All four guards implement it.
 pub trait ReadAccess {
     fn prepare_cached(&self, sql: &str) -> rusqlite::Result<rusqlite::CachedStatement<'_>>;
     fn query_row<T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<T>
     where
         P: rusqlite::Params,
         F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>;
-    /// Escape hatch to the underlying connection for repo-internal, runtime-SQL
-    /// paths (`DynamicQuery`). The hand-written-SQL census still governs what
-    /// SQL runs through it.
+    /// The underlying connection, for runtime SQL inside repos (`DynamicQuery`).
+    /// The hand-written SQL check still covers what runs through it.
     #[doc(hidden)]
     fn raw(&self) -> &Connection;
 }
 
-/// Write access surface: everything `ReadAccess` offers plus the mutating
-/// `Connection` methods. Only the write guards (`WriteGuard`, `WriteTx`)
-/// implement it, so a write-class `_conn` fn — which takes `&impl WriteAccess`
-/// — cannot be called through a read guard or a read snapshot.
+/// Write access: `ReadAccess` plus the mutating `Connection` methods. Only
+/// `WriteGuard` and `WriteTx` implement it.
 pub trait WriteAccess: ReadAccess {
     fn execute<P: rusqlite::Params>(&self, sql: &str, params: P) -> rusqlite::Result<usize>;
     fn execute_batch(&self, sql: &str) -> rusqlite::Result<()>;
@@ -111,56 +95,50 @@ pub trait WriteAccess: ReadAccess {
 #[derive(Clone, Copy)]
 pub struct ReadGuard<'a>(&'a Connection);
 
-/// A borrowed handle to the write-pool connection. Grants `ReadAccess +
-/// WriteAccess`. Holds `&mut Connection` so `transaction()` uses rusqlite's
-/// checked `Connection::transaction` and the borrow checker forbids touching the
-/// connection directly while a transaction is live.
+/// A borrowed handle to the write-pool connection (`ReadAccess +
+/// WriteAccess`). Holds `&mut Connection` so `transaction()` uses rusqlite's
+/// checked `Connection::transaction` and the connection cannot be used
+/// directly while a transaction is live.
 pub struct WriteGuard<'a>(&'a mut Connection);
 
-/// A WAL read snapshot: a `BEGIN DEFERRED` transaction on a read-pool connection
-/// pinning one consistent view across several reads. `ReadAccess` only — a
-/// snapshot can never write.
+/// A WAL read snapshot: a `BEGIN DEFERRED` transaction on a read-pool
+/// connection, giving several reads one consistent view. `ReadAccess` only.
 pub struct ReadTx<'a>(rusqlite::Transaction<'a>);
 
-/// A write transaction on the write-pool connection. `ReadAccess + WriteAccess`
-/// — a write transaction can read.
+/// A write transaction on the write-pool connection (`ReadAccess + WriteAccess`).
 pub struct WriteTx<'a>(rusqlite::Transaction<'a>);
 
 impl<'a> ReadGuard<'a> {
-    /// Wraps a connection reference in a read guard. `#[doc(hidden)]` — the
-    /// executor plumbs guards to closures; this constructor also lets tests
-    /// exercise `_conn` fns against a raw migrated connection.
+    /// Wraps a connection reference in a read guard. The executor builds guards
+    /// itself; tests use this to run `_conn` fns on a raw migrated connection.
     #[doc(hidden)]
     pub fn new(conn: &'a Connection) -> Self {
         ReadGuard(conn)
     }
 
-    /// Opens a `BEGIN DEFERRED` read transaction that pins one WAL snapshot for
-    /// the duration of the returned `ReadTx`, so several reads observe one
-    /// consistent view.
+    /// Opens a `BEGIN DEFERRED` read transaction that keeps one WAL snapshot for
+    /// the life of the returned `ReadTx`.
     pub fn snapshot(&self) -> DbResult<ReadTx<'_>> {
         Ok(ReadTx(self.0.unchecked_transaction()?))
     }
 }
 
 impl<'a> WriteGuard<'a> {
-    /// Wraps a mutable connection reference in a write guard. `#[doc(hidden)]` —
-    /// see [`ReadGuard::new`].
+    /// Wraps a mutable connection reference in a write guard. See
+    /// [`ReadGuard::new`].
     #[doc(hidden)]
     pub fn new(conn: &'a mut Connection) -> Self {
         WriteGuard(conn)
     }
 
-    /// Begins a write transaction. Borrows the guard mutably, so the underlying
-    /// connection cannot be used directly until the transaction is committed or
-    /// dropped.
+    /// Begins a write transaction. The guard stays mutably borrowed until the
+    /// transaction is committed or dropped.
     pub fn transaction(&mut self) -> DbResult<WriteTx<'_>> {
         Ok(WriteTx(self.0.transaction()?))
     }
 }
 
 impl WriteTx<'_> {
-    /// Commits the write transaction.
     pub fn commit(self) -> DbResult<()> {
         self.0.commit()?;
         Ok(())
@@ -168,8 +146,8 @@ impl WriteTx<'_> {
 }
 
 impl ReadTx<'_> {
-    /// Ends the read snapshot. A read snapshot performs no writes, so committing
-    /// and dropping are equivalent; provided for symmetry with `WriteTx`.
+    /// Ends the read snapshot. Committing and dropping are the same for a
+    /// snapshot; this mirrors `WriteTx`.
     pub fn commit(self) -> DbResult<()> {
         self.0.commit()?;
         Ok(())
@@ -270,17 +248,12 @@ pub struct Db {
     next_reader: AtomicUsize,
 }
 
-/// Applies the connection-level PRAGMAs the app runs against every pool
-/// connection.
+/// Applies the connection-level PRAGMAs every pool connection runs with.
 ///
-/// `read_only` gates `journal_mode`: it is a database-header setting, so
-/// *setting* it needs write access to the file. The writer always opens
-/// first and puts the file into WAL mode before any reader connects, so
-/// readers just need to observe that mode, not set it — attempting to set
-/// journal_mode on a read-only connection would either error or (per SQLite)
-/// silently return the current mode as a query result instead of executing,
-/// which `execute_batch` can't express. Skip it here and let the writer own
-/// journal-mode exclusively.
+/// `read_only` skips `journal_mode`, a database-header setting that needs
+/// write access. The writer opens first and puts the file into WAL mode, so
+/// readers only see that mode; setting it on a read-only connection would
+/// fail or just return the current mode.
 fn apply_runtime_pragmas(
     conn: &Connection,
     foreign_keys: bool,
@@ -295,8 +268,8 @@ fn apply_runtime_pragmas(
          PRAGMA mmap_size = 268435456;
          PRAGMA busy_timeout = 5000;",
     )?;
-    // FK enforcement is per-connection and decided by the startup sweep (spec
-    // §7): every runtime connection must agree, so the verdict is threaded in.
+    // FK enforcement is per connection and decided by the startup sweep;
+    // every runtime connection must agree, so the setting is passed in.
     conn.pragma_update(
         None,
         "foreign_keys",
@@ -306,14 +279,14 @@ fn apply_runtime_pragmas(
 
 impl Db {
     pub fn open(path: &Path, read_connections: usize, foreign_keys: bool) -> DbResult<Db> {
-        // Writer opens (and WAL-initializes) first: readers below open
-        // read-only and must find the file already in WAL mode.
+        // The writer opens first and turns on WAL: readers open read-only and
+        // must find the file already in WAL mode.
         let wconn = Connection::open(path)?;
         apply_runtime_pragmas(&wconn, foreign_keys, false)?;
         let writer = Actor::spawn(wconn);
         let mut readers = Vec::with_capacity(read_connections);
-        // SQLITE_OPEN_READ_ONLY makes any write attempt through the read pool
-        // fail loudly (SQLITE_READONLY) instead of silently succeeding.
+        // SQLITE_OPEN_READ_ONLY makes any write through the read pool fail
+        // with SQLITE_READONLY.
         let read_flags = OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_URI
             | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -340,23 +313,18 @@ impl Db {
     }
 
     /// Runs `f` on a read-pool connection, handing it a [`ReadGuard`]
-    /// (`ReadAccess` only).
-    ///
-    /// The read/write split is enforced by the type system. A write-class
-    /// `_conn` fn takes `&impl WriteAccess`, which a `ReadGuard` does not
-    /// satisfy:
+    /// (`ReadAccess` only), so a write-class `_conn` fn does not compile:
     ///
     /// ```compile_fail
     /// use carbon_repos::db_exec::ReadGuard;
     /// let conn = rusqlite::Connection::open_in_memory().unwrap();
     /// let guard = ReadGuard::new(&conn);
-    /// // `set_instance_index_conn` is write-class (`&impl WriteAccess`); a
-    /// // `ReadGuard` grants `ReadAccess` only, so this does not compile.
+    /// // `set_instance_index_conn` is write-class; a `ReadGuard` only has
+    /// // `ReadAccess`, so this does not compile.
     /// carbon_repos::repos::instance::set_instance_index_conn(&guard, 1, 2).unwrap();
     /// ```
     ///
-    /// A read snapshot (`ReadTx`) likewise grants `ReadAccess` only, so a write
-    /// through it is a compile error, not a runtime read-only failure:
+    /// Nor through a read snapshot:
     ///
     /// ```compile_fail
     /// use carbon_repos::db_exec::ReadGuard;
@@ -366,18 +334,15 @@ impl Db {
     /// carbon_repos::repos::instance::set_instance_index_conn(&snap, 1, 2).unwrap();
     /// ```
     ///
-    /// Writability is orthogonal to transaction-ness: a `WriteTx` grants
-    /// `ReadAccess + WriteAccess`, so a write transaction can call a read-class
-    /// `_conn` fn. This compiles:
+    /// A write transaction can call a read-class `_conn` fn:
     ///
     /// ```
     /// use carbon_repos::db_exec::WriteGuard;
     /// let mut conn = rusqlite::Connection::open_in_memory().unwrap();
     /// let mut guard = WriteGuard::new(&mut conn);
     /// let tx = guard.transaction().unwrap();
-    /// // `get_instance_conn` is read-class (`&impl ReadAccess`); a `WriteTx`
-    /// // satisfies that bound. (The call errors at runtime on the empty schema;
-    /// // we only assert it type-checks.)
+    /// // `get_instance_conn` is read-class (`&impl ReadAccess`). The call fails at
+    /// // runtime on the empty schema; only the type check matters here.
     /// let _ = carbon_repos::repos::instance::get_instance_conn(&tx, 1);
     /// ```
     pub async fn read<T, F>(&self, f: F) -> DbResult<T>
@@ -447,8 +412,8 @@ mod tests {
     #[tokio::test]
     async fn panicking_job_is_contained_and_thread_survives() {
         let (_d, db) = temp_db();
-        // A job that panics must come back as a Conversion error, not tear the
-        // executor thread down.
+        // A panicking job comes back as a Conversion error and leaves the
+        // executor thread running.
         let panicked: DbResult<()> = db.write(|_c| panic!("boom in a job")).await;
         match panicked {
             Err(DbError::Conversion(msg)) => assert!(
@@ -457,7 +422,7 @@ mod tests {
             ),
             other => panic!("expected a Conversion error from a panicking job, got: {other:?}"),
         }
-        // The same executor must still serve subsequent jobs.
+        // The same executor still serves later jobs.
         db.write(|c| Ok(c.execute_batch("CREATE TABLE survived (v INTEGER)")?))
             .await
             .expect("writer thread must survive a panicked job");
@@ -474,10 +439,9 @@ mod tests {
         db.write(|c| Ok(c.execute_batch("CREATE TABLE t (v INTEGER)")?))
             .await
             .unwrap();
-        // A write attempted through the read pool must fail: the connection
-        // is opened SQLITE_OPEN_READ_ONLY, so this cannot silently succeed. A
-        // `ReadGuard` cannot even express a write, so this reaches for the raw
-        // connection to prove the OS-level read-only flag still refuses it.
+        // A write through the read pool fails because the connection is opened
+        // SQLITE_OPEN_READ_ONLY. A `ReadGuard` cannot express a write, so this
+        // goes through the raw connection.
         let err = db
             .read(|c| Ok(c.raw().execute_batch("CREATE TABLE nope (x)")?))
             .await;
@@ -509,10 +473,9 @@ mod tests {
     }
 }
 
-/// Guard constructors for integration tests. Tests exercise `_conn` fns
-/// against raw migrated connections and need real guards to satisfy the
-/// access-trait bounds; production code receives guards from `Db::read`/
-/// `Db::write` and never constructs them directly.
+/// Guard constructors for integration tests, which run `_conn` fns on raw
+/// migrated connections. Production code gets guards from `Db::read` and
+/// `Db::write`.
 #[doc(hidden)]
 pub mod test_support {
     use super::{Connection, ReadGuard, WriteGuard};

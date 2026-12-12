@@ -35,7 +35,8 @@ export function GdlAccountVerificationStep(
 
   const startVerificationPolling = async () => {
     if (!active) return
-    // Revoke A before aborting it; its rejection must never clear B's slot.
+    // Take a new generation before aborting the old poll, so its rejection
+    // cannot clear the new poll's slot.
     const generation = ++pollGeneration
     const previous = abortController
     abortController = null
@@ -60,8 +61,8 @@ export function GdlAccountVerificationStep(
         const result = await response.text()
         if (!ownsPoll()) return
         if (result === "ok") {
-          // Cleanup can prevent dispatch, but cannot retract a live save that
-          // has already been accepted by the backend.
+          // Cleanup can stop the save from being sent, not undo one the backend
+          // has already accepted.
           await saveGdlAccountMutation.mutateAsync(uuid)
           if (!ownsPoll()) return
           toast.success("Email verified successfully!")

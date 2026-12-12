@@ -60,15 +60,14 @@ interface InstanceDropdownProps {
   instanceLoadingStates: Accessor<Map<number, boolean>>
   clearInstanceLoadingState: (instanceId: number) => void
   handleInstanceSelection: (instanceId: number) => void
-  /** Installs a data pack into one world of the instance. When set, a data
-   *  pack's instance pick is followed by a choice of its worlds. */
+  /** Installs a data pack into a world; when set, an instance pick then asks which world. */
   handleWorldSelection?: (instanceId: number, world: ReadableWorld) => void
-  /** Set when a pick installs a version chosen by hand rather than the one
-   *  resolved for the instance. */
+  /** A version chosen by hand rather than the one resolved for the instance. */
   picked?: PickedVersion
-  /** The game versions a link's file lists when it does not fit the
-   *  instance (that instance then gets its own version); undefined where the
-   *  pin is kept. */
+  /**
+   * The game versions of a link's file that does not fit the instance (which
+   * then gets its own version); undefined where the pin is kept.
+   */
   linkedFileMismatch?: (instanceId: number) => readonly string[] | undefined
   onDropdownOpenChange?: (isOpen: boolean) => void
   size?: "small" | "medium" | "large"
@@ -87,9 +86,8 @@ export const InstanceDropdown = (props: InstanceDropdownProps) => {
     props.picked?.datapackBuild !== false &&
     asksWhichWorld(props.addon, searchContext?.searchQuery().projectType)
 
-  // What a project that also ships as a mod installs as into the instance
-  // itself depends on what is searched, and in a data pack search on whether
-  // the instance runs one of the mod's loaders.
+  // A project that also ships as a mod installs into the instance depending
+  // on the search, and in a data pack search on the instance's loaders.
   const installIn = (instance: DropdownInstance) =>
     instanceInstall(
       props.addon,
@@ -102,8 +100,8 @@ export const InstanceDropdown = (props: InstanceDropdownProps) => {
     )
   const stagedIn = (instance: DropdownInstance) =>
     installIn(instance) === "datapack"
-  // A project that ships a mod and a data pack is held as the one a pick
-  // would install. Any other is held as any copy of it, as it always was.
+  // A project shipping both a mod and a data pack counts as held only in the
+  // form a pick would install; others count any copy.
   const holds = (instance: DropdownInstance, mods: readonly Mod[]) =>
     !!props.addon &&
     (canBeDatapack(props.addon)
@@ -124,8 +122,7 @@ export const InstanceDropdown = (props: InstanceDropdownProps) => {
     }
   }
 
-  // Unreadable worlds cannot take a data pack; a failed read falls back to
-  // the instance below, so it needs no toast.
+  // A failed read falls back to the instance, so no toast.
   const pickedWorlds = rspc.createQuery(() => ({
     queryKey: ["instance.getWorlds", pickedInstance()?.id ?? 0],
     enabled: pickedInstance() !== undefined,
@@ -136,7 +133,6 @@ export const InstanceDropdown = (props: InstanceDropdownProps) => {
     queryKey: ["instance.getInstanceMods", pickedInstance()?.id ?? 0],
     enabled: pickedInstance() !== undefined
   }))
-  // Undefined until both lists are read; a failed read counts as empty.
   const pickedPlaces = createMemo(() => {
     const picked = pickedInstance()
     return picked &&
@@ -150,9 +146,8 @@ export const InstanceDropdown = (props: InstanceDropdownProps) => {
       : undefined
   })
 
-  // The step only stays while it offers something. With no readable world
-  // the pack goes into the instance, as it always did; the menu stays open
-  // on the list, which shows the row's progress.
+  // The step stays only while it offers something. With no readable world the
+  // pack goes into the instance and the menu stays on the list with progress.
   createEffect(() => {
     const picked = pickedInstance()
     const places = pickedPlaces()
@@ -210,9 +205,8 @@ export const InstanceDropdown = (props: InstanceDropdownProps) => {
 
       return holds(instance, mods)
     })
-    // Only a row whose instance already holds the pack needs its worlds
-    // before a pick: they decide whether anything is left to offer. Every
-    // other row reads them when picked. Each read is a scan of the saves.
+    // Only rows that already hold the pack read worlds up front, to know if
+    // anything is left to offer (each read scans the saves).
     const worldsQuery = rspc.createQuery(() => ({
       queryKey: ["instance.getWorlds", instance.id],
       enabled:
@@ -231,8 +225,7 @@ export const InstanceDropdown = (props: InstanceDropdownProps) => {
 
     return (
       <InstanceItem
-        // Installed once its worlds are known means no world is left to take
-        // the pack, so "add it to a world" would point nowhere.
+        // Installed with known worlds means no world is left to add it to.
         staged={
           stagedIn(instance) &&
           !(asksForWorld() && worldsSettled() && isInstalled())
@@ -268,8 +261,7 @@ export const InstanceDropdown = (props: InstanceDropdownProps) => {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent class="w-80 p-0">
-        {/* A choice in the "where" step, like an instance pick, keeps the
-            menu open on the list, where the row shows the progress. */}
+        {/* Like an instance pick, a choice here keeps the menu on the list. */}
         <Show
           when={pickedInstance()}
           fallback={

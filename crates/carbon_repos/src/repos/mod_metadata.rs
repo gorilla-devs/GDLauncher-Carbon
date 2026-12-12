@@ -1,15 +1,6 @@
-//! Repository queries for `ModMetadata`, the CurseForge / Modrinth platform
-//! mod caches (`CurseForgeModCache`, `ModrinthModCache`) and their image caches
-//! (`LocalModImageCache`, `CurseForgeModImageCache`, `ModrinthModImageCache`).
-//!
-//! `ModMetadata` is the physical-content hub every file links to. Modrinth
-//! artifacts refresh by verified metadata owner; distinct hashes in a version
-//! remain distinct. CurseForge retains its project/file composite identity and
-//! returns the surviving healthy owner for image attachment. Dead conflicts
-//! alone are repaired transactionally, including in supported FK-off sessions.
-//!
-//! `ModMetadata.lastUpdatedAt` is written explicitly on insert. `ModMetadata`
-//! is created once and never updated.
+//! Repository queries for `ModMetadata` (the content row every file links to,
+//! written once and never updated), the CurseForge and Modrinth mod caches and
+//! their image caches.
 
 use crate::db_error::DbResult;
 use crate::db_exec::Db;
@@ -77,9 +68,9 @@ pub struct MetadataIdRow {
     pub metadata_id: String,
 }
 
-/// A CurseForge cache row enriched with its metadata's Modrinth cross-reference,
-/// for the share-metadata export (`export/mod.rs`). The `mr_*` columns are
-/// `Option` (LEFT JOIN — a mod may have only a CurseForge cache row).
+/// A CurseForge cache row with its metadata's Modrinth cross-reference, for the
+/// share-metadata export. The `mr_*` columns are `Option` (LEFT JOIN: a mod may
+/// only have a CurseForge row).
 #[derive(carbon_macro::FromRow, Debug, Clone, PartialEq)]
 pub struct CfExportEnrichRow {
     pub project_id: i32,
@@ -126,7 +117,7 @@ queries! {
         "DELETE FROM CurseForgeModImageCache WHERE metadataId IN (SELECT metadataId FROM CurseForgeModCache WHERE projectId=:project_id AND fileId=:file_id AND metadataId NOT IN (SELECT id FROM ModMetadata))";
     fn delete_dead_cf_cache(project_id: i32, file_id: i32) -> usize =
         "DELETE FROM CurseForgeModCache WHERE projectId=:project_id AND fileId=:file_id AND metadataId NOT IN (SELECT id FROM ModMetadata)";
-    // An install's record of this metadata row (see `record_installed_cf_file`)
+    // An install's record for this metadata row (see `record_installed_cf_file`)
     // naming another project or file than the lookup now storing it.
     fn delete_replaced_installed_cf_images(metadata_id: &str, project_id: i32, file_id: i32) -> usize =
         "DELETE FROM CurseForgeModImageCache WHERE metadataId IN (SELECT metadataId FROM CurseForgeModCache WHERE metadataId=:metadata_id AND cachedAt=0 AND NOT (projectId=:project_id AND fileId=:file_id))";
@@ -134,14 +125,11 @@ queries! {
         "DELETE FROM CurseForgeModCache WHERE metadataId=:metadata_id AND cachedAt=0 AND NOT (projectId=:project_id AND fileId=:file_id)";
 
     // --- Install-time identity ------------------------------------------------
-    // The platform version an install just published, recorded from what the
-    // installer downloaded, because the hash lookup that follows can miss the
-    // file. Only for a metadata row whose own hash is the one the platform
-    // declares for that file, and never over an existing row: a lookup's
-    // answer or an earlier install's record is kept. `cachedAt` is the epoch,
-    // so the row is always due for a lookup, which fills what the installer
-    // does not know (authors, update paths) and replaces the record outright,
-    // even with another version or project holding the same bytes.
+    // The platform version an install just wrote, recorded from what the
+    // installer downloaded, since the hash lookup that follows can miss the
+    // file. Only for a metadata row whose hash is the one the platform
+    // declares, and never over an existing row. `cachedAt` is the epoch, so
+    // the next lookup always runs and replaces the record with its answer.
     fn record_installed_mr_version(
         metadata_id: &str,
         sha512: &str,
@@ -231,9 +219,8 @@ queries! {
          FROM ModrinthModCache WHERE metadataId = :metadata_id AND EXISTS (SELECT 1 FROM ModMetadata m WHERE m.id=metadataId AND lower(ModrinthModCache.sha512)=lower(hex(m.sha512)))";
 
     // --- CurseForge image cache ----------------------------------------------
-    // Upsert marks the image stale (needs download): sets url, clears freshness.
-    // On conflict `data` is intentionally left untouched (a previously cached
-    // blob survives until the next download refreshes it).
+    // Upsert marks the image stale (needs download): sets url, clears
+    // freshness. On conflict `data` is kept until the next download.
     fn upsert_cf_image(metadata_id: &str, url: &str) -> usize =
         "INSERT INTO CurseForgeModImageCache (metadataId, url, data, upToDate)
          SELECT p.metadataId, :url, NULL, 0 FROM CurseForgeModCache p JOIN ModMetadata m ON m.id=p.metadataId WHERE p.metadataId=:metadata_id
@@ -265,11 +252,10 @@ queries! {
 // Hand-written composite-key upserts (RETURNING the surviving metadataId)
 // ---------------------------------------------------------------------------
 
-/// SQL executed by `upsert_cf_mod_cache`, shared with its `QueryCheck`. The
-/// conflict target is the composite `(projectId, fileId)` unique key — NOT the
-/// `metadataId` PK. `metadataId` is deliberately absent from the `DO UPDATE
-/// SET` list, so a conflicting row keeps its own `metadataId`, which
-/// `RETURNING` reads back.
+/// SQL of `upsert_cf_mod_cache`, shared with its `QueryCheck`. The conflict
+/// target is the `(projectId, fileId)` unique key, not the `metadataId` PK.
+/// `metadataId` is not in the `DO UPDATE SET` list, so a conflicting row keeps
+/// its own, which `RETURNING` reads back.
 const UPSERT_CF_MOD_CACHE_SQL: &str =
     "INSERT INTO CurseForgeModCache
        (metadataId, murmur2, projectId, fileId, name, version, urlslug, summary, authors, releaseType, updatePaths, cachedAt)
@@ -309,7 +295,7 @@ pub fn upsert_cf_mod_cache_conn(
 ) -> Result<String, rusqlite::Error> {
     require_metadata(conn, metadata_id)?;
     with_cache_savepoint(conn, || {
-        // Only dead owners are repairable; a healthy shared owner is retained.
+        // Only dead rows are repaired; a healthy shared row is kept.
         delete_dead_cf_images_conn(conn, project_id, file_id)?;
         delete_dead_cf_cache_conn(conn, project_id, file_id)?;
         // An install's record gives way to the lookup, as on Modrinth.
@@ -397,11 +383,10 @@ const UPSERT_CF_MOD_CACHE_CHECK: crate::registry::QueryCheck = crate::registry::
     routes_write: true,
 };
 
-/// SQL executed by `upsert_mr_mod_cache`, shared with its `QueryCheck`. Conflict
-/// target is the physical metadata owner, after verifying the artifact hash.
-/// A row an install recorded (`cachedAt` 0, see `record_installed_mr_version`)
-/// is replaced whatever version it names: one jar can belong to several
-/// versions, and the lookup's answer is what this cache otherwise holds.
+/// SQL of `upsert_mr_mod_cache`, shared with its `QueryCheck`. The conflict
+/// target is the metadata row, after checking the file hash. A row an install
+/// recorded (`cachedAt` 0, see `record_installed_mr_version`) is replaced
+/// whatever version it names: one jar can belong to several versions.
 const UPSERT_MR_MOD_CACHE_SQL: &str =
     "INSERT INTO ModrinthModCache
        (metadataId, sha512, projectId, versionId, title, version, urlslug, description, authors, releaseType, updatePaths, filename, fileUrl, cachedAt)
@@ -426,8 +411,8 @@ const UPSERT_MR_MOD_CACHE_SQL: &str =
         OR ModrinthModCache.cachedAt = 0
      RETURNING metadataId";
 
-/// Refreshes the exact artifact owned by `metadataId`; healthy different
-/// project/version associations are never silently retargeted.
+/// Refreshes the cache row of `metadataId`; a healthy row for a different
+/// project or version is never moved.
 #[allow(clippy::too_many_arguments)]
 pub fn upsert_mr_mod_cache_conn(
     conn: &impl crate::db_exec::WriteAccess,
@@ -551,8 +536,8 @@ pub fn all_queries() -> Vec<crate::registry::QueryCheck> {
     all
 }
 
-/// All dependent cleanup and owner retirement share a writer savepoint, including
-/// callers already inside a transaction. FK-off sessions have identical behavior.
+/// Cleanup of dependents and removal of orphan metadata share one savepoint,
+/// also when the caller is already in a transaction. Same result with FKs off.
 pub fn gc_orphan_metadata_conn(conn: &impl crate::db_exec::WriteAccess) -> rusqlite::Result<usize> {
     with_cache_savepoint(conn, || {
         gc_local_images_conn(conn)?;

@@ -5,8 +5,8 @@ import path from "node:path"
 
 /**
  * Checks the vitest configs of apps/desktop and apps/website run when they
- * load, so a setup mistake stops the run with a plain message instead of
- * showing up as a red (or silently missing) test on CI.
+ * load, so a setup mistake stops the run with a plain message instead of a
+ * failing or missing test on CI.
  */
 
 /**
@@ -35,8 +35,7 @@ export function assertOneProjectPerFile(root, projects, ignore) {
 }
 
 /**
- * A `vitest.*.config.mjs` that `test:unit` does not load is how the fix
- * round's tests ended up run by nothing on CI.
+ * A `vitest.*.config.mjs` that `test:unit` does not load is never run on CI.
  * @param {string} root
  * @param {string[]} wired configs the default config runs as projects
  * @param {Record<string, string>} standalone config -> the command that runs it
@@ -100,8 +99,7 @@ export function assertNoMachinePaths(root, patterns, ignore) {
 /**
  * Tests that load a workspace package from its built `dist` run against
  * whatever was built last. When the sources changed since, they fail with
- * errors that look like broken mocks, or pass against strings the sources no
- * longer have.
+ * errors that look like broken mocks, or pass against old strings.
  * @param {string} root
  * @param {Array<{ output: string, sources: string[], ignore?: string[] }>} builds
  *   paths relative to root

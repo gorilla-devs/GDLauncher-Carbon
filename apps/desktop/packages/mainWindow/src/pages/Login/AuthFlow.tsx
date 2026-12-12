@@ -734,14 +734,8 @@ function AuthFlowContent() {
       })
     }
 
-    // The animations above take several seconds, during which the app may
-    // have already left the login screen — either the "already set up"
-    // redirect in Login (index.tsx) firing while this was still animating,
-    // or a real navigation the user (or, in e2e, the test) performed since.
-    // Read the route fresh here rather than trusting anything captured
-    // earlier: only fire this navigate if the login route ("/") is still
-    // current, otherwise it would unconditionally overwrite wherever the
-    // app has since moved on to.
+    // The animations take seconds and the app may have left the login screen
+    // meanwhile, so only navigate if "/" is still current.
     if (location.pathname !== "/") {
       console.debug(
         "[AuthFlow] Skipping deferred post-login navigate; already navigated away to",

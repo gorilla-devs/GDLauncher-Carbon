@@ -35,9 +35,8 @@ describe("readInstanceConfig", () => {
     })
     expect((await readInstanceConfig(instanceRoot)).secondsPlayed).toBe(4242)
 
-    // `#[serde(default)]` on the Rust side: an instance that has never been
-    // played can legitimately omit the key, and that is 0 rather than a
-    // malformed file.
+    // `#[serde(default)]` on the Rust side: a never-played instance may omit
+    // the key, which reads as 0.
     await writeConfig({
       _version: "1",
       name: "gdl-e2e-played",
@@ -135,12 +134,8 @@ describe("readInstanceConfig", () => {
       _version: "1",
       name: "mr-pack-instance",
       game_configuration: {},
-      // The real wire shape (v1::ModpackInfo #[serde(flatten)]-ing
-      // v1::Modpack, tag = "platform", no `content`): platform/project_id/
-      // version_id/locked all sit on one flat object, never nested under a
-      // second "modpack" key or a "value" wrapper — see this module's own
-      // doc comment for why that's easy to get wrong by analogy with
-      // GameResolution's `tag = "type", content = "value"` sibling enum.
+      // The wire shape: v1::ModpackInfo flattens v1::Modpack (tag =
+      // "platform", no `content`), so every field sits on one flat object.
       modpack: {
         platform: "Modrinth",
         project_id: "MNW3LUwK",

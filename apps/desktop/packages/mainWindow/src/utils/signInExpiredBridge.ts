@@ -1,5 +1,5 @@
-// Event bridge for ACCOUNT_SIGN_IN_EXPIRED error handling
-// Since rspcClient runs outside SolidJS tree, we use custom events
+// Event bridge for ACCOUNT_SIGN_IN_EXPIRED: rspcClient runs outside the
+// SolidJS tree, so it uses custom events.
 
 export const SIGN_IN_EXPIRED_EVENT = "gdl:sign-in-expired"
 

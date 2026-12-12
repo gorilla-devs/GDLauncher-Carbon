@@ -1,16 +1,7 @@
 //! `servers/<shortpath>/server.json`: the launcher's own settings for one
-//! server, kept beside its `server/` data folder so the Minecraft server never
-//! sees it.
-//!
-//! The database stays the source of truth. The file only lets a server come
-//! back after its row is lost: a database reset (2.0.40's after a downgrade,
-//! or this build's own startup error screens), a snapshot older than the
-//! server, or a deleted `gdl_conf.db`. Instances get the same from their
-//! `instance.json`.
-//!
-//! Readers ignore fields they do not know, so a later build may add fields
-//! under the same `version`. A change older builds would misread bumps
-//! `version`, and they then skip the file.
+//! server, beside its `server/` data folder. The database stays the source of
+//! truth; the file brings a server back after its row is lost. Readers ignore
+//! unknown fields; a change older builds would misread bumps `version`.
 
 use carbon_repos::dbtypes::DbDateTime;
 use carbon_repos::repos::server::{RestoredServer, ServerRow};
@@ -188,16 +179,11 @@ pub struct UnlistedServer {
 }
 
 /// Lists the folders under `servers_dir` that hold a valid record and belong
-/// to none of `shortpaths`. A folder matches a row when its name is the
-/// row's shortpath or when `servers/<shortpath>` opens that same folder, as
-/// it does on a file system that ignores case or Unicode normalization, or
-/// when either of them is a link to the other: the rest of the server code
-/// only ever reaches a folder through that path. A link to a folder (a
-/// server kept on another drive) is followed, as the instance scan follows
-/// one, and a folder two entries lead to is listed once, under its own name
-/// when it has one under `servers_dir`. A folder that cannot be checked is
-/// left alone, so a server is never listed twice. Blocking; nothing here
-/// fails the caller.
+/// to none of `shortpaths`. A folder matches a row when `servers/<shortpath>`
+/// opens it, whether by name, by a case- or normalization-insensitive file
+/// system, or through a link. Links to folders elsewhere are followed, and a
+/// folder two entries lead to is listed once, under its own name when it has
+/// one. A folder that cannot be checked is skipped. Blocking; never fails.
 pub fn find_unlisted_servers(servers_dir: &Path, shortpaths: &[String]) -> Vec<UnlistedServer> {
     let entries = match std::fs::read_dir(servers_dir) {
         Ok(entries) => entries,
@@ -327,13 +313,9 @@ pub fn find_unlisted_servers(servers_dir: &Path, shortpaths: &[String]) -> Vec<U
 
 /// Names each server in `unlisted` that has the name and creation time of a
 /// server in `rows`, or of one listed before it, after its folder as well:
-/// "Survival (Survival_1700000000000 - Copy)". Such a folder is a copy of
-/// another (a backup made by copying it, say), and without this the library
-/// would show two servers nobody can tell apart, one of which a delete
-/// wipes. Servers that only share a name were created at different times
-/// and keep it. `unlisted` is in the order `find_unlisted_servers` gives,
-/// so of two lost folders the original, whose name the copy's extends, keeps
-/// the plain name.
+/// "Survival (Survival_1700000000000 - Copy)". Such a folder is a copy, and
+/// the library would otherwise show two servers nobody can tell apart. Given
+/// `find_unlisted_servers`' order, the original keeps the plain name.
 pub fn name_copies_after_their_folders(unlisted: &mut [UnlistedServer], rows: &[ServerRow]) {
     let mut seen: HashSet<(String, i64)> = rows
         .iter()

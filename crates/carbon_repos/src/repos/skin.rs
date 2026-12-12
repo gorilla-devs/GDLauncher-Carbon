@@ -14,25 +14,24 @@ pub struct SkinRow {
 queries! {
     fn get_skin(id: &str) -> Option<SkinRow> =
         "SELECT id, skin FROM Skin WHERE id = :id";
-    // A slow corrupt reader must not remove a concurrent healthy replacement.
+    // A slow reader of a corrupt skin must not remove a healthy replacement.
     fn evict_skin_if_unchanged(id: &str, observed: &[u8]) -> usize =
         "DELETE FROM Skin WHERE id = :id AND skin = :observed";
-    // Transient default recovery caches validated bytes without changing the
-    // account's custom skin identity (and therefore without suppressing retry).
+    // Caches validated default bytes without changing the account's custom
+    // skin, so a later retry still happens.
     fn cache_skin(id: &str, skin: &[u8]) -> usize =
         "INSERT INTO Skin (id, skin) VALUES (:id, :skin) ON CONFLICT(id) DO UPDATE SET skin = excluded.skin";
 }
 
-/// The three statements executed by `replace_skin_and_link_account`, kept as
-/// consts so the checker validates the exact SQL the fn runs.
+/// The three statements `replace_skin_and_link_account` runs, as consts so the
+/// checker covers them.
 const DELETE_SKIN_SQL: &str = "DELETE FROM Skin WHERE id = :id";
 const INSERT_SKIN_SQL: &str = "INSERT INTO Skin (id, skin) VALUES (:id, :skin)";
 const UPDATE_ACCOUNT_SKIN_SQL: &str = "UPDATE Account SET skinId = :id WHERE uuid = :uuid";
 
 /// Replaces the cached skin `skin_id` with `skin_data` and links it to
-/// `account_uuid`, in one transaction: a `DELETE`, then an `INSERT`, then the
-/// account `UPDATE`. The `DELETE` tolerates a missing row, so no existence
-/// check is needed before it.
+/// `account_uuid` in one transaction: `DELETE` (a missing row is fine),
+/// `INSERT`, then the account `UPDATE`.
 pub async fn replace_skin_and_link_account(
     db: &Db,
     skin_id: String,

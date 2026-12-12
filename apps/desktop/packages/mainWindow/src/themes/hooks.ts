@@ -1,11 +1,7 @@
-// The documented `data-gdl` hooks themes can select with `[data-gdl~="name"]`.
-// Plain TS (no Solid, no Electron) so tests and e2e specs can import it.
-// Table order matches the themes guide.
-// Themes also get two CSS variables, set inline on `panel-frame`:
-// `--gdl-panel-inset` (the panel box inside the frame, as a CSS `inset` value)
-// and `--gdl-panel-radius` (the panel's `border-radius`).
-// Components add state tokens with `withStates` from @gd/ui
-// (packages/ui/src/hooks.ts); this file stays plain so e2e can import it.
+// The documented `data-gdl` hooks themes can select with `[data-gdl~="name"]`,
+// in the themes guide's order. Plain TS, so tests and e2e specs can import it.
+// Themes also get `--gdl-panel-inset` and `--gdl-panel-radius`, set inline on
+// `panel-frame`. Components add state tokens with `withStates` from @gd/ui.
 /** The hook tokens of a tile's play button, by the state it shows. */
 export function tilePlayHooks(running: boolean, busy: boolean): string {
   return (

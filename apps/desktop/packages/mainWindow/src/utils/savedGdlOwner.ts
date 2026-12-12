@@ -31,7 +31,8 @@ export const sameGdlOwner = (
   a.microsoftOid === b.microsoftOid &&
   a.friendCode === b.friendCode
 
-/** The unkeyed displayed profile alone cannot associate it with settings UUID. */
+/** Whether the saved GDLauncher account is the profile shown. The shown
+ *  profile alone can't say, so the saved UUID is looked up on its own. */
 export function useSavedGdlOwner() {
   const store = useGlobalStore()
   const savedUuid = () => store.settings.data?.gdlAccountId || undefined
@@ -117,10 +118,10 @@ export function useSavedGdlOwner() {
     const uuid = savedUuid(),
       profile = displayed()
     const observed = peek.data
-    // Reading the exact keyed cache also refuses a retained old observer value
-    // while the separately invalidated saved link moves to another UUID. A
-    // background refetch keeps the cached answer: if it comes back as someone
-    // else, the generation moves and this owner is retired.
+    // Reading the cache entry for this UUID also rejects an old observer value
+    // while the saved link moves to another UUID. A background refetch keeps
+    // the cached answer: if it comes back as someone else, the generation
+    // moves and this owner no longer counts.
     const confirmed = uuid ? keyed(uuid) : undefined
     if (
       !live ||
@@ -168,9 +169,9 @@ export function useSavedGdlOwner() {
       owner.friendCode !== profile?.friendCode
     )
       return false
-    // Own successful mutations invalidate/refetch these queries. Background
-    // loading/error does not erase an already certified owner; a definite
-    // replacement/null result still revokes it and the revision stays retired.
+    // The dialog's own successful mutations refetch these queries. Background
+    // loading or an error keeps an owner already confirmed; an answer naming
+    // someone else, or null, drops it for good.
     const observed = peek.data
     const confirmed = keyed(owner.uuid)
     const matches = (data: FEGDLAccount | null | undefined) =>

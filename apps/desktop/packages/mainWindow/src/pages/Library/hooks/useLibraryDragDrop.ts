@@ -241,7 +241,7 @@ export function useLibraryDragDrop(options: UseLibraryDragDropOptions) {
       }
 
       case "beforeGroupAtInstance": {
-        // Member-area folder gestures mean the folders-first bucket tail.
+        // A folder dropped in the member area goes to the end of the folders.
         moveGroupMutation.mutate({
           group: groupId,
           target: "EndOfLibrary"
@@ -362,7 +362,7 @@ export function useLibraryDragDrop(options: UseLibraryDragDropOptions) {
       return
     }
 
-    // Reject obsolete positional targets before selection/animation effects.
+    // Drop stale positional targets before selection and animation run.
     if (target.type === "beforeInstanceAtFolder") return
 
     // Capture positions and order BEFORE mutation for FLIP animation

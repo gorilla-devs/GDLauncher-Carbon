@@ -1,14 +1,6 @@
-//! Repository queries for the `ModFileCache` and `ServerModFileCache` tables.
-//!
-//! These caches track the mod/addon files installed on an instance or server,
-//! linking each to a `ModMetadata` row (and, through it, to the CurseForge /
-//! Modrinth platform caches and their images). Relation filters are expressed
-//! as JOIN/EXISTS SQL and each related tree is read as ONE flat LEFT JOIN row.
-//!
-//! Both `id` columns are UUID primary keys with no DB-side default, so the
-//! upsert fns generate `uuid::Uuid::new_v4()` themselves. Both `lastUpdatedAt`
-//! freshness columns are written explicitly on every upsert/update — the
-//! freshness lint in `tests/query_checker.rs` guards this.
+//! Repository queries for the `ModFileCache` and `ServerModFileCache` tables:
+//! the addon files of an instance or server, each linked to a `ModMetadata`
+//! row. The upserts generate the UUID `id`s, which have no default.
 
 use crate::db_error::DbResult;
 use crate::db_exec::Db;
@@ -35,9 +27,9 @@ pub struct ModFileCacheRow {
 
 #[derive(carbon_macro::FromRow, Debug, Clone, PartialEq)]
 pub struct ServerModFileCacheRow {
-    /// Parser-qualified observation of the file this row was hashed from.
-    /// NULL for rows written before scans recorded it, or after a publication
-    /// replaced the bytes; the next scan then re-establishes it.
+    /// Parser-qualified stamp of the file this row was hashed from. NULL for rows
+    /// written before scans recorded it, or after the bytes were replaced; the
+    /// next scan sets it again.
     pub file_stamp: Option<String>,
     pub source_platform: Option<String>,
     pub source_project_id: Option<String>,
@@ -55,13 +47,12 @@ pub struct ServerModFileCacheRow {
 }
 
 // ---------------------------------------------------------------------------
-// Flat relation rows replacing the `.with(...)` trees
+// Flat relation rows
 // ---------------------------------------------------------------------------
 
-/// Flat row replacing the full `.with(metadata.with(logo).with(curseforge...)
-/// .with(modrinth...))` tree for the instance mod list (`mods.rs:125`). Base
-/// columns are non-`Option`; every `cf_*`/`mr_*` platform column is `Option`
-/// (LEFT JOIN), and the three image-presence flags are booleans derived in SQL.
+/// Flat row for the instance mod list: metadata, logo and both platform caches.
+/// Base columns are non-`Option`; every `cf_*`/`mr_*` column is `Option` (LEFT
+/// JOIN), and the three image-presence flags are booleans computed in SQL.
 #[derive(carbon_macro::FromRow, Debug, Clone, PartialEq)]
 pub struct ModFullRow {
     pub id: String,
@@ -105,10 +96,9 @@ pub struct ModFullRow {
     pub has_mr_image: bool,
 }
 
-/// Flat row for the server addon list (`server/mod.rs:1724`). Thinner than
-/// `ModFullRow`: the server consumer only needs the display name, platform
-/// project ids, and image *presence* (relation existence, NOT image-data
-/// presence — unlike the instance list).
+/// Flat row for the server addon list. Thinner than `ModFullRow`: the display
+/// name, platform project ids, and whether an image relation exists (not
+/// whether it has data, unlike the instance list).
 #[derive(carbon_macro::FromRow, Debug, Clone, PartialEq)]
 pub struct ServerAddonFullRow {
     pub source_platform: Option<String>,
@@ -118,11 +108,11 @@ pub struct ServerAddonFullRow {
     pub location: String,
     pub sha512: Vec<u8>,
     /// The CurseForge and Modrinth identity of the bytes (here and in
-    /// `cf_project_id`/`mr_project_id`): the source an install recorded
-    /// overrides only its own platform, with the version the user picked;
-    /// the other platform keeps the identity its cache matched by hash, as in
-    /// 2.0.40, so a copy installed from one platform is recognised from the
-    /// other. A source recorded for other bytes falls back to the caches.
+    /// `cf_project_id`/`mr_project_id`): a recorded install source overrides only
+    /// its own platform, with the version the user picked; the other platform keeps
+    /// the identity its cache matched by hash, so a copy installed from one platform
+    /// is recognised from the other. A source recorded for other bytes falls back
+    /// to the caches.
     pub cf_file_id: Option<i32>,
     pub mr_version_id: Option<String>,
     pub id: String,
@@ -141,17 +131,15 @@ pub struct ServerAddonFullRow {
     pub has_mr_image: bool,
     /// The loader mod id parsed from the jar.
     pub modid: Option<String>,
-    /// The CurseForge and Modrinth projects that publish these exact bytes,
-    /// whatever source the row records. `cf_project_id`/`mr_project_id` let a
-    /// recorded source override its own platform's; the dependency check
-    /// accepts every identity of the bytes.
+    /// The CurseForge and Modrinth projects that publish these bytes, whatever
+    /// source the row records. The dependency check accepts every identity of the
+    /// bytes.
     pub cache_cf_project_id: Option<i32>,
     pub cache_mr_project_id: Option<String>,
 }
 
-/// The three raw image blobs for a single file, in platform priority order.
-/// Every column is `Option` (LEFT JOIN, and CF/MR image `data` is itself
-/// nullable). Used by the mod-icon endpoints.
+/// The three raw image blobs for a file, in platform priority order. Every
+/// column is `Option` (LEFT JOIN, and image `data` is nullable).
 #[derive(carbon_macro::FromRow, Debug, Clone, PartialEq)]
 pub struct ModIconRow {
     pub local_data: Option<Vec<u8>>,
@@ -318,14 +306,14 @@ queries! {
          WHERE instanceId = :instance_id AND addonType = :addon_type AND filename = :filename AND metadataId = :metadata_id";
     fn update_mod_file_enabled(id: &str, enabled: bool, updated_at: DbDateTime) -> usize =
         "UPDATE ModFileCache SET enabled = :enabled, lastUpdatedAt = :updated_at WHERE id = :id";
-    // Caller must hold the instance gate and prove an actual rollback restored
-    // this exact artifact. A later ID occupant never gets overwritten.
+    // Caller must hold the instance gate and have confirmed a rollback put
+    // back this file. A row that took the id meanwhile is never overwritten.
     fn restore_mod_file_cache_identity(current_id: &str, restored_id: &str, instance_id: i32, filename: &str, addon_type: &str, updated_at: DbDateTime) -> usize =
         "UPDATE ModFileCache SET id = :restored_id, lastUpdatedAt = :updated_at
          WHERE id = :current_id AND instanceId = :instance_id AND filename = :filename AND addonType = :addon_type
          AND NOT EXISTS (SELECT 1 FROM ModFileCache WHERE id = :restored_id)";
-    // A world keeps its row id when its folder is renamed; its metadata is keyed by the
-    // folder name, so the caller passes the metadata of the new name.
+    // A world keeps its row id when its folder is renamed; its metadata is keyed
+    // by folder name, so the caller passes the metadata of the new name.
     fn rename_world_file(instance_id: i32, from: &str, to: &str, metadata_id: &str, updated_at: DbDateTime) -> usize =
         "UPDATE ModFileCache SET filename = :to, metadataId = :metadata_id, lastUpdatedAt = :updated_at
          WHERE instanceId = :instance_id AND addonType = 'worlds' AND filename = :from";
@@ -428,8 +416,8 @@ queries! {
          WHERE f.id = :id";
 
     // --- CurseForge refresh: files whose CF cache is missing/stale ------------
-    // (instance variant excludes worlds but takes the data packs inside them;
-    // server variant has no addonType filter)
+    // (the instance variant skips worlds but includes the data packs inside
+    // them; the server variant has no addonType filter)
     fn instance_mods_needing_cf_refresh(instance_id: i32, cutoff: DbDateTime) -> Vec<RefreshMetaRow> =
         "SELECT m.id AS metadataId, m.murmur2 AS murmur2, m.sha512 AS sha512
          FROM ModFileCache f
@@ -468,10 +456,9 @@ queries! {
          WHERE f.serverId = :server_id
            AND (r.metadataId IS NULL OR r.cachedAt <= :cutoff)";
 
-    // World data packs are judged against `world_context` and reported as
-    // 'world_datapacks', the kind the Modrinth cacher keeps their update
-    // paths under, apart from the same file as one of the instance's own
-    // data packs.
+    // World data packs are matched against `world_context` and reported as
+    // 'world_datapacks', the kind the Modrinth cacher stores their update
+    // paths under, separate from the same file as an instance data pack.
     fn instance_mods_needing_mr_context(instance_id: i32, context: &str, world_context: &str, cutoff: DbDateTime) -> Vec<RefreshContextRow> =
         "SELECT DISTINCT m.id AS metadataId, m.murmur2 AS murmur2, m.sha512 AS sha512, f.addonType AS addonType
          FROM ModFileCache f JOIN ModMetadata m ON m.id=f.metadataId
@@ -629,8 +616,7 @@ queries! {
 // Hand-written upserts (client-generated uuid id + explicit freshness column)
 // ---------------------------------------------------------------------------
 
-/// SQL executed by `upsert_mod_file_cache`, shared with its `QueryCheck` so the
-/// checker validates the exact statement the fn runs.
+/// SQL of `upsert_mod_file_cache`, shared with its `QueryCheck`.
 const UPSERT_MOD_FILE_CACHE_SQL: &str =
     "INSERT INTO ModFileCache (id, instanceId, filename, filesize, enabled, addonType, metadataId, lastUpdatedAt)
      VALUES (:id, :instance_id, :filename, :filesize, :enabled, :addon_type, :metadata_id, :updated_at)
@@ -642,9 +628,8 @@ const UPSERT_MOD_FILE_CACHE_SQL: &str =
        addonType = excluded.addonType,
        lastUpdatedAt = excluded.lastUpdatedAt";
 
-/// Upserts a file on its `(instanceId, addonType, filename)` owner key.
-/// The `id` is a generated UUID used only for the initial INSERT; a conflicting
-/// row keeps its existing id.
+/// Upserts a file on its `(instanceId, addonType, filename)` key. The new
+/// UUID is used only on insert; a conflicting row keeps its id.
 #[allow(clippy::too_many_arguments)]
 pub fn upsert_mod_file_cache_conn(
     conn: &impl crate::db_exec::WriteAccess,

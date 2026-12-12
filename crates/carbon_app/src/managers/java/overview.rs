@@ -205,15 +205,10 @@ pub async fn get_java_overview(app: &App) -> anyhow::Result<JavaOverview> {
     })
 }
 
-/// Ids of the Javas something uses: an instance, directly or through
-/// Automatic, or a valid per-major default. Automatic's choice for a Java
-/// version no instance plays is unused. `None` while what some instance uses
-/// is unknown (see [`Usage::incomplete`]).
-///
-/// Waits on nothing, so callers can hold `removal_lock`: `versions` is read
-/// beforehand, and the Java catalog only from cache. Without a cached
-/// catalog, Java 17 serves Minecraft 1.17 (see
-/// [`AutomaticInputs::cached_catalog_only`]), which only ever keeps more.
+/// Ids of the Javas something uses: an instance, directly or through Automatic, or a valid
+/// per-major default. `None` while what some instance uses is unknown. Waits on nothing, so
+/// callers can hold `removal_lock`: `versions` is read beforehand and the catalog only from
+/// cache (see [`AutomaticInputs::cached_catalog_only`]).
 pub(crate) async fn javas_with_users(
     app: &App,
     versions: Option<&MinecraftVersionProfiles>,
@@ -364,12 +359,9 @@ fn shown_ranges(inputs: &OverviewInputs) -> Vec<(MinecraftJavaMajor, AutomaticPi
         .collect()
 }
 
-/// The Minecraft ranges Settings › Java groups by and the Add dialog labels
-/// with, so both always agree. A major with no Java for Automatic to use and
-/// no build in the Azul catalog to download (Java 16 on Linux, or any when
-/// Azul was never reached) is served by another major's choice (see
-/// [`effective_major`]), so its versions join that one's range. Where it
-/// has either, it keeps its own.
+/// The Minecraft ranges Settings › Java groups by and the Add dialog labels with. A major
+/// with no Java for Automatic and no Azul build to download (Java 16 on Linux) is served by
+/// another major's choice (see [`effective_major`]), so its versions join that range.
 pub(crate) fn served_ranges(
     majors: &[MinecraftJavaMajor],
     automatic: &AutomaticInputs,

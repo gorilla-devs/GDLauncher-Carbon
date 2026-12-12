@@ -78,10 +78,8 @@ describe("handleBeforeSendHeaders", () => {
 
   it("invokes callback exactly once with unmodified headers on internal error", () => {
     const callback = vi.fn()
-    // A getter that throws simulates an unexpected internal failure reading
-    // `requestHeaders` itself (as opposed to the inner, already-handled
-    // "unparseable URL" case), which the outer try/catch must still turn
-    // into a single pass-through callback rather than an unhandled throw.
+    // A throwing getter stands for an unexpected failure outside the URL
+    // parsing, which must still end in one pass-through callback.
     const details = {
       url: "https://example.com/",
       get requestHeaders() {

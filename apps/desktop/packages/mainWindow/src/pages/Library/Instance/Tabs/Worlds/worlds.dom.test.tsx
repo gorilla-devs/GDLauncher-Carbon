@@ -56,18 +56,15 @@ vi.mock("@/pages/Library/Instance/instance.data", () => ({
 }))
 vi.mock("@/utils/rspcClient", async () => {
   const { createEffect, createSignal, on } = await import("solid-js")
-  /** The map's query as the tab sees it: read when enabled and whenever its
-   *  key changes, cached by key, and read again by `refetch`. */
+  /** A fake map query: reads when enabled or the key changes, caches by key. */
   const mapQuery = (options: () => any) => {
     const [cache, setCache] = createSignal<Record<string, any>>({})
-    // The newest answer of any read, whatever key it was for: the worst
-    // case of solid-query's `latest`.
+    // The newest answer for any key, the worst case of solid-query's `latest`.
     const [latest, setLatest] = createSignal<any>()
     const keyOf = () => JSON.stringify(options().queryKey[1])
     const read = async () => {
       const input = options().queryKey[1]
-      // As the observer, an answer is shaped by the `select` of the options
-      // the read was made under.
+      // Shaped by the `select` of the options the read was made under.
       const select = options().select ?? ((answer: any) => answer)
       io.mapAsked.push(input)
       try {
@@ -75,7 +72,7 @@ vi.mock("@/utils/rspcClient", async () => {
         setCache((c) => ({ ...c, [JSON.stringify(input)]: answer }))
         setLatest(() => answer)
       } catch {
-        /* A refusal leaves no data; the global handler tells it. */
+        /* A refusal leaves no data. */
       }
     }
     // As the real query: read again only when the key or `enabled` changes.
@@ -86,8 +83,7 @@ vi.mock("@/utils/rspcClient", async () => {
         if (now !== before && options().enabled) void read()
       })
     )
-    // As solid-query: right after the key changes, the last answer stays
-    // until the new key has one.
+    // Like solid-query, the last answer stays until the new key has one.
     return {
       get data() {
         return cache()[keyOf()] ?? latest()
@@ -171,7 +167,7 @@ vi.mock("@gd/ui", async () => {
     ...ui,
     PRESS_CLASSES: "",
     Progress: (p: any) => <div data-testid="progress" data-value={p.value} />,
-    // Renders what `as` names, so a trigger that is the button itself is one.
+    // Renders what `as` names.
     TooltipTrigger: (p: any) => {
       const [own, rest] = splitProps(p, ["as", "children"])
       return (
@@ -260,8 +256,7 @@ const pack = (
 })
 const known = (id: string, project: string, has_update = false) =>
   pack(id, { name: `Pack ${id}`, modrinth: modrinth(project), has_update })
-/** A world named as its folder unless `titled` says otherwise; `null` is a
- *  world whose name cannot be read. */
+/** Named as its folder unless `titled` is given; `null`: name unreadable. */
 const world = (
   name: string,
   datapacks: FEWorldDatapack[],
@@ -288,7 +283,7 @@ const worldRow = (name: string, over: Partial<Mod> = {}): Mod => ({
   ...over
 })
 
-/** The facts of a world that has no region yet. */
+/** A world with no region yet. */
 const NO_MAP: FEWorldMap = {
   dimensions: [],
   spawn: null,
@@ -319,8 +314,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** `recycleBin`: the "Deletion through Recycle Bin" setting, on unless given;
- *  `null` while the settings have not loaded. */
+/** `recycleBin`: on unless given; `null` while settings load. */
 function mount(
   worlds: FEWorld[],
   options: {
@@ -682,7 +676,7 @@ it.each([
   await flush()
   const action = one(root, "world-delete")!
   expect(action.dataset.disabled).toBe("true")
-  // The tooltip says why, as the other blocked actions do.
+  // The tooltip says why.
   expect(action.parentElement!.parentElement!.textContent).toBe(
     "content:_trn_worlds.busy"
   )
@@ -799,7 +793,7 @@ it("offers only Copy name in the more menu of a world not downloaded from a plat
 it("opens the versions of a world downloaded from a platform, for the instance and no world", async () => {
   const root = mount([world("Alpha", []), world("Beta", [])], {
     mods: [worldRow("Alpha"), worldRow("Beta", { curseforge: curseforge(77) })],
-    // Another version is a save of its own: the game may be running.
+    // Another version is saved as a new world, so the game may be running.
     details: { modpack: null, state: { state: "running", value: {} } }
   })
   await flush()
@@ -907,8 +901,7 @@ const typeInto = (input: HTMLInputElement, value: string) => {
 }
 const press = (input: HTMLInputElement, key: string) =>
   input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
-/** Mounts the world "New World" titled "Skyblock" after "Alpha", selects it
- *  and opens its name field. */
+/** Mounts "New World" titled "Skyblock" after "Alpha" and opens its name field. */
 async function renaming(options: { details?: any } = {}) {
   const root = mount(
     [world("Alpha", []), world("New World", [], "id-new", "Skyblock")],
@@ -1077,7 +1070,7 @@ it("a refused rename keeps the field and the typed text", async () => {
   await flush()
   expect(field(root)!.value).toBe("Season 2")
   expect(field(root)!.disabled).toBe(false)
-  // The global handler tells the refusal.
+  // The global handler shows the refusal.
   expect(io.toastError).not.toHaveBeenCalled()
 })
 
@@ -1093,8 +1086,7 @@ it("selecting another world closes an open name field", async () => {
 const selectedEntry = (root: HTMLElement) =>
   all(root, "world-entry").find((entry) => entry.dataset.selected === "true")
     ?.textContent
-/** Renames "New World" to "Season 2" and leaves the request running; the
- *  returned `answer` settles it, and the refetch then lists "Season 2". */
+/** Renames "New World" to "Season 2" and leaves the request open until `answer`. */
 async function renameRunning() {
   const root = await renaming()
   let answer!: (_folder: string) => void
@@ -1252,7 +1244,7 @@ it("a rename sent while changes are blocked still reaches the core", async () =>
   const root = await renaming()
   io.mutateAsync["instance.renameWorld"].mockResolvedValue("Season 2")
   typeInto(field(root)!, "Season 2")
-  // The request made in the instant before the field closes.
+  // A request made just before the field closes.
   batch(() => {
     setState("details", BUSY)
     press(field(root)!, "Enter")
@@ -1385,7 +1377,7 @@ const LONG_LABELS = [
   "L".repeat(57),
   "L".repeat(58),
   "L".repeat(64),
-  // Cut by UTF-16 units, either pattern would split an emoji in two.
+  // Cutting by UTF-16 units would split an emoji.
   "L".repeat(56) + "😀".repeat(4)
 ]
 it.each([
@@ -1670,7 +1662,7 @@ it("a failed copy is told once with its refusal, until the player closes it", as
     })
   )
   expect(io.refetchWorlds).toHaveBeenCalled()
-  // The query still answering the copy does not tell it again.
+  // The query still naming the copy does not report it again.
   expect(one(root, "world-copy")).toBeNull()
   setState("copy", { ...COPY })
   await flush()
@@ -1904,8 +1896,7 @@ const deferred = <T,>() => {
   return { promise, resolve }
 }
 
-/** The panel's observers; `intersect` tells them the panel came into or
- *  left the screen. */
+/** The panel's observers; `intersect` moves the panel on or off screen. */
 let observers: { callback: IntersectionObserverCallback; live: boolean }[] = []
 const installObserver = () => {
   observers = []
@@ -1933,7 +1924,7 @@ const intersect = (visible: boolean) => {
 }
 
 let frames: FrameRequestCallback[] = []
-/** Gives the map a 1000×600 panel and runs its animation frames by hand. */
+/** A 1000×600 panel with animation frames run by hand. */
 const installMapSize = () => {
   frames = []
   vi.stubGlobal(
@@ -1966,7 +1957,7 @@ const runFrames = () => {
 }
 const pieces = (root: HTMLElement) =>
   all(root, "world-map-piece").map((img) => img.getAttribute("src") ?? "")
-/** The image of the piece at region `x, z` of scale 0, by its address. */
+/** The scale 0 piece at region `x, z`. */
 const pieceAt = (root: HTMLElement, x: number, z: number) =>
   all(root, "world-map-piece").find((img) =>
     img.getAttribute("src")?.includes(`&scale=0&x=${x}&z=${z}&`)
@@ -2125,10 +2116,8 @@ it("fill takes the whole tab and Escape gives it back", async () => {
 it("the panel gives way on a short window and the data packs stay reachable", async () => {
   const root = mount([world("Alpha", [pack("loose")])])
   await flush()
-  // jsdom has no layout, so the three rules are read from the classes. They
-  // protect a window 700 px high, whose tab pane is 304 px: the panel is
-  // 280 px but never more than 45 percent of the pane (137 px), and the
-  // data pack table, head and rows, always keeps 120 px.
+  // jsdom has no layout, so the rules are read from the classes: in a 700 px
+  // window the panel takes at most 45% of the pane and the table keeps 120 px.
   const panel = one(root, "world-map-panel")!
   for (const rule of ["basis-[280px]", "max-h-[45%]", "min-h-0", "shrink"])
     expect(panel.classList.contains(rule)).toBe(true)

@@ -33,8 +33,9 @@ use std::borrow::Cow;
 use std::str::FromStr;
 use thiserror::Error;
 
-/// A world has only its exact spelling; file addons have two mutually exclusive
-/// spellings. Probe strictly before removal and never choose between two copies.
+/// A world has only its exact spelling; a file addon has two spellings that
+/// exclude each other. Checks before removing and never picks between two
+/// copies.
 pub(super) async fn remove_addon_from_disk(
     enabled_path: &std::path::Path,
     disabled_path: &std::path::Path,
@@ -59,12 +60,11 @@ pub(super) async fn remove_addon_from_disk(
     }
 }
 
-/// Removes one addon entry `meta` (lstat) describes, reporting whether it did.
-/// A file addon may be a link to a jar or pack kept elsewhere: only the link
-/// is removed, never what it points to, as 2.0.40 did. A save that is a link
-/// is refused: the scanner never lists one, and the save it points to is not
-/// this instance's to delete. Anything else goes the way `removal` says: to
-/// the Recycle Bin, or erased.
+/// Removes one addon entry `meta` (lstat) describes, reporting whether it
+/// did. A file addon that is a link loses only the link, never its target.
+/// A save that is a link is refused: the scanner never lists one, and its
+/// target is not this instance's to delete. Anything else goes the way
+/// `removal` says: to the Recycle Bin, or erased.
 pub(super) async fn remove_addon_entry(
     path: &std::path::Path,
     meta: &std::fs::Metadata,
@@ -145,10 +145,9 @@ pub(super) fn twin_copies_refusal(
 /// The entry at `path`, without following a link, or `None` when there is
 /// none. A name the system cannot store (over 255 bytes on Linux; over 255
 /// UTF-16 units on macOS and Windows, or with characters Windows refuses)
-/// cannot name an entry either, so it is `None` too: the `<name>.disabled`
-/// spelling of an addon whose name is just under that limit is one, and
-/// 2.0.40 deleted and installed such addons. Every other error is returned, so an
-/// unreadable folder never passes for an empty one.
+/// names no entry either, so it is `None` too: the `<name>.disabled`
+/// spelling of an addon with a name just under the limit is one. Any other
+/// error is returned, so an unreadable folder never passes for an empty one.
 pub(super) async fn addon_metadata(
     path: &std::path::Path,
 ) -> anyhow::Result<Option<std::fs::Metadata>> {
@@ -180,16 +179,10 @@ pub(super) fn validate_addon_basename(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Rejects an enable/disable toggle for an addon type that cannot express one.
-///
-/// Disabling appends `.disabled` to the name inside the type's folder, which is
-/// coherent for a file and incoherent for a world: a save is a directory,
-/// Minecraft still reads a renamed one, and our own scanner
-/// (`managers/metadata/cache/mod.rs`) re-reports `<name>.disabled` as a *new,
-/// enabled* world — leaving a duplicate row the UI has no control to undo.
-/// The frontend already declines to offer the control
-/// (`pages/Library/shared/addons/addonCapabilities.ts`'s `supportsEnableToggle`);
-/// this is the same rule where it cannot be routed around.
+/// Rejects an enable or disable toggle for a world. Disabling appends
+/// `.disabled` to the name, and a renamed save is still read by Minecraft
+/// and listed again by the scanner as a new, enabled world. The frontend
+/// hides the control too (`supportsEnableToggle`).
 pub(super) fn ensure_toggleable(addon_type: domain::AddonType) -> anyhow::Result<()> {
     if addon_type == domain::AddonType::Worlds {
         bail!(
@@ -216,13 +209,11 @@ impl ManagerRef<'_, InstanceManager> {
 
     /// Whether addons may change now: the pack is not locked, the instance is
     /// not being deleted, and no pending setup can stage or apply content
-    /// beside them. A queued or preparing launch, or the first install of a
-    /// new instance, does not hold them by itself: Play installs the game,
-    /// Java and the loader, never the addon folders, and 2.0.40 allowed edits
-    /// meanwhile. A setup that does write them (a pack install, update or
-    /// repair) holds them through its `.setup` session. Install, publication
-    /// and commit all check here, so an install admitted before Play still
-    /// finishes while the game prepares.
+    /// beside them. A queued or preparing launch, or a new instance's first
+    /// install, does not hold them: Play installs the game, Java and the
+    /// loader, never the addon folders. A pack install, update or repair holds
+    /// them through its `.setup` session. Install, writing and commit all check
+    /// here, so an install started before Play still finishes.
     pub(super) async fn ensure_modpack_not_locked(
         &self,
         instance_id: InstanceId,
@@ -257,11 +248,9 @@ impl ManagerRef<'_, InstanceManager> {
                 .with_context(|| unreadable_setup_refusal(&config, PendingChange::Addons))?;
             let allowed = match &pending {
                 // A 2.0.40 setup without a record that only waits for a version
-                // install (an empty one, or a clean modpack-complete, like a
-                // completed import, whose platform link 2.0.40 and Play never
-                // download) never stages addon content, and 2.0.40 allowed
-                // addon edits beside it. Read-only: not every caller holds the
-                // gate.
+                // install (an empty one, or a clean modpack-complete, as a completed
+                // import leaves) never stages addon content. Read-only: not every caller
+                // holds the gate.
                 None => matches!(
                     session::classify_legacy(&root).await,
                     Ok(Some(
@@ -322,7 +311,7 @@ impl ManagerRef<'_, InstanceManager> {
         let instance_id_val = *instance_id;
         let mut mods = mfcdb::get_instance_mods_full(&self.app.db, instance_id_val).await?;
 
-        // Legacy artifact paths are not evidence for a context we never queried.
+        // Cached update paths only count for the context they were fetched for.
         for row in &mut mods {
             row.mr_update_paths = if let Some(context) = &context {
                 fresh_mr_update_paths(&self.app.db, &row.meta_id, &context.key(&row.addon_type))
@@ -332,9 +321,8 @@ impl ManagerRef<'_, InstanceManager> {
             };
         }
 
-        // Apply the optional addon-type filter in Rust BEFORE the duplicate
-        // detection pass, so the modid counts are computed over exactly the
-        // rows matching the requested addon type.
+        // Filter by addon type before counting modids, so duplicates are found
+        // among the requested type only.
         if let Some(addon_type) = addon_type {
             let want = addon_type.to_db_string().to_string();
             mods.retain(|m| m.addon_type == want);
@@ -598,12 +586,11 @@ impl ManagerRef<'_, InstanceManager> {
             .1
     }
 
-    /// Deletes the copies of the addons their rows show, as one step: with
-    /// the Recycle Bin on, the whole selection goes there in one request.
-    /// Each addon has its own result, in the order asked, so one that cannot
-    /// be deleted does not hide what happened to the others. An addon asked
-    /// for twice is deleted once. A world is refused while the instance's
-    /// game is queued, preparing or running, and while it is being copied.
+    /// Deletes the copies of the addons their rows show, as one step (with the
+    /// Recycle Bin on, in one request). Each addon has its own result, in the
+    /// order asked. An addon asked for twice is deleted once. A world is
+    /// refused while the instance's game is queued, preparing or running, and
+    /// while it is being copied.
     pub async fn delete_mods(
         self,
         instance_id: InstanceId,
@@ -639,10 +626,9 @@ impl ManagerRef<'_, InstanceManager> {
             use super::addon_retry::PlannedDelete;
             let plan = match PlannedDelete::of(&self.app.db, instance_id, &id, &instance_path).await
             {
-                // The game has the worlds of a starting or running instance
-                // open: one deleted now would be half removed, or written
-                // back when the game closes. One being copied would leave a
-                // copy of what is gone. Other addons go as before.
+                // The game has the worlds of a starting or running instance open: one
+                // deleted now would be half removed, or written back when the game
+                // closes. One being copied would leave a copy of what is gone.
                 Ok(plan) if plan.is_world() => self
                     .ensure_game_inactive(instance_id)
                     .await
@@ -985,8 +971,8 @@ impl ManagerRef<'_, InstanceManager> {
         instance_id: InstanceId,
         id: String,
     ) -> anyhow::Result<VisualTaskId> {
-        // Each step is logged so a silent update shows where it stopped:
-        // the platform lookups, admission or the install itself.
+        // Each step is logged, so an update that does nothing shows where it
+        // stopped.
         let started = std::time::Instant::now();
         tracing::debug!(instance = instance_id.0, mod_id = %id, "Addon update requested");
         self.ensure_modpack_not_locked(instance_id).await?;
@@ -1235,9 +1221,8 @@ pub struct InvalidInstanceModIdError(pub(super) InstanceId, pub(super) String);
 pub struct InvalidModIdError(String);
 
 /// The file a one-click Download of a CurseForge project installs on an
-/// instance that `runs` this (see [`dependency::latest_build`]). Kept apart
-/// from the instance lookup so tests can point the platform client at a
-/// stand-in API.
+/// instance that `runs` this (see [`dependency::latest_build`]). Separate
+/// from the instance lookup so tests can use a stand-in API.
 async fn latest_curseforge_file(
     curseforge: &crate::managers::modplatforms::curseforge::CurseForge,
     project_id: u32,
@@ -1339,9 +1324,9 @@ async fn latest_modrinth_version(
     }
 }
 
-/// Picks the update `find_mod_update` offers for an installed addon, from what
-/// the platforms report for its project. Kept apart from the instance lookup so
-/// tests can point the platform clients at a stand-in API.
+/// Picks the update `find_mod_update` offers for an installed addon, from
+/// what the platforms report for its project. Separate from the instance
+/// lookup so tests can use a stand-in API.
 pub(super) async fn resolve_mod_update(
     curseforge: &crate::managers::modplatforms::curseforge::CurseForge,
     modrinth: &crate::managers::modplatforms::modrinth::Modrinth,
@@ -1526,12 +1511,11 @@ pub(super) async fn resolve_mod_update_where(
 
 /// The installed jar as each platform that listed it reports it now.
 ///
-/// `cached` is the jar's channel from the metadata cache, the same one the
-/// update badge reads. If no platform's cached value is readable, the live
-/// channel stands in, or Stable (the most cautious floor) when no platform
-/// serves the file any more. A file a platform no longer has (404) is `Gone`,
-/// so the update that replaces a pulled build still works; any other failure
-/// still fails the update.
+/// `cached` is the jar's channel from the metadata cache, which the update
+/// badge reads too. If no cached value is readable, the live channel is
+/// used, or Stable when no platform serves the file any more. A file a
+/// platform no longer has (404) is `Gone`, so a pulled build can still be
+/// updated; any other failure fails the update.
 fn installed_states(
     fetched: Vec<(anyhow::Result<RemoteVersion>, InstalledId)>,
     cached: Option<ModChannel>,
@@ -1659,7 +1643,7 @@ mod test {
 
     use crate::managers::instance::InstanceVersionSource;
 
-    /// It used to stop the request with a panic.
+    /// A custom game version is refused with an error, not a panic.
     #[tokio::test]
     async fn one_click_install_refuses_a_custom_game_version_with_an_error() {
         let app = crate::setup_managers_for_test().await;
@@ -1904,9 +1888,9 @@ pub(crate) mod tests {
     }
 
     /// A failed or cancelled version-only install keeps its setup until that
-    /// version installs. Addons can still be added, toggled and removed
-    /// beside it, in either phase, and while it installs, as in 2.0.40; pack
-    /// setups, apply markers and a deletion still hold them.
+    /// version installs. Addons can still be added, toggled and removed beside
+    /// it, in either phase and while it installs; pack setups, apply markers
+    /// and a deletion still hold them.
     #[tokio::test]
     async fn versiononly_pending_install_keeps_addon_edits() {
         use crate::domain::vtask::VisualTaskId;
@@ -1984,9 +1968,8 @@ pub(crate) mod tests {
         }
 
         // A completed import that keeps its platform link, imported locked and
-        // unlocked since, whose first install failed or was cancelled: Play
-        // never downloads its pack request, so addon edits stay allowed, as in
-        // 2.0.40.
+        // unlocked since, whose first install failed or was cancelled: Play never
+        // downloads its pack request, so addon edits stay allowed.
         let link = info::Modpack::Modrinth(info::ModrinthModpack {
             project_id: "linked".into(),
             version_id: "A".into(),
@@ -2118,11 +2101,10 @@ pub(crate) mod tests {
             refused(marker.into()).await;
             std::fs::remove_file(marker_path).unwrap();
         }
-        // A queued or running preparation of this version-only setup (the
-        // first install of a new instance, or Play) never touches the addon
-        // folders: edits go ahead meanwhile, as in 2.0.40. While it finishes a
-        // pack setup they wait, and the reason says so rather than "press
-        // Play".
+        // A queued or running preparation of this version-only setup (a new
+        // instance's first install, or Play) never touches the addon folders, so
+        // edits go ahead. While it finishes a pack setup they wait, and the reason
+        // says so rather than "press Play".
         for state in [
             LaunchState::Queued(VisualTaskId(900)),
             LaunchState::Preparing(VisualTaskId(900)),
@@ -2200,9 +2182,8 @@ pub(crate) mod tests {
     }
 
     /// The game has a world's files open while it starts or runs, and writes
-    /// them when it closes: a world deleted then would be half removed or
-    /// written back. It is refused with nothing changed, as a change to its
-    /// data packs is; a mod is still deleted meanwhile, as before.
+    /// them when it closes. Deleting a world then is refused with nothing
+    /// changed, as a change to its data packs is; a mod is still deleted.
     #[tokio::test]
     async fn a_world_is_not_deleted_while_its_instance_starts_or_runs() {
         use crate::domain::vtask::VisualTaskId;
@@ -2355,9 +2336,9 @@ pub(crate) mod tests {
         let app = crate::setup_managers_for_test().await;
         let (id, row, path) =
             addon_fixture(&app, "invalid", AddonType::Mods, "safe.jar", b"safe").await;
-        // The row itself must carry the kind this build does not know (as one
-        // written by a newer version would). An upsert cannot do that any
-        // more: the kind is part of the row's key, so it adds a second row.
+        // The row itself must carry a kind this version does not know (as one
+        // written by a newer version would). An upsert can't: the kind is part of
+        // the row's key, so it adds a second row.
         use carbon_repos::db_exec::WriteAccess;
         let row_id = row.id.clone();
         app.db
@@ -2436,10 +2417,10 @@ pub(crate) mod tests {
 
     /// An enabled addon whose name is just under the system's limit has a
     /// `.disabled` spelling the system cannot store: a long ASCII name
-    /// everywhere, and about 83 CJK characters (247-255 bytes) on Linux,
-    /// which counts bytes where macOS and Windows count UTF-16 units. Delete
-    /// removes it and its row, as 2.0.40 did, also when the file is already
-    /// gone; Enable says it is enabled.
+    /// everywhere, and about 83 CJK characters (247-255 bytes) on Linux, which
+    /// counts bytes where macOS and Windows count UTF-16 units. Delete removes
+    /// it and its row, also when the file is already gone; Enable says it is
+    /// enabled.
     #[tokio::test]
     async fn deletes_an_addon_whose_name_is_too_long_to_disable() {
         let app = crate::setup_managers_for_test().await;
@@ -2462,9 +2443,9 @@ pub(crate) mod tests {
                     .unwrap_err()
                     .to_string();
                 assert!(enable.contains("already enabled"), "{fixture}: {enable}");
-                // Where the disabled name cannot be stored, Disable fails and
-                // changes nothing, as in 2.0.40. The CJK name's disabled
-                // spelling fits on macOS, whose limit is 255 UTF-16 units.
+                // Where the disabled name cannot be stored, Disable fails and changes
+                // nothing. The CJK name's disabled spelling fits on macOS, whose limit is
+                // 255 UTF-16 units.
                 #[cfg(unix)]
                 if fixture != "long-cjk" || cfg!(target_os = "linux") {
                     app.instance_manager()
@@ -2524,8 +2505,8 @@ pub(crate) mod tests {
     }
 
     /// A mod or pack that is a link to a jar or zip kept elsewhere (shared
-    /// between instances) toggles by renaming the link, and Delete removes
-    /// the link only, as 2.0.40 did; what it points to is kept.
+    /// between instances) toggles by renaming the link, and Delete removes the
+    /// link only; its target is kept.
     #[cfg(unix)]
     #[tokio::test]
     async fn linked_file_addons_toggle_and_delete_only_the_link() {
@@ -2616,9 +2597,8 @@ pub(crate) mod tests {
 
     /// `twin.jar` beside `twin.jar.disabled` is one row. Toggles explain the
     /// two copies; Delete removes the copy the row shows, says which copy is
-    /// left, and the row then shows that copy's own details at once (the
-    /// queued scan waits while any game runs). A second Delete removes it,
-    /// as in 2.0.40.
+    /// left, and the row then shows that copy's own details at once (the queued
+    /// scan waits while any game runs). A second Delete removes it.
     #[tokio::test]
     async fn delete_with_both_spellings_removes_one_copy_per_click() {
         let app = crate::setup_managers_for_test().await;
@@ -3003,11 +2983,9 @@ pub(crate) mod tests {
         );
     }
 
-    // Pins the guard at its call site rather than only as a standalone predicate:
-    // deleting the `ensure_toggleable` call in `enable_mod` must make this fail.
-    // Without it, enabling/disabling a `worlds` row renames `saves/MyWorld` to
-    // `saves/MyWorld.disabled`, which the scanner then re-reports as a new,
-    // enabled world with no control to undo it.
+    // Checks the guard where `enable_mod` calls it: without it, toggling a
+    // `worlds` row renames `saves/MyWorld` to `saves/MyWorld.disabled`, which
+    // the scanner lists as a new, enabled world.
     #[tokio::test]
     async fn enable_mod_rejects_a_world() {
         let app = crate::setup_managers_for_test().await;
@@ -3213,8 +3191,8 @@ pub(crate) mod tests {
         assert!(!removed, "an already-absent addon reports nothing removed");
     }
 
-    // Guards the flag itself: a non-world addon whose path happens to be a
-    // directory must not be blown away with remove_dir_all.
+    // A non-world addon whose path is a folder is not removed with
+    // remove_dir_all.
     #[tokio::test]
     async fn leaves_a_directory_alone_for_file_addons() {
         let dir = tempfile::tempdir().unwrap();
@@ -3878,8 +3856,7 @@ mod update_resolution_tests {
             dependency::Runs::new("1.20.1", [loader])
         }
 
-        /// The reported failure: Download of a mod with Fabric builds only, on a
-        /// Quilt instance.
+        /// Download of a mod with Fabric builds only, on a Quilt instance.
         #[tokio::test]
         async fn download_on_quilt_installs_a_mod_that_has_fabric_builds_only() {
             // Modrinth: one request, for both loaders.
@@ -4139,19 +4116,10 @@ pub(super) fn ensure_pack_unlocked(
     Ok(())
 }
 
-/// Whether addon edits may go ahead beside this instance's pending setup: one
-/// that never stages or applies pack content (see
-/// [`Session::is_content_free`]) and still targets the configured game version
-/// and pack. A version-only install keeps allowing them after it fails or is
-/// cancelled, in any phase, as 2.0.40 did. So does a completed import that
-/// keeps its platform link: its pack request is never downloaded or applied,
-/// Play only checks that it still matches the record. The same holds for such
-/// a record that is not this instance's own (copied by a duplicate, written
-/// before the instance had an id, or kept from an earlier registration of the
-/// folder) that Play continues as this instance's own. The lock is checked
-/// before this, so only the pack's identity has to match, and a user who
-/// unpaired the pack (no configured pack) may edit too, as after Unlock: Play
-/// neither applies the link nor attaches it again. Read-only.
+/// Whether addon edits may go ahead beside this instance's pending setup:
+/// one that never stages pack content ([`Session::is_content_free`]) and
+/// still targets the configured game version and pack, such as a failed
+/// version-only install or a completed import. Read-only.
 ///
 /// [`Session::is_content_free`]: super::modpack::session::Session::is_content_free
 async fn setup_allows_addon_edits(
@@ -4241,10 +4209,9 @@ impl PendingChange {
 }
 
 /// Why `change` waits for a pending setup whose record can't be read (an
-/// unknown or damaged `setup-session.json`, or a `.setup` that is not a plain
-/// folder), naming the way out: Repair for a modpack, otherwise removing the
-/// hidden folder, as for the 2.0.40 leftovers Play refuses. The technical
-/// cause stays in the error chain and the logs.
+/// unknown or damaged `setup-session.json`, or a `.setup` that is not a
+/// plain folder), naming the way out: Repair for a modpack, otherwise
+/// removing the hidden folder. The cause stays in the error chain and logs.
 pub(super) fn unreadable_setup_refusal(config: &info::Instance, change: PendingChange) -> String {
     let unreadable = format!(
         "This instance has an unfinished install or update that can't be checked, so {}.",
@@ -4266,13 +4233,8 @@ pub(super) fn unreadable_setup_refusal(config: &info::Instance, change: PendingC
 }
 
 /// Why `change` waits for a pending setup that is not this instance's own
-/// (see [`Session::binds_to`]) and that Play can't continue: it may have
-/// changed files before the instance folder was copied, moved or registered
-/// again, and there is no original archive to rebuild it from. `copied`: a
-/// duplicate made in the launcher copied it, so the original may still finish
-/// it. Names the way out the instance itself has: Repair for a modpack,
-/// otherwise removing the hidden folder, as for the setups Play refuses to
-/// resume.
+/// ([`Session::binds_to`]) and that Play can't continue or rebuild. `copied`
+/// means a duplicate copied it, so the original may still finish it.
 ///
 /// [`Session::binds_to`]: super::modpack::session::Session::binds_to
 pub(super) fn uncontinued_setup_refusal(
@@ -4367,9 +4329,9 @@ pub(super) async fn pending_setup_refusal(
         });
     };
     // Play and the Repair dialog both continue a record that is not this
-    // instance's own (a copied one, or one kept from an earlier registration
-    // of the folder) when it qualifies as this instance's own, and the dialog
-    // offers Cancel for such a pack request.
+    // instance's own (a copy, or one from an earlier registration of the
+    // folder) when it qualifies, and the dialog offers Cancel for such a pack
+    // request.
     let owned = session.owned_by(instance_id);
     let continued_copy = !owned
         && matches!(

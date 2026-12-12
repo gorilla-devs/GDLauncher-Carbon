@@ -1,23 +1,7 @@
-//! Repository queries for the CurseForge / Modrinth modpack metadata caches
-//! and their logo image caches. Both platforms key their modpack row on a
-//! composite PK (`(projectId, fileId)` for CurseForge, `(projectId,
-//! versionId)` for Modrinth — a String key, unlike every other domain's
-//! integer/uuid PK) and hang a 1:1 optional image row off that same
-//! composite key.
-//!
-//! `updatedAt` is the 7-day freshness column these caches exist for; it is
-//! written explicitly on every upsert, in both the insert and the `DO UPDATE
-//! SET` branch — the freshness lint in `tests/query_checker.rs` guards this.
-//! The 7-day compare itself (`updated_at + 7d > now`) lives in the manager, in
-//! Rust — `updated_at` here is just a plain `DateTime<FixedOffset>`.
-//!
-//! The joined "with logo" read uses a `LEFT JOIN`:
-//! one row exposes the (possibly absent) image's `data` blob
-//! flattened to `Option<Vec<u8>>`, plus a separate `has_logo` flag (the image
-//! *row* exists, independent of whether its `data` was ever downloaded) — the
-//! two are different questions call sites ask: "do we have image bytes to
-//! serve" (`logo_data.is_some()`) vs "should we still touch the image cache on
-//! a refresh even with no new bytes this time" (`has_logo`).
+//! Repository queries for the CurseForge and Modrinth modpack caches and their
+//! logo caches, keyed on `(projectId, fileId)` or `(projectId, versionId)`.
+//! Every upsert writes `updatedAt`, the freshness column. `has_logo` says an
+//! image row exists, whatever its data.
 
 use crate::dbtypes::DbDateTime;
 use crate::queries;

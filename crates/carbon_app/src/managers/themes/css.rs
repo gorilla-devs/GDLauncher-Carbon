@@ -1,11 +1,7 @@
-//! The `theme.css` check. Themes are files shared by strangers, so their CSS
-//! must never load anything from outside the theme: a remote URL would let a
-//! theme track the people who use it.
-//!
-//! The CSS is tokenized the way browsers do it (`cssparser`) and every token is
-//! visited, in every block and function. Relative `url()`s are spliced back
-//! into the original text as absolute asset URLs; every other byte is copied
-//! unchanged, so the author's CSS is never re-printed.
+//! The `theme.css` check. Shared themes must never load anything from outside
+//! the theme, or a remote URL could track their users. Every `cssparser` token
+//! is visited; relative `url()`s are spliced back as asset URLs and every
+//! other byte is copied unchanged.
 
 use cssparser::{
     BasicParseErrorKind, CowRcStr, ParseError, ParseErrorKind, Parser, Token, serialize_string,

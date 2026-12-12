@@ -34,9 +34,8 @@ interface ServerTab {
   segment: string
 }
 
-// Mirrors CRASH_RESTART_MAX_ATTEMPTS in
-// crates/carbon_app/src/managers/server/mod.rs, which the backend does not
-// expose — only the resulting `autoRestartAbandoned` flag is sent over rspc.
+// Mirrors CRASH_RESTART_MAX_ATTEMPTS in managers/server/mod.rs, which the
+// backend does not expose.
 const AUTO_RESTART_MAX_ATTEMPTS = 6
 
 const ALL_TABS: ServerTab[] = [
@@ -109,7 +108,7 @@ const Server = (props: { children?: any }) => {
   const isStopped = () => details()?.state?.status === "stopped"
   const isInstalling = () => details()?.state?.status === "installing"
   const isDeleting = () => details()?.state?.status === "deleting"
-  // Left behind by an earlier session: still running, or unverified.
+  // Left by an earlier session: still running, or unverified.
   const recoveredAction = () => recoveredServerAction(details()?.state)
   const isRecoveredRunning = () =>
     details()?.state?.status === "recoveredRunning"
@@ -180,10 +179,7 @@ const Server = (props: { children?: any }) => {
     navigator.navigate(path)
   }
 
-  // Leaves the page when the server this route points at is gone — deleted
-  // from under the user, most often from another surface. Same hardened
-  // guard as Instance/index.tsx; see `useEntityGoneGuard` for why both the
-  // NaN-id and isFetching guards matter.
+  // Leaves the page when the server is gone; see `useEntityGoneGuard`.
   useEntityGoneGuard({
     id: serverId,
     list: () => routeData.allServers.data,
@@ -337,7 +333,7 @@ const Server = (props: { children?: any }) => {
                   {taskFailure()}
                 </div>
               </Show>
-              {/* Left behind by an earlier session: what it means and the way out */}
+              {/* Left by an earlier session: what it means and the way out */}
               <Show when={recoveredAction()}>
                 <div
                   class="flex max-w-xl items-start gap-1.5 text-xs font-medium text-yellow-500"
@@ -371,7 +367,7 @@ const Server = (props: { children?: any }) => {
                   </Switch>
                 </div>
               </Show>
-              {/* Auto-restart gave up — surfaces until the next manual start */}
+              {/* Auto-restart gave up; shown until the next manual start */}
               <Show when={isAutoRestartAbandoned()}>
                 <div class="flex items-center gap-1.5 text-xs font-medium text-yellow-500">
                   <div class="i-hugeicons:alert-02 h-4 w-4 shrink-0" />
@@ -450,8 +446,8 @@ const Server = (props: { children?: any }) => {
               </TooltipContent>
             </Tooltip>
           </Show>
-          {/* The Stopping button stays as the sign that the stop is still
-              going; ending the server early is a separate, confirmed action. */}
+          {/* Stopping stays visible while the stop runs; ending the server
+              early is a separate, confirmed action. */}
           <Show when={isStopping() && stop.canForce()}>
             <Tooltip placement="bottom">
               <TooltipTrigger as="div">

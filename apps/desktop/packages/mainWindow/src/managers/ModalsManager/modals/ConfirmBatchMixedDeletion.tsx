@@ -20,7 +20,7 @@ const ConfirmBatchMixedDeletion = (props: ModalProps) => {
   const globalStore = useGlobalStore()
 
   let cancelLink: HTMLButtonElement | undefined
-  // Enter or Esc right after opening must leave everything as it was.
+  // Enter or Esc right after opening changes nothing.
   onMount(() => cancelLink?.focus({ preventScroll: true }))
 
   const [isDeleting, setIsDeleting] = createSignal(false)

@@ -29,10 +29,8 @@ const Settings = (props: SettingsProps) => {
     mutationKey: ["server.updateServer"]
   }))
 
-  // Reset the local form signals only when the viewed server changes, not on
-  // every `serverDetails` refetch (e.g. the instant-save invalidation from
-  // `save()` below) — otherwise a refetch mid-edit clobbers whatever the
-  // user is still typing in a sibling field.
+  // Reset the form only when the server changes, not on every refetch, so a
+  // save's invalidation does not overwrite a field still being typed.
   createEffect(
     on(
       () => props.serverDetails?.id,
@@ -62,16 +60,9 @@ const Settings = (props: SettingsProps) => {
       name: update.name ?? null,
       xmx: update.xmx ?? null,
       xms: update.xms ?? null,
-      // extraJavaArgs is a double-Option on the backend: omitting it leaves
-      // the stored value untouched and `null` clears it, unlike the
-      // single-Option fields above where `null` already means untouched. So
-      // saving e.g. xmx alone simply leaves the field out and cannot blank
-      // the java args.
-      //
-      // Omitted rather than re-sent from props, which is only as fresh as the
-      // last completed refetch: a save fired before this mutation's
-      // invalidation round-trips would carry the pre-edit value and overwrite
-      // the edit that was just saved.
+      // extraJavaArgs is a double Option: omitted leaves it unchanged, `null`
+      // clears it. Omitted rather than re-sent from props, which may still
+      // hold the value from before this edit.
       ...(update.extraJavaArgs !== undefined
         ? { extraJavaArgs: update.extraJavaArgs }
         : {}),

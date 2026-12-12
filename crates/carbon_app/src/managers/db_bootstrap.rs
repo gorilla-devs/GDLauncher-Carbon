@@ -32,10 +32,9 @@ pub enum DatabaseError {
 }
 
 impl DatabaseError {
-    /// True for the fatal DB outcomes whose `_STATUS_:` line the runner already
-    /// emitted through the funnel. The caller exits cleanly on these:
-    /// the status line is the single signal Electron consumes, so panicking
-    /// after a clean emission would double-signal and bury it under a backtrace.
+    /// True for the fatal DB outcomes whose `_STATUS_:` line was already
+    /// printed. The caller exits cleanly on these instead of panicking, since
+    /// that line is the one signal Electron reads.
     pub fn is_emitted_db_status(&self) -> bool {
         matches!(
             self,
@@ -48,16 +47,14 @@ impl DatabaseError {
     }
 }
 
-/// The terminal DB status funnel. Every fatal outcome of the
-/// migration runner converts to one of these, and [`emit_status`] writes exactly
-/// one `_STATUS_:` line — the single place that formats them, so the emittable
-/// set is enumerable and test-locked. `Downgraded` is a non-fatal info line;
-/// every other variant is fatal and aborts startup.
+/// The final DB status of a start. Every fatal outcome of the migration runner
+/// becomes one of these, and [`emit_status`] prints it as one `_STATUS_:` line.
+/// `Downgraded` is a non-fatal info line; every other variant aborts startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DbStatus {
     Downgraded,
-    /// The three refusals a backup can answer carry the one this build can
-    /// open, if any; the recovery screen hides its restore step without one.
+    /// These refusals carry a backup this build can open, if any; the
+    /// recovery screen hides its restore step without one.
     BackwardsMigration(Option<Offer>),
     Diverged(i32, Option<Offer>),
     DowngradeFailed(Option<Offer>),
@@ -128,9 +125,8 @@ fn recovery_cause(err: &DbError) -> Option<DbRecoveryCause> {
 }
 
 impl DbStatus {
-    /// The exact status line, format-locked to the existing protocol
-    /// (`_STATUS_:<EVENT>[|payload]`). `BACKWARDS_MIGRATION` keeps its spelling
-    /// so pre-floor Electron builds still parse it.
+    /// The status line, `_STATUS_:<EVENT>[|payload]`. `BACKWARDS_MIGRATION`
+    /// keeps its spelling so older Electron builds still parse it.
     fn status_line(&self) -> String {
         match self {
             DbStatus::Downgraded => "_STATUS_:DB_DOWNGRADED".to_string(),
@@ -161,16 +157,14 @@ impl DbStatus {
     }
 }
 
-/// The single stdout funnel point: every DB status line passes
-/// through here so no fatal path can bypass emission.
+/// Prints a DB status line. Every status line goes through here.
 fn emit_status(status: &DbStatus) {
     crate::launcher::tell(status.status_line());
 }
 
-/// Maps the open's report to the funnel. `Ok(None)` proceeds silently;
-/// `Ok(Some(_))` is a non-fatal info line to emit; `Err(_)` is a fatal status to
-/// emit before aborting. Pure over its input, so the mapping is unit-tested per
-/// class — the "emission per class" assertion.
+/// Maps the open's report to a status. `Ok(None)` prints nothing;
+/// `Ok(Some(_))` is a non-fatal info line; `Err(_)` is a fatal status to print
+/// before aborting.
 fn classify_open(result: DbResult<OpenReport>) -> Result<Option<DbStatus>, DbStatus> {
     let report = match result {
         Ok(report) => report,
@@ -240,8 +234,7 @@ fn step_line(step: OpenStep) -> &'static str {
 }
 
 /// True when a rusqlite error is SQLite reporting a corrupt file or a
-/// non-database file. Other primary codes can supply non-corruption recovery
-/// guidance on `DB_MIGRATION_FAILED`; unknown errors keep its bare legacy form.
+/// non-database file.
 fn is_corruption(err: &DbError) -> bool {
     matches!(
         err,
@@ -253,13 +246,9 @@ fn is_corruption(err: &DbError) -> bool {
     )
 }
 
-/// Snapshot retention: keep the single most recent pre-downgrade
-/// snapshot, delete it after the next fully-successful launch. Called once this
-/// build has opened the database cleanly; a snapshot older than `session_start`
-/// is from an earlier session and is now safe to drop, while one created during
-/// this session's own down-run is newer and kept. Nothing restores it: it stays
-/// beside the database for manual recovery until the next start that opens the
-/// database cleanly removes it here.
+/// Deletes the pre-downgrade snapshot once the database has opened cleanly,
+/// unless this session's own down-run made it (newer than `session_start`).
+/// Until then it stays beside the database for manual recovery.
 fn cleanup_stale_snapshot(db_path: &Path, session_start: SystemTime) {
     let snapshot = snapshot_path_for(db_path);
     let Ok(modified) = std::fs::metadata(&snapshot).and_then(|m| m.modified()) else {
@@ -301,10 +290,8 @@ pub(super) async fn load_and_migrate(
     runtime_path: PathBuf,
     latest_consent_sha: Option<String>,
 ) -> Result<LoadedDb, anyhow::Error> {
-    // Captured before the runner can take a pre-downgrade snapshot, so
-    // `cleanup_stale_snapshot` can tell a snapshot made during THIS session
-    // (kept for manual recovery until the next clean start) from one left by
-    // an earlier session (deleted now that the database opens cleanly).
+    // Taken before the runner can make a pre-downgrade snapshot, so
+    // `cleanup_stale_snapshot` keeps a snapshot made by this session.
     let session_start = SystemTime::now();
 
     let runtime_path = dunce::simplified(&runtime_path);
@@ -322,14 +309,10 @@ pub(super) async fn load_and_migrate(
 
     debug!("Starting migration procedure");
 
-    // `open_database` backs up, applies pending migrations forward, overlays
-    // a newer additive schema, or steps a newer breaking schema back down,
-    // and on a refusal names a backup this build can open. Every outcome
-    // funnels through `classify_open` into a single `_STATUS_:` line: a fatal
-    // outcome emits and aborts; a successful down-run emits the non-fatal
-    // `DB_DOWNGRADED` info line and continues. `BACKWARDS_MIGRATION` keeps its
-    // exact meaning — a database ahead of this build with no downgrade
-    // metadata (a pre-floor database).
+    // `open_database` backs up, migrates forward, overlays a newer additive
+    // schema or steps a newer breaking one back down, and on a refusal names a
+    // backup this build can open. `classify_open` turns the outcome into at
+    // most one `_STATUS_:` line.
     let opened = migrate_db(&db_path, &migration_set, &mut |line| {
         crate::launcher::tell(line)
     });
@@ -349,11 +332,9 @@ pub(super) async fn load_and_migrate(
         }
     }
 
-    // Foreign keys have been OFF for the app's entire life. Turn
-    // them ON behind a fail-safe sweep: run it on a dedicated
-    // connection with FKs OFF (so repair deletes do not cascade), then open the
-    // runtime pools with FKs ON only if the DB is — or was repaired — clean.
-    // `GDL_DISABLE_FK_ENFORCEMENT=1` skips the sweep and forces FKs OFF.
+    // Foreign keys are enforced only when a sweep finds the database clean
+    // (or repairs it). `GDL_DISABLE_FK_ENFORCEMENT=1` skips the sweep and
+    // leaves them off.
     let foreign_keys = decide_foreign_keys(&db_path)?;
 
     let db = std::sync::Arc::new(
@@ -373,21 +354,11 @@ pub(super) async fn load_and_migrate(
         remove_restored_marker(&restored_marker);
     }
 
-    // Reached the successful-open point: drop a snapshot
-    // left by an earlier session now that this build has opened the database
-    // cleanly. A snapshot from this session's own down-run is newer than
-    // `session_start` and is kept.
     cleanup_stale_snapshot(&db_path, session_start);
 
     Ok(LoadedDb { db })
 }
 
-/// Opens the migration connection, hardens sidecar permissions, and hands the
-/// database to [`MigrationSet::open_database`], which runs the whole open
-/// sequence. A step worth showing is passed to `tell` as its status line.
-/// Every step returns through `DbResult` so corruption or a refusal is
-/// classified into a single `_STATUS_:` line by the caller — no fatal step
-/// bypasses the funnel.
 /// Makes the database and its -wal/-shm files writable before they are
 /// opened: SQLite opens a file it cannot write read-only, and the start then
 /// stops at its first write. On Unix they are also kept to their owner (0600,
@@ -421,6 +392,9 @@ fn prepare_database_files(db_path: &Path) {
     }
 }
 
+/// Opens the migration connection and hands the database to
+/// [`MigrationSet::open_database`]. A step worth showing is passed to `tell`
+/// as its status line.
 fn migrate_db(
     db_path: &Path,
     migration_set: &MigrationSet,
@@ -428,8 +402,8 @@ fn migrate_db(
 ) -> DbResult<OpenReport> {
     prepare_database_files(db_path);
     let mut conn = rusqlite::Connection::open(db_path)?;
-    // Ride out a transient lock (an AV scan, a backup tool, or a just-exiting
-    // previous instance) rather than failing the migration instantly.
+    // Wait out a short lock (an antivirus scan, a backup tool, a previous
+    // instance still exiting).
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
 
     // Journal-mode changes cannot run inside the atomic history conversion.
@@ -462,10 +436,9 @@ fn open_verdict(db_path: &Path, migration_set: &MigrationSet) -> DbResult<OpenVe
     migrate_db(db_path, migration_set, &mut |_| {}).map(|report| report.verdict)
 }
 
-/// Runs the FK sweep and returns whether the runtime pools should
-/// enable foreign-key enforcement. Never fails startup on integrity grounds: an
-/// unrepairable violation or a sweep error falls back to FKs OFF (today's
-/// behavior) and reports to Sentry, and the app continues.
+/// Runs the FK sweep and returns whether the runtime pools should enforce
+/// foreign keys. An unrepairable violation or a sweep error leaves them off
+/// and reports to Sentry; startup goes on.
 fn decide_foreign_keys(db_path: &std::path::Path) -> Result<bool, anyhow::Error> {
     if std::env::var("GDL_DISABLE_FK_ENFORCEMENT").as_deref() == Ok("1") {
         tracing::warn!(
@@ -476,8 +449,8 @@ fn decide_foreign_keys(db_path: &std::path::Path) -> Result<bool, anyhow::Error>
 
     let mut sweep_conn = rusqlite::Connection::open(db_path)?;
     sweep_conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    // Match the migration connection: FKs OFF so repair deletes do not cascade
-    // under the sweep (`foreign_key_check` works regardless of this pragma).
+    // FKs off so repair deletes do not cascade (`foreign_key_check` works
+    // either way).
     sweep_conn.pragma_update(None, "foreign_keys", &"OFF")?;
 
     let enforce = match carbon_repos::fk::sweep_and_decide(&mut sweep_conn) {
@@ -507,10 +480,9 @@ fn decide_foreign_keys(db_path: &std::path::Path) -> Result<bool, anyhow::Error>
 }
 
 async fn find_appropriate_default_xmx() -> i32 {
-    // The heap below is sized from *total* RAM but checked against
-    // *available* RAM at launch, so a 7 GB CI runner picks 3072 and then
-    // refuses to start. 1024 is the floor: `xms` is created at 1024 and
-    // nothing orders the pair, so lower values give the JVM `-Xms` > `-Xmx`.
+    // The heap below is sized from total RAM but checked against available
+    // RAM at launch, so a 7 GB CI runner would pick 3072 and then refuse to
+    // start. 1024 is the floor, since `xms` defaults to 1024.
     #[cfg(feature = "e2e")]
     if let Ok(raw) = std::env::var("GDL_E2E_DEFAULT_XMX_MB") {
         match raw.parse::<i32>() {
@@ -695,11 +667,7 @@ mod test {
     use super::*;
     use carbon_repos::compat::OpenPlan;
 
-    // --- Status funnel: every fatal DB class maps to
-    // exactly one `_STATUS_:` line. `emit_status` is a single `println!` of
-    // `status_line`, so locking the classification and the line text per class
-    // is the "emission per class" assertion, verified in-process without
-    // capturing stdout.
+    // Status lines: each fatal DB class maps to one `_STATUS_:` line.
 
     fn corrupt_sqlite_error(code: rusqlite::ErrorCode) -> DbError {
         DbError::Sqlite(rusqlite::Error::SqliteFailure(
@@ -980,9 +948,7 @@ mod test {
 
     #[tokio::test]
     async fn corrupt_db_file_reports_corrupt_status() {
-        // A garbage file is opened lazily; the first header read (journal_mode
-        // or the runner's sqlite_master scan) surfaces NOTADB/CORRUPT, funneling
-        // to `DB_CORRUPT` rather than the generic failure.
+        // The first header read of a garbage file reports NOTADB/CORRUPT.
         let temp_dir = tempfile::tempdir().unwrap();
         let temp_path = dunce::canonicalize(temp_dir.into_path()).unwrap();
         std::fs::write(
@@ -1114,9 +1080,8 @@ mod test {
         let snapshot = snapshot_path_for(&db_path);
         std::fs::write(&snapshot, b"fresh snapshot").unwrap();
 
-        // The session started before this snapshot was written (as a down-run
-        // during startup would): it is kept for manual recovery until the
-        // next clean start.
+        // The session started before this snapshot was written, as a down-run
+        // during startup would: it is kept.
         let session_start = SystemTime::now() - std::time::Duration::from_secs(3600);
         cleanup_stale_snapshot(&db_path, session_start);
 
@@ -1290,7 +1255,7 @@ mod test {
 
         let new_checksum = None;
 
-        // Since it's a 500 we should not reset the status
+        // A 500 does not reset the status.
         let db_client = load_and_migrate(temp_path, new_checksum).await.unwrap();
 
         assert_eq!(
@@ -1589,9 +1554,8 @@ mod bootstrap_tests {
         }
     }
 
-    /// A database made read-only (a copy from a backup, a read-only mark on
-    /// Windows, a mode change on Linux or macOS) opens as before 2.0.41: it is
-    /// made writable before it is opened, not after.
+    /// A read-only database (a copy from a backup, a read-only mark on Windows,
+    /// a mode change on Linux or macOS) is made writable before it is opened.
     #[test]
     fn a_read_only_database_is_made_writable_and_opens() {
         let dir = tempfile::tempdir().unwrap();
@@ -1792,7 +1756,7 @@ mod legacy_tests {
         let mut c = rusqlite::Connection::open(&path).unwrap();
         let mut prefix = carbon_repos::get_migrations().0;
         prefix.migrations.truncate(25);
-        // Create the actual metadata shape without changing legacy schema/history.
+        // Set the version without touching the legacy schema or history.
         c.execute_batch("PRAGMA user_version=25").unwrap();
         prefix.to_latest(&mut c).unwrap();
         c.execute_batch("DELETE FROM _migrations;PRAGMA user_version=0;
@@ -1912,11 +1876,9 @@ mod legacy_tests {
     }
 }
 
-/// Legacy conversion against the history table Prisma's engine really wrote
-/// (2.0.0-2.0.9, before 2.0.11-beta dropped it): Prisma's exact SQLite DDL,
-/// DATETIME columns holding INTEGER `timestamp_millis()`, sha256 checksums of
-/// the migration scripts. The fixtures above use a reduced table
-/// with TEXT timestamps and never reach the decode path real users take.
+/// Converting the history table Prisma wrote in databases from 2.0.0-2.0.9:
+/// Prisma's SQLite DDL, DATETIME columns holding INTEGER milliseconds, and
+/// sha256 checksums of the migration scripts.
 #[cfg(test)]
 mod prisma_era_history_tests {
     use super::*;
@@ -1978,12 +1940,9 @@ mod prisma_era_history_tests {
         }
     }
 
-    /// A gdl_conf.db as a Prisma-era build left it: Prisma created its history
-    /// table, then applied each of the first `prefix` real migration scripts
-    /// and recorded one completed attempt per script. Prisma never set
-    /// `user_version` and never created `_migrations`. Carries a signed-in
-    /// account plus the user data an upgrade must keep: settings and an
-    /// instance in a group.
+    /// A gdl_conf.db as a Prisma-era build left it, with the first `prefix`
+    /// migrations applied and recorded, no `user_version` and no `_migrations`.
+    /// It holds an account, settings and an instance in a group.
     fn prisma_era_db(prefix: usize) -> (tempfile::TempDir, PathBuf, MigrationSet) {
         prisma_era_db_from(prefix, None)
     }
@@ -2034,8 +1993,7 @@ mod prisma_era_history_tests {
         (dir, path, current)
     }
 
-    /// Fails the fixture if it ever drifts back to TEXT timestamps: every
-    /// timestamp Prisma wrote is stored as an INTEGER.
+    /// Every timestamp Prisma wrote is stored as an INTEGER.
     fn assert_integer_millis(path: &Path) {
         let conn = Connection::open(path).unwrap();
         let (finished, not_integer): (i64, i64) = conn
@@ -2112,10 +2070,8 @@ mod prisma_era_history_tests {
             .collect()
     }
 
-    /// Checks one Prisma-era history twice on fresh copies: the conversion on
-    /// its own must record exactly `expected` migrations, and the whole startup
-    /// path (`migrate_db`) must then carry the database to this build's latest
-    /// version with the user's data intact.
+    /// The conversion alone records `expected` migrations, and `migrate_db`
+    /// brings a fresh copy to the latest version with the user's data intact.
     fn assert_converts_to(
         prefix: usize,
         expected: i32,
@@ -2167,9 +2123,8 @@ mod prisma_era_history_tests {
             .unwrap(),
             "Prisma era group:Prisma era instance"
         );
-        // 20241124163738_gdl_accounts signs every account out on purpose (the
-        // Microsoft app id changed), exactly as it did for this cohort on
-        // 2.0.11-2.0.40: proof that the forward chain really ran past it.
+        // 20241124163738_gdl_accounts signs every account out (the Microsoft
+        // app id changed), which shows the forward chain ran past it.
         assert_eq!(
             conn.query_row(
                 "SELECT (SELECT COUNT(*) FROM Account) || ':' || \
@@ -2201,12 +2156,9 @@ mod prisma_era_history_tests {
 
     #[test]
     fn prisma_era_failed_and_rolled_back_attempts_before_a_retry_are_not_counted() {
-        // Migration 10 failed (Prisma logged it, no `finished_at`), was marked
-        // rolled back, then a retry succeeded: the fixture's completed row.
-        // Migration 11 also carries an attempt that finished and was later
-        // marked rolled back, so both INTEGER `rolled_back_at` and INTEGER
-        // `finished_at` on a skipped row go through the decode. A count of
-        // rows would say 13; only the 11 completed names apply.
+        // Migration 10 failed, was rolled back and retried; migration 11 has
+        // an attempt that finished and was later rolled back. A row count
+        // would say 13; only the 11 completed names apply.
         assert_converts_to(
             PRISMA_ERA_COUNT,
             PRISMA_ERA_COUNT as i32,
@@ -2237,9 +2189,8 @@ mod prisma_era_history_tests {
         );
     }
 
-    /// `20240120134904_init` as 2.0.0-beta builds before e1e55175a
-    /// (2024-01-29) applied it: `concurrentDownloads DEFAULT 8`, and the
-    /// checksum Prisma recorded for those databases.
+    /// `20240120134904_init` as early 2.0.0-beta builds applied it (before
+    /// 2024-01-29): `concurrentDownloads DEFAULT 8`, with its own checksum.
     const PRE_EDIT_INIT: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/fixtures/prisma_beta_init/20240120134904_init.sql"

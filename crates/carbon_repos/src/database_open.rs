@@ -9,20 +9,15 @@
 //!        1. plan      compat.rs      what will this build do with this database? (reads only)
 //!        2. announce  callback       "UpdatingData" when the format is about to change
 //!        3. back up   backup.rs      one copy per channel, only before a forward change
-//!        4. convert   compat.rs      2.0.40 history (existing convert_legacy_history)
-//!        5. open      compat.rs      the existing runner: forward, overlay, or undo scripts
+//!        4. convert   compat.rs      2.0.40 history (convert_legacy_history)
+//!        5. open      compat.rs      the runner: forward, overlay, or undo scripts
 //!        6. record    backup.rs      this build is now the last opener
 //!           or offer  backup.rs      on a refusal: the newest backup this build can open
 //! ```
 //!
-//! The rules behind each step live where the step points: what a database
-//! means for this build in [`MigrationSet::plan`], when a backup is taken in
-//! [`back_up_before`], which backup can be offered in [`newest_usable`]. A
-//! backup that cannot be written never stops the open, and nothing here ever
-//! restores one: the offer is handed back for the user to accept. A restore
-//! is done by the Electron main process, which leaves `gdl_conf.restored.json`
-//! ([`RESTORED_MARKER`](crate::backup::RESTORED_MARKER)) beside the database;
-//! `carbon_app`'s `db_bootstrap` acts on that marker after a clean open.
+//! A backup that cannot be written never stops the open, and nothing here
+//! restores one: the Electron main process does, leaving
+//! [`RESTORED_MARKER`](crate::backup::RESTORED_MARKER) for `db_bootstrap`.
 
 use crate::backup::{
     BackupOutcome, Opener, UsableBackup, back_up_before, newest_usable, record_last_opener,
@@ -78,8 +73,8 @@ impl MigrationSet {
         }
         // 3. back up
         let backup = back_up_before(&plan, conn, db_path, &this_build, now);
-        // An update with no room for its backup does not begin: begun, it ran
-        // out of room part way and left a database neither build opens.
+        // An update with no room for its backup does not start: it would run
+        // out of room part way and leave a database neither build opens.
         if plan.changes_format_forward()
             && matches!(&backup, BackupOutcome::Failed(failure) if failure.is_disk_full())
         {

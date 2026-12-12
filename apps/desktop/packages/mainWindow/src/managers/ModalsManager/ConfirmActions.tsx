@@ -11,19 +11,17 @@ import { useModalStackEntry } from "."
 import { CancelLink, DialogFooter } from "./DialogFooter"
 import { focusWasDropped } from "./dialogFocus"
 
-/** What a confirm dialog gets from whoever opens it. */
 export interface ConfirmCallbacks {
-  /** Does what the dialog asks about. The dialog stays open while it runs,
-   *  and after a failure, whose error toast says why. */
+  /** The dialog stays open while it runs and after a failure (whose toast says why). */
   onConfirm: () => Promise<unknown>
-  /** Runs once the dialog has closed, saying whether `onConfirm` ran to the
-   *  end, so the opener can put focus back. */
+  /** Runs once the dialog closed, so the opener can restore focus. */
   onClosed?: (confirmed: boolean) => void
 }
 
-/** A confirm dialog's state: busy while `onConfirm` runs, closed once it's
- *  done. It closes its own dialog, which another may have opened on top of
- *  while `onConfirm` ran. */
+/**
+ * Busy while `onConfirm` runs, closed once it is done. Closes its own entry,
+ * even if another dialog opened on top meanwhile.
+ */
 export function createConfirm(data: () => ConfirmCallbacks) {
   const stackEntry = useModalStackEntry()
   const [busy, setBusy] = createSignal(false)
@@ -39,7 +37,7 @@ export function createConfirm(data: () => ConfirmCallbacks) {
       confirmed = true
       stackEntry?.close()
     } catch (error) {
-      // The mutation's error toast tells the user; this keeps the detail.
+      // The mutation's toast tells the user; this keeps the detail.
       console.error("Confirm action failed:", error)
       setBusy(false)
     }
@@ -48,16 +46,16 @@ export function createConfirm(data: () => ConfirmCallbacks) {
   return { busy, confirm, cancel: () => stackEntry?.close() }
 }
 
-/** "Cancel" as a quiet link, then the one primary button. These dialogs
- *  delete things, so Cancel takes focus: Enter or Esc leave everything as it
- *  was, and confirming takes a deliberate Tab or click. */
+/**
+ * Cancel as a quiet link, then the primary button. These dialogs delete
+ * things, so Cancel takes focus and Enter or Esc change nothing.
+ */
 const ConfirmActions = (props: {
   busy: boolean
-  /** Can't confirm right now; the dialog says why. */
+  /** Cannot confirm now; the dialog says why. */
   disabled?: boolean
   onConfirm: () => void
   onCancel: () => void
-  /** Put on the primary button, for the dialogs that tests drive. */
   confirmTestId?: string
   children: JSX.Element
 }) => {
@@ -65,9 +63,8 @@ const ConfirmActions = (props: {
   let primary: HTMLButtonElement | undefined
 
   onMount(() => cancel?.focus({ preventScroll: true }))
-  // The button is disabled while busy, which drops focus; a failure gives it
-  // back, unless focus already went somewhere else on purpose (a dialog's
-  // error overlay with its own Dismiss button).
+  // Disabling the button while busy drops focus; a failure gives it back,
+  // unless focus moved elsewhere on purpose (an error overlay's Dismiss).
   createEffect(
     on(
       () => props.busy,

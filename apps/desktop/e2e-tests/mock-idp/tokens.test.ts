@@ -16,8 +16,8 @@ describe("base64url", () => {
 
 describe("unsignedJwt", () => {
   it("produces three dot-separated segments", () => {
-    // Carbon parses these with jwt::Token::parse_unverified, which requires
-    // exactly three segments and never checks the signature.
+    // Carbon parses these with jwt::Token::parse_unverified, which needs
+    // three segments and never checks the signature.
     const parts = unsignedJwt({ oid: "abc" }).split(".")
 
     expect(parts).toHaveLength(3)

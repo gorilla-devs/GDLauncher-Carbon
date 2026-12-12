@@ -68,7 +68,7 @@ mod tests {
         std::fs::write(&binary, b"existing healthy bytes").unwrap();
         let lifecycle = Arc::new(RuntimeLifecycle::default());
         lifecycle.reconciliation_finished(Ok(()));
-        // Actual entered worker IO settles before a now-frozen probe admission.
+        // A blocking write already running finishes, even when shutdown begins meanwhile.
         let work_path = install.join("extracted");
         let (entered, wait_entered) = tokio::sync::oneshot::channel();
         let (release, wait_release) = std::sync::mpsc::channel();
@@ -125,11 +125,8 @@ mod tests {
         install
     }
 
-    /// Unpacking a Java again (Play does it with Java on Automatic when the
-    /// installed one fails its check) used to write over the Java in place
-    /// and delete it all on a failed check; on Windows, with a program on
-    /// it, it stopped halfway. A Java another program runs on is now left
-    /// untouched.
+    /// Unpacking a Java again (Play does it on Automatic when the installed one fails its
+    /// check) leaves a Java another program runs on untouched.
     #[test]
     fn unpacking_again_over_a_java_in_use_touches_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -268,10 +265,8 @@ async fn validate_managed_install<G: JavaChecker + Send + Sync>(
                 return Err(e)
                     .context("Managed Java validation is inconclusive; installation retained");
             }
-            // A partially or incorrectly extracted JRE would otherwise persist and
-            // fail every launch — the size-based skip in the extraction loop never
-            // re-writes an existing same-size file, so it can't self-heal. Remove
-            // the install directory to force a clean re-download on the next try.
+            // A partly extracted Java would fail every launch, and the extraction skips files of the
+            // same size, so it cannot repair itself: remove the install for a clean download next time.
             if let Err(rm) = super::set_aside::remove_java_folder(install_root) {
                 tracing::warn!(
                     "Could not clean up unusable managed JRE at {:?}: {:#}",
@@ -327,20 +322,16 @@ impl Managed for AzulZulu {
             anyhow::bail!("Not an Azul build: {}", build.id);
         };
 
-        // Bounded the same way as every other Azul request in this module
-        // (see `azul_client`): calling the bare default client directly here
-        // had no timeout at all, so a server that accepts the connection and
-        // stalls would hang the whole managed-JRE install indefinitely on a
-        // probe whose result is merely a progress-bar size hint.
+        // Bounded like every other Azul request (see `azul_client`): a server that accepts and
+        // stalls must not hang the install on what is only a size hint for the progress bar.
         let content_length = azul_client(AZUL_REQUEST_TIMEOUT, AZUL_MAX_RETRIES)?
             .get(download_url)
             .send()
             .await?
             .content_length();
 
-        // The list carries the checksum. Azul's per-package detail endpoint is the
-        // best-effort fallback when it didn't; a failure there must never block the
-        // install, it just means the download proceeds unchecked.
+        // The list carries the checksum. The per-package endpoint is a best-effort fallback; when
+        // it fails too, the download goes on unchecked.
         let sha256 = match sha256 {
             Some(sha256) => Some(sha256.clone()),
             None => fetch_package_sha256(&self.base_url, &build.id).await,
@@ -481,10 +472,8 @@ fn unpack(
         base.join(removed_extension)
     };
 
-    // Directory to wipe if this install turns out unusable. Always a
-    // per-install subdirectory (base/<root_dir> in the single-root case,
-    // where java_managed_path is the managed-javas root itself), never
-    // the managed-javas root, so cleanup can't take out other JREs.
+    // Wiped if this install turns out unusable. Always a folder of its own, never the managed
+    // Javas folder itself, so a cleanup cannot take out other Javas.
     let install_root = if is_single_root_dir {
         java_managed_path.join(&root_dir)
     } else {
@@ -528,11 +517,9 @@ fn extract(
             None => continue,
         };
 
-        // Skip symlink entries. The JRE zip ships convenience aliases
-        // (e.g. bin -> zulu-.../Contents/Home/bin) as symlinks whose body
-        // is just the target-path text; writing that as a regular file
-        // corrupts the tree. The real bin/java is a regular file, so this
-        // must run before main-binary detection to avoid selecting a link.
+        // Skip symlink entries: the zip ships aliases (such as bin -> zulu-.../Contents/Home/bin)
+        // whose body is the target path, and writing that as a file corrupts the tree. Runs before
+        // the main binary is picked so a link is never chosen.
         if file
             .unix_mode()
             .is_some_and(|mode| mode & 0o170000 == 0o120000)
@@ -565,7 +552,6 @@ fn extract(
             }
         }
 
-        // Get and Set permissions
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -586,20 +572,10 @@ fn extract(
     Ok(main_binary_path)
 }
 
-/// Extracts and validates the first path component of a zip's root entry name,
-/// which decides both whether the archive has a single common root directory
-/// (`is_single_root_dir` in `setup`) and, if so, what that directory's cleanup
-/// path (`install_root`) will be.
-///
-/// `enclosed_name()` already guards against absolute paths and `..` components,
-/// but not against a leading `./`: an archive whose entries are all
-/// `./`-prefixed (corrupt or crafted) resolves its first component to a bare
-/// `.` (`Component::CurDir`), not a real directory name. Joining the
-/// managed-javas root with "." is a no-op, so trusting that as `install_root`
-/// would make it alias the managed-javas root itself -- and the failure branch
-/// in `setup` `remove_dir_all`s `install_root`, wiping every other installed
-/// JRE along with the bad one. Only a genuine, single named directory
-/// component (`Component::Normal`) is accepted.
+/// Extracts and validates the first path component of a zip's root entry name, which
+/// decides whether the archive has one root folder and, if so, the `install_root` that a
+/// failed install deletes. Only a named folder (`Component::Normal`) is accepted: entries
+/// prefixed with `./` give `.`, which would make `install_root` the managed Javas folder.
 fn single_root_component(root_entry_name: &Path) -> anyhow::Result<std::ffi::OsString> {
     let first_component = root_entry_name
         .components()
@@ -616,13 +592,9 @@ fn single_root_component(root_entry_name: &Path) -> anyhow::Result<std::ffi::OsS
     Ok(name.to_owned())
 }
 
-/// Best-effort fetch of a package's sha256 from Azul's per-package detail endpoint
-/// (`{base_url}{package_uuid}`), for packages whose list entry carried no checksum.
-///
-/// Returns `None` on any failure -- request error, timeout, non-success status,
-/// unexpected response shape, or a missing/null field -- so the install always
-/// proceeds regardless: a missing checksum just means the download isn't
-/// verified against one, and only a genuinely served hash gets checked.
+/// Best-effort fetch of a package's sha256 from Azul's per-package endpoint, for packages
+/// whose list entry carried no checksum. `None` on any failure, and the install goes on
+/// without checking.
 async fn fetch_package_sha256(base_url: &str, package_uuid: &str) -> Option<String> {
     #[derive(Deserialize)]
     struct PackageDetail {
@@ -643,8 +615,7 @@ async fn fetch_package_sha256(base_url: &str, package_uuid: &str) -> Option<Stri
             .sha256_hash
     };
 
-    // A stall here must not hold up the whole install: this is an integrity-check
-    // enhancement, not something the download can't proceed without.
+    // A stall here must not hold up the install: the checksum is a bonus.
     match tokio::time::timeout(std::time::Duration::from_secs(10), fetch).await {
         Ok(sha256) => sha256.map(|hash| hash.trim().to_lowercase()),
         Err(_) => {
@@ -658,22 +629,16 @@ async fn fetch_package_sha256(base_url: &str, package_uuid: &str) -> Option<Stri
 
 const AZUL_BASE_URL: &str = "https://api.azul.com/metadata/v1/zulu/packages/";
 
-/// Ceiling on a single Azul request. Azul normally answers in well under a
-/// second, so this is generous headroom rather than an expected duration — but
-/// it must exist: see `azul_client` for why an unbounded attempt makes the
-/// retry actively harmful.
+/// Ceiling on a single Azul request. Azul normally answers in well under a second; see
+/// `azul_client` for why there must be one.
 pub(super) const AZUL_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Retries per request, on top of the initial attempt.
 pub(super) const AZUL_MAX_RETRIES: u32 = 3;
 
-/// A retrying HTTP client for the Azul metadata API.
-///
-/// Both halves are load-bearing and neither works alone. Retrying without a
-/// per-attempt timeout does not bound failure, it multiplies it: a server that
-/// accepts and never answers would stall every attempt in turn. A single
-/// transient failure is common enough (roughly one request in thirty) that
-/// without a retry it would regularly fail a whole catalog fetch.
+/// A retrying HTTP client for the Azul metadata API. Each attempt needs a timeout, or a
+/// server that accepts and never answers stalls every retry in turn. The retry matters
+/// because about one request in thirty fails once, which would fail a whole catalog fetch.
 pub(super) fn azul_client(
     timeout: Duration,
     max_retries: u32,
@@ -842,7 +807,7 @@ mod test {
         ])
     }
 
-    /// Serves three builds, deliberately out of order, over two pages.
+    /// Serves three builds, out of order, over two pages.
     async fn mock_two_pages(server: &mut mockito::Server, expect: usize) -> Vec<mockito::Mock> {
         let page1 = server
             .mock("GET", "/")
@@ -1002,12 +967,8 @@ mod test {
         .to_string()
     }
 
-    /// A single transient failure must not fail the whole catalog fetch.
-    ///
-    /// Asserts the transient 500 is retried rather than propagated. Serves the
-    /// failure first and the success second; mockito hands each request to the
-    /// first matching mock that has not yet met its expected hit count, so the
-    /// retry is what reaches the second mock.
+    /// A single transient 500 is retried, not passed on. Mockito gives each request to the first
+    /// matching mock not yet at its expected count, so the retry reaches the second mock.
     #[tokio::test]
     async fn fetch_builds_retries_a_transient_failure() {
         let mut server = mockito::Server::new_async().await;
@@ -1044,29 +1005,15 @@ mod test {
         succeeding.assert_async().await;
     }
 
-    /// Regression test for a defect introduced by the retry above: retrying a
-    /// request whose individual attempts are unbounded does not bound failure,
-    /// it multiplies it. `reqwest::Client::new()` sets no timeout, so a server
-    /// that accepts the connection and then never answers would hang each of
-    /// the attempts in turn -- turning one indefinite stall into several, and
-    /// blowing budgets far downstream (the e2e harness allows 11 minutes for an
-    /// instance install).
-    ///
-    /// Drives a listener that accepts and never responds. The call must return
-    /// an error promptly rather than hang; the assertion is the outer
-    /// `tokio::time::timeout`, which fires only if the client is unbounded.
-    /// Short timeout/retry values are passed so the test stays fast — the
-    /// behaviour under test is that the bound exists and is honoured, not its
-    /// production magnitude.
+    /// A server that accepts and never answers makes the client fail promptly instead of hanging
+    /// on every retry. The outer `tokio::time::timeout` fires only if an attempt is unbounded.
     #[tokio::test]
     async fn azul_client_bounds_each_attempt_against_a_stalled_server() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
-        // Accept connections and hold them open without ever writing a
-        // response. Held in a Vec so the sockets are not dropped (a dropped
-        // socket would close the connection and let the client fail fast for
-        // the wrong reason).
+        // Hold the connections open without answering. Kept in a Vec so a dropped socket does not
+        // close the connection and make the client fail for the wrong reason.
         tokio::spawn(async move {
             let mut held = Vec::new();
             while let Ok((stream, _)) = listener.accept().await {
@@ -1089,15 +1036,7 @@ mod test {
         );
     }
 
-    /// Regression: `setup`'s Content-Length probe used to call the bare,
-    /// unbounded `reqwest::get` directly -- unlike every other network call
-    /// in this module, it had neither a timeout nor a retry policy, so a
-    /// server that accepted the connection and stalled would hang the whole
-    /// managed-JRE install indefinitely. `fetch_package_sha256` keeps its
-    /// own bespoke `tokio::time::timeout` wrapper around a bare
-    /// `reqwest::get` (unrelated, untouched here, and already bounded by
-    /// that wrapper); this only asserts the probe inside `setup` itself no
-    /// longer bypasses the module's bounded `azul_client`.
+    /// `setup`'s Content-Length probe goes through the bounded `azul_client`.
     #[test]
     fn setup_probes_content_length_through_the_bounded_azul_client() {
         let source = include_str!("azul_zulu.rs");
@@ -1124,10 +1063,8 @@ mod test {
         assert_eq!(root, "zulu-21.0.1-jre");
     }
 
-    /// Regression test: an archive whose entries are all `./`-prefixed must be
-    /// rejected, not accepted with `root_dir == "."` -- which would otherwise
-    /// make `install_root` alias the managed-javas root and let the cleanup
-    /// path in `setup` wipe every installed JRE.
+    /// An archive whose entries all start with `./` is refused, so `install_root` can never be
+    /// the managed Javas folder.
     #[test]
     fn single_root_component_rejects_a_leading_dot_slash() {
         assert!(single_root_component(Path::new("./bin/java")).is_err());

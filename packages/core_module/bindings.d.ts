@@ -338,8 +338,8 @@ export type InstallLatestMod = { instance_id: FEInstanceId; mod_source: LatestMo
 export type ImportScanStatus = "NoResults" | { SingleResult: ImportEntry } | { MultiResult: ImportEntry[] }
 
 /**
- * Exact provider artifact and instance target selected by the Auto action.
- * Verification is read-only; possession of this value never authorizes enabling.
+ * The provider file and instance target that the Auto action picked.
+ * Verifying only reads; this value alone never enables the loader.
  */
 export type ShaderLoaderVerification = { instance_id: number; mc_version: string; modloaders: string[]; filename: string; sha1: string; size: number }
 
@@ -487,9 +487,9 @@ export type CauseSegment = { display: string; debug: string; code?: string | nul
 export type FEJavaVia = "automatic" | "default" | "instance" | "profile"
 
 /**
- * Populated once `instance.checkPackOrigin` has completed a run for the
- * instance — `None` on an untracked file until then, or if that run never
- * assigned this exact path a verdict. See `manager::modpack::origin_verdict_for`.
+ * Set once `instance.checkPackOrigin` has run for the instance; `None` until
+ * then, or when that run gave this path no verdict. See
+ * `manager::modpack::origin_verdict_for`.
  */
 export type FEOriginVerdict = { ShippedIn: { version_name: string; version_id: string } } | "CurrentVersion" | "Incomplete" | "Unknown"
 
@@ -532,14 +532,10 @@ export type CFFEFileModule = { name: string; fingerprint: string }
 
 /**
  * Result of [`GET_REPAIR_PREVIEW`](keys::instance::GET_REPAIR_PREVIEW): what
- * [`manager::modpack::ManagerRef::repair_preview`] would do, computed
- * read-only against the recorded `packinfo.json` — never the network. See
- * that function's own docs for the preview/execution asymmetry this
- * implies. `with_re_enable`/`without_re_enable` carry both
- * `re_enable_disabled` outcomes over the one disk scan the query performs —
- * `RepairModpack/index.tsx` picks between them client-side as its checkbox
- * is toggled, so a query keyed only on `instance` never needs to re-fetch
- * for that.
+ * [`manager::modpack::ManagerRef::repair_preview`] would do, read from the
+ * recorded `packinfo.json` without the network. It carries both
+ * `re_enable_disabled` outcomes from one disk scan, so toggling the dialog's
+ * checkbox never refetches.
  */
 export type FERepairPreview = { has_packinfo: boolean; with_re_enable: FERepairPlanVariant; without_re_enable: FERepairPlanVariant; untracked: FEUntrackedFile[]; duplicates: FEDuplicateGroup[] }
 
@@ -670,9 +666,8 @@ export type ImportEntry = { Valid: ImportableInstance } | { Invalid: InvalidImpo
 export type MRFELicense = { id: string; name: string; url: string | null }
 
 /**
- * Mirrors `apply_plan::PlanReason` but without its per-variant hash payload
- * — the preview surfaces only which bucket a path fell into, not the raw
- * md5 diff.
+ * `apply_plan::PlanReason` without its hash payload: the preview shows which
+ * bucket a path fell into, not the md5 diff.
  */
 export type FERepairReason = "PackUpdate" | "Unchanged" | "ModifiedByUser" | "DeletedByUser" | "DisabledByUser" | "InSaveFolder" | "PackDropped" | "DroppedButModified" | "PreservedExisting" | "RepairOverwrote" | "RepairRestored" | "ReEnabled" | "CaseAliasedByTarget" | "DisabledReplaceResumed"
 
@@ -1206,8 +1201,8 @@ export type FETask = { id: FETaskId; name: Translation; progress: Progress; down
 export type CFFECategory = { id: number; name: string; slug: string; url: string; iconUrl: string | null; dateModified: string; isClass: boolean | null; classId: FEUnifiedSearchType | null; parentCategoryId: number | null; displayIndex: number | null }
 
 /**
- * One `re_enable_disabled` setting's worth of [`FERepairPreview`] — see
- * [`manager::modpack::RepairPlanVariant`].
+ * One `re_enable_disabled` setting's [`FERepairPreview`] (see
+ * [`manager::modpack::RepairPlanVariant`]).
  */
 export type FERepairPlanVariant = { entries: FERepairEntry[]; counts: FERepairCounts }
 

@@ -62,7 +62,7 @@ struct Stuck {
 }
 
 impl ManagerRef<'_, InstanceManager> {
-    /// Renames a world; returns the folder name it now has.
+    /// Renames a world; returns its new folder name.
     pub async fn rename_world(self, request: RenameWorld) -> anyhow::Result<String> {
         let activity = self
             .app

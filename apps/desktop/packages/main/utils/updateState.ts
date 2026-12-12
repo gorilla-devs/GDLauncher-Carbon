@@ -8,8 +8,10 @@ export type UpdateState =
   | "no-update"
   | "unsupported"
   | "manual-update"
-/** Why an update step failed. The renderer shows each code as translated text;
- *  `message` is English for logs and the untranslated loading screen. */
+/**
+ * Shown translated by the renderer; `message` is English for logs and the
+ * untranslated loading screen.
+ */
 export type UpdateErrorCode =
   | "prepare-failed"
   | "download-unavailable"
@@ -25,15 +27,14 @@ export interface UpdateStateData {
   updateInfo: (UpdateInfo & { downloadUrl: string | null }) | null
   progress: number
   error: { message: string; details: string; code?: UpdateErrorCode } | null
-  /** Positive completed artifact ownership, independent of the current check phase. */
+  /** The downloaded update, whatever the current check is doing. */
   readyUpdate?: {
     id: number
     version: string
-    /** An older release than this build, which the user agreed to go back to. */
+    /** An older release the user agreed to go back to. */
     older?: true
   } | null
-  /** The core was stopped for an install that did not go through. It stays
-   *  stopped, so GDLauncher has to restart before it can be used again. */
+  /** An install stopped the core and failed: GDLauncher must restart. */
   restartRequired?: true
 }
 export interface CheckForUpdatesResult {

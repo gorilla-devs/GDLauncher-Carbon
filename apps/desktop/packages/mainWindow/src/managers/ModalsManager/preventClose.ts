@@ -1,12 +1,9 @@
-// Kept free of app imports (no solid-js, no router, no i18n) so it can be
-// unit tested without pulling in the rest of the module graph — the
-// ModalsManager `index.tsx` and `ModalLayout.tsx` both import from here.
+// Free of app imports so it can be unit tested alone.
 
-/** Whether a modal stack entry currently blocks Escape/backdrop close: true
- *  if either the static registry's `preventClose` (the caller looks this up
- *  by modal name and passes it in) or the entry's live ModalLayout-
- *  registered accessor says so. Neither source shadows the other — a modal
- *  can rely on just one, or on both simultaneously. */
+/**
+ * True if either the registry's `preventClose` (passed in by the caller) or
+ * the entry's live ModalLayout accessor blocks the close.
+ */
 export function resolvePreventClose(
   registryPreventClose: boolean | (() => boolean) | undefined,
   entry: { preventCloseAccessor?: () => boolean }
@@ -18,8 +15,7 @@ export function resolvePreventClose(
   return registryPrevents || entry.preventCloseAccessor?.() === true
 }
 
-/** Whether the top modal of the stack currently blocks closing (see
- *  `resolvePreventClose`); false when no modal is open. */
+/** False when no modal is open. */
 export function topModalBlocksClose(
   stack: readonly { name: string; preventCloseAccessor?: () => boolean }[],
   registryFor: (name: string) => boolean | (() => boolean) | undefined

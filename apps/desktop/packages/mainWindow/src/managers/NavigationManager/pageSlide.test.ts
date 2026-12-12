@@ -6,9 +6,8 @@ const RIGHT = "slide-right-transition"
 const LEFT = "slide-left-transition"
 const html = () => document.documentElement.classList
 
-// The classes go on <html>, which outlives the navigation, so the CSS can
-// name the old page's panel and the new page's, though they are different
-// elements (index.html).
+// The classes go on <html>, which outlives the navigation, so CSS can target
+// the old and new pages' panels (index.html).
 describe("page slides", () => {
   beforeEach(() => {
     document.documentElement.className = ""

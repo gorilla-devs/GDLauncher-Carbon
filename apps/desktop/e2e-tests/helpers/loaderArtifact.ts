@@ -4,9 +4,8 @@ import { createHash } from "node:crypto"
 import type { CachedPartialVersionInfo } from "./versionCache.js"
 import type { VerifyResult } from "./installVerify.js"
 import { mavenCoordinateToPath } from "./processorOutputs.js"
-/** Select the legacy runtime, never its installer or unrelated dependency.
- * Bare and universal coordinates are supported; a second candidate is ambiguous.
- */
+/** Checks the legacy Forge runtime library (bare or `:universal`), never the
+ * installer or another dependency. More than one candidate is a failure. */
 export async function verifyLegacyForgeRuntime(
   runtimePath: string,
   cacheId: string,

@@ -209,9 +209,8 @@ impl InstanceShareError {
                 _ => Self::Unknown(resp.error.message),
             }
         } else if status == StatusCode::REQUEST_TIMEOUT {
-            // Infrastructure timeouts (a proxy or tower TimeoutLayer cutting a
-            // long poll) reply 408 with no error JSON. Treat them like the
-            // typed UPLOAD_TIMEOUT so callers re-poll instead of failing.
+            // A proxy or timeout layer cutting a long poll replies 408 with no
+            // error JSON. Treat it as UPLOAD_TIMEOUT so callers re-poll.
             Self::UploadTimeout
         } else {
             Self::Unknown(format!("HTTP {}: {}", status.as_u16(), body))
@@ -645,7 +644,7 @@ impl GDLAccountTask {
 
             // The server's wait is a long poll: 408 means its window expired
             // before the account was verified, 524 means Cloudflare cut the
-            // request first. Both mean "not verified yet" — poll again.
+            // request first. Both mean "not verified yet": poll again.
             if resp.status() == cloudflare_timeout_status
                 || resp.status() == StatusCode::REQUEST_TIMEOUT
             {
@@ -1434,10 +1433,6 @@ mod tests {
 
     #[test]
     fn bodyless_408_maps_to_upload_timeout() {
-        // Infrastructure timeouts (a proxy or tower TimeoutLayer cutting a
-        // long poll) reply 408 with an empty body instead of enderium's error
-        // JSON. They must map to the typed timeout so callers re-poll instead
-        // of surfacing an unknown error.
         let err = InstanceShareError::from_response(StatusCode::REQUEST_TIMEOUT, "");
         assert!(
             matches!(err, InstanceShareError::UploadTimeout),

@@ -11,8 +11,7 @@ import ruTasks from "../../../../../../../packages/i18n/locale/russian/tasks.jso
 import AddonFailures from "./index"
 import { tellAddonFailure } from "./notice"
 
-// Notices render through the shipped bundles, so a title that leaks English
-// or HTML entities shows up here.
+// Notices use the shipped bundles, so leaked English or HTML entities show here.
 const c = vi.hoisted(() => ({
   i18n: undefined as unknown as I18n,
   tasks: [] as unknown[],

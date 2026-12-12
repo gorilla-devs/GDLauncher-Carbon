@@ -34,8 +34,7 @@ interface Props {
   logSearchTruncated?: boolean
   onFinderVisibilityChange?: (open: boolean) => void
   isActive: boolean
-  /** The instance is running a game a previous launcher session started, so
-   *  there is no live log for it — see the notice this renders. */
+  /** A game started by a previous launcher session: no live log. */
   adopted: boolean
   isLoading: boolean
   scrollToBottom: () => void
@@ -369,11 +368,8 @@ const LogsContent = (props: Props) => {
           </div>
         </div>
       </Show>
-      {/* Mutually exclusive with the "live" indicator above: a session this
-          launcher started has one, an adopted one has this. The past sessions
-          listed in the sidebar are still readable — only the currently running
-          one has no log, because the pipe it would have been read from died
-          with the launcher session that opened it. */}
+      {/* Instead of the "live" indicator for adopted games: their stdout pipe
+          closed with the session that started them. Past logs stay readable. */}
       <Show when={props.adopted}>
         <div
           class="bg-darkSlate-800 text-lightSlate-600 border-darkSlate-600 border-b-solid flex shrink-0 items-center gap-2 border-b px-4 py-2 text-sm"
@@ -431,7 +427,7 @@ const LogsContent = (props: Props) => {
 
                 const baseIndex = () => rowHits()?.first ?? -1
 
-                // Where the current hit stands among this row's own hits.
+                // The current hit's index among this row's hits.
                 const relativeCurrentResultIndex = () => {
                   const current = currentResultIndex()
                   const hits = rowHits()

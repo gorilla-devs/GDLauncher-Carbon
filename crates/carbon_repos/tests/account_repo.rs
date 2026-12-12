@@ -26,7 +26,7 @@ async fn migrated_db_async() -> (tempfile::TempDir, Db) {
     (dir, db)
 }
 
-// Real millis observed in the golden PCR fixture (see tests/golden.rs).
+// Real millis from the golden fixture (see tests/golden.rs).
 const KNOWN_MS: i64 = 1_784_557_692_104;
 
 #[test]
@@ -82,7 +82,7 @@ fn insert_and_get_microsoft_account_roundtrips_millis_exactly() {
         Some(from_millis(KNOWN_MS + 3_600_000).unwrap())
     );
 
-    // storage class is INTEGER with the exact millis value (matches PCR's encoding)
+    // Stored as INTEGER with the exact millis value.
     let (typeof_, raw): (String, i64) = conn
         .query_row(
             "SELECT typeof(tokenExpires), tokenExpires FROM Account WHERE uuid = 'uuid-2'",
@@ -114,8 +114,8 @@ fn update_offline_nulls_the_three_token_columns() {
     .unwrap();
 
     // Account switched to offline: username updates, the three token
-    // columns are explicitly NULLed, everything else (idToken, gdlToken,
-    // skinId, lastUsed) is untouched — mirrors PCR's SetParam list exactly.
+    // columns are set to NULL, and idToken, gdlToken, skinId and lastUsed
+    // stay as they were.
     assert_eq!(
         a::update_account_offline_conn(&wg(&mut conn), "uuid-3", "NowOffline").unwrap(),
         1
@@ -281,8 +281,8 @@ fn delete_account_reports_rows_affected() {
 
     assert_eq!(a::delete_account_conn(&wg(&mut conn), "uuid-7").unwrap(), 1);
     assert_eq!(a::get_account_conn(&wg(&mut conn), "uuid-7").unwrap(), None);
-    // deleting again affects 0 rows — this is how the call site detects
-    // the PCR `RecordNotFound` case without a dedicated error type.
+    // Deleting again affects 0 rows; the call site uses that to tell the
+    // account is gone.
     assert_eq!(a::delete_account_conn(&wg(&mut conn), "uuid-7").unwrap(), 0);
 }
 
@@ -330,8 +330,8 @@ async fn replace_skin_and_link_account_replaces_existing_row_with_same_id() {
     .await
     .unwrap();
 
-    // first write, then overwrite the same skin id with new bytes — the
-    // DELETE-then-INSERT shape must not error on a duplicate primary key
+    // First write, then overwrite the same skin id with new bytes: the
+    // DELETE-then-INSERT must not fail on a duplicate primary key.
     s::replace_skin_and_link_account(&db, "skin-shared".into(), vec![1], "uuid-9".into())
         .await
         .unwrap();
@@ -367,7 +367,7 @@ fn active_downloads_crud_roundtrip() {
         ad::find_active_download_by_url_conn(&wg(&mut conn), "https://example.com/f.jar").unwrap(),
         None
     );
-    // deleting again affects 0 rows (mirrors the "won't error on 0 deleted" comment)
+    // Deleting again affects 0 rows and does not fail.
     assert_eq!(
         ad::delete_active_download_by_file_id_conn(&wg(&mut conn), "file-id-1").unwrap(),
         0

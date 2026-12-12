@@ -1,47 +1,15 @@
-//! Self-test census: the fence that fence-tests the fences.
-//!
-//! Every mechanical enforcement rule in the data layer — the query checker's
-//! structural checks, its authorizer-driven lints, the bidirectional runner's
-//! down-run verifier and refusals, and the migration generator's kind/lossiness
-//! derivations — must be backed by at least one *planted-failure* self-test: a
-//! test that deliberately feeds the rule a violating input and asserts the rule
-//! flags it. A rule with no such test could silently regress into a no-op that
-//! passes everything, and nothing would notice.
-//!
-//! This census checks marker-set coverage, while enabled behavioral tests
-//! still require separate review and execution. Each
-//! rule's implementation site carries a `// CENSUS-RULE: <id>` marker; each
-//! planted-failure test carries a `// CENSUS-SELFTEST: <id>` marker. The census
-//! greps both sets straight out of the source and asserts:
-//!
-//! 1. the set of rule markers is exactly [`EXPECTED_RULES`] (a tripwire — adding
-//!    or removing an enforcement rule is a deliberate, reviewed edit here, not a
-//!    silent drift);
-//! 2. every rule marker is covered by at least one self-test marker (the core
-//!    marker-coverage guarantee — an uncovered rule fails the census);
-//! 3. every self-test marker names a real rule (a typo or a marker left behind
-//!    after a rule was removed is caught).
-//!
-//! Adding a new `// CENSUS-RULE:` without a matching `// CENSUS-SELFTEST:` fails
-//! this test. Comments alone can satisfy these text predicates; the census
-//! does not associate markers with enabled test functions or prove assertions
-//! detect planted failures. Review and run those behavioral tests separately.
-//!
-//! The census's own matching logic is itself fence-tested below
-//! (`census_logic_*`) with synthetic inputs, so a bug that made the census
-//! vacuously pass is caught too.
+//! Every enforcement rule in the data layer needs a test that feeds it a bad
+//! input. A rule's code carries a `// CENSUS-RULE: <id>` marker and each such
+//! test a `// CENSUS-SELFTEST: <id>` marker. This checks that the rule markers
+//! equal [`EXPECTED_RULES`] and that rules and self-tests name each other.
 
 use std::collections::BTreeSet;
 
 const RULE_MARKER: &str = "CENSUS-RULE:";
 const SELFTEST_MARKER: &str = "CENSUS-SELFTEST:";
 
-/// Source files whose enforcement rules the census governs: the checker + its
-/// lints, the bidirectional runner's verifier/refusals, the channel backups'
-/// guards, and the migration generator's derivations. (The foreign-key sweep in `fk.rs` is verified by its
-/// own behavioral + fallback tests and its bidirectional
-/// edge-list-completeness invariant; it is not part of this planted-failure
-/// census.)
+/// Source files scanned for `CENSUS-RULE` markers. The foreign-key sweep in
+/// `fk.rs` has its own tests and is not covered here.
 const RULE_SOURCE_FILES: &[&str] = &[
     "src/backup.rs",
     "src/checker.rs",
@@ -50,10 +18,8 @@ const RULE_SOURCE_FILES: &[&str] = &[
     "src/manifest.rs",
 ];
 
-/// The canonical set of enforcement rules the census governs. This list is the
-/// human-readable index of what the data layer mechanically enforces; it must
-/// equal the set of `CENSUS-RULE` markers found in the source, so any rule
-/// added or removed forces a conscious edit here.
+/// Every enforcement rule in the data layer. It must equal the `CENSUS-RULE`
+/// markers in the source, so adding or removing a rule means editing this list.
 const EXPECTED_RULES: &[&str] = &[
     // Query checker structural checks (checker.rs / check_module).
     "checker.prepare",
@@ -100,13 +66,12 @@ const EXPECTED_RULES: &[&str] = &[
     "manifest.data-down-stale-declared",
 ];
 
-/// This test file's own name — excluded when scanning `tests/` so the census
-/// never reads its own marker constants or fence-test literals as real markers.
+/// Skipped when scanning `tests/`, so the literals below are not read as
+/// markers.
 const CENSUS_FILE: &str = "self_test_census.rs";
 
-/// Pulls every `<marker> <id>` occurrence out of `text`, returning the ids. The
-/// id is the first whitespace-delimited token after the marker, so a marker in a
-/// `//` comment reads exactly as one in code.
+/// Returns the id after each `<marker>` in `text`: the first word that
+/// follows it on the line.
 fn extract_ids(marker: &str, text: &str) -> Vec<String> {
     let mut ids = Vec::new();
     for line in text.lines() {
@@ -122,8 +87,7 @@ fn extract_ids(marker: &str, text: &str) -> Vec<String> {
     ids
 }
 
-/// Reads the governed rule-source files and returns the set of rule ids marked
-/// in them.
+/// Rule ids marked in [`RULE_SOURCE_FILES`].
 fn source_rule_ids() -> BTreeSet<String> {
     let root = env!("CARGO_MANIFEST_DIR");
     let mut ids = BTreeSet::new();
@@ -138,8 +102,7 @@ fn source_rule_ids() -> BTreeSet<String> {
     ids
 }
 
-/// Reads every `tests/*.rs` file except this census file and returns the set of
-/// self-test rule ids marked in them.
+/// Self-test ids marked in every `tests/*.rs` file except this one.
 fn selftest_ids() -> BTreeSet<String> {
     let tests_dir = format!("{}/tests", env!("CARGO_MANIFEST_DIR"));
     let mut ids = BTreeSet::new();
@@ -159,14 +122,12 @@ fn selftest_ids() -> BTreeSet<String> {
     ids
 }
 
-/// Rules present in `rules` with no self-test in `covered` — the census failure
-/// set. Pure over its inputs so the census logic itself can be fence-tested.
+/// Rules in `rules` with no self-test in `covered`.
 fn uncovered_rules(rules: &BTreeSet<String>, covered: &BTreeSet<String>) -> BTreeSet<String> {
     rules.difference(covered).cloned().collect()
 }
 
-/// Self-test markers naming a rule that does not exist — a typo or a marker left
-/// behind after its rule was deleted.
+/// Self-test markers naming a rule that does not exist.
 fn orphan_selftests(rules: &BTreeSet<String>, covered: &BTreeSet<String>) -> BTreeSet<String> {
     covered.difference(rules).cloned().collect()
 }
@@ -176,14 +137,12 @@ fn every_enforcement_rule_has_a_self_test_marker() {
     let rules = source_rule_ids();
     let covered = selftest_ids();
 
-    // A misconfigured path or a lost marker would make the census vacuously
-    // pass; assert it actually found the rules it governs.
+    // A wrong path would find nothing and pass every check below.
     assert!(
         !rules.is_empty(),
         "census found no CENSUS-RULE markers — the source scan is misconfigured"
     );
 
-    // Tripwire: the discovered rule set must equal the documented canonical set.
     let expected: BTreeSet<String> = EXPECTED_RULES.iter().map(|s| s.to_string()).collect();
     assert_eq!(
         rules,
@@ -196,7 +155,6 @@ fn every_enforcement_rule_has_a_self_test_marker() {
         expected.difference(&rules).collect::<Vec<_>>(),
     );
 
-    // Core guarantee: every rule has a corresponding marker.
     let uncovered = uncovered_rules(&rules, &covered);
     assert!(
         uncovered.is_empty(),
@@ -204,7 +162,6 @@ fn every_enforcement_rule_has_a_self_test_marker() {
          (add a `// CENSUS-SELFTEST: <id>` test that proves the rule flags a violation): {uncovered:?}"
     );
 
-    // Hygiene: no self-test marker may name a rule that does not exist.
     let orphans = orphan_selftests(&rules, &covered);
     assert!(
         orphans.is_empty(),
@@ -213,10 +170,7 @@ fn every_enforcement_rule_has_a_self_test_marker() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Fence-testing the census itself: the completeness logic is an enforcement
-// mechanism too, so it is planted-failure-tested with synthetic inputs.
-// ---------------------------------------------------------------------------
+// The matching logic above, on synthetic inputs.
 
 fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| s.to_string()).collect()

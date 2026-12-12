@@ -115,8 +115,8 @@ pub(super) fn set_aside(data_path: &Path) -> anyhow::Result<()> {
                     format!("Repair stopped before changing anything: {name} could not be moved")
                 });
             }
-            // Another volume mounted at this name. Repair still goes ahead,
-            // as it did before.
+            // Another volume mounted at this name: Repair goes ahead without
+            // keeping it.
             warn!("Repair could not keep {}: {error}", live.display());
             remove_entry(&live).with_context(|| format!("Failed to wipe {}", live.display()))?;
         }

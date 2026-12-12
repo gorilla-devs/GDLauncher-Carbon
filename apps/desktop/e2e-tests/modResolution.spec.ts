@@ -37,76 +37,13 @@ import {
 import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 
 /**
- * Proves that installing an addon *without picking a version* resolves the
- * newest build actually compatible with the target instance's Minecraft
- * version and modloader — the centrepiece of this suite's resolution
- * coverage. `installedInstance`
- * (Fabric) and `forgeInstance` (Forge), both pinned to Minecraft 1.20.1 (see
- * `fixtures/forgeInstance.ts`'s doc comment for why that pairing is
- * deliberate), let one test drive the same project through two different
- * loaders and compare what the app actually installed for each.
- *
- * **The rule every assertion below exists to respect**: a
- * `resolutionCapture.ts` `VersionLists.scoped` entry is compatible with the
- * instance by construction — the backend query that produced it was already
- * filtered to this Minecraft version and loader — so asserting compatibility
- * against it checks a tautology that can never fail. Compatibility comes from
- * `unfiltered`, the addon page's pre-scoping fetch of every version the
- * project has ever published; ordering ("which build is newest") comes from
- * `scoped`. See `resolutionCapture.ts`'s own doc comment: this suite's own
- * compatibility check stays green when pointed at `scoped` instead, which is
- * what makes the distinction load-bearing.
- *
- * Project choice: **Cloth Config API**, on the full, live-verified
- * justification this file's assertions lean on:
- * - Modrinth `9s6osm5g`, `project_type: "mod"`, loaders
- *   `fabric,forge,neoforge`. `project_type == "mod"` is load-bearing:
- *   `install_latest_modrinth_mod` (`managers/instance/mods.rs:544-613`) only
- *   applies its loader filter for that project type — a modpack/resourcepack
- *   project would make the whole loader-resolution assertion vacuous.
- * - Zero declared dependencies on every sampled 1.20.1 build, either loader —
- *   avoids `helpers/mods.ts`'s documented dependency-jar cleanup gap.
- * - Both loaders publish separate, same-day 1.20.1 builds (`2024-09-16`,
- *   confirmed live to have fully disjoint version ids per loader), both
- *   `release`/`stable` — no channel noise to fight (contrast JEI, rejected as a
- *   candidate because its entire 1.20.1 line is `beta`-only).
- *
- * This file also carries the CurseForge counterpart test, against the same
- * fixture project's CurseForge listing (`RESOLUTION_PROJECT_CURSEFORGE_ID`).
- * The three fixture constants live in `helpers/resolutionFixtures.ts`, not
- * exported from here — see that module's own doc comment for why importing
- * a value across `.spec.ts` files is a Playwright footgun this suite avoids.
- *
- * Two more tests below cover the **update** path, both Modrinth-only on
- * `installedInstance` (Fabric) — reaching a deliberately-older, still
- * installable build needs the addon page's Versions tab, and that path is
- * only live-verified against Modrinth (see `modLifecycle.spec.ts`'s own
- * update test doc comment for the identical reasoning). Install and update
- * resolve "latest" by their own rules, which is why they have two
- * predicates in `resolution.ts`, never one shared between them:
- * `install_latest_modrinth_mod` takes the newest release, and a beta or an
- * alpha only when the project has nothing more stable (modelled by
- * `newestInstallCandidate`, already used above), while `find_mod_update`
- * sorts newest-first and walks the instance's allowed channels in list
- * order, taking the first candidate at or above that channel's level, and
- * never below the installed file's channel — under the shipped default
- * (`'stable:true,beta:true,alpha:true'`) the stable pass runs first, so it
- * resolves to the newest *stable* build, not merely the newest outright
- * (modelled by `newestUpdateCandidate`). Neither of the two
- * tests below makes a compatibility assertion at all (that's what the two
- * tests above this comment already own) — both `newestInstallCandidate` and
- * `newestUpdateCandidate` are ordering-only predicates, fed exclusively by
- * `versions.scoped`, never `versions.unfiltered`, keeping the same rule the
- * rest of this file follows: the scoped list orders, it never proves
- * compatibility.
+ * Installing an add-on without picking a version takes the newest build
+ * compatible with the instance's Minecraft version and loader, on a Fabric
+ * and a Forge instance. `VersionLists.scoped` is used only for ordering;
+ * compatibility is checked against `unfiltered`.
  */
 
-/** Minecraft version both `installedInstance` (Fabric) and `forgeInstance`
- *  (Forge) are pinned to (see their own fixture files) — this file carries
- *  its own copy rather than importing a shared constant, matching the
- *  precedent those two fixture files already set for the same value
- *  (`installedInstance.ts`'s and `forgeInstance.ts`'s own private
- *  `MC_VERSION` — an accepted, small duplication). */
+/** The Minecraft version of both `installedInstance` and `forgeInstance`. */
 const MC_VERSION = "1.20.1"
 
 type ResolutionLoader = "fabric" | "forge"
@@ -120,54 +57,21 @@ interface ResolutionInstance {
 const matchesClothConfig = (mod: InstalledMod) =>
   mod.modrinthProjectId === RESOLUTION_PROJECT_MODRINTH_ID
 
-/** `InstalledMod.curseforgeProjectId` is a number, while the
- *  fixture constant is kept as a string alongside its Modrinth sibling
- *  (`helpers/resolutionFixtures.ts`) — converted once here rather than at
- *  every call site.
- *
- *  This is a genuinely different matcher from `matchesClothConfig` above,
- *  but NOT because a CurseForge-installed mod's `modrinthProjectId` stays
- *  null forever — it doesn't. `list_mods` (`managers/instance/mods.rs:210-222`)
- *  fills the `modrinth` block from the `mr_project_id` column regardless of
- *  which platform originally installed the file, and that column is
- *  populated by a hash-based background pass that is itself install-path-
- *  blind: `instance_mods_needing_mr_refresh`
- *  (`crates/carbon_repos/src/repos/mod_file_cache.rs:354-360`) selects every
- *  instance mod lacking a Modrinth cache row with no platform filter at all,
- *  and `ModrinthModCacher` resolves each by content hash via
- *  `get_versions_from_hash`
- *  (`managers/metadata/cache/modrinth/mod.rs:131-161,201-203`). A
- *  CurseForge-installed Cloth Config jar that happens to be byte-identical
- *  to a Modrinth-published one will acquire a `modrinthProjectId` once that
- *  pass runs.
- *
- *  This matcher stays safe anyway, for two independent reasons: (1) it keys
- *  on `curseforgeProjectId`, which is populated directly at CurseForge
- *  install time and is never touched by the Modrinth refresh pass, so a
- *  later `modrinthProjectId` backfill is simply irrelevant to it; and (2)
- *  `matchesClothConfig` (the Modrinth matcher, used by test 1) and this
- *  matcher never race in practice — test 1 runs first and its `finally`
- *  block deletes its own Modrinth-matched mod before test 2 installs
- *  anything via CurseForge. */
+/** Keys on `curseforgeProjectId`, which is set at CurseForge install time.
+ *  `modrinthProjectId` is not reliable here: a background pass can fill it
+ *  in by file hash for a jar installed from CurseForge. */
 const CURSEFORGE_PROJECT_ID = Number(RESOLUTION_PROJECT_CURSEFORGE_ID)
 const matchesClothConfigCurseforge = (mod: InstalledMod) =>
   mod.curseforgeProjectId === CURSEFORGE_PROJECT_ID
 
-/** How long `waitForModloadersPopulated` polls before giving up. Mirrors
- *  `helpers/mods.ts`'s `HAS_UPDATE_TIMEOUT`/`HAS_UPDATE_POLL_INTERVAL` — the
- *  same asynchronous jar-parsing metadata pass that computes `has_update`
- *  also populates `modloaders` (`managers/metadata/mods.rs`'s
- *  `ModFileMetadata` conversions), so the same generous-but-bounded shape
- *  applies: `InstalledMod.modloaders`'s doc comment in `helpers/mods.ts`
- *  documents that this can read `[]` immediately after an install completes. */
+/** `modloaders` is filled in by the same background metadata pass as
+ *  `has_update`, so it can read `[]` right after an install. */
 const MODLOADERS_TIMEOUT = 60_000
 const MODLOADERS_POLL_INTERVAL = 2_000
 
 /**
- * Polls the app's own mod list until `matches` finds an entry with a
- * non-empty `modloaders`, or throws after `MODLOADERS_TIMEOUT`. See
- * `MODLOADERS_TIMEOUT`'s doc comment for why this needs polling rather than a
- * single read straight after install.
+ * Polls the app's mod list until `matches` finds an entry with a non-empty
+ * `modloaders`, or throws after `MODLOADERS_TIMEOUT`.
  */
 async function waitForModloadersPopulated(
   page: Page,
@@ -190,26 +94,15 @@ async function waitForModloadersPopulated(
   )
 }
 
-/** How long the update test's negative control ("no further update")
- *  polls before giving up. Mirrors `helpers/mods.ts`'s
- *  `HAS_UPDATE_TIMEOUT`/`HAS_UPDATE_POLL_INTERVAL` — the same
- *  metadata-cache pass that flips `has_update` to `true` when a newer,
- *  channel-eligible build exists is what flips it back to `false` once the
- *  instance is already on the newest one, so the same generous-but-bounded
- *  shape applies here. */
+/** The metadata pass that sets `has_update` also clears it once the newest
+ *  build is installed. */
 const NO_UPDATE_TIMEOUT = 60_000
 const NO_UPDATE_POLL_INTERVAL = 2_000
 
 /**
- * Polls the app's own mod list until `matches` finds an entry with
- * `hasUpdate: false`, or throws after `NO_UPDATE_TIMEOUT`. `helpers/mods.ts`
- * has the mirror-image `waitForModUpdateAvailable` (polls for `true`) but
- * nothing that polls for the return to `false` — this is the negative half
- * of test 3's transition, deliberately not a bare one-shot assertion: see
- * that test's own comments for why the *pairing* with an earlier observed
- * `true` on the same mod is what makes this capable of failing at all (a
- * `has_update` wired to a constant `false` would satisfy this call alone,
- * but could never have satisfied `waitForModUpdateAvailable` first).
+ * Polls the app's mod list until `matches` finds an entry with
+ * `hasUpdate: false`, or throws after `NO_UPDATE_TIMEOUT`. Only meaningful
+ * after `waitForModUpdateAvailable` saw `true` on the same mod.
  */
 async function waitForModUpdateToClear(
   page: Page,
@@ -234,15 +127,9 @@ async function waitForModUpdateToClear(
 }
 
 /**
- * Drives one instance through the full install-latest-and-verify flow for
- * Cloth Config API, and returns the resolved Modrinth version id so the
- * caller can compare it across instances.
- *
- * `loader` names which modloader `inst` runs, purely for building
- * diagnostic messages and the request-scoping/loaders checks below — it is
- * never read off `inst` itself, since nothing in `ResolutionInstance`'s shape
- * carries it (both `InstalledInstance` and `ForgeInstance` expose the same
- * fields; the loader is implicit in which fixture the caller passed).
+ * Installs the latest Cloth Config API into one instance and checks it,
+ * returning the resolved Modrinth version id. `loader` is the loader `inst`
+ * runs, which its fixture doesn't expose.
  */
 async function resolveForInstance(
   inst: ResolutionInstance,
@@ -256,26 +143,10 @@ async function resolveForInstance(
     query: RESOLUTION_PROJECT_QUERY
   })
 
-  // Captures the scoped request's own URL, independent of
-  // `captureModrinthVersions`'s parsed `VersionLists`: this is a check on the
-  // request's *parameters*, not on the response contents, so it cannot be
-  // done against `scoped` (every entry there already satisfies this by
-  // construction — see the module doc comment). This only proves the
-  // frontend's own `modplatforms.modrinth.getProjectVersions` call carried
-  // the right params — it does NOT prove the Rust core applied its own
-  // filter when it queried Modrinth: that outbound HTTP call is made
-  // entirely inside the core process and never passes through the renderer,
-  // so it is unobservable from here. What actually proves the backend
-  // filtered by loader is the jar-parsed `modloaders` check further down
-  // (parsed from the downloaded file itself) plus the cross-instance differ
-  // assertion in the test body.
-  //
-  // Decoded via `parseModrinthVersionsInput` rather than a raw substring
-  // match on the URL: `url.includes(loader)` alone would have a false-green
-  // path a fixture swap could reactivate (a "forge" check would also match a
-  // "neoforge"-scoped URL), the same class of hole the CurseForge check
-  // below closes with `parseCurseforgeVersionsInput` — reusing that
-  // structural-decode approach rather than a second, different fix.
+  // Checks that the app's scoped request carried this instance's Minecraft
+  // version and loader. The core's own call to Modrinth can't be seen from
+  // here; the jar's `modloaders` check below covers that. Decoded rather than
+  // substring-matched, since "forge" is part of "neoforge".
   let scopedRequestUrl: string | undefined
   const onResponse = (r: Response) => {
     const url = r.url()
@@ -299,15 +170,8 @@ async function resolveForInstance(
       page,
       RESOLUTION_PROJECT_MODRINTH_ID,
       async () => {
-        // `openAddonPage` runs INSIDE this listened window (both this
-        // function's own `onResponse` and `captureModrinthVersions`'s
-        // internal one are attached above, before this callback ever runs)
-        // so the scoped request — fired once `instance.getInstanceDetails`
-        // resolves, from behind the addon page's own mount — is never missed
-        // regardless of how quickly the page settles. Clicking "Versions"
-        // afterward only renders the DOM rows. The direct unfiltered
-        // catalogue is an independent compatibility oracle; current query
-        // keys own the project and target scope.
+        // Opened inside the capture window so the scoped request, sent once
+        // the page has the instance details, is never missed.
         await openAddonPage(page, RESOLUTION_PROJECT_MODRINTH_ID)
         await page.getByRole("tab", { name: "Versions" }).click()
       },
@@ -349,7 +213,7 @@ async function resolveForInstance(
     )
   }
 
-  // Ordering comes from the SCOPED list — see the module doc comment.
+  // Ordering comes from the scoped list.
   const expectedNewest = newestInstallCandidate(versions.scoped)
   if (modrinthVersionId !== expectedNewest.id) {
     throw new Error(
@@ -361,10 +225,7 @@ async function resolveForInstance(
     )
   }
 
-  // Compatibility comes from the UNFILTERED list — see the module doc
-  // comment. This is the assertion that can actually fail: every entry in
-  // `versions.scoped` already satisfies both checks below by construction, so
-  // checking them there would be checking a tautology.
+  // Compatibility comes from the unfiltered list.
   const unfilteredRecord = versions.unfiltered.find(
     (v) => v.id === modrinthVersionId
   )
@@ -395,9 +256,8 @@ async function resolveForInstance(
     )
   }
 
-  // The jar-parsed loader — parsed from the downloaded file's own manifest,
-  // never from a platform API (see `InstalledMod.modloaders`'s doc comment
-  // in `helpers/mods.ts`). Populated asynchronously, hence the poll.
+  // The loader parsed from the downloaded jar's own manifest, not from a
+  // platform API. Filled in later, hence the poll.
   const withLoaders = await waitForModloadersPopulated(
     page,
     instanceName,
@@ -435,40 +295,8 @@ async function resolveForInstance(
 }
 
 /**
- * `resolveForInstance`'s CurseForge counterpart. Structurally the same
- * install-and-verify flow, but two things are genuinely different, not
- * copy-paste artifacts:
- *
- * 1. **This is the path that never re-checks the modloader client-side.**
- *    `install_latest_curseforge_mod` (`managers/instance/mods.rs`) sends
- *    `mod_loader_type` straight through to CurseForge's own `getModFiles`
- *    query and, after the response comes back, re-checks only
- *    `.find(|value| value.game_versions.contains(&version))` — the
- *    Minecraft version, never the loader. If CurseForge's own
- *    `modLoaderType` filtering were ever silently dropped or broken
- *    upstream, nothing on the Rust side would notice: the differ assertion
- *    in this file's test body and the jar-parsed `modloaders` check below
- *    are the only things standing between that and a green suite.
- * 2. **The compatibility oracle's `unfiltered` list is not a full,
- *    all-Minecraft-versions catalogue the way Modrinth's is** — see
- *    `resolutionCapture.ts`'s CurseForge doc comment for why (no
- *    unauthenticated direct-fetch route exists for CurseForge). Because that
- *    list is itself fetched with `gameVersion=${MC_VERSION}`, a
- *    `gameVersions.includes(MC_VERSION)` check against an entry drawn from
- *    it would be tautological, so this function only checks *existence* —
- *    is the installed file id present in this list at all. That existence
- *    check is a lookup guard, not a Minecraft-version compatibility
- *    assertion: it cannot catch a broken CurseForge `gameVersion` filter,
- *    because the same `gameVersion` parameter that would let a
- *    wrong-Minecraft-version file through CurseForge's own filtering feeds
- *    both the scoped request (ordering) and this oracle's request alike — a
- *    file a broken filter admitted would be admitted into both, and this
- *    check would stay green. That axis of coverage — did the platform's own
- *    game-version filter return a build that doesn't actually declare this
- *    Minecraft version — is Modrinth-only (`resolveForInstance`'s
- *    `unfilteredRecord.gameVersions` check, fed by a direct fetch of every
- *    version ever published), precisely because CurseForge has no
- *    unauthenticated oracle available to this test process.
+ * The CurseForge version of `resolveForInstance`. Its `unfiltered` list is
+ * already limited to this Minecraft version, so only the loader is checked.
  */
 async function resolveForInstanceCurseforge(
   inst: ResolutionInstance,
@@ -482,27 +310,11 @@ async function resolveForInstanceCurseforge(
     query: RESOLUTION_PROJECT_QUERY
   })
 
-  // Same reasoning as resolveForInstance's own scopedRequestUrl check: this
-  // only proves the frontend's own modplatforms.curseforge.getModFiles call
-  // carried this instance's own Minecraft version AND loader — it does NOT
-  // prove install_latest_curseforge_mod's own outbound HTTP call to
-  // CurseForge was filtered (that happens entirely inside the core process
-  // and never passes through the renderer). Decoded via
-  // `parseCurseforgeVersionsInput` rather than a raw substring match:
-  // CurseForge's own loader names collide as substrings of each other
-  // (`"forge"` is a substring of `"neoforge"`), which a naive
-  // `url.includes(loader)` would miss — a real hole flagged against the
-  // Modrinth test's equivalent check, which
-  // this file does not repeat.
+  // As in resolveForInstance: checks the app's scoped request, decoded rather
+  // than substring-matched.
   let scopedRequestUrl: string | undefined
   const onResponse = (r: Response) => {
-    // Query-name guard first, matching `captureCurseforgeVersions`'s own
-    // listener (`resolutionCapture.ts`) — without it, any other in-flight
-    // response carrying an `?input=` shaped like `{query:{gameVersion,
-    // modLoaderType}}` would also parse successfully here. Not exploitable
-    // today (`modplatforms.unifiedSearch`, the only other candidate, sends
-    // `gameVersions`/`modloaders` at the top level, not nested under
-    // `query`), but this keeps the guard from depending on that staying true.
+    // Only `getModFiles` responses; other requests could have a similar input.
     if (!r.url().includes("modplatforms.curseforge.getModFiles")) return
     const input = parseCurseforgeVersionsInput(r.url())
     if (
@@ -563,9 +375,7 @@ async function resolveForInstanceCurseforge(
   }
   const curseforgeFileIdStr = String(curseforgeFileId)
 
-  // Ordering comes from the SCOPED list — see resolveForInstance's identical
-  // reasoning above and the module doc comment. Never the tautology trap:
-  // this is the only place `versions.scoped` is read in this function.
+  // Ordering comes from the scoped list.
   const expectedNewest = newestInstallCandidate(versions.scoped)
   if (curseforgeFileIdStr !== expectedNewest.id) {
     throw new Error(
@@ -577,17 +387,8 @@ async function resolveForInstanceCurseforge(
     )
   }
 
-  // Compatibility comes from the UNFILTERED (loader-unfiltered,
-  // game-version-scoped) list — see resolutionCapture.ts's CurseForge doc
-  // comment and this function's own doc comment for why the Minecraft
-  // version half is an existence check here, not a
-  // `gameVersions.includes(MC_VERSION)` check: every entry in this list
-  // already satisfies that by construction (the request that produced it
-  // was itself filtered to `gameVersion=${MC_VERSION}`), so checking it
-  // again would be exactly the unfailable tautology this suite's central
-  // rule warns against. The loader check below is what can actually fail —
-  // this list is NOT loader-filtered, and it is confirmed live to contain both
-  // the Forge and Fabric builds.
+  // The unfiltered list is limited to this Minecraft version, so only its
+  // loader can fail here; it holds both the Forge and Fabric builds.
   const unfilteredRecord = versions.unfiltered.find(
     (v) => v.id === curseforgeFileIdStr
   )
@@ -616,12 +417,8 @@ async function resolveForInstanceCurseforge(
     )
   }
 
-  // The jar-parsed loader — parsed from the downloaded file's own manifest,
-  // never from a platform API (see `InstalledMod.modloaders`'s doc comment
-  // in `helpers/mods.ts`). This is the check that would catch a dropped
-  // CurseForge-side `modLoaderType` filter even if the differ assertion in
-  // the test body somehow didn't (see this function's own doc comment,
-  // point 1).
+  // The loader parsed from the downloaded jar, which catches a loader filter
+  // CurseForge dropped.
   const withLoaders = await waitForModloadersPopulated(
     page,
     instanceName,
@@ -660,16 +457,8 @@ async function resolveForInstanceCurseforge(
 }
 
 test.describe("mod resolution", () => {
-  // Both fixtures compose the same worker-scoped `authenticatedApp` (see
-  // `fixtures/forgeInstance.ts`'s doc comment) — same app, same page, same
-  // runtime path — so this hook only needs to destructure `installedInstance`:
-  // attaching the core log and returning to an interactive library through
-  // its `harness`/`page` already covers `forgeInstance` too, since they are
-  // the same objects. `forgeInstance`'s own teardown is unaffected by not
-  // being named here — worker-scoped fixtures are torn down by fixture scope
-  // rules, not by whether a given hook happens to destructure them (see
-  // `fixtures/index.ts`'s "no teardown here, deliberately" comment on both
-  // instance fixtures).
+  // Both fixtures share the same app and page, so naming `installedInstance`
+  // here covers `forgeInstance` too.
   test.afterEach(async ({ installedInstance }, testInfo) => {
     await attachCoreLogOnFailure(
       testInfo,
@@ -688,16 +477,9 @@ test.describe("mod resolution", () => {
   test(TEST_TITLE, async ({ installedInstance, forgeInstance }) => {
     const resolvedIds: Partial<Record<ResolutionLoader, string>> = {}
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
-        // The fixture-concurrency finding applies to the
-        // test-body call sites too, not just fixture resolution: Playwright
-        // already resolved both fixtures sequentially before this body ever
-        // runs, and both share one `page`, so driving them one after another
-        // here — never concurrently — is the only valid order regardless.
+        // Both instances share one page, so they run one after the other.
         const targets: {
           loader: ResolutionLoader
           inst: ResolutionInstance
@@ -711,17 +493,9 @@ test.describe("mod resolution", () => {
           resolvedIds[loader] = modrinthVersionId
         }
 
-        // The whole point of driving two loaders through one project: if
-        // install_latest_modrinth_mod's loader filter
-        // (managers/instance/mods.rs:572-585) were ever silently dropped, both
-        // instances would resolve to whichever build sorts newest overall
-        // instead of their own loader's newest — and the request-scoping check
-        // in `resolveForInstance` cannot catch that, since it only observes
-        // the frontend's own rspc call, never the core's outbound HTTP to
-        // Modrinth (see this file's module doc comment). This assertion, plus
-        // the jar-parsed `modloaders` check already run for each instance, are
-        // what's actually left standing between a dropped filter and a green
-        // suite.
+        // If the core dropped the loader filter, both instances would get the
+        // newest build overall. Together with the jar's `modloaders`, this is
+        // what catches it.
         if (resolvedIds.fabric === resolvedIds.forge) {
           throw new Error(
             `"${TEST_TITLE}": both the Fabric and Forge instances resolved to ` +
@@ -739,11 +513,8 @@ test.describe("mod resolution", () => {
         }
       },
       async (alreadyFailed) => {
-        // Both instances get a cleanup attempt regardless of how far the body
-        // got — `cleanupInstalledMod` re-derives what's actually installed per
-        // instance rather than trusting `resolvedIds`, so a body that failed
-        // after only the Fabric instance's install still gets the Forge side
-        // checked (a no-op there, since nothing was installed) and vice versa.
+        // Both instances are cleaned up however far the body got;
+        // `cleanupInstalledMod` re-reads what is installed.
         const cleanupErrors: unknown[] = []
         try {
           await cleanupInstalledMod(
@@ -768,13 +539,7 @@ test.describe("mod resolution", () => {
           cleanupErrors.push(cleanupError)
         }
 
-        // Only re-throw over a passing body, same reasoning as
-        // `withCleanup`'s doc comment — otherwise cleanup failure would bury a
-        // real body failure instead of just being logged alongside it. Looping
-        // `reportCleanupFailure` over every collected error reproduces that
-        // exactly: a passing body throws on the first one (discarding nothing,
-        // since there was no body error to lose), a failing body logs each in
-        // turn.
+        // Throws only over a passing body; otherwise logs each error.
         for (const cleanupError of cleanupErrors) {
           reportCleanupFailure(
             cleanupError,
@@ -792,16 +557,9 @@ test.describe("mod resolution", () => {
   test(TEST_TITLE_CURSEFORGE, async ({ installedInstance, forgeInstance }) => {
     const resolvedIds: Partial<Record<ResolutionLoader, string>> = {}
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
-        // Same sequential-by-construction reasoning as the Modrinth test above
-        // — both fixtures already resolved before this body runs, and both
-        // share one `page`, so driving them one after another is the only
-        // valid order regardless of what the fixture-concurrency finding
-        // says about fixture resolution itself.
+        // Both instances share one page, so they run one after the other.
         const targets: {
           loader: ResolutionLoader
           inst: ResolutionInstance
@@ -818,19 +576,9 @@ test.describe("mod resolution", () => {
           resolvedIds[loader] = curseforgeFileId
         }
 
-        // This is the path that never re-checks the modloader client-side —
-        // install_latest_curseforge_mod (managers/instance/mods.rs) re-checks
-        // only game_versions, never the loader, trusting CurseForge's own
-        // `mod_loader_type` query parameter to have filtered correctly. If
-        // that upstream filter were ever silently dropped, both instances
-        // would resolve to whichever file sorts newest overall instead of
-        // their own loader's newest, and resolveForInstanceCurseforge's own
-        // request-scoping check cannot catch that either (it only observes
-        // the frontend's own rspc call, never the core's outbound HTTP to
-        // CurseForge). This assertion, plus the jar-parsed `modloaders` check
-        // already run for each instance, are the only things left standing
-        // between a dropped/broken CurseForge-side loader filter and a green
-        // suite.
+        // `install_latest_curseforge_mod` trusts CurseForge's loader filter.
+        // If that filter broke, both instances would get the same file;
+        // together with the jar's `modloaders`, this catches it.
         if (resolvedIds.fabric === resolvedIds.forge) {
           throw new Error(
             `"${TEST_TITLE_CURSEFORGE}": both the Fabric and Forge instances ` +
@@ -849,8 +597,7 @@ test.describe("mod resolution", () => {
         }
       },
       async (alreadyFailed) => {
-        // Both instances get a cleanup attempt regardless of how far the body
-        // got — same reasoning as the Modrinth test's identical finally block.
+        // Both instances are cleaned up however far the body got.
         const cleanupErrors: unknown[] = []
         try {
           await cleanupInstalledMod(
@@ -875,8 +622,7 @@ test.describe("mod resolution", () => {
           cleanupErrors.push(cleanupError)
         }
 
-        // Only re-throw over a passing body, same reasoning as the Modrinth
-        // test's identical branch.
+        // Throws only over a passing body; otherwise logs each error.
         for (const cleanupError of cleanupErrors) {
           reportCleanupFailure(
             cleanupError,
@@ -892,21 +638,13 @@ test.describe("mod resolution", () => {
     "updates to the newest compatible build and then reports no further update"
 
   /**
-   * Drives Modrinth's update path (`find_mod_update`) rather than install —
-   * see this file's module doc comment for why that needs
-   * `newestUpdateCandidate`, never `newestInstallCandidate`, as its oracle. Fabric
-   * only (`installedInstance`): the Versions tab this needs to reach a
-   * deliberately-older, still-installable build is only live-verified
-   * against Modrinth, and this test needs no second loader to make its
-   * point (unlike the two tests above, whose whole point *is* comparing
-   * loaders).
+   * Modrinth's update path (`find_mod_update`), checked against
+   * `newestUpdateCandidate`. Fabric only: it needs the Versions tab, and one
+   * loader is enough.
    */
   test(TEST_TITLE_UPDATE, async ({ installedInstance }) => {
     const { page, instanceName, modsDir } = installedInstance
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         await openInstanceAddons(page, instanceName)
@@ -915,18 +653,8 @@ test.describe("mod resolution", () => {
           query: RESOLUTION_PROJECT_QUERY
         })
 
-        // One capture, feeding both the pick-an-older-build step below and
-        // this test's later ordering assertion — not a second call to
-        // `openAddonVersions` for the former: `versions.scoped` already
-        // carries a strict superset of what `openAddonVersions` returns
-        // (`id`/`datePublished`, here also `channel`), and re-driving the
-        // Versions tab a second time in the same visit has no guarantee of
-        // firing a second scoped request at all (the scoping effect fires
-        // once per (instance id, Minecraft version, loader) — a plain
-        // re-click of an already-active tab is not one of the things it
-        // reacts to). One settled capture, mapped into the shape
-        // `pickOlderVersion`/`installAddonVersion` expect, is both simpler and
-        // safer than relying on that.
+        // One capture serves both the older-build pick and the ordering check
+        // later: opening the Versions tab again may not send a new request.
         const versions = await captureModrinthVersions(
           page,
           RESOLUTION_PROJECT_MODRINTH_ID,
@@ -956,9 +684,7 @@ test.describe("mod resolution", () => {
           )
         }
 
-        // The older build is genuinely on disk before ever touching update —
-        // otherwise a later "it changed" observation could not be trusted to
-        // mean what it claims.
+        // The older build must be on disk before the update.
         const installedResult = await verifyModInstalled(modsDir, {
           filename: installed.filename,
           expectedSize: installed.fileSize,
@@ -971,43 +697,21 @@ test.describe("mod resolution", () => {
           )
         }
 
-        // Waits for the update to become available, not asserts it: this
-        // helper cannot return without `hasUpdate: true` on the matched mod —
-        // it either finds that or throws its own named timeout — so an
-        // `expect` on its result here would check a condition the call
-        // already guarantees, proving nothing (the exact mistake
-        // `modLifecycle.spec.ts`'s own update test doc comment flags, caught
-        // once already on this branch). This observed TRUE is also half of
-        // this test's negative control: `waitForModUpdateToClear` below
-        // observes the SAME mod return to false later in this same test, so
-        // the pair is a genuine transition — something a `has_update` wired to
-        // a constant `false` could never produce, since it would have failed
-        // this wait instead.
+        // Throws unless `hasUpdate` turns true. With
+        // `waitForModUpdateToClear` at the end, this sees `hasUpdate` go from
+        // true to false on the same mod.
         await waitForModUpdateAvailable(page, instanceName, matchesClothConfig)
 
-        // Same reasoning as the wait above: `updateModViaRow` cannot return
-        // without the filename having changed, so there is nothing to
-        // usefully assert about `updated.filename` itself — the assertion
-        // this test actually needs is WHICH build it changed to, checked
-        // next.
+        // Returns only once the file name changed; which build it moved to is
+        // checked next.
         const updated = await updateModViaRow(page, instanceName, {
           oldFilename: installed.filename,
           matches: matchesClothConfig
         })
 
-        // Ordering comes from the SCOPED list — see the module doc comment.
-        // find_mod_update (managers/instance/mods.rs:616) sorts newest-first
-        // and walks the instance's allowed channels in order, taking the
-        // first candidate at or above that channel's level; under the
-        // shipped default ('stable:true,beta:true,alpha:true') the stable
-        // pass runs first, so this is the newest STABLE build, not merely
-        // the newest outright — modelled by newestUpdateCandidate, never
-        // newestInstallCandidate (that predicate is the INSTALL path's
-        // model, used by the two tests above this one). On a mismatch the
-        // message names
-        // both ids plus the full candidate list, since the backend's own
-        // candidate list is unobservable from here and a divergence needs
-        // this list to diagnose.
+        // Ordering comes from the scoped list, through newestUpdateCandidate
+        // (the newest stable build under the default channels). A mismatch
+        // prints the whole list, since the core's own list can't be seen.
         const expected = newestUpdateCandidate(versions.scoped)
         if (updated.modrinthVersionId !== expected.id) {
           throw new Error(
@@ -1040,9 +744,7 @@ test.describe("mod resolution", () => {
           )
         }
 
-        // The old build's file is genuinely gone, not left behind alongside
-        // the new one — same reasoning as modLifecycle.spec.ts's identical
-        // check on its own update test.
+        // The installer deletes the replaced file once the new one lands.
         const remaining = await listModFiles(modsDir)
         if (remaining.includes(installed.filename)) {
           throw new Error(
@@ -1053,12 +755,7 @@ test.describe("mod resolution", () => {
           )
         }
 
-        // The negative control. waitForModUpdateAvailable already observed
-        // hasUpdate go TRUE for this exact mod earlier in this test;
-        // observing it return to false here, now that nothing newer is left
-        // to move to, is the other half of a transition a constant-false
-        // hasUpdate could never have produced (it would have failed the wait
-        // above instead of ever reaching this point).
+        // Nothing newer is left, so `hasUpdate` must return to false.
         await waitForModUpdateToClear(page, instanceName, matchesClothConfig)
       },
       async () => {
@@ -1078,27 +775,16 @@ test.describe("mod resolution", () => {
     "install-latest and update converge on the same build"
 
   /**
-   * Re-derives both the install-latest id and the update-target id
-   * independently — a fresh install, delete, then a fresh install-older +
-   * update — rather than reusing anything from `TEST_TITLE_UPDATE` above.
-   * See the module doc comment for why the two paths use different
-   * predicates/oracles; this test does not re-derive an oracle prediction
-   * at all, since both ids it compares are directly OBSERVED outcomes, not
-   * predictions — the assertion is that the app's own two paths agree with
-   * EACH OTHER, not that either matches some independently computed value.
+   * Install-latest and install-older-then-update must end on the same build.
+   * Both ids are observed from the app, not predicted, and nothing is reused
+   * from the update test.
    */
   test(TEST_TITLE_CONVERGE, async ({ installedInstance }) => {
     const { page, instanceName, modsDir } = installedInstance
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
-        // Install latest via the addon page's main button —
-        // install_latest_modrinth_mod takes the newest release, and a
-        // prerelease only when there is no release (modelled by
-        // newestInstallCandidate, already exercised by the two tests above).
+        // Install latest with the add-on page's main button.
         await openInstanceAddons(page, instanceName)
         await searchForMod(page, {
           platform: "modrinth",
@@ -1124,17 +810,11 @@ test.describe("mod resolution", () => {
           )
         }
 
-        // Genuinely empty afterward, not holding two builds side by side —
-        // the second half below installs its own, deliberately-older build
-        // into what must be a clean instance.
+        // Remove it so the second half starts from a clean instance.
         await deleteModViaUi(page, installed.filename)
 
-        // Re-derive independently: a fresh search+addon-page visit, a fresh
-        // Versions-tab read. No channel data is needed here (unlike
-        // TEST_TITLE_UPDATE above) — both ids being compared are observed
-        // outcomes, not oracle predictions — so this uses openAddonVersions
-        // directly rather than resolutionCapture's richer, channel-aware
-        // capture.
+        // A fresh visit to the add-on page and its Versions tab. No channel data
+        // is needed, so `openAddonVersions` is enough.
         await openInstanceAddons(page, instanceName)
         await searchForMod(page, {
           platform: "modrinth",
@@ -1171,12 +851,8 @@ test.describe("mod resolution", () => {
           )
         }
 
-        // The central assertion: both paths prefer the newest STABLE build
-        // (see the module doc comment), so for a project with releases they
-        // have to land on the same one. Cloth Config API's 1.20.1 line is
-        // stable-only, which keeps this test off the prerelease fallbacks,
-        // so a failure here is a product finding to triage first, not a
-        // harness defect to patch.
+        // Both paths prefer the newest stable build, and Cloth Config API's
+        // 1.20.1 builds are all stable, so they must agree.
         if (installLatestId !== updateId) {
           throw new Error(
             `"${TEST_TITLE_CONVERGE}": install-latest resolved ` +

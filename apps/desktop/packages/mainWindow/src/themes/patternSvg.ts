@@ -8,14 +8,11 @@ const number = (value: string | null) =>
   value === null ? NaN : Number.parseFloat(value)
 
 /**
- * Parses the pattern SVG and readies it for the column:
- * - a rect that covers the whole picture in the background colour is left
- *   unpainted, so the column's own colour, which a theme's
- *   `ad-column-background` rule sets, shows through. However the asset is
- *   exported, no painted full-size rect stays;
- * - the logos get `pattern-fill` (their hooked layer's colour) and the marks
- *   cut into them `pattern-bg`;
- * - the picture fills its box, cropped rather than letterboxed.
+ * Parses the pattern SVG and readies it for the column: a rect covering the
+ * whole picture is left unpainted, so the column's own colour (a theme's
+ * `ad-column-background` rule) shows through; the logos get `pattern-fill`
+ * and the marks cut into them `pattern-bg`; the picture fills its box,
+ * cropped rather than letterboxed.
  */
 export function themedPatternSvg(raw: string): SVGSVGElement | null {
   const doc = new DOMParser().parseFromString(raw, "image/svg+xml")

@@ -1,7 +1,7 @@
 //! Turns a world's in-game name into a folder name that is valid on Windows,
 //! macOS and Linux and not taken by another world.
 
-/// Longest folder name we create, in bytes.
+/// Longest folder name created, in bytes.
 const MAX_BYTES: usize = 100;
 
 /// Names Windows reserves as devices, with or without an extension.

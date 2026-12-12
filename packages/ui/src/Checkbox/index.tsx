@@ -158,7 +158,7 @@ function Checkbox(props: Props) {
         </Show>
       </div>
       <Show when={label()}>
-        {/* No box of its own: the label lays out as before. */}
+        {/* No box of its own, so the label lays out in the row. */}
         <span id={labelId} class="contents">
           {label()}
         </span>

@@ -11,7 +11,7 @@ interface Props {
   query: LogQuery
   setQuery: SetStoreFunction<LogQuery>
   logSearchResults: FESearchResult[] | undefined
-  /** The log holds more hits than `logSearchResults`. */
+  /** The log has more hits than `logSearchResults`. */
   logSearchTruncated?: boolean
   open: boolean
   setOpen: (open: boolean) => void

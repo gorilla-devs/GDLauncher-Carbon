@@ -494,7 +494,7 @@ mod download_tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         cancel.cancel();
         let (tx, _rx) = tokio::sync::watch::channel(carbon_net::Progress::new());
-        // Empty batch: run_downloads has no file worker or request to execute.
+        // An empty batch has no download to run, so the cancellation is all it can report.
         let result =
             carbon_net::download_multiple(&[], operation_download_options(&cancel, tx)).await;
         assert!(

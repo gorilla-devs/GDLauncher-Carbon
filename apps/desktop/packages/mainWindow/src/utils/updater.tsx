@@ -351,8 +351,9 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
   if (keepReady) {
     setHasPendingUpdate(true)
     setPendingUpdateVersion(pendingReady!.version)
-    // Hydration can arrive after a later check has changed the phase. Publish
-    // only newly observed authority, preserving dismissal and current attempts.
+    // The first state can arrive after a later check changed the phase. Show
+    // the notice only for a ready update not seen before, so a closed notice
+    // stays closed.
     if (
       previousReadyId !== pendingReady!.id &&
       stateData.state !== "downloaded"

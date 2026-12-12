@@ -13,7 +13,7 @@ use rusqlite::{Connection, OpenFlags, params};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// The real floor list (the first 25 historical migrations), the "old binary".
+/// The 25 historical migrations: the "old binary".
 fn base() -> MigrationSet {
     let mut set = carbon_repos::get_migrations().0;
     assert!(set.migrations.len() >= 25);
@@ -629,9 +629,8 @@ fn a_2_0_40_database_is_backed_up_refused_by_a_newer_format_then_restored_and_op
 }
 
 /// Starts that ran out of space part way through an update leave the
-/// database part updated, and no start of the new build ever succeeded.
-/// The first good start used to copy that half-updated database over the
-/// backup taken before the update, the only copy 2.0.40 could open.
+/// database part updated with no successful start of the new build. The
+/// first good start keeps the backup from before the update.
 #[test]
 fn a_half_updated_database_never_replaces_the_backup_from_before_the_update() {
     let (_d, path) = temp_db();

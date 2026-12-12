@@ -71,7 +71,7 @@ const ServerPackDownloadButton = (props: ServerPackDownloadButtonProps) => {
         if (addon.platform === "curseforge") {
           let serverPackFileId = companion
           if (explicitFileId) {
-            // A project-main companion cannot certify a different client release.
+            // A companion pack from the project's main file cannot vouch for another client release.
             const response = await rspcContext.client.query([
               "modplatforms.curseforge.getModFile",
               { modId: Number(addon.id), fileId: Number(explicitFileId) }

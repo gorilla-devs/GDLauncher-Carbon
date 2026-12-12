@@ -1,4 +1,5 @@
-//! Owned file-operation boundary. Caller holds the runtime admission and instance gate.
+//! Disable and delete of one addon's files. The caller holds the runtime
+//! activity and the instance lock.
 use super::mods::{
     InvalidInstanceModIdError, addon_metadata, ensure_toggleable, is_recyclable_addon,
     remove_addon_entry, remove_addon_from_disk, twin_copies_refusal, validate_addon_basename,
@@ -113,9 +114,8 @@ pub(super) struct PlannedDelete {
     enabled: std::path::PathBuf,
     disabled: std::path::PathBuf,
     /// Both spellings are there (a hand copy, or a jar dropped again beside
-    /// its disabled copy), listed as one row. As in 2.0.40, Delete removes
-    /// one copy per click, the one the row shows; the row then shows the
-    /// other, so nothing goes unseen, and a second Delete removes that one.
+    /// its disabled copy), listed as one row. Delete removes the copy the row
+    /// shows; the row then shows the other, and a second Delete removes that.
     twins: bool,
     /// What is removed; `None` when neither spelling is in the folder.
     target: Option<(std::path::PathBuf, std::fs::Metadata)>,
@@ -404,8 +404,8 @@ fn file_identity(file: &std::fs::File) -> anyhow::Result<u128> {
             fn GetFileInformationByHandle(handle: *mut std::ffi::c_void, info: *mut Info) -> i32;
         }
         let mut info = std::mem::MaybeUninit::<Info>::uninit();
-        // The live owned handle and correctly sized Windows BY_HANDLE_FILE_INFORMATION
-        // buffer remain valid for the entire call; no path is trusted as identity.
+        // SAFETY: the open handle and the BY_HANDLE_FILE_INFORMATION buffer
+        // stay valid for the whole call.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -475,11 +475,9 @@ async fn physical(path: &std::path::Path) -> anyhow::Result<Physical> {
         hash: hash.finalize().to_vec(),
     })
 }
-/// A file addon that is a link to a jar or zip kept elsewhere (shared between
-/// instances) is the link entry itself: its identity, stamp and target text.
-/// Disable renames the link and Delete removes it, never what it points to,
-/// so the proof never reads the target. A link must still point to a file,
-/// as for an addon the scanner could read.
+/// A file addon that is a link to a jar or zip kept elsewhere is the link
+/// itself: Disable renames it and Delete removes it, never the target. The
+/// link must still point to a file.
 fn link_physical(path: &std::path::Path) -> anyhow::Result<Physical> {
     let before = std::fs::symlink_metadata(path)?;
     let target = std::fs::read_link(path)?;
@@ -589,11 +587,8 @@ async fn verify_effect(receipt: &Receipt) -> anyhow::Result<()> {
             if addon_metadata(&a).await?.is_some() || addon_metadata(&b).await?.is_some() {
                 bail!("retry removed artifact path was replaced");
             }
-            // The folder's stamp proves the absence was continuous only to the
-            // filesystem's timestamp tick (about 4 ms on Linux, 15.6 ms on
-            // Windows): a file created and deleted again inside the same tick
-            // as the removal leaves the stamp unchanged. Listing the folder
-            // again would not see that either, since the file is gone by then.
+            // Only as precise as the filesystem's timestamp tick (about 4 ms
+            // on Linux, 15.6 ms on Windows).
             if directory_stamp(&receipt.folder)? != *stamp {
                 bail!("retry removal absence is no longer continuous");
             }
@@ -602,7 +597,8 @@ async fn verify_effect(receipt: &Receipt) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Optional bounded proof. Missing disk/cache state alone never authorizes this route.
+/// Runs `action` only when the files still match the token the caller was
+/// given. A missing file or cache entry alone never passes the check.
 pub(super) async fn execute_with_token<F: Future<Output = ()>>(
     db: &Db,
     receipts: &Receipts,
@@ -652,9 +648,8 @@ pub(super) async fn execute_with_token<F: Future<Output = ()>>(
         } else {
             bail!("no owned first-execution artifact; no positive retry receipt");
         };
-        // The instance or its addon folder may be linked elsewhere
-        // (`publication::followed_folder`): the proof binds the folders the
-        // links resolve to.
+        // The instance or its addon folder may be a link: the token names the
+        // folders the links resolve to (`publication::followed_folder`).
         let root = tokio::fs::canonicalize(path.get_root()).await?;
         let resolved = tokio::fs::canonicalize(&folder).await?;
         let receipt = Receipt {
@@ -1016,10 +1011,8 @@ mod tests {
             .unwrap();
         }
     }
-    /// Duplicate resolution (the only caller with a token) works when the
-    /// instance or its mods folder is linked elsewhere, as people do to move
-    /// an instance to another drive or share mods; the proof binds the
-    /// folders the links resolve to.
+    /// Duplicate resolution works when the instance or its mods folder is a
+    /// link to another place.
     async fn assert_token_actions_work_through_linked_folders(
         link_dir: fn(&std::path::Path, &std::path::Path),
     ) {
@@ -1268,10 +1261,8 @@ mod tests {
                     Removal::Permanent,
                     &token,
                     || async {
-                        // A real external process cannot create and delete the
-                        // jar inside the timestamp tick of the launcher's own
-                        // removal; 50 ms is longer than the Linux (4 ms) and
-                        // Windows (15.6 ms) ticks, so the folder stamp changes.
+                        // Longer than the filesystem timestamp tick, so the
+                        // folder stamp changes.
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         tokio::fs::write(&file, b"replacement").await.unwrap();
                         if remove_again {

@@ -162,8 +162,8 @@ function fixture(initial: any = custom()) {
     const snapshot = copy(patch.gameResolution.Set)
     const index = f.writes.length
     f.writes.push(snapshot)
-    // This is the persistence side effect at successful mutation fulfillment,
-    // not an already committed save with a delayed response.
+    // The write happens when the mutation succeeds; only the response is
+    // held back.
     await f.gates[index].promise
     f.persisted = snapshot
   })

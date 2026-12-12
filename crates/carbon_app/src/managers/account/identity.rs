@@ -1,4 +1,4 @@
-//! The selected GDL identity and its local Electron publication share this gate.
+//! The selected GDL identity and the copy sent to Electron share one lock.
 use serde::Serialize;
 use tokio::sync::Mutex;
 #[derive(Clone, PartialEq, Serialize)]

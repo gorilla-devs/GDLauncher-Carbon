@@ -82,8 +82,8 @@ const PatchesTab = (props: PatchesTabProps) => {
     return data.filter((item) => {
       const versionType = item.versionType?.toLowerCase()
       if (filter === "pre-release") {
-        // Keep raw snapshots reachable in Snapshots. Release candidates are
-        // deliberately separate from this numbered prerelease convention.
+        // Raw snapshots stay under Snapshots, and release candidates are not
+        // part of this numbered prerelease filter.
         return (
           versionType === filter ||
           [item.version, item.id].some((value) =>

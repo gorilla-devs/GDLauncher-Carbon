@@ -30,8 +30,7 @@ export function AddonTypeDropdown() {
   const location = useLocation()
   const [t] = useTransContext()
 
-  // Which types are offered depends on what the search is adding to (nothing,
-  // an instance, or a server); the search context owns that rule.
+  // The search context decides which types fit the target (none, instance or server).
   const addonTypeOptions: () => AddonTypeOption[] = () =>
     (searchContext?.allowedAddonTypes() ?? [])
       .flatMap((value) => {

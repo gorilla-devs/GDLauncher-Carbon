@@ -15,8 +15,8 @@ import { getSearchResults } from "@/utils/platformSearch"
 import { SearchInputContext } from "@/components/SearchInputContext"
 import Wrapper, { useInfiniteVersionsQuery } from "./index"
 
-// The real search context and the real versions wrapper on a real router, as
-// the addon page mounts them. Only the transport is stubbed.
+// The real search context and versions wrapper on a real router, as the addon
+// page mounts them. Only the transport is stubbed.
 const c = vi.hoisted(() => ({ query: vi.fn() }))
 vi.mock("@/utils/rspcClient", () => ({
   rspc: {

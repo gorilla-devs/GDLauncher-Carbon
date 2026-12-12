@@ -1,10 +1,7 @@
 /*
- * The fixed parts of the startup error screen: its styles, its icons and the
- * logo. Every rule starts with the screen's root attribute, because the screen
- * is drawn into the app's own document. That document sets a font on every
- * element and makes every element unselectable with a plain cursor, from
- * selectors that outweigh these; so the fonts are set on the elements that
- * hold the text, and the cursor and selection rules are !important.
+ * The startup error screen's styles, icons and logo. It is drawn into the
+ * app's own document, whose global font, cursor and selection rules outweigh
+ * these: fonts go on the text elements, and cursor and selection are !important.
  */
 
 const S = "[data-recovery-screen]"

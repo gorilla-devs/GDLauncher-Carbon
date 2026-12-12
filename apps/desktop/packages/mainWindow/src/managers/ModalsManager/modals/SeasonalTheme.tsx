@@ -82,8 +82,7 @@ const SeasonalTheme = (props: ModalProps) => {
     modals?.closeModal("seasonalTheme")
   }
 
-  // The snow over the art: the active theme's own snow options, a bit denser
-  // because the box is small. run animates, pause keeps the last frame.
+  // Snow over the art with the theme's options, a bit denser for the small box.
   const [canvas, setCanvas] = createSignal<HTMLCanvasElement>()
   const loop = createEffectsLoop(browserLoopDeps)
   onCleanup(() => loop.setRunning(false))

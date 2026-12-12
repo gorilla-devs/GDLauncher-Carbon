@@ -1,13 +1,7 @@
-//! A database put back from a small copy taken earlier, started against the
-//! data folder as it is today: the launcher must list what is on disk now, not
-//! what the copy remembers.
-//!
-//! The copy is made by `write_slim_copy` from a database the app filled, then
-//! the disk changes the way it would after the copy: an instance and a server
-//! are added, an instance and a server are deleted, and the installed Javas
-//! the copy names are removed. The copy is then put in place of
-//! `gdl_conf.db` as a restore leaves it, beside the same folders, and the app
-//! starts on it as the launcher does.
+//! A database restored from a small copy taken earlier, started against the data folder as
+//! it is today: the launcher lists what is on disk now, not what the copy remembers. After the
+//! copy, an instance and a server are added, one of each deleted and the Javas it names
+//! removed; then the copy replaces `gdl_conf.db` and the app starts on it.
 
 use super::App;
 use super::instance::{InstanceVersionSource, ListInstance, ListInstanceStatus};

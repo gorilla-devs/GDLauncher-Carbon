@@ -288,11 +288,8 @@ fn success_page() -> String {
 
 /// HTML page shown on authentication error
 fn error_page(error: &str, description: &str) -> String {
-    // `error`/`error_description` come from the identity provider; escape them
-    // before substitution so they can't inject markup into the page. Escapes
-    // the same five characters (`& < > " '`) a quoted-attribute context
-    // needs, a strict superset of what the plain-text placeholders here
-    // require.
+    // `error`/`error_description` come from the identity provider: escape them
+    // so they can't inject markup into the page.
     include_str!("oauth_error.html")
         .replace("{ERROR_TYPE}", &html_escape::encode_quoted_attribute(error))
         .replace(
@@ -341,9 +338,6 @@ mod tests {
         handle.shutdown().await;
     }
 
-    // `error`/`error_description` come straight from the identity provider,
-    // so error_page's escaping is the only thing standing between that and
-    // markup injection into a page GDLauncher itself serves.
     #[test]
     fn error_page_escapes_html_special_characters_in_provider_supplied_text() {
         let page = error_page("<script>alert(1)</script>", "5 & 6 \"quoted\" 'single'");

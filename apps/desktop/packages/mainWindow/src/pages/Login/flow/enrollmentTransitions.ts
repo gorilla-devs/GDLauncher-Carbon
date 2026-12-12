@@ -1,10 +1,9 @@
 import type { FlowController } from "./types"
 
-/** Own the entire polled Complete continuation, including its error path. */
 /**
- * Where a saved sign-in leads. Adding or re-signing a Microsoft account from Settings
- * goes straight back: the GDLauncher account step would offer only to move an
- * existing link to the new account. Otherwise the GDLauncher account step is next.
+ * Where a saved sign-in leads: back to Settings when adding or re-signing a
+ * Microsoft account from there (the GDLauncher account step would only offer
+ * to move a link), otherwise to the GDLauncher account step.
  */
 export async function continueAfterSignIn(
   flow: FlowController,
@@ -22,7 +21,7 @@ export async function continueAfterSignIn(
   await flow.goToStep({ type: "gdl-account", gdlAccount: gdlState })
 }
 
-/** Back on the GDLauncher account step returns to Settings, so only flows from there have it. */
+/** Back returns to Settings, so only flows started there have it. */
 export const gdlAccountStepHasBack = (data: {
   isAddingGdlFromSettings: boolean
   isAddingMicrosoftFromSettings: boolean
@@ -53,8 +52,7 @@ export async function switchEnrollment(
   loading(true)
   try {
     const cancelled = flow.cancelEnrollment()
-    // This operation intentionally retires its old revision. Capture the new
-    // revision synchronously, before cancellation can yield to another caller.
+    // Capture the new revision before cancellation can yield to another caller.
     revision = flow.captureEnrollment()
     await cancelled
     if (!flow.ownsEnrollment(revision)) return
@@ -72,8 +70,7 @@ export async function switchEnrollment(
 }
 
 export async function leaveEnrollment(flow: FlowController) {
-  // Retirement is synchronous. Backend cancellation remains sequenced ahead of
-  // any new begin, while the user can leave without waiting for the transport.
+  // Cancellation is ordered before any new begin, so leaving need not wait for it.
   void flow.cancelEnrollment()
   await flow.goToStep({ type: "auth-method" }, { direction: "backward" })
 }

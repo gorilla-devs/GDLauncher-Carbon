@@ -2,8 +2,7 @@ import type { InstanceDetails } from "@gd/core_module/bindings"
 import { Trans } from "@gd/i18n"
 import { Show } from "solid-js"
 
-/** Why changes to an instance's data packs are refused: a locked modpack, or
- *  a game that is queued, preparing or running. */
+/** Why data pack changes are refused: a locked modpack, or a game queued, preparing or running. */
 export type ChangesBlocked = "locked" | "busy" | null
 
 export const changesBlocked = (

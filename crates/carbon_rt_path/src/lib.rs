@@ -591,16 +591,13 @@ fn saying_why(error: std::io::Error, what: &str, path: &Path) -> anyhow::Error {
     anyhow::Error::new(error).context(line)
 }
 
-/// Recursively copy `from` to `to`, overwriting files. The filter sees paths relative to
-/// `from` and never the root itself; rejected directories prune their entire subtree.
-/// Traversal errors in included subtrees are reported.
+/// Recursively copies `from` to `to`, overwriting files. The filter sees paths relative to
+/// `from`; a rejected folder skips its whole subtree.
 ///
-/// The whole source is listed before anything is written, so the copy cannot walk into
-/// its own output. When `to` lies inside `from` (for example GDLauncher's data folder
-/// sits inside the game folder being imported), the top-level source folder holding `to`
-/// is skipped. Files are copied [`COPY_CONCURRENCY`] at a time; after a failure no new
-/// copy starts, and the copies already running finish before the error is returned, so
-/// nothing keeps writing into `to` once this returns.
+/// The source is listed before anything is written. When `to` lies inside `from` (such as
+/// GDLauncher's data folder inside an imported game folder), the top-level folder holding
+/// `to` is skipped. Files are copied [`COPY_CONCURRENCY`] at a time; after a failure the
+/// running copies finish before the error is returned, so nothing writes into `to` later.
 pub async fn copy_dir_filter<F>(from: &Path, to: &Path, filter: F) -> anyhow::Result<()>
 where
     F: for<'a> Fn(&'a Path) -> bool,

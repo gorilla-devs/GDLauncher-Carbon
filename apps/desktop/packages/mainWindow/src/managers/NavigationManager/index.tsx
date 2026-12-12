@@ -67,8 +67,7 @@ export const NavigationManager = (props: { children: JSX.Element }) => {
     )
 
     if (shouldTransition()) {
-      // Only the page slides: the bars, the theme's background and its
-      // effects stay put (pageSlide.ts).
+      // Only the page slides; bars, background and effects stay (pageSlide.ts).
       const endSlide = startSlide(transitionClass)
       const result = document.startViewTransition(() => {
         navigate(destinationPath, { replace: options?.replace })

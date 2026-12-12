@@ -1,22 +1,20 @@
 //! Compile-time query registry.
 //!
-//! The `queries!` macro emits, per entry, a sync `{name}_conn(conn, …)` fn plus
-//! an async `{name}(db, …)` pool-routing wrapper, and a `QUERIES` const
-//! describing every query (name, SQL, param names, and — for row-returning
-//! queries — the expected columns), which the schema checker consumes.
+//! For each entry, the `queries!` macro emits a sync `{name}_conn(conn, …)` fn
+//! and an async `{name}(db, …)` wrapper that picks the pool, plus a `QUERIES`
+//! const describing every query (name, SQL, params and, for row-returning
+//! queries, the expected columns) for the schema checker.
 
 use crate::from_row::ColumnSpec;
 
-/// Read/write classification of a registered statement, derived at compile time
-/// from its leading SQL verb (see [`class_of`]). Drives which pool the async
-/// wrapper routes to and lets the checker prove a `Read`-classified query never
-/// writes (the manifest-lock rule).
+/// Read/write class of a registered statement, taken at compile time from its
+/// leading SQL verb (see [`class_of`]). Picks the pool and lets the checker
+/// confirm a `Read` query never writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryClass {
-    /// `SELECT`/`WITH` — routed to the read-only pool.
+    /// `SELECT`/`WITH`: the read-only pool.
     Read,
-    /// Everything else (`INSERT`/`UPDATE`/`DELETE`/`REPLACE`/…) — routed to the
-    /// writer.
+    /// Everything else (`INSERT`/`UPDATE`/`DELETE`/`REPLACE`/…): the writer.
     Write,
 }
 
@@ -26,23 +24,11 @@ pub struct QueryCheck {
     pub sql: &'static str,
     pub params: &'static [&'static str],
     pub columns: Option<&'static [ColumnSpec]>,
-    /// Read/write class, derived from `sql`'s leading verb via [`class_of`].
+    /// Read/write class, from the leading verb of `sql` via [`class_of`].
     pub class: QueryClass,
-    /// Which pool the `queries!`-emitted async wrapper actually routes this
-    /// query to at runtime: `true` for the `usize`/`execute` arm (the writer),
-    /// `false` for every row-returning arm (the read pool) — hard-coded per
-    /// arm in the macro, independent of `class`. A hand-written `QueryCheck`
-    /// (never passed through a macro arm) carries whatever its own code
-    /// actually does, which is `class == Write` by construction, since a
-    /// hand-rolled statement needing its own `QueryCheck` is always run inside
-    /// a `db.write` transaction.
-    ///
-    /// This is deliberately a *second*, independently-set field rather than
-    /// derived from `class`: the whole point is to let a checker rule compare
-    /// the two and catch the one arm that can disagree with the SQL's own
-    /// verb — a row-returning arm (e.g. `-> i64`) wrapping a write statement
-    /// (e.g. `UPDATE … RETURNING x`), which routes to the read-only pool and
-    /// fails on every call.
+    /// Whether the generated async wrapper uses the writer (`usize`/`execute`
+    /// arm) rather than the read pool. Kept apart from `class` so the checker
+    /// can catch a row-returning write that would fail on the read-only pool.
     pub routes_write: bool,
 }
 
@@ -54,10 +40,8 @@ pub struct DynamicQuery {
 }
 
 impl DynamicQuery {
-    /// Executes the runtime-assembled write. Takes `&impl WriteAccess` so it can
-    /// only run through a write guard; the runtime SQL is prepared through the
-    /// guard's `raw()` escape (this is the `DynamicQuery` exemption the
-    /// hand-written-SQL census carves out).
+    /// Executes the runtime-assembled write. Takes `&impl WriteAccess` so it only
+    /// runs through a write guard; the SQL is prepared through the guard's `raw()`.
     pub fn execute(
         &self,
         conn: &impl crate::db_exec::WriteAccess,
@@ -71,9 +55,8 @@ impl DynamicQuery {
         st.execute(&bound[..])
     }
 
-    /// Reads a single scalar column-0 value, mirroring `queries!`'s `i64`
-    /// return arm (no `FromRow` needed for a bare scalar). Takes `&impl
-    /// ReadAccess` — the read path never needs write access.
+    /// Reads a single scalar from column 0, like the `i64` arm of `queries!`.
+    /// Needs only read access.
     pub fn query_scalar_i64(
         &self,
         conn: &impl crate::db_exec::ReadAccess,
@@ -88,13 +71,10 @@ impl DynamicQuery {
     }
 }
 
-/// True when `sql`'s leading verb is not `SELECT`/`WITH` — i.e. it writes.
-/// `SELECT`/`WITH` route to the read pool; everything else
-/// (`INSERT`/`UPDATE`/`DELETE`/`REPLACE`/…) routes to the writer. A write
-/// misclassified as a read fails loudly on the read-only read pool, so the
-/// conservative default (write) can never silently corrupt.
-///
-/// `const` so [`class_of`] can fill [`QueryCheck::class`] at compile time.
+/// True when the leading verb of `sql` is not `SELECT`/`WITH`, i.e. it writes
+/// and goes to the writer. A write taken for a read would fail on the
+/// read-only pool, so anything unclear counts as a write. `const` so
+/// [`class_of`] can fill [`QueryCheck::class`] at compile time.
 pub const fn is_write_sql(sql: &str) -> bool {
     let bytes = sql.as_bytes();
     let mut i = 0;
@@ -122,8 +102,8 @@ pub const fn is_write_sql(sql: &str) -> bool {
         || region_eq_ignore_case(bytes, start, len, b"WITH"))
 }
 
-/// Case-insensitive ASCII comparison of `bytes[start..start+len]` against `kw`,
-/// usable in `const` context (avoids const-unstable slice ops).
+/// Case-insensitive ASCII comparison of `bytes[start..start+len]` with `kw`,
+/// usable in `const` context.
 const fn region_eq_ignore_case(bytes: &[u8], start: usize, len: usize, kw: &[u8]) -> bool {
     if len != kw.len() {
         return false;
@@ -149,22 +129,19 @@ pub const fn class_of(sql: &str) -> QueryClass {
     }
 }
 
-/// Converts a borrowed query argument (the shape the sync `{name}_conn` fn
-/// accepts) into an owned, `Send + 'static` value that can be moved into the
-/// executor closure across an `.await`. This is the owned-mapping rule the
-/// `queries!` wrapper relies on, expressed once as a trait rather than
-/// per-argument in the macro (macro_rules cannot inspect a `:ty` fragment to
-/// branch on it): `&str → String`, `&[u8] → Vec<u8>`, `Option<&T> →
-/// Option<Owned>`, and every `Copy` scalar maps to itself.
+/// Converts a borrowed query argument (as the sync `{name}_conn` fn takes it)
+/// into an owned `Send + 'static` value that can move into the executor
+/// closure: `&str → String`, `&[u8] → Vec<u8>`, `Option<&T> → Option<Owned>`,
+/// and `Copy` scalars to themselves. A trait because macro_rules cannot branch
+/// on a `:ty` fragment.
 pub trait IntoOwnedArg {
     type Owned: OwnedArg + Send + 'static;
     fn into_owned_arg(self) -> Self::Owned;
 }
 
-/// The owned side of [`IntoOwnedArg`]: reborrows the owned value back into the
-/// exact shape the sync `{name}_conn` fn expects, so the wrapper can forward it
-/// unchanged (`String → &str`, `Vec<u8> → &[u8]`, `Option<String> →
-/// Option<&str>`, `Copy` scalars by value).
+/// The owned side of [`IntoOwnedArg`]: borrows the owned value back into the
+/// shape the sync `{name}_conn` fn takes (`String → &str`, `Vec<u8> → &[u8]`,
+/// `Option<String> → Option<&str>`, `Copy` scalars by value).
 pub trait OwnedArg {
     type Borrowed<'a>
     where
@@ -224,8 +201,8 @@ impl OwnedArg for Option<Vec<u8>> {
     }
 }
 
-/// Owned-mapping for `Copy` scalars: owned form is the value itself and the
-/// reborrow is a copy. `$t` must be `Copy + Send + 'static`.
+/// Owned mapping for `Copy` scalars: the value itself, borrowed back as a
+/// copy. `$t` must be `Copy + Send + 'static`.
 macro_rules! copy_owned_arg {
     ($($t:ty),* $(,)?) => { $(
         impl IntoOwnedArg for $t {
@@ -250,35 +227,16 @@ copy_owned_arg!(
 );
 
 /// Emits, for each query, a sync `{name}_conn(conn, …)` fn and an async
-/// `{name}(db, …)` pool-routing wrapper, plus a `QUERIES` const covering them
-/// all.
+/// `{name}(db, …)` wrapper, plus a `QUERIES` const covering them all.
 ///
-/// Return-type arms select the execution strategy for `{name}_conn`: `Option<R>`
-/// → `query_row(...).optional()`; `Vec<R>` → `query_map` + collect; `usize` →
-/// `execute`; `i64` → `query_row` reading column 0 directly (no `FromRow` needed
-/// for a bare scalar); a bare `R` → `query_row` via `FromRow`. Params bind
-/// through a `&[(&str, &dyn ToSql)]` slice, with each arg name stringified and
-/// `:`-prefixed as its key.
-///
-/// The async `{name}` wrapper takes the SAME argument shapes as `{name}_conn`
-/// (so call sites pass `&str`/scalars directly, never `.to_string()`), converts
-/// each to an owned `Send + 'static` value via [`IntoOwnedArg`], moves them into
-/// a `'static` closure, reborrows via [`OwnedArg`] to call `{name}_conn`, and
-/// routes the closure to `db.read` (read-shaped arms) or `db.write` (the
-/// `usize`/`execute` arm) — the pool matching the entry's class, since the
-/// return shape coincides with the SQL verb. Identifier concatenation (`{name}`
-/// + `_conn`) is done with `paste!`, reached through the `$crate::paste`
-/// re-export.
-///
-/// Dispatch runs as a token-tree muncher: each query is matched on its concrete
-/// return shape and consumed one at a time, threading the accumulated
-/// `QueryCheck` entries (as raw tokens) through the `@munch` arms. Matching the
-/// shape directly (rather than capturing the return type as a `:ty` fragment and
-/// re-matching it later) is required — a captured `:ty` fragment is opaque and
-/// cannot be structurally re-matched.
+/// The return type picks how `{name}_conn` runs: `Option<R>` →
+/// `query_row(...).optional()`; `Vec<R>` → `query_map` and collect; `usize` →
+/// `execute`; `i64` → `query_row` reading column 0; a bare `R` → `query_row`
+/// via `FromRow`. Params bind by name (`:arg`). The async wrapper runs on
+/// `db.write` for the `usize` arm and `db.read` otherwise.
 #[macro_export]
 macro_rules! queries {
-    // Muncher complete: every query consumed, emit the collected registry.
+    // Every query consumed: emit the collected registry.
     (@munch [ $($acc:tt)* ]) => {
         pub const QUERIES: &[$crate::registry::QueryCheck] = &[ $($acc)* ];
     };
@@ -372,9 +330,8 @@ macro_rules! queries {
         }, ] $($rest)*);
     };
 
-    // i64 → query_row scalar (no FromRow needed — matched before the generic
-    // bare-Row arm so a plain `i64` return never falls into `$row:ty` and
-    // wrongly demands `FromRow` on `i64`).
+    // i64 → query_row scalar. Matched before the bare-Row arm so `i64` is
+    // not asked to implement `FromRow`.
     (@munch [ $($acc:tt)* ]
         $(#[$doc:meta])* fn $name:ident( $($arg:ident : $aty:ty),* $(,)? ) -> i64 = $sql:literal ;
         $($rest:tt)*
@@ -432,23 +389,16 @@ macro_rules! queries {
         }, ] $($rest)*);
     };
 
-    // Public entry: kick off the muncher with an empty accumulator.
+    // Entry point: start the muncher with an empty accumulator.
     ( $($body:tt)+ ) => {
         $crate::queries!(@munch [] $($body)+);
     };
 }
 
-/// Wrapper body shared by every `queries!` async arm: own each arg, move them
-/// into a `'static` executor closure that reborrows and calls `$conn_fn`, and
-/// route the closure to the read or write pool. The pool is chosen by the
-/// leading `read`/`write` selector — the return-shape arm that expands this
-/// already knows the class (read arms select `read`; the `usize`/`execute` arm
-/// selects `write`), so it matches the SQL-verb classification without a runtime
-/// check. Read closures receive a `ReadGuard`, write closures a `WriteGuard`;
-/// `$conn_fn` takes `&impl ReadAccess`/`&impl WriteAccess` accordingly. Kept as a
-/// separate `#[macro_export]` rule (not inlined) so the identical body isn't
-/// duplicated across the five return-shape arms. `$conn_fn` is already the
-/// `paste!`-concatenated `{name}_conn` identifier at the call site.
+/// Wrapper body shared by every async arm of `queries!`: make each arg owned,
+/// move them into a `'static` executor closure that calls `$conn_fn`, and run
+/// it on the pool named by the leading `read`/`write` selector. Read closures
+/// get a `ReadGuard`, write closures a `WriteGuard`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __queries_route {

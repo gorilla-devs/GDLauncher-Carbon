@@ -2,9 +2,10 @@ import { Trans } from "@gd/i18n"
 import { JSX } from "solid-js"
 import { TextLink } from "@/components/TextLink"
 
-/** The row at the bottom of every dialog: quiet links first, then secondary
- *  buttons, then the one primary button on the right. A row too long wraps
- *  upwards, the buttons on top. */
+/**
+ * Quiet links, then secondary buttons, then the primary button on the right.
+ * Wraps upwards, buttons on top.
+ */
 export const DialogFooter = (props: {
   children: JSX.Element
   class?: string
@@ -19,8 +20,7 @@ export const DialogFooter = (props: {
   </div>
 )
 
-/** A dialog's "Cancel", the quiet link for backing out (rule 1), beside its
- *  one primary button. */
+/** The quiet Cancel link beside a dialog's primary button. */
 export const CancelLink = (props: {
   disabled?: boolean
   onClick: () => void

@@ -458,9 +458,8 @@ async fn read_installed_versions(
 }
 
 /// Experimental snapshots Mojang published outside the version list
-/// (`1.19_deep_dark_experimental_snapshot-1`) carry their own client and Mojang's
-/// main class under their real id. These ids start with a digit, which tells them
-/// from a renamed copy (`MyVanilla`).
+/// (`1.19_deep_dark_experimental_snapshot-1`) start with a digit, unlike a
+/// renamed copy (`MyVanilla`).
 fn is_mojang_version(json: &serde_json::Value, id: &str) -> bool {
     id.starts_with(|c: char| c.is_ascii_digit())
         && json_trimmed_string(json, "id").as_deref() == Some(id)
@@ -490,10 +489,8 @@ fn minecraft_from_version_json_hints(json: &serde_json::Value) -> Option<String>
 }
 
 /// A renamed pack folder (`ATM10`) usually inherits from the loader's own
-/// folder (`neoforge-21.1.77`), which names the release. Follow `inheritsFrom`
-/// through the installed folders and keep every loader found along the way,
-/// also when the folder already names its release (`"jar": "1.21.1"`): that
-/// says nothing about the loader its parent brings.
+/// folder (`neoforge-21.1.77`). Follow `inheritsFrom` through the installed
+/// folders and keep every loader found, even when the folder names its release.
 fn inherit_from_installed_parents(
     installed: &mut HashMap<String, ParsedVersionId>,
     parents: &HashMap<String, String>,
@@ -569,9 +566,8 @@ fn version_ref(version_id: &str, installed: &HashMap<String, ParsedVersionId>) -
     }
 
     let parsed = match installed.get(version_id.trim()) {
-        // An installed folder was read and still names no release (a renamed
-        // or self-contained modded version). Falling back to the latest
-        // release would silently drop its loader.
+        // An installed folder that names no release (a renamed or
+        // self-contained modded version): the latest release would drop its loader.
         Some(parsed) if parsed.minecraft.is_none() => {
             warn!("Cannot tell which Minecraft version the installed `{version_id}` is");
             return VersionRef::Unresolved;
@@ -818,11 +814,8 @@ fn client_dir_candidates(flavor: VanillaFlavor) -> Vec<PathBuf> {
 }
 
 /// None of the clients documents where a custom game directory is stored; look through their small json files for one.
-/// Clients record a relocated game directory in a settings file a couple of
-/// levels under their own folder, so the search has to cover more than one fixed
-/// name. It must not cover the whole install: `offline/`, `jre/` and `textures/`
-/// hold thousands of files between them, and reading every JSON in there cost
-/// ~400ms per candidate directory. Only config-shaped subdirectories are opened.
+/// Only config-like subfolders are opened: `offline/`, `jre/` and `textures/`
+/// hold thousands of files.
 async fn game_dir_hint_from_settings(client_dir: &Path) -> Option<PathBuf> {
     const MAX_FILE_SIZE: u64 = 1024 * 1024;
     const SETTINGS_SUBDIRS: [&str; 5] = ["settings", "config", "configs", "launcher", "profiles"];
@@ -1221,9 +1214,8 @@ mod test {
         let decoy = tmp.path().join("decoy");
         std::fs::create_dir_all(decoy.join("saves")).unwrap();
 
-        // A real install keeps thousands of files under offline/ and jre/. A game
-        // directory recorded in there must not be found, because finding it would
-        // mean the whole subtree was read.
+        // A game directory recorded under offline/ or jre/ is not found, since
+        // those subtrees are not read.
         for sub in ["offline/multiver", "jre/zulu17"] {
             std::fs::create_dir_all(client.join(sub)).unwrap();
             std::fs::write(
@@ -1340,9 +1332,8 @@ fn volume_is_present(path: &Path) -> bool {
 }
 
 /// The folder that only exists while a path's drive is connected: `E:\` or
-/// `\\server\share` on Windows, and the usual removable-drive mount points on
-/// macOS and Linux. Anywhere else the drive cannot be told from the path, so `/`
-/// is all there is to check.
+/// `\\server\share` on Windows, the usual removable-drive mount points on macOS
+/// and Linux, and `/` anywhere else.
 fn volume_root(path: &Path) -> &Path {
     volume_root_with(path, is_mount_point)
 }
@@ -1409,8 +1400,7 @@ mod installed_version_tests {
         }
     }
 
-    /// Renamed or self-contained pack folders used to be imported as a vanilla
-    /// "latest release" instance, silently dropping their mod loader.
+    /// Renamed or self-contained pack folders keep their mod loader.
     #[tokio::test]
     async fn custom_version_folders_keep_their_release_and_loader() {
         let t = tempfile::tempdir().unwrap();
@@ -1501,7 +1491,7 @@ mod installed_version_tests {
     }
 
     /// A release hint (`jar`, `clientVersion`, `--fml.mcVersion`) says nothing
-    /// about the loader a parent brings; stopping there imported these as vanilla.
+    /// about the loader a parent brings.
     #[tokio::test]
     async fn a_release_hint_keeps_the_loader_of_its_parents() {
         let t = tempfile::tempdir().unwrap();
@@ -1623,8 +1613,7 @@ mod installed_version_tests {
         }
     }
 
-    /// Published versions outside the release grammar were refused with "can't
-    /// tell which version this profile uses", with their id right there.
+    /// Published versions outside the release id format are recognized by id.
     #[tokio::test]
     async fn mojang_versions_with_unusual_ids_keep_their_id() {
         let t = tempfile::tempdir().unwrap();
@@ -1719,9 +1708,8 @@ mod installed_version_tests {
         }
     }
 
-    /// A drive mounted at `/media/<drive>` (an fstab entry, older udisks) used
-    /// to be taken for udisks' `/media/<user>` folder, so a never-created game
-    /// folder on it was called unavailable.
+    /// A drive mounted at `/media/<drive>` (an fstab entry, older udisks) is
+    /// not taken for udisks' `/media/<user>` folder.
     #[test]
     fn a_drive_mounted_straight_under_media_is_the_volume() {
         let games_is_mounted = |dir: &Path| dir == Path::new("/media/games");
@@ -1833,7 +1821,7 @@ mod installed_version_tests {
         );
     }
 
-    /// An unreadable versions/ folder used to fail the whole scan with no rows.
+    /// An unreadable versions/ folder does not fail the scan.
     #[tokio::test]
     async fn an_unreadable_versions_folder_still_lists_profiles() {
         let t = tempfile::tempdir().unwrap();

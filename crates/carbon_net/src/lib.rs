@@ -29,8 +29,8 @@ const PART_POSTFIX: &str = ".__gdl_part~";
 /// connection that delivers no bytes errors out instead of hanging forever.
 const READ_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// How often in a row a file whose transfer broke off midway is carried on
-/// from the bytes it has before the file is given up.
+/// How many times in a row a transfer that broke off midway resumes from the
+/// bytes it has before the file is given up.
 const INTERRUPTION_TRIES: u32 = 5;
 /// The wait before the first of those tries; each later one waits twice as long.
 const INTERRUPTION_BACKOFF: std::time::Duration = if cfg!(test) {
@@ -38,8 +38,7 @@ const INTERRUPTION_BACKOFF: std::time::Duration = if cfg!(test) {
 } else {
     std::time::Duration::from_secs(1)
 };
-/// A try that brought this much more of the file shows the line works again:
-/// the tries in a row start from zero.
+/// A try that brings this much more of the file resets the count of tries.
 const INTERRUPTION_PROGRESS: u64 = 1024 * 1024;
 
 /// CurseForge requires an API key on direct CDN downloads; unauthenticated requests to
@@ -210,7 +209,7 @@ pub trait IntoDownloadable {
 #[derive(Debug, Clone)]
 pub struct Downloadable {
     pub url: String,
-    /// Ordered fallback URLs after `url`. Empty preserves single-URL behavior.
+    /// Fallback URLs tried in order after `url`.
     pub mirrors: Vec<String>,
     pub path: PathBuf,
     pub checksum: Option<Checksum>,
@@ -234,9 +233,8 @@ impl Downloadable {
         }
     }
 
-    /// Add ordered fallback candidates. Each is tried at most once after the
-    /// primary URL's bounded resume repair; middleware retries remain bounded by
-    /// DownloadOptions. Integrity and destination ownership span all candidates.
+    /// Adds fallback URLs, each tried once after the primary URL's resume tries.
+    /// Checksum and destination rules apply to every candidate.
     pub fn with_mirrors(mut self, mirrors: Vec<String>) -> Self {
         self.mirrors = mirrors;
         self
@@ -268,12 +266,9 @@ impl Progress {
 
     /// Builds a report whose `current_size` never exceeds `total_size`.
     ///
-    /// The two figures live in separate atomics and cannot be read as a pair, so
-    /// a reader can always catch the window between a resumed file's prefix
-    /// landing in the downloaded counter and the matching contribution reaching
-    /// the total a round trip later. Ordering the writes narrows that window but
-    /// cannot close it, so the invariant is enforced here, where the value is
-    /// built and both figures are finally in hand.
+    /// The two figures live in separate atomics, so a reader can catch a resumed
+    /// file's prefix in the downloaded counter before it reaches the total. The cap
+    /// here hides that window.
     pub fn sized(total_count: u64, current_count: u64, total_size: u64, current_size: u64) -> Self {
         Self {
             total_count,
@@ -284,9 +279,9 @@ impl Progress {
     }
 }
 
-// Weak entries are retired only under this mutex, so holders and waiters always
-// share one gate. Canonical parents unify relative paths and existing parent links.
-// External renames and other processes are outside this in-process ownership contract.
+// Weak entries are dropped only under this mutex, so holders and waiters always
+// share one gate. Canonicalized parents make relative paths and parent links
+// map to one key. Other processes and outside renames are not covered.
 static DESTINATIONS: OnceLock<SyncMutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
 
 #[derive(Clone, Copy)]
@@ -328,10 +323,9 @@ async fn destination_gate(
                         DownloadError::CannotCreateDirectory(path.display().to_string())
                     })?;
                 }
-                // Some Windows volumes (RAM disks, drives the Mount Manager
-                // does not map) cannot report a final path. The key is only a
-                // contention optimization, so the lexical path stands in; the
-                // download itself still reports any real filesystem error.
+                // Some Windows volumes (RAM disks, drives the Mount Manager does not
+                // map) cannot report a final path. The key only limits contention, so
+                // the lexical path stands in; the download still reports real errors.
                 Err(_) => break ancestor.to_owned(),
             }
         };
@@ -346,9 +340,8 @@ async fn destination_gate(
         );
         match policy {
             DestinationPolicy::Canonical => key,
-            // This is a contention optimization, not a claim of native inode identity.
-            // Private partial inodes and the publication boundary protect aliases that
-            // a lexical/canonical-parent key cannot recognize.
+            // The key only limits contention; it does not prove two paths are one file.
+            // Private partials and the file boundary cover aliases the key misses.
             DestinationPolicy::CaseInsensitive => {
                 PathBuf::from(key.to_string_lossy().to_lowercase())
             }
@@ -364,10 +357,10 @@ async fn destination_gate(
     Ok(gate)
 }
 
-// Shared only while selecting a resume snapshot, validating/publishing a complete
-// artifact or removing spent leftovers. Never held through a transfer. Unknown
-// physical aliases cannot publish simultaneously, no worker appends to an inode
-// another worker can publish, and no leftover is removed while one is picked.
+// Held only while picking a resume source, validating and publishing a
+// complete file, or removing spent leftovers; never during a transfer. So no
+// worker appends to a file another can publish, and no leftover is removed
+// while it is being picked.
 static FILE_BOUNDARY: Mutex<()> = Mutex::const_new(());
 static ACTIVE_PARTIALS: OnceLock<SyncMutex<HashSet<OsString>>> = OnceLock::new();
 
@@ -407,11 +400,10 @@ impl Leftover {
     }
 }
 
-/// Removes leftovers this destination no longer needs: call it under
-/// FILE_BOUNDARY, once the destination validated or a resumed attempt proved the
+/// Removes leftovers this destination no longer needs. Call it under
+/// FILE_BOUNDARY once the destination is valid or a resumed attempt proved the
 /// copied bytes unusable. A leftover that changed since it was picked may have a
-/// writer this process cannot see, so it stays. Removal is best effort: a
-/// leftover that stays costs disk space, never a download.
+/// writer this process cannot see, so it stays. Best effort.
 async fn discard_leftovers<'a>(leftovers: impl IntoIterator<Item = &'a Leftover>) {
     for leftover in leftovers {
         let unchanged = match tokio::fs::symlink_metadata(&leftover.path).await {
@@ -464,16 +456,15 @@ impl OwnedPartial {
         discard_leftovers([source]).await;
     }
 
-    // Only call after every handle and entered IO for this newly created inode
-    // has settled. Leftovers never go through here: only discard_leftovers
-    // removes them, and only once they are proven unneeded.
+    // Call only once every handle and pending IO on this new file has settled.
+    // Leftovers are removed only by discard_leftovers.
     async fn cleanup_error(&self, original: DownloadError) -> DownloadError {
         match tokio::fs::remove_file(&self.path).await {
             Ok(()) => original,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => original,
             Err(cleanup) => {
-                // Also record secondary worker cleanup failures when the batch
-                // must preserve another worker's earlier triggering error.
+                // Logged here because the batch may report another worker's
+                // earlier error instead.
                 warn!(path = ?self.path, error = ?cleanup, triggering_error = ?original,
                     "Failed to remove closed owned partial; artifact remains");
                 DownloadError::OwnedPartialCleanup {
@@ -515,8 +506,8 @@ async fn owned_partial(
         guard = FILE_BOUNDARY.lock() => guard,
     };
     check_cancel(options)?;
-    // Gate normalization may conservatively coalesce distinct names. Resume bytes
-    // must retain exact filename identity, including non-UTF8 platform encodings.
+    // The gate key may merge distinct names; resume needs the exact filename,
+    // including non-UTF-8 encodings.
     let filename = download.path.file_name().unwrap();
     let prefix = format!(
         ".__gdl_owned_part_{}-",
@@ -558,9 +549,9 @@ async fn owned_partial(
             Err(error) => return Err(error.into()),
         }
     }
-    // A leftover longer than the known size cannot be a prefix of this file: resuming
-    // from it could only end in a refused range. The 2.0.40 partial is preferred, as
-    // before; otherwise the largest owned leftover.
+    // A leftover longer than the known size cannot be a prefix of this file, so
+    // resuming from it would end in a refused range. The 2.0.40 partial wins,
+    // then the largest owned leftover.
     let usable = |leftover: &Leftover| download.size.is_none_or(|size| leftover.len <= size);
     let source = leftovers
         .iter()
@@ -611,16 +602,16 @@ async fn owned_partial(
     drop(boundary);
     #[cfg(test)]
     options.pause_partial(PartialStage::Created).await;
-    // A stale-looking name or vanished owner is not handle-closure proof. Copy a
-    // bounded prefix into OUR create_new inode, never import/append the source inode.
-    // The original stays until discard_leftovers proves it unneeded; eventual
-    // size/hash/range checks still apply.
+    // A stale-looking name or a gone owner does not prove the handle is closed, so
+    // copy a bounded prefix into a new file of this worker's own instead of reusing
+    // the source. The source stays until discard_leftovers removes it; size, hash
+    // and range checks still apply.
     let snapshot = async {
         if let Some(source) = owned.source.map(|index| &owned.leftovers[index]) {
             let input = match File::open(&source.path).await {
                 Ok(input) => input,
                 // A worker publishing this file under an alias the gate cannot
-                // recognize may have just removed it. Starting from zero is correct.
+                // recognize may have just removed it. Start from zero.
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     return Ok::<_, DownloadError>(());
                 }
@@ -675,10 +666,8 @@ const PUBLISH_BUSY_DELAYS: [std::time::Duration; 10] = {
 };
 
 /// ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION on Windows: some virus
-/// scanners and backup agents open each new file for a moment without
-/// delete sharing, which refuses its rename. Test builds accept the same
-/// codes everywhere, so injected refusals exercise the wait on every
-/// platform.
+/// scanners and backup agents open each new file for a moment without delete
+/// sharing, which refuses its rename. Test builds accept the codes everywhere.
 fn held_open(error: &std::io::Error) -> bool {
     (cfg!(windows) || cfg!(test)) && matches!(error.raw_os_error(), Some(5 | 32))
 }
@@ -691,9 +680,9 @@ async fn publish_owned(
 ) -> Result<(), DownloadError> {
     #[cfg(test)]
     options.pause_partial(PartialStage::Publishing).await;
-    // A new file another program holds is published once it lets go. The
-    // wait sleeps outside the file boundary, so other downloads publish
-    // meanwhile; a refusal that lasts is reported as it was.
+    // Waits while another program holds the new file. The sleep is outside the
+    // file boundary so other downloads publish meanwhile; a refusal that lasts is
+    // returned.
     let mut delays = PUBLISH_BUSY_DELAYS.iter();
     loop {
         match publish_once(part, download, options).await {
@@ -715,7 +704,7 @@ async fn publish_owned(
         }
     }
     // The destination now holds verified bytes, so every leftover of an earlier
-    // interrupted download of it is spent, as 2.0.40 consumed its partial here.
+    // interrupted download of it is spent.
     discard_leftovers(leftovers).await;
     Ok(())
 }
@@ -732,8 +721,8 @@ async fn publish_once(
         guard = FILE_BOUNDARY.lock() => guard,
     };
     check_cancel(options)?;
-    // Another alias may have published while this independently owned inode was
-    // streaming. Revalidate current bytes before deciding whether replacement is needed.
+    // Another alias may have published while this file was streaming: if the
+    // current bytes are valid, no replacement is needed.
     let current = validate_file(
         &download.path,
         download.size,
@@ -761,7 +750,7 @@ struct DownloadOwner {
 }
 impl Drop for DownloadOwner {
     fn drop(&mut self) {
-        // Serialized with the actual OS rename, never with an async dispatch of it.
+        // Taken under the same lock as the rename itself.
         *self.publication.closed.lock().unwrap() = true;
         self.cancel.cancel();
     }
@@ -788,8 +777,8 @@ fn publish(part: &Path, target: &Path, options: &DownloadOptions) -> Result<(), 
             target.display().to_string(),
         ));
     }
-    // A synchronous metadata operation makes owner-drop closure atomic with commit.
-    // Slow/network filesystems can block this runtime thread; this is not fsync durability.
+    // A synchronous rename keeps closing the owner atomic with the commit. It can
+    // block on slow filesystems and is not an fsync.
     std::fs::rename(part, target).map_err(|e| {
         DownloadError::CannotMoveFile(e, part.display().to_string(), target.display().to_string())
     })
@@ -806,7 +795,7 @@ pub(crate) mod publish_refusals {
     static REFUSALS: LazyLock<Mutex<HashMap<PathBuf, VecDeque<i32>>>> =
         LazyLock::new(Default::default);
 
-    /// The next `times` publications at `target` fail with OS error `code`.
+    /// The next `times` renames to `target` fail with OS error `code`.
     pub(crate) fn refuse(target: &Path, code: i32, times: usize) {
         REFUSALS
             .lock()
@@ -940,10 +929,10 @@ impl DownloadOptionsBuilder {
     }
 }
 
-/// Runs an owned batch. Explicit cancellation returns only after its workers settle.
-/// Dropping this future closes publication synchronously; a supervisor then drains
-/// cancelled private IO while retaining destination gates. An aborted outer task's
-/// join is therefore not itself proof of complete OS IO quiescence.
+/// Runs a batch. Explicit cancellation returns once its workers settle. Dropping
+/// the future stops further renames at once; a supervisor task then waits for the
+/// cancelled IO while keeping the destination gates, so the outer join does not
+/// mean all file IO has finished.
 #[instrument(skip(files, options))]
 pub async fn download_multiple(
     files: &[Downloadable],
@@ -957,8 +946,8 @@ pub async fn download_multiple(
         cancel: options.cancel_token.clone(),
     };
     let files = files.to_vec();
-    // This supervisor is never aborted: even after owner drop it awaits already
-    // dispatched filesystem work and closes handles before releasing each gate.
+    // Never aborted: after the owner drops it still waits for started filesystem
+    // work and closes handles before releasing each gate.
     tokio::spawn(async move { run_downloads(files, options).await }).await?
 }
 
@@ -980,7 +969,7 @@ async fn run_downloads(
             0,
         ));
     }
-    // Zero concurrency retains its queued behavior, but is now cancellable.
+    // Zero concurrency waits for cancellation.
     if options.concurrency == 0 {
         options.cancel_token.cancelled().await;
         return Err(DownloadError::Cancelled);
@@ -1057,10 +1046,9 @@ async fn process_file(
     total_files_count: u64,
 ) -> Result<(), DownloadError> {
     check_cancel(&options)?;
-    // A metadata-only check opens no handle on the destination, so it cannot get
-    // in the way of a publication in flight, and a file already in place needs
-    // no gate. That keeps a Play's check of thousands of files from resolving and
-    // queueing a gate for each of them. Anything else is decided under the gate.
+    // A metadata-only check opens no handle on the destination and needs no gate,
+    // so a Play's check of thousands of files does not queue a gate for each.
+    // Anything else is decided under the gate.
     if !options.deep_check
         && validate_file(
             &downloadable.path,
@@ -1130,7 +1118,6 @@ async fn process_file(
     }
 }
 
-/// Counts a file that is already valid at its destination as done.
 fn count_valid(
     downloadable: &Downloadable,
     options: &DownloadOptions,
@@ -1234,12 +1221,12 @@ async fn download_file(
                     )
                     .await
                 };
-                // Tokio writes can have outstanding blocking IO even after write_all resolves.
-                // Await it on EVERY outcome and close the OS handle before publication/cleanup.
+                // Tokio writes can leave blocking IO pending after write_all resolves.
+                // Await it on every outcome and close the handle before publishing or cleanup.
                 let flush = file.flush().await;
                 drop(file.into_std().await);
-                // A local flush failure must stop admission even if the HTTP
-                // transfer also failed. It is not evidence of a mirror outage.
+                // A local flush failure stops the file even if the transfer also
+                // failed; it does not count against the mirror.
                 let outcome = match flush {
                     Ok(()) => outcome,
                     Err(error) => Err(DownloadError::from(error)),
@@ -1279,11 +1266,9 @@ async fn download_file(
                         from_zero = true;
                     }
                     // The connection dropped or stalled after part of the file
-                    // arrived. Those bytes are in the owned partial, closed
-                    // above: the same address is asked for the rest, and the
-                    // answer goes through the checks every resumed transfer
-                    // gets. A failure before any byte is left to the client's
-                    // own retries of the request.
+                    // arrived. The bytes are in the partial closed above, so the same
+                    // address is asked for the rest. A failure before any byte is left
+                    // to the client's own retries.
                     Err(error)
                         if interrupted(&error)
                             && file_processed_bytes.load(Ordering::SeqCst) > retained
@@ -1303,7 +1288,7 @@ async fn download_file(
                             try_in_a_row = interruptions,
                             "Transfer broke off midway; carrying on from the bytes received"
                         );
-                        // The next try counts the retained bytes again as it reads them.
+                        // The next try counts the kept bytes again as it reads them.
                         total_downloaded_size.fetch_sub(
                             file_processed_bytes.swap(0, Ordering::SeqCst),
                             Ordering::SeqCst,
@@ -1332,8 +1317,8 @@ async fn download_file(
                             file_added_to_total.swap(0, Ordering::SeqCst),
                             Ordering::SeqCst,
                         );
-                        // All entered IO is closed above. The next candidate opens
-                        // this same owned inode with truncation and fresh URL headers.
+                        // All IO is closed above. The next candidate reopens this
+                        // partial truncated, with fresh headers.
                         break;
                     }
                     Err(error) => return Err(error),
@@ -1343,8 +1328,8 @@ async fn download_file(
         unreachable!("last candidate returns success or its error")
     }
     .await;
-    // Includes early cancellation, preparation, transfer, and final publication.
-    // Success already consumed the owned pathname; never remove it after success.
+    // Covers cancellation, preparation, transfer and publishing. On success the
+    // partial is already renamed, so it is never removed then.
     match result {
         Ok(()) => Ok(()),
         Err(error) => Err(owned.cleanup_error(error).await),
@@ -1352,10 +1337,8 @@ async fn download_file(
 }
 
 /// Failures of a resumed attempt that one fresh download of the same URL can
-/// fix: the retained bytes or the server's handling of the range was the
-/// problem, not the file. A client error answer to a ranged request is included
-/// because some servers refuse a range they cannot serve with one instead of a
-/// 416; server errors are not, as resuming did not cause them.
+/// fix. A client error answer to a ranged request counts, because some servers
+/// answer a range they cannot serve that way instead of with 416.
 fn restarts_resume(error: &DownloadError) -> bool {
     match error {
         DownloadError::Non200StatusCode(_, status) => (400..500).contains(status),
@@ -1541,11 +1524,8 @@ async fn _download_file(
                 .finalize_reset(),
         );
 
-        // Hex case carries no meaning, and `expected_hash` is whatever the source
-        // handed us verbatim: Mojang, Modrinth, CurseForge, Forge install profiles
-        // and Azul all populate `Checksum` straight from their API payload without
-        // normalizing it. A source switching to uppercase would otherwise fail every
-        // download it serves.
+        // Hex case carries no meaning, and sources (Mojang, Modrinth, CurseForge,
+        // Forge install profiles, Azul) pass their checksums through unnormalized.
         if !actual_hash.eq_ignore_ascii_case(expected_hash) {
             return Err(DownloadError::ChecksumMismatch {
                 expected: expected_hash.clone(),
@@ -1667,8 +1647,8 @@ async fn prepare_download(
             Ok((part_file_path.clone(), file, headers, hasher, resumed))
         }
         Err(error) => {
-            // Hash/read preparation can fail or be cancelled after opening the
-            // owned file. Close it before the outer operation removes its path.
+            // Hashing can fail or be cancelled after the file is open. Close
+            // it before the caller removes its path.
             drop(file.into_std().await);
             Err(error)
         }
@@ -1807,8 +1787,8 @@ async fn validate_file(
     deep_check: bool,
     cancel: &CancellationToken,
 ) -> Result<(), DownloadError> {
-    // Any failure to stat counts as missing, as `Path::exists` did, but without
-    // blocking the runtime thread the batch's workers share.
+    // Any stat failure counts as missing, without blocking the runtime thread
+    // the batch's workers share.
     let Ok(metadata) = tokio::fs::metadata(path).await else {
         return Err(DownloadError::FileNotFound(
             path.to_string_lossy().to_string(),
@@ -2031,9 +2011,9 @@ mod tests {
         let mut server = mockito::Server::new_async().await;
         let mock_url = server.url();
 
-        // The body callback runs once the request has reached the mock. It
-        // reports that, then holds the body back until the test has its
-        // result, so the download is still in flight when it is cancelled.
+        // The body callback signals that the request reached the mock, then
+        // holds the body back so the download is still in flight when it is
+        // cancelled.
         let request_reached = Arc::new(tokio::sync::Notify::new());
         let (release_body, body_released) = std::sync::mpsc::channel::<()>();
         let body_released = std::sync::Mutex::new(body_released);

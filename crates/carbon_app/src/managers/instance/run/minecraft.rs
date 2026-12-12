@@ -227,7 +227,7 @@ pub async fn process_minecraft(
     let download_required = download_required?;
 
     if download_required {
-        // Only now does a launch that began without the turn need it.
+        // A launch that began without the turn takes it here.
         turn.take().await?;
         let (progress_watch_tx, mut progress_watch_rx) =
             tokio::sync::watch::channel(carbon_net::Progress::new());
@@ -348,7 +348,7 @@ pub async fn process_minecraft(
                     } else {
                         t_forge_processors.start_opaque();
 
-                        // The turn before the loader's own lock, as a run
+                        // The turn comes before the loader's own lock, in the order a run
                         // that began with the turn takes them.
                         turn.take().await?;
                         let instance_manager = app.instance_manager();
@@ -455,7 +455,7 @@ pub async fn process_minecraft(
                     } else {
                         t_neoforge_processors.start_opaque();
 
-                        // The turn before the loader's own lock, as a run
+                        // The turn comes before the loader's own lock, in the order a run
                         // that began with the turn takes them.
                         turn.take().await?;
                         let instance_manager = app.instance_manager();

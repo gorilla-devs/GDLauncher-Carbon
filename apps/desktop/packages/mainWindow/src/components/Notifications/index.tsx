@@ -8,14 +8,12 @@ import { rspc } from "@/utils/rspcClient"
 import { formatBytes } from "@/utils/formatBytes"
 import adSize from "@/utils/adhelper"
 
-// Triggered off the `gdlauncher` part of the cache (DB, temp, logs), where the
-// HTTP cache bloat lives; assets, libraries and natives grow legitimately with
-// installed instances. 2 GB is well above a healthy cache (typically under
-// 100 MB) and small enough to show the problem early.
+// Measured on the `gdlauncher` part of the cache (DB, temp, logs), where HTTP
+// cache bloat lives; assets and libraries grow with instances. A healthy cache
+// is usually under 100 MB.
 const GDL_BLOAT_THRESHOLD_BYTES = 2 * 1024 * 1024 * 1024
 
-// Hidden for this session only: it comes back at the next launch until the
-// player cleans up and the size drops below the threshold.
+// Dismissed for this session only, until the size drops below the threshold.
 const [cacheDismissed, setCacheDismissed] = createSignal(false)
 
 interface Notice {
@@ -26,15 +24,11 @@ interface Notice {
   dismiss: () => void
 }
 
-/**
- * A yellow icon in the top bar (or the rail) while the launcher has
- * something to tell, opening the list of it. Shows nothing otherwise.
- */
+/** A yellow icon in the top bar (or rail) that lists pending notices. */
 export default function Notifications(props: { rail?: boolean }) {
   const [t] = useTransContext()
   const modals = useModal()
-  // Same query as Settings and the cleanup dialog, so the folder walk runs
-  // once and feeds all three.
+  // Same query as Settings and the cleanup dialog, so the folder walk runs once.
   const cacheSizes = rspc.createQuery(() => ({
     queryKey: ["settings.getCacheSizes"]
   }))
@@ -50,7 +44,6 @@ export default function Notifications(props: { rail?: boolean }) {
     return [
       {
         id: "cache-size",
-        // The total matches Settings: launcher and Minecraft caches.
         title: t("settings:_trn_cache_storage_bloat_banner_title", {
           size: formatBytes(sizes.gdlauncher + sizes.minecraft)
         }),
@@ -74,8 +67,7 @@ export default function Notifications(props: { rail?: boolean }) {
     if (props.rail) {
       setPlace({ left: `${box.right + 8}px`, top: `${box.top}px` })
     } else {
-      // Left of the icon, level with its top. Nothing draws over the ad
-      // column, so the list never reaches into it.
+      // Left of the icon, level with its top, and clear of the ad column.
       const adStart =
         adSize.shouldShow && !adSize.besideNavbar
           ? window.innerWidth - adSize.width - 8

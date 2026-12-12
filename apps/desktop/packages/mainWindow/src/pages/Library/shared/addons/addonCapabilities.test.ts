@@ -15,9 +15,7 @@ describe("supportsEnableToggle", () => {
     expect(supportsEnableToggle("worlds")).toBe(false)
   })
 
-  // An unknown type must keep the toggle: the backend already degrades an
-  // unrecognised addon_type to `mods`, so hiding the control here would
-  // compound one silent fallback with another.
+  // The backend already maps an unknown addon_type to `mods`, so keep the toggle.
   it("keeps the toggle for an unrecognised type", () => {
     expect(supportsEnableToggle("something-new")).toBe(true)
   })

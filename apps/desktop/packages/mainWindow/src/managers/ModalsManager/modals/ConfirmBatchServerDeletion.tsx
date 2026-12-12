@@ -37,7 +37,7 @@ export async function deleteServerSelection(
       failedIds.push(server.id)
     }
   }
-  // Keep folder ownership intact if any selected member could not be deleted.
+  // Keep the folders if any selected server could not be deleted.
   if (failedIds.length === 0) {
     for (const folder of folders) {
       if (acknowledged.folders.has(folder.id)) continue
@@ -78,7 +78,7 @@ const ConfirmBatchServerDeletion = (props: ModalProps) => {
   const liveServers = rspc.createQuery(() => ({
     queryKey: ["server.getAllServers"]
   }))
-  // The selection is a snapshot; a server started since still gets stopped.
+  // The selection is a snapshot; a server started since is still stopped.
   const statusOf = (selected: ListServer) =>
     (liveServers.data?.find((server) => server.id === selected.id) ?? selected)
       .state?.status

@@ -240,7 +240,7 @@ mod tests {
                 ],
                 "1.12.2-14.23.4.2720-4627",
             ),
-            // The full id, and the build with its suffix, still match exactly.
+            // The full id, and the build with its suffix, still match.
             (
                 "1.7.10",
                 "1.7.10-10.13.3.1401-1710ls",

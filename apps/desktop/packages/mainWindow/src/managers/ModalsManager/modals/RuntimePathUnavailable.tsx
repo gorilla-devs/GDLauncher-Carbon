@@ -9,9 +9,9 @@ type Unavailable = NonNullable<
 >
 
 /**
- * This start could not open the data folder, so it uses the default one. Once
- * the drive is connected again, a restart opens the data folder. A user whose
- * folder is gone for good keeps the default one instead, and is not asked again.
+ * This start could not open the data folder and uses the default. Once the
+ * drive is back, a restart opens it; a user whose folder is gone can keep the
+ * default and is not asked again.
  */
 const RuntimePathUnavailable = (props: ModalProps) => {
   const modalsContext = useModal()
@@ -23,7 +23,7 @@ const RuntimePathUnavailable = (props: ModalProps) => {
   const paths = () => ({
     path: value().folder,
     defaultPath: value().current,
-    // Rendered as text; escaping would show "&#x2F;" for "/".
+    // Rendered as text, so not escaped.
     interpolation: { escapeValue: false }
   })
 

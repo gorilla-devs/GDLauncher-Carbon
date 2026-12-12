@@ -1,22 +1,8 @@
-//! The turn for work that writes what instances share.
-//!
-//! Installs, updates, repairs and imports write the shared libraries, assets
-//! and Java, and download in bulk, so they run one at a time: each waits for
-//! the one turn (`PersistenceManager::instance_download_lock`), and its
-//! instance shows as queued meanwhile.
-//!
-//! A Play of an instance that is already installed mostly has nothing to
-//! write. It verifies its files without the turn and takes it only at the
-//! step that finds something to download or install ([`InstallTurn::take`]),
-//! so it starts at once instead of waiting behind another instance's install.
-//! The steps it runs without the turn coordinate by themselves: downloads
-//! are published by rename and own their destination, and Java, native
-//! libraries, loader processors and asset mappings each have their own lock.
-//! A step that has such a lock takes the turn first, never the other way
-//! round.
-//!
-//! A run that waits can be taken out of the queue by the player
-//! ([`InstanceManager::leave_queue`]): nothing of it has started.
+//! The turn for work that writes what instances share (libraries, assets,
+//! Java): installs, updates, repairs and imports run one at a time, queued.
+//! A Play verifies its files without the turn and takes it only when it finds
+//! something to install ([`InstallTurn::take`]). A step with its own lock
+//! takes the turn first, never the other way round.
 
 use super::{InstanceManager, LaunchState};
 use crate::api::keys::instance::INSTALL_TURN;

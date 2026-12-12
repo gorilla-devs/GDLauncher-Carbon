@@ -1,5 +1,4 @@
-// Keep completion sequencing independent from rendering so task disappearance and
-// explicit file-only consent can be exercised without an Electron session.
+// Separate from rendering, so step sequencing can be tested without Electron.
 export async function runShaderSteps(
   steps: (() => Promise<number | null>)[],
   wait: (task: number) => Promise<void>,

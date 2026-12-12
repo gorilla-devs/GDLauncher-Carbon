@@ -5,8 +5,7 @@ import {
   type ChangesBlocked
 } from "@/pages/Library/shared/addons/components/ChangesBlocked"
 
-/** A row or header action drawn as an icon, as the Addons table draws them.
- *  A disabled one says why in its tooltip: `blocked`, else `reason`. */
+/** An icon action like the Addons table's. Disabled ones explain via `blocked`, else `reason`. */
 const IconAction = (props: {
   icon: string
   label: JSX.Element

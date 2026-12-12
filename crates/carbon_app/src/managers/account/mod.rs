@@ -477,14 +477,11 @@ impl<'s> ManagerRef<'s, AccountManager> {
     }
 
     /// The active account for starting a game, with whether its sign-in can
-    /// be used. A sign-in that has run out, or is about to, is renewed first:
-    /// the renewal in the background runs on its own timer, so it can be
-    /// behind after the computer slept or after a renewal that failed.
+    /// be used. A sign-in that has run out, or is about to, is renewed first,
+    /// since the background renewal can lag after sleep or a failed attempt.
     ///
-    /// Waits for a renewal already running instead of starting a second one,
-    /// and for [`LAUNCH_RENEWAL_WAIT`] at most; the renewal then carries on
-    /// by itself. An account Microsoft asks to sign in again has nothing to
-    /// renew with and is answered at once.
+    /// Joins a renewal already running and waits [`LAUNCH_RENEWAL_WAIT`] at
+    /// most. An account with nothing to renew with is answered at once.
     pub async fn get_active_account_for_launch(
         self,
     ) -> anyhow::Result<Option<(FullAccount, LaunchSignIn)>> {
@@ -870,13 +867,9 @@ impl<'s> ManagerRef<'s, AccountManager> {
         uuid: String,
         file_key: String,
     ) -> anyhow::Result<WaitForShareInstanceResponse> {
-        // The server endpoint is a long poll: each call holds until the share
-        // is ready or the poll window expires (typed UPLOAD_TIMEOUT, or a bare
-        // 408 from infrastructure timeouts). A window expiry is not a failure
-        // — the upload may still be processing — so re-poll until an overall
-        // deadline. Each fresh call re-checks the share row server-side, which
-        // also recovers from a lost completion event. The account and token
-        // are re-resolved per cycle so a token expiring mid-wait refreshes.
+        // The endpoint is a long poll. A window expiry (UPLOAD_TIMEOUT or a
+        // bare 408) is not a failure, so re-poll until the overall deadline.
+        // The token is re-resolved each cycle in case it expires mid-wait.
         const WAIT_DEADLINE: Duration = Duration::from_secs(10 * 60);
         let deadline = Instant::now() + WAIT_DEADLINE;
 
@@ -1322,8 +1315,8 @@ impl<'s> ManagerRef<'s, AccountManager> {
         }
     }
 
-    /// Lock order: enrollment (if present) → publication → identity/settings/DB.
-    /// No provider operation or refresh join is awaited under publication ownership.
+    /// Lock order: enrollment (if present), then the account gate, then
+    /// identity, settings and the database. No provider call runs under the gate.
     async fn publish_enrolled_account(
         self,
         account: FullAccount,
@@ -1438,8 +1431,7 @@ impl<'s> ManagerRef<'s, AccountManager> {
             _ => {}
         }
 
-        // A plain `DELETE` reports affected rows instead of erroring on a
-        // missing row; `rows_affected == 0` detects the not-found case.
+        // `rows_affected == 0` means the account did not exist.
         let rows_affected = state.delete(&self.app.db, &uuid).await?;
 
         if rows_affected == 0 {
@@ -1448,8 +1440,7 @@ impl<'s> ManagerRef<'s, AccountManager> {
 
         info!("Deleted account {uuid}");
 
-        // Awaited, so the backups are clean by the time the removal is
-        // reported, even for a user who quits straight after.
+        // Awaited, so the backups are clean before the removal is reported.
         let db_path = self.app.settings_manager().runtime_path.join("gdl_conf.db");
         remove_from_backups(db_path, uuid.clone()).await;
 
@@ -1611,8 +1602,8 @@ impl<'s> ManagerRef<'s, AccountManager> {
         self,
         expected: String,
     ) -> anyhow::Result<ProfileVerificationOutcome> {
-        // Retain the continuation if the RPC caller disconnects. Cancel/replacement
-        // still cancels its provider wait through the enrollment lifecycle.
+        // Spawned so it finishes if the RPC caller disconnects; Cancel still
+        // stops it through the enrollment.
         let app = self.app.clone();
         tokio::spawn(async move {
             let manager = app.account_manager();
@@ -1629,8 +1620,8 @@ impl<'s> ManagerRef<'s, AccountManager> {
                 || app.invalidate(ENROLL_GET_STATUS, None),
             )
             .await?;
-            // Optional exchange is deliberately outside the enrollment publication gate.
-            // exchange_gdl_token captures and revalidates account ownership itself.
+            // The optional GDL exchange runs outside the account gate;
+            // exchange_gdl_token checks the account again itself.
             let ticket = published.into_inner().unwrap();
             if let Some(ticket) = ticket {
                 if let Err(e) = manager
@@ -2483,12 +2474,12 @@ mod launch_sign_in_tests {
 
         assert!(!due(FullAccountType::Offline));
         assert!(!due(microsoft(chrono::Duration::hours(13), Some("r"))));
-        // Under the 12 hours at which the background renews: not Play's to do.
+        // Under 12 hours left, the background renewal handles it.
         assert!(!due(microsoft(chrono::Duration::hours(2), Some("r"))));
         assert!(!due(microsoft(chrono::Duration::minutes(6), Some("r"))));
         assert!(due(microsoft(chrono::Duration::minutes(4), Some("r"))));
         assert!(due(microsoft(chrono::Duration::hours(-1), Some("r"))));
-        // Nothing to renew with: asked, so it is answered as run out.
+        // Nothing to renew with: answered as run out.
         assert!(due(microsoft(chrono::Duration::hours(13), None)));
     }
 
@@ -2505,8 +2496,6 @@ mod launch_sign_in_tests {
         assert_eq!(renewals_running(&app).await, 0);
     }
 
-    /// What Microsoft's refusal leaves: nothing to renew with. Play is not
-    /// held up for it.
     #[tokio::test]
     async fn an_account_that_must_sign_in_again_is_answered_at_once() {
         let app = app_with(microsoft(chrono::Duration::hours(-1), None)).await;
@@ -2580,8 +2569,6 @@ mod launch_sign_in_tests {
         assert_eq!(renewals_running(&app).await, 1);
     }
 
-    /// The sign-in still works for a few minutes: a renewal that did not make
-    /// it is no reason to ask anything.
     #[tokio::test]
     async fn a_sign_in_with_minutes_left_starts_the_game_when_its_renewal_fails() {
         let app = app_with(microsoft(chrono::Duration::minutes(3), Some("r"))).await;

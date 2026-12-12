@@ -552,14 +552,9 @@ export const stubOpenDialog = async (
 }
 
 /**
- * Drops a real file on the window. The hidden input keeps the file's real
- * path, so `webUtils.getPathForFile` works on the dropped `File`. Returns
- * whether the page `preventDefault`-ed `dragover` (browsers only allow a drop
- * then) and the drop event (an untaken file drop navigates the window).
- *
- * Limits: the events are synthetic (untrusted), not OS-level drags, and
- * Electron's native `will-navigate` on an unhandled drop isn't exercised.
- * `defaultPrevented` on the drop stands in for "the window wouldn't navigate".
+ * Drops a real file on the window with synthetic drag events and returns
+ * whether the page prevented `dragover` and `drop` (an untaken file drop
+ * navigates the window).
  */
 export const dropFile = async (
   page: Page,
@@ -612,9 +607,9 @@ export const adViewPng = async (
   return b64 ? Buffer.from(b64, "base64") : null
 }
 
-// Where main put the protected ad view, and the layout it was given. The
-// view is native, so a page screenshot can't show it; the owner's copies get
-// placeholders drawn at these bounds afterwards.
+// Where main put the ad view, and the layout it was given. The view is
+// native, so a page screenshot can't show it; screenshots get placeholders
+// drawn at these bounds afterwards.
 export const adInfo = async (app: ElectronApplication, page: Page) => ({
   layout: await page.evaluate(() => (window as any).getAdSize()),
   view: await app.evaluate(({ BrowserWindow }) => {

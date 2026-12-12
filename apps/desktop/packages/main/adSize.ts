@@ -26,11 +26,10 @@ const TEXT_HEIGHT_FULL = 100
 // The ad column stacks its ads with this gap between them (`gap-2`).
 const AD_STACK_GAP = 8
 
-// An ad is never shown cut off, and the window never has to be taller than
-// the screen's work area to show it. So a tier is used only on a display its
-// minimum height fits. A display too short for an ad under the navbar gets
-// the ad column beside the navbar instead (`besideNavbar`), which leaves the
-// ad the window's whole height.
+// An ad is never cut off, and the window never has to be taller than the
+// work area to show it, so a tier is used only on a display its minimum height
+// fits. A display too short for the ad under the navbar gets the ad column
+// beside the navbar (`besideNavbar`).
 
 const getTitlebarHeight = () => {
   const platform = os.platform() as keyof typeof TITLEBAR_HEIGHT
@@ -186,7 +185,7 @@ export default function getAdSize(display?: Display) {
   }
 
   // Tier 4: Small displays (<1024 width effective), and displays too short
-  // for the ad in either place, which keep the size they always had.
+  // for the ad in either place.
   // Uses SKYSCRAPER (160px), minWidth 460px for ≤35% coverage (34.8%)
   // But we set minWidth 800px for usability
   // Always hides ad text to minimize height requirements

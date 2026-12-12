@@ -1,12 +1,6 @@
-//! One validated server-data-relative world resolver for save protection and addons.
-//!
-//! Links follow the rule instances follow: the server's data folder, its
-//! world and its addon folders may be symlinks, or junctions on Windows, to
-//! folders kept elsewhere (a world moved to another drive, a `mods/` shared
-//! between servers), and they are followed, as 2.0.40 followed them. Only the
-//! entry an action renames, deletes or replaces is checked itself (see
-//! [`owned_addon`]), and a pack never writes through a link (see
-//! [`Destinations::effective`] and [`SaveProtection`]).
+//! Paths inside a server's data folder: the selected world, addon files and
+//! the files a pack writes. Folder links are followed, but a pack never writes
+//! through one ([`Destinations::effective`], [`SaveProtection`]).
 use anyhow::{Context, Result, bail};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -47,12 +41,10 @@ pub fn validate_relative(name: &str) -> Result<()> {
     validate(name, &['\\', ':', '\0'])
 }
 
-/// [`validate_relative`] for a path only this computer's server folder
-/// holds: the world the server uses, an addon in it, a file a pack writes.
-/// Outside Windows `:` is an ordinary character in a name: the server keeps
-/// the world `SMP: Season 2` (saved as `level-name=SMP\: Season 2`) in a
-/// folder by that name, and 2.0.40 wrote pack files so named. Windows reads
-/// it as a stream, so refuses it there.
+/// [`validate_relative`] for a path only this computer's server folder holds:
+/// the world, an addon in it, a file a pack writes. Outside Windows `:` is an
+/// ordinary character (the world `SMP: Season 2` lives in a folder by that
+/// name); Windows reads it as a stream, so it is refused there.
 pub fn validate_local(name: &str) -> Result<()> {
     if cfg!(windows) {
         validate_relative(name)
@@ -153,7 +145,7 @@ pub fn contained_relative(data: &Path, raw: &str) -> Result<String> {
         .replace(std::path::MAIN_SEPARATOR, "/"))
 }
 
-/// Normalize in-root archive aliases before applying any ownership policy.
+/// [`contained_relative`] with archive path aliases normalized.
 pub fn normalized_relative(data: &Path, raw: &str) -> Result<String> {
     let relative = contained_relative(data, raw)?;
     validate_local(&relative)?;
@@ -219,8 +211,7 @@ fn list(folder: &Path) -> Result<Vec<String>> {
 pub fn effective_destination(data: &Path, raw: &str) -> Result<(String, PathBuf)> {
     Destinations::new(data, filesystem_resolves).effective(raw)
 }
-/// Only the filesystem's component lookup is injectable; normalization,
-/// existing spelling, symlink checks and the returned write path stay shared.
+/// The filesystem's component lookup, swappable in tests.
 pub(super) type ComponentLookup = fn(&Path, &str, &[String]) -> Result<bool>;
 pub(super) fn filesystem_resolves(
     parent: &Path,
@@ -324,11 +315,10 @@ impl<'a> Destinations<'a> {
                 self.aliases.insert(requested, spelling.clone());
                 return Ok(spelling);
             }
-            // The filesystem finds a name the listing lacks: the extraction
-            // made it since the folder was listed, or it is another spelling
-            // of an entry. Only a new listing tells which; an alias taken from
-            // the old one would put a case-distinct entry on a case-sensitive
-            // volume into another folder than the archive names.
+            // The filesystem finds a name the listing lacks: made since the
+            // folder was listed, or another spelling of an entry. Only a new
+            // listing tells which; an alias from the old one would send a
+            // case-distinct entry on a case-sensitive volume to the wrong folder.
             self.listings.insert(parent.to_owned(), list(parent)?);
             fresh = true;
         }
@@ -353,14 +343,12 @@ pub struct SaveProtection {
 }
 impl SaveProtection {
     /// Finds the server's worlds: the one `level-name` selects and every
-    /// folder with a `level.dat`, however deep, a folder Repair deletes
-    /// included. A world's folder, and a top-level save name (see
-    /// [`super::modpack::is_save_path`]), is protected whole, so the walk does
-    /// not look inside it. Links are not followed: a pack never writes
-    /// through one, and Repair removes a linked folder it reinstalls without
-    /// touching what it points to. A folder that cannot be opened is
-    /// protected as it is. A `level-name` that cannot be used leaves the
-    /// default world names and the folders with a `level.dat` protected.
+    /// folder with a `level.dat`, however deep. A world's folder, and a
+    /// top-level save name (see [`super::modpack::is_save_path`]), is protected
+    /// whole. Links are not followed: a pack never writes through one and
+    /// Repair removes only the link. A folder that cannot be opened is
+    /// protected as it is. An unusable `level-name` leaves the default world
+    /// names and the folders with a `level.dat` protected.
     pub fn read(data: &Path) -> Result<Self> {
         let mut roots = BTreeSet::new();
         match selected(data) {
@@ -509,11 +497,10 @@ impl SaveProtection {
     }
 }
 
-/// The file a server addon row is, for an action that renames or deletes
-/// it: a regular file, or a link to one (2.0.40 listed such links), which
-/// the action renames or removes itself, never what it points to. Its folder
-/// may be a link (see the module docs). Never reinterprets an old-world ID
-/// in today's world.
+/// The file a server addon row names, for an action that renames or deletes
+/// it: a regular file, or a link to one, which the action renames or removes
+/// itself, never its target. Its folder may be a link. Never reinterprets an
+/// old world's ID in today's world.
 pub fn owned_addon_entry(
     data: &Path,
     kind: &str,
@@ -686,7 +673,8 @@ pub struct LegacyDatapack {
     pub sha512: String,
     pub selected_world: String,
 }
-/// Bounded positive evidence only: an ordinary ZIP is never a datapack candidate.
+/// Whether `path` is a datapack ZIP (files under `data/` and a `pack.mcmeta`),
+/// within size limits. A plain ZIP is not one.
 pub fn legacy_datapack_evidence(path: &Path) -> Result<bool> {
     use std::io::Read;
     let metadata = std::fs::symlink_metadata(path)?;
@@ -876,8 +864,8 @@ mod link_tests {
         assert!(protection.refuse_wipe("mods").is_ok());
     }
 
-    /// A world name GDLauncher cannot use no longer refuses Repair: the
-    /// default world names and every folder with a level.dat stay protected.
+    /// A world name GDLauncher cannot use does not refuse Repair: the default
+    /// world names and every folder with a level.dat stay protected.
     #[test]
     fn an_unusable_world_name_still_protects_every_world_found() {
         let root = tempfile::tempdir().unwrap();
@@ -902,8 +890,7 @@ mod link_tests {
 
     /// Outside Windows a world named `SMP: Season 2` (saved as
     /// `level-name=SMP\: Season 2`) is the folder the server uses, and its
-    /// datapacks and pack files so named are used as 2.0.40 used them;
-    /// Windows reads `:` as a stream, so refuses it there.
+    /// datapacks and pack files so named are used; Windows refuses `:`.
     #[test]
     fn a_colon_is_an_ordinary_character_outside_windows() {
         let root = tempfile::tempdir().unwrap();
@@ -942,10 +929,8 @@ mod link_tests {
         }
     }
 
-    /// Outside Windows an addon file named `foo:bar.jar` (as 2.0.40 or a
-    /// server pack wrote it, or as a user dropped it in) is the addon its
-    /// row names, so it can be toggled, deleted and replaced; Windows reads
-    /// `:` as a stream, so refuses it there as before.
+    /// Outside Windows an addon file named `foo:bar.jar` is the addon its row
+    /// names, so it can be toggled, deleted and replaced; Windows refuses `:`.
     #[test]
     fn an_addon_named_with_a_colon_is_toggled_deleted_and_replaced_outside_windows() {
         let root = tempfile::tempdir().unwrap();
@@ -986,11 +971,10 @@ mod link_tests {
         assert!(owned_addon_entry(data, "mods", "mods/a\\b.jar", "a\\b.jar").is_err());
     }
 
-    /// A world on another drive, a `mods/` shared between servers, a linked
-    /// jar and a stray link under backups no longer refuse Repair: links are
-    /// not followed, a pack never writes through one, and Repair removes a
-    /// linked folder it reinstalls (only the link). Windows junctions behave
-    /// as links.
+    /// A world on another drive, a shared `mods/`, a linked jar and a stray
+    /// link under backups do not refuse Repair: links are not followed, a pack
+    /// never writes through one, and Repair removes only the link. Windows
+    /// junctions behave as links.
     #[test]
     fn links_in_the_server_folder_do_not_refuse_repair() {
         let root = tempfile::tempdir().unwrap();

@@ -89,7 +89,7 @@ it("says what a switch opens, and that nothing is moved", async () => {
   const f = await open(true, {
     ...nothing,
     found: { instances: 12, servers: 2, database: true },
-    // What the old folder holds is no business of a switch.
+    // A switch does not care what the old folder holds.
     unfamiliar: ["Steam"],
     unfamiliarCount: 1
   })
@@ -245,7 +245,7 @@ it("has every new string in every shipped language", () => {
     )
     for (const key of keys) {
       expect(java[key], `${language} ${key}`).toMatch(/\S/)
-      // A count the English names is named in every language.
+      // Counts in the English text appear in every language.
       if (english[key].includes("{{number}}"))
         expect(java[key], `${language} ${key}`).toContain("{{number}}")
     }

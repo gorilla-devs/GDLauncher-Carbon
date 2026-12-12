@@ -4,15 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 /**
- * Account invalidation contract between the core and the app.
- *
- * A carbon_app test drives the real account publication code and writes the
- * invalidation events it emits to `ACCOUNT_EVENTS_FIXTURE`. The desktop's
- * queryInvalidation.integration.ts then feeds those events to the real
- * frontend parser and QueryClient. Both sides get one fresh path, so the
- * frontend never reads a stale capture; it fails, never skips, when the file
- * is missing or wrong. Neither half opens a network connection or starts the
- * app.
+ * Account invalidation contract: a carbon_app test writes the events the real
+ * account code emits to `ACCOUNT_EVENTS_FIXTURE`, and the desktop's
+ * queryInvalidation.integration.ts feeds them to the real frontend parser.
  *
  * To run the two halves by hand, give both the same path:
  *
@@ -44,7 +38,7 @@ let status = 1
 try {
   // `--features e2e` matches the last carbon_app build `pnpm test:rust`
   // makes, so CI reuses it instead of compiling the core again. The feature
-  // only adds test auth endpoints; account publication is the same.
+  // only adds test auth endpoints; the account code is the same.
   status = run(
     `cargo test -p carbon_app --features e2e --bin carbon_app ${PRODUCER} -- --exact`
   )

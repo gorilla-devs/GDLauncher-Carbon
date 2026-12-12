@@ -15,26 +15,16 @@ pub const JAVA_CHECK_APP_NAME: &str = "JavaCheck.class";
 /// own folder cannot be used.
 const PRIVATE_FOLDER_PREFIX: &str = "gdlauncher-java-check-";
 
-/// Publishes `JavaCheck.class` for `java -cp <its folder>` and returns its
-/// path. The folder is one only this account can change, so a probe always
-/// runs the launcher's own class and no other account can block it:
-///
-/// - On unix the temp folder can be shared by every account (`/tmp`), so
-///   each account gets `gdlauncher-<uid>` in it, made 0700. 2.0.40 wrote
-///   `/tmp/JavaCheck.class` itself; that file is left alone for it.
-/// - On Windows every account has its own temp folder, which holds the class
-///   as in 2.0.40.
-///
-/// When that folder cannot be used (another account owns it, say), the
-/// class goes into a private folder made for this run of the launcher, so
-/// where the helper lives never makes a Java check fail.
+/// Writes `JavaCheck.class` for `java -cp <its folder>` and returns its path. The folder is
+/// one only this account can change, so a probe always runs the launcher's own class: on unix
+/// `gdlauncher-<uid>` (0700) in the shared temp folder, on Windows the account's own temp
+/// folder. When that cannot be used, a private folder made for this run serves instead.
 pub async fn locate_java_check_class() -> anyhow::Result<PathBuf> {
     locate_java_check_class_in(std::env::temp_dir()).await
 }
 
 async fn locate_java_check_class_in(temp_dir: PathBuf) -> anyhow::Result<PathBuf> {
-    // The blocking owner retains its lock and private file even if the caller
-    // disappears. Publication can never expose an unfinished Tokio write.
+    // On a blocking thread, so a caller that goes away cannot stop a write halfway.
     tokio::task::spawn_blocking(move || {
         // The private folder made in each temp folder during this run.
         static PUBLICATION: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> =
@@ -219,9 +209,8 @@ mod account_folder_tests {
             & 0o7777
     }
 
-    /// The other account's checker in a shared, sticky temp folder can be
-    /// neither read nor replaced. This account checks Java from its own
-    /// folder instead and leaves that file exactly as it was.
+    /// Another account's checker in a shared, sticky temp folder is left as it is; this
+    /// account checks Java from its own folder.
     #[tokio::test]
     async fn java_check_uses_the_account_folder_beside_another_accounts_checker() {
         let root = tempfile::tempdir().unwrap();
@@ -252,10 +241,8 @@ mod account_folder_tests {
         );
     }
 
-    /// An account folder that is a file, a link or open to other accounts is
-    /// never used or changed. The checker goes into a private 0700 folder of
-    /// this run, which later checks reuse and which is made again if it is
-    /// removed.
+    /// An account folder that is a file, a link or open to other accounts is never used. The
+    /// checker goes into a private 0700 folder of this run, reused later and made again if removed.
     #[tokio::test]
     async fn java_check_falls_back_to_a_private_folder_when_the_account_folder_is_unusable() {
         for case in ["file", "link", "writable"] {

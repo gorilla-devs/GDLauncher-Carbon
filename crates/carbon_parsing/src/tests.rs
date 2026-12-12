@@ -330,12 +330,9 @@ fn test_missing_message() {
 
 #[test]
 fn test_complete_but_unparseable_event_does_not_wedge_the_parser() {
-    // Regression test: a complete-but-unparseable event (tags balance, but the
-    // detailed parse fails -- here on a non-numeric timestamp) must not leave
-    // its bytes stuck at the front of the buffer. Otherwise every later call
-    // to `parse_next` re-reads and re-errors on the exact same bytes forever,
-    // freezing the live log for the rest of the session even though good
-    // events keep arriving right behind it.
+    // A complete event whose detailed parse fails (here on a non-numeric
+    // timestamp) must not stay at the front of the buffer and block the
+    // good events behind it.
     let good_event_1 = r#"<log4j:Event logger="Logger1" timestamp="1111111111" level="INFO" thread="main">
             <log4j:Message><![CDATA[first good message]]></log4j:Message>
         </log4j:Event>"#;
@@ -362,14 +359,13 @@ fn test_complete_but_unparseable_event_does_not_wedge_the_parser() {
         v => panic!("Expected the first good LogEntry, got {:?}", v),
     }
 
-    // The malformed event surfaces its error on this call...
+    // The malformed event returns its error on this call.
     match parser.parse_next() {
         Err(ParserError::TimestampError(_)) => {}
         v => panic!("Expected a TimestampError for the bad event, got {:?}", v),
     }
 
-    // ...but must not still be sitting at the front of the buffer: every event
-    // fed afterwards keeps parsing normally, proving the parser advanced past it.
+    // Events fed afterwards still parse, so the parser moved past it.
     match parser.parse_next() {
         Ok(Some(ParsedItem::LogEntry(entry))) => {
             assert_eq!(entry.message.trim(), "second good message");
@@ -384,7 +380,6 @@ fn test_complete_but_unparseable_event_does_not_wedge_the_parser() {
         v => panic!("Expected the third good LogEntry, got {:?}", v),
     }
 
-    // Nothing left un-drained.
     assert_eq!(parser.parse_next().unwrap(), None);
 }
 

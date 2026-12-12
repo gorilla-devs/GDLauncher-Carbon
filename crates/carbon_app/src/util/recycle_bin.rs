@@ -219,11 +219,10 @@ pub(crate) async fn move_all_to_recycle_bin(paths: Vec<PathBuf>) -> Vec<anyhow::
     }
 }
 
-/// The system's Recycle Bin. On macOS the system moves items to the Trash
-/// itself: asking Finder to (the library's default) needs the player's
-/// permission to control Finder, which nothing asked for, and without it
-/// every delete waited 120 s and failed. Finder's "Put Back" is not offered
-/// for such items; they can be dragged out of the Trash.
+/// The system's Recycle Bin. On macOS the items are moved to the Trash
+/// directly: asking Finder (the library's default) needs permission to control
+/// Finder, and without it every delete waits 120 s and fails. Finder's "Put
+/// Back" is not offered for such items; they can be dragged out of the Trash.
 pub(crate) fn recycle_bin() -> trash::TrashContext {
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut context = trash::TrashContext::default();

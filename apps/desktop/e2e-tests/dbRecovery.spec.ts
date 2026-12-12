@@ -1,120 +1,27 @@
 /**
- * The database recovery ladder, end to end: plant a damaged or
- * future-versioned `gdl_conf.db` with `helpers/dbSeed.ts` (cross-checked
- * against the real Rust classifier — see that file's own
- * header), launch the real packaged app against it, and assert **both**
- * halves of the contract every launch-time status relies on:
+ * The database recovery screens, end to end: plant a damaged or newer
+ * `gdl_conf.db` with `helpers/dbSeed.ts`, launch the packaged app on it, and
+ * check the core's `_STATUS_:<EVENT>` line and the recovery screen shown.
  *
- * 1. The core actually emitted the expected `_STATUS_:<EVENT>` line
- *    (`crates/carbon_app/src/managers/db_bootstrap.rs`'s `DbStatus` funnel —
- *    the single place that formats these).
- * 2. `apps/desktop/packages/main/index.ts` parsed that line and drove the
- *    *correct* case of the recovery screen
- *    (`apps/desktop/packages/preload/loading.ts`'s `fatalError`/
- *    `backwardsMigrationError`, drawn by `recoveryScreen.ts`'s
- *    `showRecoveryScreen` from `recoveryCases.ts`).
+ * The status is read from `window.getCoreModule()`: the core starts before
+ * Playwright can attach to stdout, and a fast-failing core exits before then.
  *
- * Asserting only the log line would pass even if the UI rendered nothing;
- * asserting only the UI would pass if the shell happened to guess right for
- * the wrong reason. Every state test below checks both.
- *
- * **Half 1's real channel, and why it isn't `app.process().stdout`.**
- * `fixtures/electronApp.ts` already captures the core's stdout. That
- * capture (`launchApp`'s
- * `stdout` array, piping `app.process().stdout`) turns out to be racy for
- * exactly the events this file cares about most: `loadCoreModule()` spawns
- * the core at Electron main's *module scope* (`main/index.ts`), which runs
- * before Playwright's own `_electron.launch()` even resolves and hands back
- * a `process()` to attach a listener to — confirmed empirically: a first
- * attempt using this capture for `DB_CORRUPT`
- * (the fastest-failing state — the core can print its status line and exit
- * within milliseconds of spawning) reliably missed the line, while later,
- * slower main-process output (`"Window is ready to show"`) reliably arrived.
- * `getCoreModuleResult` below reads `window.getCoreModule()` instead — the
- * exact IPC call `main.tsx` itself makes to decide what to render, backed by
- * an *already-settled* promise on the main-process side
- * (`ipcMain.handle("getCoreModule", ...)`'s `await coreModule`), so calling
- * it from a test at any point after launch returns the authoritative result
- * with nothing to race. `main/index.ts` and the `Window.getCoreModule` type
- * (`mainWindow/src/global.d.ts`) were extended to carry `logs` on every
- * outcome, not only `"error"`, specifically to close this gap for
- * `DB_DOWNGRADED` (see below) — the one status this file needs that is
- * otherwise not observable once startup has moved on.
- * `launchApp`'s `stdout` capture is still used, later in this file, by the
- * Restart test: by then the app has been fully up for some time and the
- * listener has long since attached, so the race does not apply — confirmed
- * empirically for the line it is used for.
- *
- * **This screen is not the SolidJS app.** `fatalError`/
- * `backwardsMigrationError` build the screen with DOM calls in the Electron
- * preload (`recoveryScreen.ts`) and mount it into `#appFatalCrash`
- * (`packages/mainWindow/index.html`), entirely outside Solid's render tree —
- * confirmed by reading `loading.ts`, `recoveryScreen.ts` and `main.tsx`,
- * not assumed. Neither `helpers/selectors.ts` anchor hazard applies here:
- * there is no `@gd/ui` component to spread props onto (hazard 1), and this
- * code path never goes near `FilterSidebar` (hazard 2). Every `data-testid`
- * used here was read back from the real running app's DOM, not inferred
- * from the template source.
- *
- * **Six seedable states, six different outcomes:**
- *
- * The seed and the `_STATUS_:` event share one name. What each one shows:
+ * What each seeded state shows (seed and event share one name):
  *
  * - `DB_CORRUPT`: the fatal screen, no Restore, Restart as a link.
  * - `BACKWARDS_MIGRATION`: the newer-database screen. Check for updates
  *   first, no Restart, no Restore.
- * - `DB_DIVERGED`: the fatal screen, no Restore (see below), no Restart.
- *   Check for updates first.
- * - `DB_DOWNGRADE_FAILED`: the fatal screen, no Restore (see below), no
- *   Restart. Check for updates first.
- * - `DB_DOWNGRADED`: *no* recovery screen. Non-fatal, it boots normally.
- * - `DB_MIGRATION_FAILED`: the fatal screen, no Restore, Restart
- *   GDLauncher first.
+ * - `DB_DIVERGED`: the fatal screen, no Restore, no Restart. Check for
+ *   updates first.
+ * - `DB_DOWNGRADE_FAILED`: the fatal screen, no Restore, no Restart. Check
+ *   for updates first.
+ * - `DB_DOWNGRADED`: no recovery screen; it boots normally.
+ * - `DB_MIGRATION_FAILED`: the fatal screen, no Restore, Restart GDLauncher
+ *   first.
  *
- * A seventh test seeds nothing — a genuinely healthy, unseeded first launch
- * — and asserts every one of those same checks goes negative against it
- * (`getCoreModule().type` reports `"success"`, not `"error"`; none of the
- * six `_STATUS_:` events above appear in a healthy boot's log). This is the
- * negative control: it is what proves the six tests above discriminate a
- * real failure state rather than passing by construction — a version of
- * this suite whose recovery assertions were unconditionally true would
- * still fail this one.
- *
- * **Where "Restore the copy" is asserted absent, and where it is
- * pressed.** `recoveryScreen.ts` only shows that button when a refusal line
- * (`BACKWARDS_MIGRATION`, `DB_DIVERGED` or `DB_DOWNGRADE_FAILED`) names a
- * backup the core can open: `|<absolute path>|<taken at, ms>` after the
- * event, from `backup.rs`'s `newest_usable`, which looks only at the
- * per-channel `gdl_conf.backup-<channel>.db` files and only offers one that
- * says when it was taken. The pre-downgrade snapshot is never offered. No seed
- * `dbSeed.ts` produces writes such a backup (`seedDatabase` removes any left
- * by an earlier run, and the restore record with them), so in the per-state
- * tests the refusal lines carry no offer and the button is asserted absent,
- * not skipped. The last test in this file has the core write a real backup
- * before an update, then refuses the database and presses Restore.
- *
- * **Destructive actions are not clicked blindly.** "Reset database" is
- * asserted present and enabled on every screen that offers it, never
- * clicked in the per-state tests. The one test that does click it
- * (`"Reset database" deletes the database file for real`) says so
- * in its own name and runs against its own freshly seeded, throwaway
- * runtime path — never a path anything else in this file still needs.
- *
- * **"Retry" is exercised for real, once.** Every recovery button that acts
- * (`Restart`, and `Reset database` once confirmed) ultimately calls
- * `app.relaunch(); app.exit()` in `main/index.ts` — a genuine OS-level
- * relaunch Playwright never mediated, not something this suite can silently
- * absorb. The retry test below drives it exactly once (rather than once per
- * state, which would multiply the same relaunch six times for the same code
- * path), observes outgoing main exit and a fresh main bootstrap generation
- * for the owned runtime/run with matching executable/start identity
- * (`waitForRelaunchMain`), and
- * cleans up the resulting sibling process itself: on Windows the relaunched
- * main the marker names, with its tree (`stopRelaunchedMainOnWindows`), on
- * Linux/macOS everything new under the harness's runtime path (`pgrep`,
- * best-effort — see `cleanupRelaunchSiblings`'s own comment). The reset
- * test relaunches the same way once more, after its "Database reset"
- * dialog, since that path reaches the relaunch only through the dialog.
+ * "Restore the copy" shows only when the refusal line names a usable backup
+ * (`|<path>|<taken at, ms>`); the seeds leave none. Restart and reset relaunch
+ * the app outside Playwright, so those tests stop the new process themselves.
  */
 
 import fs from "node:fs"
@@ -183,15 +90,9 @@ interface CoreModuleResult {
 }
 
 /**
- * Reads the exact value `main.tsx`'s own `createResource` used to decide
- * which screen to render (`window.getCoreModule()`, exposed by
- * `packages/preload/core_module_loader.ts`) — see the module doc comment for
- * why this, and not `app.process().stdout`, is Half 1's real channel here.
- * `ipcMain.handle("getCoreModule", ...)` awaits an already-settled,
- * module-scope promise on the main-process side, so this is a promise read,
- * not a live-stream capture: nothing about calling it later can lose data,
- * only hang if the core genuinely never finished starting up, hence the
- * explicit bound below.
+ * Reads `window.getCoreModule()`, the result `main.tsx` picks the screen
+ * from. It resolves an already settled promise, so a late call loses
+ * nothing; it is bounded in case the core never finished starting.
  */
 async function getCoreModuleResult(
   page: Page,
@@ -222,17 +123,9 @@ function stdoutText(launched: Launched): string {
 }
 
 /**
- * Polls the already-captured stdout (see the module doc comment — reliable
- * for a line logged well after the app is fully up) for `needle`. Bounded so
- * a line that never arrives is a real, diagnosable timeout rather than eating
- * the whole 15-minute test ceiling.
- *
- * A hand-rolled poll rather than `expect.poll` deliberately: Playwright's
- * `message` option for `expect.poll` is a fixed string evaluated once, up
- * front, so it cannot report what actually accumulated in `stdout` by the
- * time the timeout fires — only a manual loop can attach the real captured
- * text to the thrown error, the same reasoning `electronApp.ts`'s own
- * `waitForPidExit` already applies to its pid check.
+ * Polls the captured stdout for `needle`, for lines logged well after
+ * startup. A manual loop rather than `expect.poll`, so the timeout error can
+ * include what `stdout` held by then.
  */
 async function waitForStdout(
   launched: Launched,
@@ -266,33 +159,19 @@ async function launchAgainstHarness(
     runtimePath: harness.runtimePath,
     userDataPath: harness.userDataPath,
     runId: harness.runId,
-    // Points the pre-DB-load terms/consent fetch (`AppInner::new`, which
-    // runs before `load_and_migrate` on every launch, seeded state or not)
-    // at the local mock rather than the real production API — same
-    // reasoning as `fixtures/index.ts`'s `freshApp`. Never a real network
-    // dependency for a suite that is entirely about the DB open path.
+    // Points the terms fetch that runs before the database opens at the
+    // mock, not the production API.
     baseApi: `${harness.mock.url}/gdl`,
-    // Same reasoning one step further: without this the updater reads the
-    // packaged `app-update.yml` and dials whatever is listening on port
-    // 9000. These tests assert on the core's `_STATUS_:` stdout rather than
-    // on the UI, so a failed check cannot fail them — it just means the one
-    // spec here that needs no network at all is the one still depending on
-    // what happens to hold a local port.
+    // Without this the updater reads the packaged `app-update.yml` and
+    // dials whatever listens on port 9000.
     e2eUpdateFeed: `${harness.mock.url}/updates/`
   }
   return launchApp(opts)
 }
 
 /**
- * The fatal screen's four `_STATUS_:` events — the ones `loading.ts`'s
- * `fatalError` renders. All four are asserted with no Restore button (see
- * the module doc comment) and a present-and-enabled (never clicked here)
- * reset-database button. `restart` says whether Restart is offered: it is
- * not where only another version can open the database (`DB_DIVERGED`, and
- * `DB_DOWNGRADE_FAILED` without a backup), and there Check for updates is
- * the primary button instead. `DB_MIGRATION_FAILED`'s seed is a schema
- * collision, not a refused 2024 history (`|history`), so Restart stays.
- * `headline` is the one `recoveryCases.ts` gives the event's category.
+ * The fatal screen's four events. `restart` is false where only another
+ * version can open the database; there Check for updates is the primary button.
  */
 const VERSION_HEADLINE = "This version can't open your data"
 const FATAL_STATES: {
@@ -328,10 +207,7 @@ const FATAL_STATES: {
 ]
 
 for (const { seed, event, restart, headline } of FATAL_STATES) {
-  // Playwright's test callback always takes the fixtures object first; none
-  // of this file's tests use the shared fixtures (each manages its own
-  // harness/app lifecycle — see the module doc comment) — only the plain
-  // `testInfo` second argument.
+  // Each test manages its own harness and app, so the fixtures are unused.
   // eslint-disable-next-line no-empty-pattern
   test(`seeding ${seed} drives the fatal recovery screen for _STATUS_:${event}`, async ({}, testInfo) => {
     expect(isCoreModulePresent()).toBeTruthy()
@@ -344,8 +220,7 @@ for (const { seed, event, restart, headline } of FATAL_STATES) {
       launched = await launchAgainstHarness(harness)
       const { page } = launched
 
-      // Half 1: the core's own `_STATUS_:` line, read race-free (see the
-      // module doc comment).
+      // The core's own `_STATUS_:` line.
       const coreResult = await getCoreModuleResult(page)
       expect(coreResult.type, "getCoreModule().type").toBe("error")
       expect(
@@ -353,8 +228,7 @@ for (const { seed, event, restart, headline } of FATAL_STATES) {
         "the core's own reported startup log"
       ).toContain(`_STATUS_:${event}`)
 
-      // Half 2: the shell rendered the fatal screen — not the backwards-
-      // migration screen, not a silent boot to the login page.
+      // The fatal screen, not the newer-database screen or a normal boot.
       const fatalScreen = page.locator(byTestId(TEST_IDS.recoveryFatalScreen))
       await expect(fatalScreen).toBeVisible({ timeout: 60_000 })
       await expect(
@@ -362,16 +236,14 @@ for (const { seed, event, restart, headline } of FATAL_STATES) {
       ).toHaveCount(0)
       await expect(page.locator("#recovery-headline")).toHaveText(headline)
 
-      // The error detail box names the exact event `main/index.ts` resolved
-      // — proves the shell parsed *this* event, not merely "some" fatal one.
+      // The error detail names the event, so the shell parsed this one.
       await expect(
         page.locator(byTestId(TEST_IDS.recoveryErrorDetail))
       ).toContainText(`Database error: ${event}`)
 
-      // Restart: present and usable where it can help. Where it cannot, it
-      // is absent and Check for updates is the primary button. Its
-      // visibility is not asserted: the e2e build is a snapshot build, where
-      // a sentence stands in its place.
+      // Restart is present and usable where it can help; otherwise Check for
+      // updates is the primary button. Visibility is not asserted: in a
+      // snapshot build (the e2e build) a sentence stands in its place.
       const retryButton = page.locator(byTestId(TEST_IDS.recoveryRetryButton))
       if (restart) {
         await expect(retryButton).toBeVisible()
@@ -383,15 +255,12 @@ for (const { seed, event, restart, headline } of FATAL_STATES) {
         ).toHaveCount(1)
       }
 
-      // See the module doc comment: none of the four seeds in this table
-      // leaves a backup the core could offer, so the Restore button must be
-      // genuinely absent, not merely hidden by CSS.
+      // No seed here leaves a backup to offer, so Restore must be absent.
       await expect(
         page.locator(byTestId(TEST_IDS.recoveryRestoreSnapshotButton))
       ).toHaveCount(0)
 
-      // Destructive action: presence and enablement only (module doc comment
-      // — never clicked here).
+      // Presence and enablement only; never clicked here.
       const resetButton = page.locator(byTestId(TEST_IDS.recoveryResetDbButton))
       await expect(resetButton).toBeVisible()
       await expect(resetButton).toBeEnabled()
@@ -426,19 +295,12 @@ test("seeding BACKWARDS_MIGRATION drives the dedicated version-mismatch screen, 
     launched = await launchAgainstHarness(harness)
     const { page } = launched
 
-    // Half 1. `main/index.ts`'s parsing switch only ever resolves
-    // `type: "backwardsMigration"` from the branch gated on
-    // `event === "BACKWARDS_MIGRATION"`, where `event` is the exact token
-    // parsed off the raw `_STATUS_:` line's own first `|`-delimited part —
-    // so this equality check is already as strict as substring-matching the
-    // raw line would be, just observed through the parsed result rather
-    // than the text. (Unlike the fatal branch, this resolve path does not
-    // thread the raw log text into anything the renderer can name
-    // one-to-one against a captured substring beyond that.)
+    // `backwardsMigration` is resolved only from the exact
+    // `BACKWARDS_MIGRATION` token on the status line.
     const coreResult = await getCoreModuleResult(page)
     expect(coreResult.type, "getCoreModule().type").toBe("backwardsMigration")
 
-    // Half 2.
+    // The newer-database screen.
     const backwardsScreen = page.locator(
       byTestId(TEST_IDS.recoveryBackwardsMigrationScreen)
     )
@@ -447,9 +309,7 @@ test("seeding BACKWARDS_MIGRATION drives the dedicated version-mismatch screen, 
       VERSION_HEADLINE
     )
 
-    // Proves the shell picked the *right* screen, not just *a* screen: the
-    // fatal screen's container, Restart and Restore must be genuinely
-    // absent, since `backwardsMigrationError` never shows them.
+    // The fatal screen's container, Restart and Restore must be absent.
     await expect(
       page.locator(byTestId(TEST_IDS.recoveryFatalScreen))
     ).toHaveCount(0)
@@ -460,7 +320,7 @@ test("seeding BACKWARDS_MIGRATION drives the dedicated version-mismatch screen, 
       page.locator(byTestId(TEST_IDS.recoveryRestoreSnapshotButton))
     ).toHaveCount(0)
 
-    // Destructive action: presence and enablement only.
+    // Presence and enablement only.
     const resetButton = page.locator(byTestId(TEST_IDS.recoveryResetDbButton))
     await expect(resetButton).toBeVisible()
     await expect(resetButton).toBeEnabled()
@@ -495,11 +355,8 @@ test("seeding DB_DOWNGRADED is non-fatal: the core emits it and the app boots no
     launched = await launchAgainstHarness(harness)
     const { page } = launched
 
-    // Half 1: the core still reports the event — read off the `logs`
-    // `getCoreModule()` now carries on the *success* path too (see the
-    // module doc comment for why this state specifically needed it: nothing
-    // else threads a non-fatal status line anywhere observable once startup
-    // moves on to READY).
+    // The core still reports the event, in the `logs` `getCoreModule()`
+    // carries on success.
     const coreResult = await getCoreModuleResult(page)
     expect(coreResult.type, "getCoreModule().type").toBe("success")
     expect(
@@ -507,12 +364,8 @@ test("seeding DB_DOWNGRADED is non-fatal: the core emits it and the app boots no
       "the core's own reported startup log"
     ).toContain("_STATUS_:DB_DOWNGRADED")
 
-    // Half 2: ...but it is informational, not fatal — `main/index.ts` only
-    // logs it and lets startup continue to READY. No recovery screen of
-    // either shape ever mounts; the app reaches the ordinary login page
-    // instead (same anchor `init.spec.ts` uses for a virgin runtime path —
-    // this seed's schema is real but carries no account, so login is the
-    // correct landing page, not a bug in the assertion).
+    // It is informational: startup continues and, with no account in this
+    // seed, the app lands on the login page.
     await expect(page.locator("#auth-flow")).toBeVisible({ timeout: 60_000 })
     await expect(
       page.locator(byTestId(TEST_IDS.recoveryFatalScreen))
@@ -540,13 +393,9 @@ test("seeding DB_DOWNGRADED is non-fatal: the core emits it and the app boots no
 })
 
 /**
- * Every `_STATUS_:` event `db_bootstrap.rs`'s `DbStatus` funnel can emit for
- * a fatal or informational DB outcome — the full `SeedState` union
- * (`helpers/dbSeed.ts`) plus `READY`, which every seeded state above is
- * checked to NOT short-circuit into. Duplicated here as a literal list
- * rather than derived from `SeedState` itself: this test's whole point is a
- * negative control independent of the six seed functions, so it must not
- * share a definition with the thing it is cross-checking against.
+ * Every `_STATUS_:` event the core emits for a fatal or informational DB
+ * outcome, plus `READY`. Written out instead of derived from `SeedState`, so
+ * the negative control shares nothing with what it checks.
  */
 const ALL_SEEDABLE_STATUS_EVENTS = [
   "DB_CORRUPT",
@@ -558,28 +407,19 @@ const ALL_SEEDABLE_STATUS_EVENTS = [
 ] as const
 
 // eslint-disable-next-line no-empty-pattern
-test("a genuinely healthy, unseeded first launch reports success and none of the six recovery events — the negative control", async ({}, testInfo) => {
+test("a healthy, unseeded first launch reports success and none of the six recovery events", async ({}, testInfo) => {
   expect(isCoreModulePresent()).toBeTruthy()
 
   const harness = await startHarness()
   let launched: Launched | undefined
   let bodyDone = false
   try {
-    // Deliberately no `seedDatabase` call: `startHarness` mints a fresh,
-    // empty `runtimePath` (`mockIdp.ts`), so this launch hits the real
-    // fresh-install baseline path (`compat.rs`'s `install_baseline`) rather
-    // than any of the six seeded terminal states above.
+    // No seed: a fresh runtime path takes the fresh-install baseline path.
     launched = await launchAgainstHarness(harness)
     const { page } = launched
 
-    // What proves the six tests above actually discriminate a real failure
-    // state, rather than passing by construction: every one of those tests'
-    // own checks — `getCoreModule().type`, the six `_STATUS_:` events, both
-    // recovery screens — is run here too, against a database this test
-    // knows is healthy, and every one of them must come back negative. A
-    // version of this suite whose recovery assertions were unconditionally
-    // true (e.g. `expect(coreResult.type).not.toBe("success")` mistyped as
-    // always passing) would still fail this one.
+    // Every check the tests above make must come back negative against a
+    // healthy database, so none of them passes by construction.
     const coreResult = await getCoreModuleResult(page)
     expect(coreResult.type, "getCoreModule().type").toBe("success")
     const logText = coreModuleLogText(coreResult)
@@ -617,14 +457,9 @@ test("a genuinely healthy, unseeded first launch reports success and none of the
 })
 
 /**
- * Finds every currently-running process whose command line matches
- * `binaryPath` — `pgrep -f` on Linux/macOS, matching the full path (both
- * used by this suite's CI matrix). Windows has no command-line-matching
- * equivalent readily available, so `tasklist` filters by image name (the
- * basename) instead — coarser than `pgrep -f`, but the recovery-screen
- * binaries (`GDLauncher.exe`, `core_module.exe`) are only a coarse cleanup
- * inventory. Neither same-binary matching nor a new PID proves this harness
- * relaunched; the Restart oracle uses owned markers.
+ * Pids whose command line matches `binaryPath`: `pgrep -f` on Linux/macOS,
+ * `tasklist` by image name on Windows. Only a coarse cleanup list; it does
+ * not prove a relaunch, which the Restart test checks with markers.
  */
 function pidsForBinary(binaryPath: string): number[] {
   if (process.platform === "win32") {
@@ -634,8 +469,8 @@ function pidsForBinary(binaryPath: string): number[] {
         { encoding: "utf8" }
       )
       // CSV rows look like: "image.exe","1234","Console","1","12,345 K"
-      // `tasklist` prints a plain "INFO: No tasks..." line (no leading
-      // quote) instead of CSV when nothing matches — filtered out below.
+      // `tasklist` prints a plain "INFO: No tasks..." line, not CSV, when
+      // nothing matches.
       return output
         .split(/\r?\n/)
         .filter((line) => line.startsWith('"'))
@@ -654,48 +489,18 @@ function pidsForBinary(binaryPath: string): number[] {
       .map((s) => Number(s.trim()))
       .filter((n) => Number.isInteger(n) && n > 0)
   } catch {
-    // pgrep exits 1 with no output when nothing matches — not an error here.
+    // pgrep exits 1 with no output when nothing matches.
     return []
   }
 }
 
-/* `pidRuntimePathMatches` and `isPidAlive` live in `helpers/processes.js`,
-   shared with `stopHarness`'s game-JVM sweep. `pidsForBinary` above stays
-   local: it is the only one of the three with a Windows (`tasklist`) path,
-   which the shared module deliberately does not have. */
+/* `pidRuntimePathMatches` and `isPidAlive` live in `helpers/processes.js`.
+   `pidsForBinary` stays here because only it has a Windows path. */
 
 /**
- * `app.relaunch()` (used by every button that acts on the recovery screen)
- * spawns a brand new OS process this harness never launched through
- * `_electron.launch()` and has no Playwright handle to — Electron re-execs
- * the binary directly. Clicking a real button for real (deliberately done
- * only three times in this file — see the module doc comment) unavoidably leaves
- * that sibling running. This sweeps up anything matching the app or core
- * binary path that was not part of `before` (the pre-*launch* snapshot, not
- * the outgoing main identity `waitForRelaunchMain` uses — this function's
- * job is "nothing from this whole test is still running", a superset of "the
- * relaunch sibling specifically"), so a real test run does not leave an idle
- * GUI process behind on a developer's own machine.
- *
- * Polls until the found set stops growing for a full second, rather than
- * returning on the first match: Electron's own process tree spawns its
- * zygote/gpu/renderer/utility helpers staggered over time, so stopping at
- * the first sighting can capture only an early straggler and leave later
- * siblings — including the actual relaunched core, which is what this
- * function exists to catch — still running. `found` accumulates across
- * every poll rather than being recomputed from scratch each time, so a pid
- * that briefly appears and is gone by the next scan is still swept.
- *
- * Narrowed by `runtimePath` via `pidRuntimePathMatches` before anything is
- * killed: `before` alone only proves a pid is new *to this test*, not that
- * it belongs to this test's own harness rather than some other worker's app
- * — the runtime path is what actually distinguishes them. A pid whose
- * environment cannot be read (see `pidRuntimePathMatches`) is left alone
- * rather than killed on the assumption it's ours.
- *
- * Best-effort and Linux/macOS-only (`pgrep`/`ps`/`kill` are Unix tools with
- * no Windows equivalent wired up here): a miss here never fails the test.
- * Windows is covered by `stopRelaunchedMainOnWindows` instead.
+ * Kills the processes `app.relaunch()` started: app or core binaries not in
+ * `before` that run under this runtime path. Polls until no new pid appears
+ * for a second, since Electron starts its helpers over time. Not on Windows.
  */
 async function cleanupRelaunchSiblings(
   before: Set<number>,
@@ -704,10 +509,8 @@ async function cleanupRelaunchSiblings(
   if (process.platform === "win32") return
 
   const deadline = Date.now() + 10_000
-  // Once at least one match is found, keep polling until a full second has
-  // passed with no *new* pid appearing — long enough for a staggered helper
-  // process to show up, short enough not to burn the whole 10s budget once
-  // things have genuinely settled.
+  // After the first match, keep polling until a second passes with no new
+  // pid.
   const settleWindowMs = 1_000
   const targets = [getBinaryPath(), getCoreModulePath()]
   const found = new Set<number>()
@@ -727,13 +530,8 @@ async function cleanupRelaunchSiblings(
   }
 
   for (const pid of found) {
-    // Chromium's own zygote/gpu-process helpers churn on this environment
-    // (spawn, crash, retry) fast enough that `pidsForBinary` routinely
-    // catches one mid-flight that has already exited by the time this loop
-    // reaches it. Checking liveness first, rather than going straight to
-    // `pidRuntimePathMatches`, keeps this function's log free of "leaving
-    // pid running" noise for pids that were never actually a cleanup
-    // candidate in the first place.
+    // Chromium helpers come and go fast enough that some have exited by now;
+    // skip them so the log only names real candidates.
     if (!isPidAlive(pid)) continue
 
     if (!pidRuntimePathMatches(pid, runtimePath)) {
@@ -750,14 +548,13 @@ async function cleanupRelaunchSiblings(
         `cleanupRelaunchSiblings: killed leaked relaunch sibling pid ${pid}`
       )
     } catch {
-      // Already gone by the time we got here — fine.
+      // Already gone.
     }
   }
 
-  // A relaunch that finds a healthy (fresh) database starts a core that never
-  // exits on its own, and it can start just after the settle window above. It
-  // outlives the killed main (its parent-death keepalive is off), so sweep the
-  // core once more, still only by this harness's runtime path.
+  // A relaunch on a healthy database starts a core that never exits on its
+  // own and can start after the settle window. It outlives the killed main,
+  // so sweep the core once more, still only by this harness's runtime path.
   const coreDeadline = Date.now() + 3_000
   while (Date.now() < coreDeadline) {
     for (const pid of pidsForBinary(getCoreModulePath())) {
@@ -769,7 +566,7 @@ async function cleanupRelaunchSiblings(
           `cleanupRelaunchSiblings: killed relaunched core pid ${pid}`
         )
       } catch {
-        // Already gone — fine.
+        // Already gone.
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 250))
@@ -777,21 +574,9 @@ async function cleanupRelaunchSiblings(
 }
 
 /**
- * Windows: stops the main the click relaunched, with its core and Chromium
- * helpers. Playwright did not start it, so nothing else ends it.
- *
- * Run 41652440682 left them running:
- * - Each kept files open in the harness's runtime folder (its userData lives
- *   there), so `stopHarness` failed with EPERM.
- * - Once the one relaunched after the database reset was up (on the login
- *   screen, which loops a full-screen background video), the runner stayed
- *   busy for the rest of the job: app startup went from about 0.2 s to over
- *   1 s. The e2e build's startup identity probe then timed out in every
- *   later launch ("Cannot identify E2E main startup").
- *
- * Only a main the bootstrap marker attributes to this test's outgoing main
- * (`attempt.before`), and whose live identity still matches, is stopped
- * (`stopRelaunchedMain`). The process list logged first shows its CPU time.
+ * Windows: stops the relaunched main with its core and helpers, which would
+ * otherwise hold files in the runtime folder (EPERM in `stopHarness`). Only a
+ * main the bootstrap marker ties to this test's outgoing main is stopped.
  */
 async function stopRelaunchedMainOnWindows(
   attempt: RelaunchAttempt | undefined
@@ -818,7 +603,7 @@ async function stopRelaunchedMainOnWindows(
 }
 
 // eslint-disable-next-line no-empty-pattern
-test("clicking Restart genuinely restarts the app, not just a UI no-op", async ({}, testInfo) => {
+test("clicking Restart restarts the app", async ({}, testInfo) => {
   expect(isCoreModulePresent()).toBeTruthy()
 
   const beforePids = new Set([
@@ -840,10 +625,8 @@ test("clicking Restart genuinely restarts the app, not just a UI no-op", async (
     await expect(retryButton).toBeVisible({ timeout: 60_000 })
     await expect(retryButton).toBeEnabled()
 
-    // Register outgoing exit before the action; the owned main bootstrap
-    // marker must match this exact main process and harness. Its pid is read
-    // from inside it: on Windows `app.process()` is the shell Playwright
-    // starts Electron through, not Electron itself.
+    // Register the outgoing exit before clicking. The pid is read from inside
+    // the main: on Windows `app.process()` is the shell that starts Electron.
     const current = captureRelaunchAttempt(
       launched.app.process(),
       harness,
@@ -854,13 +637,9 @@ test("clicking Restart genuinely restarts the app, not just a UI no-op", async (
     try {
       await retryButton.click()
 
-      // `ipcMain.handle("relaunch", ...)` (`main/index.ts`) logs this exact
-      // line before calling `killCoreProcess()`, `app.relaunch()`, and
-      // `app.exit()`. Waiting for it proves the click's full round trip —
-      // renderer button, preload listener, ipcMain handler — reached the real
-      // handler. It does NOT by itself prove the relaunch happened: the log
-      // line is printed before any of those three calls, so a handler that
-      // logged it and then threw or returned early would satisfy this alone.
+      // The relaunch handler logs this before killing the core and calling
+      // `app.relaunch()` and `app.exit()`. It proves the click reached the
+      // handler, not that the relaunch happened.
       await waitForStdout(launched, "relaunching app...")
 
       await waitForRelaunchMain(current)
@@ -949,9 +728,7 @@ test('"Reset database" deletes the database file for real, on its own throwaway 
     ...pidsForBinary(getCoreModulePath())
   ])
 
-  // A fresh harness mints its own fresh temp `runtimePath`
-  // (`mockIdp.ts`'s `startHarness`) — nothing else in this file, or in any
-  // other spec, still needs this directory once this test is done with it.
+  // A fresh harness gets its own temp `runtimePath`.
   const harness = await startHarness()
   let launched: Launched | undefined
   let attempt: RelaunchAttempt | undefined
@@ -990,11 +767,9 @@ test('"Reset database" deletes the database file for real, on its own throwaway 
     await page.waitForTimeout(700)
     await confirmButton.click()
 
-    // `deleteDbAndRestart` (`main/index.ts`, via `utils/databaseReset.ts`)
-    // stops the core (already exited here after `_STATUS_:DB_CORRUPT`),
-    // copies every database file into a recovery folder, removes them, and
-    // only then asks for this dialog. So the dialog being asked for proves
-    // the click reached the real handler and the reset completed.
+    // The reset stops the core, copies every database file into a recovery
+    // folder, removes them and only then asks for this dialog, so the dialog
+    // proves the reset completed.
     await expect
       .poll(async () => (await resetDialogs(launched!.app)).length, {
         timeout: 30_000
@@ -1006,12 +781,10 @@ test('"Reset database" deletes the database file for real, on its own throwaway 
     const recoveryPath = /^Recovery files: (.+)$/m.exec(shown.detail)?.[1]
     expect(recoveryPath, "the dialog names the recovery folder").toBeTruthy()
 
-    // The real, on-disk proof: the corrupt file this test seeded is gone from
-    // the runtime path, and the folder the dialog names, inside that same
-    // runtime path, keeps it byte for byte. The dialog spells that path as
-    // its real location, which on macOS (`/var` links to `/private/var`) and
-    // on Windows (`RUNNER~1` expands to the full name) differs from the
-    // spelling this harness was handed, so both sides are resolved first.
+    // The seeded file is gone, and the folder the dialog names keeps it byte
+    // for byte. The dialog gives the real path, which differs from the
+    // harness's on macOS (`/var` -> `/private/var`) and Windows (`RUNNER~1`),
+    // so both are resolved first.
     expect(fs.existsSync(dbPath)).toBe(false)
     expect(fs.realpathSync.native(path.dirname(recoveryPath!))).toBe(
       fs.realpathSync.native(harness.runtimePath)
@@ -1021,8 +794,7 @@ test('"Reset database" deletes the database file for real, on its own throwaway 
       "the recovery folder keeps the database exactly as it was"
     ).toBe(true)
 
-    // Pressing Restart then genuinely relaunches, as the retry test proves
-    // for the Restart button.
+    // Pressing Restart relaunches, as in the Restart test.
     const current = captureRelaunchAttempt(
       launched.app.process(),
       harness,

@@ -7,7 +7,7 @@ export interface ResolvedArtifact {
   url: URL
   info: { url: string }
 }
-/** Choose actual matching metadata. Missing/ambiguous identity or artifact has no link. */
+/** The artifact matching this installation; none when missing or ambiguous. */
 export function selectUpdateArtifact(
   files: ResolvedArtifact[],
   installation: Installation
@@ -19,8 +19,8 @@ export function selectUpdateArtifact(
   const matches = files.filter((file) => {
     const name = decodeURIComponent(file.url.pathname).toLowerCase()
     if (!name.endsWith(`.${installation.format}`)) return false
-    // Builder's actual artifacts encode __OS__ARCH. A metadata channel can
-    // contain other architectures; never pick its arbitrary first entry.
+    // Artifact names encode __OS__ARCH; a channel may list other architectures,
+    // so never take the first entry.
     const identity = /__(win|mac|linux)__(x64|arm64|universal)\./.exec(name)
     if (!identity) return false
     return (

@@ -43,8 +43,7 @@ function AccountExpired(props: ModalProps) {
           <TextLink
             data-testid="account-expired-launch-anyway"
             onClick={() => {
-              // Asked after the memory question, and only once the sign-in
-              // could not be renewed: neither is gone through again.
+              // Asked after the memory question and a failed renewal: skip both.
               launchInstanceMutation.mutate({
                 id: props.data?.id,
                 skipMemoryCheck: true,

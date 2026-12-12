@@ -1,12 +1,9 @@
 use carbon_repos::dbtypes::from_millis;
 use rusqlite::Connection;
 
-// `test-assets/golden_pcr.db` is a frozen artifact: it was written by
-// prisma-client-rust (via quaint) while that dependency still existed, capturing
-// the exact on-disk encoding the app shipped with. It can no longer be
-// regenerated — that is the point. The test below reads it back through the
-// rusqlite repository layer to prove the two encodings agree, so it stays as a
-// permanent regression guard against the codec drifting away from real data.
+// `test-assets/golden_pcr.db` was written by prisma-client-rust (via quaint)
+// and cannot be regenerated. Reading it through the repository layer checks
+// the codec still matches the on-disk encoding the app shipped with.
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/test-assets/golden_pcr.db");
 const KNOWN_MS: i64 = 1_784_557_692_104;
 
@@ -25,7 +22,7 @@ fn golden_db_reads_back_exact_values_through_new_layer() {
     assert_eq!(typeof_, "integer", "PCR must have written INTEGER millis");
     assert_eq!(raw, KNOWN_MS);
 
-    // our codec decodes it to the same instant
+    // The codec decodes it to the same instant.
     let via_codec: carbon_repos::dbtypes::DbDateTime = conn
         .query_row(
             "SELECT tokenExpires FROM Account WHERE uuid = 'golden-uuid'",

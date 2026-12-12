@@ -79,8 +79,8 @@ impl From<ModLoaderType> for ApiModLoaderType {
     }
 }
 
-/// Exact provider artifact and instance target selected by the Auto action.
-/// Verification is read-only; possession of this value never authorizes enabling.
+/// The provider file and instance target that the Auto action picked.
+/// Verifying only reads; this value alone never enables the loader.
 #[derive(Type, Debug, Clone, Serialize, Deserialize)]
 pub struct ShaderLoaderVerification {
     pub instance_id: i32,
@@ -90,7 +90,7 @@ pub struct ShaderLoaderVerification {
     pub sha1: String,
     /// rspc refuses to export `u64`; exported as `number` like the other
     /// file sizes (see `FEUntrackedFile::size`). Loader jars stay far below
-    /// 2^53 bytes, so the JSON number round-trips exactly.
+    /// 2^53 bytes, so the JSON number round-trips without loss.
     #[specta(type = f64)]
     pub size: u64,
 }
@@ -138,8 +138,8 @@ fn target_modloaders(version: &crate::domain::instance::info::StandardVersion) -
 }
 
 impl ManagerRef<'_, InstanceManager> {
-    /// Auto is the only entry point that grants enabling authority. Resolve an
-    /// exact compatible provider version; ordinary generic installs keep disabled intent.
+    /// Only Auto installs the loader enabled. Picks a compatible provider version;
+    /// other installs leave it disabled.
     pub async fn ensure_shader_loader(
         self,
         instance_id: InstanceId,
@@ -434,9 +434,8 @@ impl ManagerRef<'_, InstanceManager> {
                 Ok(found) => found,
                 Err(error) => {
                     // A linked jar, or an enabled and a disabled copy of one
-                    // name: this only reads, and the scanner read the copy,
-                    // so trust its row, as 2.0.40 did and dependency
-                    // planning does.
+                    // name: this only reads and the scanner read the copy,
+                    // so trust its row, as dependency planning does.
                     tracing::debug!(
                         filename = %entry.filename,
                         "Shader loader copy cannot be inspected, using its recorded state: {error:#}"
@@ -578,7 +577,7 @@ mod test {
         ));
         // An enabled and a disabled copy of one name, or a jar linked from
         // elsewhere, cannot be inspected as one file. This only reads, so the
-        // row is trusted, as 2.0.40 did, rather than failing the preflight.
+        // row is trusted rather than failing the preflight.
         let present = || async {
             matches!(
                 app.instance_manager()

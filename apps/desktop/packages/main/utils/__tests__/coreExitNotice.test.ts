@@ -42,7 +42,7 @@ it("says nothing when the stop is expected as the core exits", () => {
   const f = notice(true)
   f.value.exited(true, crash)
   expect(f.waits).toEqual([])
-  // Not even once what stopped it is over: that has its own way out.
+  // Not even after the expected stop ends: that case has its own notice.
   f.state.expected = false
   expect(f.sent).toEqual([])
   expect(f.value.current).toBeNull()

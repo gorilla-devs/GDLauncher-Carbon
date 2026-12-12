@@ -97,7 +97,7 @@ it("shows one notice per run, from running to how it ended", async () => {
 })
 
 it("keeps a failed hook's notice, with the last thing the script printed", async () => {
-  // A hook quicker than the app: the first it hears of it is the failure.
+  // A hook faster than the app: the failure is the first thing it sees.
   setData([
     run(
       9,

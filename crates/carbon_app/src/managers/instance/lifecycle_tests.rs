@@ -1,5 +1,5 @@
-//! Deterministic ownership/configuration regressions. Hooks only suspend real
-//! operations; all publication uses the production filesystem and database.
+//! Instance lifecycle tests. Hooks only pause real operations; every write
+//! goes through the real filesystem and database.
 use super::*;
 use std::sync::Mutex as StdMutex;
 use tokio::sync::Notify;
@@ -153,8 +153,8 @@ async fn lifecycle_delete_excludes_rename_and_preserves_replacement() -> anyhow:
     edit.name = Some("renamed".into());
     let rename = manager.update_instance(edit);
     tokio::pin!(rename);
-    // A pending rename is queued behind deletion; an immediate rejection is
-    // also safe. Success here would release the selected path for reuse.
+    // A rename waits behind the deletion or is refused at once; succeeding
+    // here would free the path for reuse.
     let early = tokio::time::timeout(Duration::from_millis(150), &mut rename).await;
     assert!(
         !matches!(early, Ok(Ok(_))),
@@ -432,7 +432,7 @@ async fn lifecycle_duplicate_aborts_before_publishing_unremovable_marker() -> an
 async fn lifecycle_cached_scan_cannot_overwrite_bank() -> anyhow::Result<()> {
     let app = crate::setup_managers_for_test().await;
     let (id, root) = fixture(&app, "scan-bank").await?;
-    // Force canonicalization so this scan is both a disk and a map writer.
+    // Force canonicalization so this scan writes both to disk and to the map.
     let json = tokio::fs::read_to_string(root.join("instance.json")).await?;
     tokio::fs::write(root.join("instance.json"), format!("{json}\n")).await?;
     let manager = app.instance_manager();
@@ -605,7 +605,7 @@ async fn lifecycle_controls_in_use_and_failed_delete_keep_identity() -> anyhow::
     assert!(instance_repo::get_instance(&app.db, id.0).await?.is_some());
     assert!(manager.instance_op_locks.is_empty());
     tokio::fs::rename(&saved, &root).await?;
-    // Mirrors the existing caller's failure recovery before a retry.
+    // What the caller does after a failure, before a retry.
     manager
         .instances
         .write()
@@ -925,9 +925,8 @@ async fn scan_waits_for_creation_registration() -> anyhow::Result<()> {
 async fn concurrent_owner_and_cancelled_waiter_retire_gate() {
     let manager = InstanceManager::new();
     let id = InstanceId(321);
-    // Both destructors must finish their retirement decision before either
-    // wrapper's fields are automatically destroyed. This forces the reviewed
-    // last-departure interleaving without relying on thread scheduling luck.
+    // Both destructors decide before either wrapper's fields drop, forcing
+    // this interleaving without relying on thread scheduling.
     manager
         .test_hooks
         .drop_barriers
@@ -988,7 +987,7 @@ async fn create_and_duplicate_preserve_db_only_path_reservations() -> anyhow::Re
 }
 
 #[tokio::test]
-async fn genuinely_uncached_root_registers_once() -> anyhow::Result<()> {
+async fn uncached_root_scanned_twice_at_once_registers_once() -> anyhow::Result<()> {
     let app = crate::setup_managers_for_test().await;
     let (_, source) = fixture(&app, "seed").await?;
     let mut config = disk_config(&source).await?;
@@ -1068,11 +1067,8 @@ async fn runtime_server_entry_points_obey_same_freeze() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A legacy marker whose PID a process other than Java holds now names a
-/// reused PID, as the instance scan and 2.0.40 both concluded: it is not a
-/// relocation owner in this session or, through a kept copy, after a
-/// restart. It used to refuse every move for as long as that unrelated
-/// process ran.
+/// A legacy marker whose PID a process other than Java holds names a reused
+/// PID: it does not block a move, in this session or after a restart.
 #[tokio::test]
 async fn runtime_reconciliation_retires_a_legacy_marker_on_a_reused_pid_across_restart()
 -> anyhow::Result<()> {
@@ -1126,11 +1122,8 @@ async fn runtime_reconciliation_preserves_corrupt_pid_evidence() -> anyhow::Resu
     Ok(())
 }
 
-/// A marker left empty by a power loss in one instance used to fail the whole
-/// ownership check: games still running in other instances showed as stopped
-/// and every quit and update install was refused for the session. Now that
-/// marker is kept and named for a move only, the running game is adopted,
-/// and quitting goes through and leaves the game running.
+/// A marker left empty by a power loss is kept and blocks only a move; a game
+/// running in another instance is adopted, and quitting leaves it running.
 #[cfg(unix)]
 #[tokio::test]
 async fn corrupt_marker_keeps_adoption_and_quit_working() -> anyhow::Result<()> {
@@ -1197,10 +1190,9 @@ async fn corrupt_marker_keeps_adoption_and_quit_working() -> anyhow::Result<()> 
     Ok(())
 }
 
-/// Closing GDLauncher while a large library is still being scanned at
-/// startup: the scan finishes the folder it is on and stops there, so the
-/// quit commits in moments instead of waiting out the operation budget and
-/// ending unresolved. Only a move stays refused, until the next start.
+/// Quitting while a large library is still being scanned at startup: the scan
+/// stops after its current folder and the quit commits. Only a move stays
+/// refused, until the next start.
 #[tokio::test]
 async fn a_quit_during_the_startup_scan_stops_it_at_the_next_folder() -> anyhow::Result<()> {
     use crate::managers::runtime_lifecycle::{RuntimeBlockerKind, ShutdownPhase, ShutdownPurpose};
@@ -1269,7 +1261,7 @@ async fn a_quit_during_the_startup_scan_stops_it_at_the_next_folder() -> anyhow:
 
 fn legacy_setup_archive(root: &Path, files: &[(&str, &[u8])]) -> anyhow::Result<()> {
     use std::io::Write;
-    // Explicit older producer fixture: no current authoritative session.
+    // A setup from an older build: no session record.
     let _ = std::fs::remove_file(root.join(".setup/setup-session.json"));
     let mut zip = zip::ZipWriter::new(std::fs::File::create(root.join(".setup/modrinth"))?);
     zip.start_file(
@@ -1653,11 +1645,9 @@ async fn an_update_that_renames_mods_keeps_what_the_player_did_with_them() -> an
     Ok(())
 }
 
-/// A long instance folder name ('Vault Hunters 3rd Edition' under a short
-/// Windows user name is already 89 characters) puts the representation
-/// record, its recovery manifest and deep pack files past 260 characters.
-/// Windows refuses those through plain Win32 paths, which left the setup
-/// stuck in Applying; a full owned update must reach Applied and commit.
+/// A long instance folder name puts records and deep pack files past 260
+/// characters, which plain Win32 paths refuse; the update still reaches
+/// Applied and commits.
 #[tokio::test]
 async fn long_instance_root_owned_update_with_disabled_replace_commits() -> anyhow::Result<()> {
     use super::modpack::{
@@ -2413,9 +2403,9 @@ async fn reconstruction_preserves_prior_target_and_list() -> anyhow::Result<()> 
     Ok(())
 }
 
-// Round 1 fixtures exercise the real archive decoder, skip selection, record
-// publication and re-entry. Local original bytes only satisfy an already
-// selected Downloadable; the normal integrity check still runs offline.
+// These fixtures use the real archive decoder, skip selection, record writes
+// and re-entry. Local bytes only stand in for a selected Downloadable; the
+// integrity check still runs.
 fn downloadable_setup_archive(root: &Path, downloadable: bool) -> anyhow::Result<()> {
     use sha2::Digest;
     use std::io::Write;
@@ -2703,9 +2693,8 @@ async fn reenable_after_download(published: bool, mode: &str, cf: bool) -> anyho
     .path();
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&tokio::fs::read(recovery.join("entry.json")).await?)?;
-    // Nothing was staged for the twin, so this build renamed it in place.
-    // The records below are the earlier builds' that published a copy and
-    // kept the twin in recovery.
+    // Nothing was staged for the twin, so it was renamed in place. The
+    // records below are those of older builds, which kept the twin in recovery.
     assert!(!recovery.join("payload").exists());
     tokio::fs::copy(root.join("instance/mods/a.jar"), recovery.join("payload")).await?;
     if !copied && mode != "foreign" {
@@ -2745,9 +2734,8 @@ async fn reenable_after_download(published: bool, mode: &str, cf: bool) -> anyho
             .get_root();
         record_path = root.join(record_path.strip_prefix(&original_root)?);
         recovery = root.join(recovery.strip_prefix(&original_root)?);
-        // Duplicate leaves the recovery copies with the original. A copy
-        // made outside the app (or by an earlier build) carries them, which
-        // is what this covers.
+        // Duplicate leaves the recovery copies with the original; a copy made
+        // outside the app carries them, which this covers.
         assert!(!root.join(".repair-recovery").exists());
         copy_tree(
             &original_root.join(".repair-recovery"),
@@ -3047,9 +3035,8 @@ async fn publication_requires_original_owner_and_sources() -> anyhow::Result<()>
     Ok(())
 }
 
-/// A kitchen-sink sized pack (3,000 override files) prepares and applies
-/// with a session load count that does not grow with the pack. Loading the
-/// session once per file made "Applying staged patches" quadratic.
+/// A pack with 3,000 override files prepares and applies with a session load
+/// count that does not grow with the pack.
 #[tokio::test]
 async fn large_pack_applies_with_a_bounded_number_of_session_loads() -> anyhow::Result<()> {
     use super::modpack::{packinfo, session::load_count};
@@ -3173,10 +3160,9 @@ async fn prepared_pack(
     Ok((id, root, shortpath, files, subtasks, options, owner))
 }
 
-/// An apply stopped halfway leaves its published files as second names of
-/// the staged originals, so a config edited in place before the retry is
-/// edited in staging too. The retry must not refuse that as a changed
-/// original, and it keeps the edit.
+/// An apply stopped halfway leaves its files as hard links of the staged
+/// originals, so a config edited in place is edited in staging too. The retry
+/// accepts that and keeps the edit.
 #[tokio::test]
 async fn resumed_apply_keeps_an_in_place_edit_of_a_published_file() -> anyhow::Result<()> {
     use run::modpack::staging_test::fail_io;
@@ -3244,11 +3230,9 @@ async fn resumed_apply_keeps_an_in_place_edit_of_a_published_file() -> anyhow::R
     Ok(())
 }
 
-/// An in-place edit of a published file also edits its staged original, and
-/// deleting or replacing the file afterwards leaves that original no longer
-/// matching the pack. The retry must not refuse it forever (an Applying setup
-/// cannot be cancelled): it finishes, keeps what the user did, and says how
-/// to get the pack's version back.
+/// An in-place edit also edits the staged original, and deleting or replacing
+/// the file afterwards leaves it not matching the pack. The retry finishes,
+/// keeps what the user did, and says how to get the pack's version back.
 #[tokio::test]
 async fn resumed_apply_finishes_after_a_published_file_is_edited_then_removed() -> anyhow::Result<()>
 {
@@ -3330,10 +3314,8 @@ async fn resumed_apply_finishes_after_a_published_file_is_edited_then_removed() 
 }
 
 /// On a volume without hard links (FAT32, exFAT, some network shares) the
-/// apply moves each staged file into place, as 2.0.40 did, so one stopped
-/// halfway leaves those files gone from staging. The retry finishes instead
-/// of refusing them as missing downloads: it judges their live files as they
-/// are, keeping an edit made in place, and moves the rest.
+/// apply moves each staged file, so one stopped halfway leaves them gone from
+/// staging. The retry keeps the live files as they are and moves the rest.
 #[tokio::test]
 async fn resumed_apply_finishes_after_its_first_attempt_moved_files() -> anyhow::Result<()> {
     use run::modpack::staging_test::{attempts_under, fail_io, without_hard_links};
@@ -3406,7 +3388,7 @@ async fn resumed_apply_finishes_after_its_first_attempt_moved_files() -> anyhow:
 }
 
 /// Files the first attempt linked before it failed get their folders synced
-/// by the retry, before Applied, although the retry publishes nothing there.
+/// by the retry, before Applied, though the retry adds nothing there.
 #[cfg(not(windows))]
 #[tokio::test]
 async fn resumed_apply_syncs_the_folders_its_first_attempt_linked() -> anyhow::Result<()> {
@@ -3466,9 +3448,8 @@ async fn resumed_apply_syncs_the_folders_its_first_attempt_linked() -> anyhow::R
     Ok(())
 }
 
-/// The staged pack is read in full once per apply, right before anything is
-/// published. Binding the target and publishing the preparation records do
-/// not re-hash what the preparation scan hashed moments earlier.
+/// The staged pack is read in full once per apply, right before any file is
+/// placed; writing the records does not hash it again.
 #[tokio::test]
 async fn staged_sources_are_hashed_once_per_apply() -> anyhow::Result<()> {
     use super::modpack::origin_check::hash_count;
@@ -3507,10 +3488,9 @@ async fn staged_sources_are_hashed_once_per_apply() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A fresh install links its files without flushing each one. Every folder
-/// it published into (and those it created above them) is synced once, and
-/// while the setup is still Applying: committing deletes the staged names
-/// right after Applied is saved.
+/// A fresh install links its files without flushing each one. Every folder it
+/// wrote into (and those it created above them) is synced once, while the
+/// setup is still Applying.
 #[cfg(not(windows))]
 #[tokio::test]
 async fn fresh_install_syncs_each_published_folder_once_before_applied() -> anyhow::Result<()> {
@@ -3615,10 +3595,9 @@ fn synthetic_pack(version: &str) -> info::Modpack {
         version_id: version.into(),
     })
 }
-/// A linked pack at version A with no setup and no `packinfo.json`, like a
-/// 2.0.40 import. A version change first records what A installed; the
-/// returned guard supplies that inventory, so no provider is asked for the
-/// synthetic version.
+/// A linked pack at version A with no setup and no `packinfo.json`, as a
+/// 2.0.40 import leaves it. The returned guard supplies A's file list, so no
+/// provider is asked.
 async fn change_fixture(
     app: &crate::App,
     name: &str,
@@ -3755,7 +3734,7 @@ async fn request_drop_keeps_real_producer_owned() -> anyhow::Result<()> {
     )
     .await?;
     drop(gate);
-    // A controlled owned failure after handoff avoids provider/game work.
+    // A failure right after the handoff avoids provider and game work.
     tokio::fs::write(
         root.join(".setup/setup-session.json"),
         b"controlled invalid session",
@@ -3864,9 +3843,9 @@ async fn normal_producer_returns_and_hands_off() -> anyhow::Result<()> {
     change_settled(&app, id).await
 }
 
-/// A linked pack whose installed version the platform no longer serves
-/// still changes version (2.0.40 did): nothing is recorded, so the change
-/// keeps every file in place, and its task says why once it succeeds.
+/// A linked pack whose installed version the platform no longer serves still
+/// changes version: nothing is recorded, so every file stays, and the task
+/// says why.
 #[tokio::test]
 async fn removed_installed_version_changes_without_a_record() -> anyhow::Result<()> {
     use super::modpack::{inventory_fixture, session::Session};
@@ -3909,11 +3888,9 @@ async fn removed_installed_version_changes_without_a_record() -> anyhow::Result<
     change_settled(&app, id).await
 }
 
-/// The whole fallback through the real worker, up to the game install: a
-/// first attempt fails after the request, and pressing Play finishes the
-/// setup under another task, which still says why old files were kept. The
-/// change plans without a record, so every old file survives and the new
-/// version's record takes over.
+/// The same through the real worker: a first attempt fails after the request,
+/// and Play finishes the setup under another task, which still says why old
+/// files were kept.
 #[tokio::test]
 async fn removed_installed_version_applies_and_warns_when_resumed() -> anyhow::Result<()> {
     use super::modpack::{inventory_fixture, session::Session};
@@ -3984,9 +3961,8 @@ async fn removed_installed_version_applies_and_warns_when_resumed() -> anyhow::R
     Ok(())
 }
 
-/// Asking for the installed version when the platform no longer serves it
-/// could only fail, and would leave a setup in the way of Play: it is refused
-/// before anything changes, and picking another version still works.
+/// Asking for the installed version when the platform no longer serves it is
+/// refused before anything changes; picking another version still works.
 #[tokio::test]
 async fn removed_installed_version_cannot_be_requested_again() -> anyhow::Result<()> {
     use super::modpack::inventory_fixture;
@@ -4016,9 +3992,8 @@ async fn removed_installed_version_cannot_be_requested_again() -> anyhow::Result
     Ok(())
 }
 
-/// A cancel that lands once the check has done its last look still stops the
-/// change: Cancel never ends in a running update. The record stays for the
-/// next attempt to read.
+/// A cancel that lands after the check's last look still stops the change.
+/// The record stays for the next attempt.
 #[tokio::test]
 async fn cancel_after_the_last_check_still_stops_the_change() -> anyhow::Result<()> {
     let app = crate::setup_managers_for_test().await;
@@ -4046,8 +4021,8 @@ async fn cancel_after_the_last_check_still_stops_the_change() -> anyhow::Result<
     Ok(())
 }
 
-/// A request can wait for the gate behind one whose modal was closed. Cancel
-/// stops both, so no update starts behind the player's back.
+/// A request can wait for the instance lock behind one whose modal was closed.
+/// Cancel stops both.
 #[tokio::test]
 async fn cancel_stops_every_overlapping_change() -> anyhow::Result<()> {
     use super::modpack::inventory_fixture;
@@ -4100,7 +4075,7 @@ async fn cancelled_check_leaves_the_instance_as_it_was() -> anyhow::Result<()> {
     // Nothing to stop yet.
     app.instance_manager().cancel_version_change_check(id);
 
-    // A request still waiting for the instance's gate stops too.
+    // A request still waiting for the instance lock stops too.
     let gate = app.instance_manager().lock_instance(id).await;
     let queued = {
         let app = app.clone();
@@ -4227,10 +4202,9 @@ async fn producer_io_error(drop_request: bool) -> anyhow::Result<()> {
             .state,
         run::LaunchState::Queued(_)
     ));
-    // Real returned publication I/O failure: something already holds the
-    // record's name, so its no-replace publication fails on every OS. Nothing
-    // is moved while the writer holds its temporary file open (Windows
-    // refuses to rename a folder with an open file inside).
+    // A real write failure: something already holds the record's name, so
+    // the no-replace move fails on every OS. Nothing is moved while the writer
+    // holds its temporary file open (Windows refuses that).
     let next = replacement_setup(&root)?;
     assert!(next.join("change-pack-version.json").is_file());
     tokio::fs::create_dir(next.join(session::RECORD)).await?;
@@ -4251,9 +4225,8 @@ async fn producer_io_error(drop_request: bool) -> anyhow::Result<()> {
         );
     }
     change_settled(&app, id).await?;
-    // The failure published no setup and removed the replacement it was
-    // writing, request included: its record, written last, never completed
-    // it. The baseline packinfo.json from the inventory step remains.
+    // The failure left no setup and removed the replacement it was writing.
+    // The baseline packinfo.json from the inventory step remains.
     assert!(!root.join(".setup").exists());
     assert!(!next.exists());
     assert!(std::fs::read_dir(&root)?.all(|entry| {
@@ -4335,8 +4308,8 @@ fn legacy_pack(version: &str) -> info::Modpack {
     })
 }
 
-/// An instance whose `.setup` is exactly what 2.0.40 leaves after an
-/// unfinished create or version/loader change: empty, no session record.
+/// An instance with the `.setup` 2.0.40 leaves after an unfinished create or
+/// version/loader change: empty, no session record.
 async fn legacy_empty_fixture(
     app: &crate::App,
     name: &str,
@@ -4441,10 +4414,9 @@ fn legacy_downloaded_archive(root: &Path, files: &[(&str, &[u8])]) -> anyhow::Re
     Ok(())
 }
 
-/// What Play hands its worker: the owned record, after adopting an untouched
-/// 2.0.40 setup with the same Session::adopt_legacy that prepare_game runs
-/// under the instance gate. A copied record stays unowned until
-/// process_modpack qualifies it.
+/// What Play hands its worker: the record after Session::adopt_legacy adopts
+/// an untouched 2.0.40 setup, as prepare_game does. A copied record is not
+/// adopted until process_modpack accepts it.
 async fn legacy_play_owner(
     app: &crate::App,
     id: InstanceId,
@@ -4494,8 +4466,8 @@ async fn legacy_prepare(
     Ok(owner)
 }
 
-/// Runs preparation until it reaches the pack request, then stops it there:
-/// proof that qualification let it through, without touching the network.
+/// Runs preparation until it reaches the pack request, then stops it there,
+/// without touching the network.
 async fn legacy_reaches_pack_request(app: &crate::App, id: InstanceId) -> anyhow::Result<()> {
     let pause = app
         .instance_manager()
@@ -4579,8 +4551,7 @@ async fn legacy_empty_setup_installs_as_version_only_with_addons_allowed() -> an
         .await?;
         tokio::fs::write(root.join("instance/keep.txt"), b"keep").await?;
         let before = tokio::fs::read(root.join("instance.json")).await?;
-        // Addon edits before Play are accepted, as in 2.0.40, and the check
-        // does not write.
+        // Addon edits before Play are accepted, and the check does not write.
         app.instance_manager().ensure_modpack_not_locked(id).await?;
         assert!(!root.join(".setup/setup-session.json").exists());
 
@@ -4663,7 +4634,7 @@ async fn legacy_play_adopts_under_the_instance_gate() -> anyhow::Result<()> {
     let app = crate::setup_managers_for_test().await;
     let (empty, empty_root) = legacy_empty_fixture(&app, "legacy-play-empty", true).await?;
     let (pack, pack_root) = legacy_pack_fixture(&app, "legacy-play-pack", true, None).await?;
-    // Keep both preparations queued: only qualification is under test.
+    // Keep both preparations queued: only the setup check is under test.
     let manager = app.instance_manager();
     let _permit = manager
         .persistence_manager
@@ -4846,7 +4817,7 @@ async fn legacy_pending_repair_keeps_its_options_and_preserves_legacy_cleanup() 
         tokio::fs::read(root.join("instance/mods/pack.jar")).await?,
         b"repaired A"
     );
-    // Legacy path-only cleanup has no content proof: kept, not executed.
+    // A legacy cleanup that names only paths is kept, not run.
     assert_eq!(
         tokio::fs::read(root.join("instance/mods/user.jar")).await?,
         b"user"
@@ -5178,10 +5149,9 @@ async fn legacy_partial_apply_still_refuses_play_and_names_repair() -> anyhow::R
     Ok(())
 }
 
-/// 2.0.40 writes `.setup/modpack-complete` for a version-only prepare once
-/// its (empty) pack step is done, before the Java, Minecraft and loader
-/// steps, and importers create it as a directory. Either way only the game
-/// version install remains.
+/// 2.0.40 writes `.setup/modpack-complete` for a version-only prepare after
+/// its empty pack step, and importers create it as a directory. Either way
+/// only the game version install remains.
 async fn legacy_complete_fixture(
     app: &crate::App,
     name: &str,
@@ -5289,10 +5259,9 @@ async fn legacy_never_launched_imports_allow_addon_edits_unless_a_pack_waits() -
     let (id, root) = legacy_complete_fixture(&app, "legacy-import", true).await?;
     app.instance_manager().ensure_modpack_not_locked(id).await?;
     assert!(!root.join(".setup/setup-session.json").exists());
-    // An import that keeps its platform link writes the link as a pack
-    // request beside the marker. 2.0.40 skipped the pack step beside it, and
-    // so does Play: addon edits stay allowed for an unlocked pack, before
-    // Play and after a Play that failed again at the game install.
+    // An import that keeps its platform link writes it as a pack request
+    // beside the marker. Play skips the pack step, and addon edits stay
+    // allowed for an unlocked pack, before and after a failed Play.
     let (shortpath, mut config) = app.instance_manager().current_config(id).await?;
     config.modpack = Some(info::ModpackInfo {
         modpack: legacy_pack("A"),
@@ -5451,12 +5420,10 @@ async fn legacy_complete_setup_settles_through_the_preparation_worker() -> anyho
     legacy_play_settles_through_the_worker(true).await
 }
 
-// A failed or cancelled version-only install (a new instance's first install,
-// a version or loader change in Edit, or an imported instance's first Play)
-// keeps its setup until that exact version installs. The setup never holds
-// pack content, so choosing another version replaces it, as in 2.0.40, and
-// addon edits stay allowed beside it. Pack setups and anything that cannot
-// be verified still wait, and say how to finish them.
+// A failed or cancelled version-only install keeps its setup until that
+// version installs. It holds no pack content, so choosing another version
+// replaces it and addon edits stay allowed. Pack setups and anything that
+// cannot be verified still wait, and say how to finish them.
 
 fn versiononly_loader(type_: info::ModLoaderType, version: &str) -> info::ModLoader {
     info::ModLoader {
@@ -5509,7 +5476,7 @@ async fn versiononly_installed(
     Ok((id, root))
 }
 
-/// Holds the one-slot install queue, so an admitted preparation waits there.
+/// Holds the one-slot install queue, so a started preparation waits there.
 async fn versiononly_hold_queue(
     app: &crate::App,
 ) -> anyhow::Result<tokio::sync::SemaphorePermit<'_>> {
@@ -5532,11 +5499,9 @@ fn versiononly_edit(
     edit
 }
 
-/// Fails the preparation waiting in the install queue the way a dropped
-/// connection or a refused download fails it, then takes the injected cause
-/// away again. With `after_staging`, preparation first gets past staging, as
-/// it does before a Java, Minecraft or loader install fails. What is left is
-/// exactly the setup such a failure leaves.
+/// Fails the preparation waiting in the install queue as a dropped connection
+/// would, then removes the injected cause. With `after_staging`, preparation
+/// first gets past staging, as before a Java, Minecraft or loader failure.
 async fn versiononly_fail(
     app: &crate::App,
     id: InstanceId,
@@ -5572,12 +5537,10 @@ async fn versiononly_fail(
     Ok(failed)
 }
 
-/// Changes the version or loader of `id` while `old` is pending, and checks
+/// Changes the version or loader of `id` while `old` is pending and checks
 /// the change replaces it: the old setup is kept as
-/// `.setup-cancelled-<operation>-*`, a fresh Settings setup is admitted under
-/// the same gate (so the next prepare is a first install again), and that
-/// prepare gets past staging to the phase `.setup` is removed from once the
-/// game version installs.
+/// `.setup-cancelled-<operation>-*`, a fresh setup takes its place, and the
+/// next prepare gets past staging.
 async fn versiononly_supersede(
     app: &crate::App,
     id: InstanceId,
@@ -5905,8 +5868,8 @@ async fn versiononly_adopted_2040_leftover_that_failed_again_is_replaced() -> an
 }
 
 /// After a replace, `.setup` is a fresh directory, so the next prepare takes
-/// the first-install path: loader processors run even when their shared
-/// outputs already exist (process_minecraft reads `is_setup` the same way).
+/// the first-install path: loader processors run even when their outputs
+/// already exist.
 #[tokio::test]
 async fn versiononly_prepare_after_a_replace_is_a_first_install() -> anyhow::Result<()> {
     use super::modpack::session::Session;
@@ -6067,7 +6030,7 @@ async fn versiononly_version_change_still_waits_for_pack_and_unverifiable_setups
         );
     }
 
-    // A version-only setup beside pack evidence is not replaced.
+    // A version-only setup beside pack leftovers is not replaced.
     for evidence in ["apply-started", "staging-packinfo.json", "modrinth"] {
         let (id, root) =
             versiononly_installed(&app, &format!("versiononly-evidence-{evidence}"), None).await?;
@@ -6085,7 +6048,7 @@ async fn versiononly_version_change_still_waits_for_pack_and_unverifiable_setups
         assert!(message.contains("Press Play"), "{evidence}: {message}");
     }
 
-    // A pack whose installed record is no longer the target it promoted.
+    // A pack whose installed record is no longer the target it installed.
     let (id, root) = versiononly_installed(&app, "versiononly-pack-record-changed", None).await?;
     let (_, config) = app.instance_manager().current_config(id).await?;
     let mut changed = record(
@@ -6200,9 +6163,8 @@ async fn versiononly_root(app: &crate::App, id: InstanceId) -> anyhow::Result<Pa
 }
 
 /// A failed version-only install that a duplicate copied is continued as the
-/// copy's own, as Play would continue it, so another version replaces it
-/// directly: the copy does not have to repeat the install that failed on the
-/// original first. The original keeps its own setup.
+/// copy's own, so another version replaces it directly. The original keeps
+/// its own setup.
 #[tokio::test]
 async fn versiononly_copied_failed_install_is_continued_and_replaced() -> anyhow::Result<()> {
     use super::modpack::session::{Kind, Phase, Producer, Session};
@@ -6305,13 +6267,9 @@ async fn versiononly_unbound_failed_install_is_continued_and_replaced() -> anyho
     Ok(())
 }
 
-/// A new instance's folder copied outside the launcher is registered by the
-/// next scan under a new id, and its unfinished first install still names the
-/// id it was created under, as after a database reset. Play, addon edits and
-/// the Repair dialog continue it as the new id's own, as they do for a
-/// duplicate's. Play used to refuse it with "foreign pending setup has no copy
-/// provenance; original inputs retained", and edits told the user to finish
-/// it on the original instance.
+/// A new instance's folder copied outside the launcher gets a new id at the
+/// next scan while its unfinished first install names the old one. Play,
+/// addon edits and the Repair dialog continue it as the new id's own.
 #[tokio::test]
 async fn versiononly_setup_of_a_folder_copied_outside_is_played_as_its_own() -> anyhow::Result<()> {
     use super::modpack::session::{Kind, Phase, Producer, Session};
@@ -6370,8 +6328,7 @@ async fn versiononly_setup_of_a_folder_copied_outside_is_played_as_its_own() -> 
 
 /// A database reset gives an instance's folder a new id. An unfinished
 /// version-only install that names the old one becomes the new id's own, and
-/// another version replaces it. The change used to be refused with "This
-/// instance was copied ... Finish the setup on the original instance".
+/// another version replaces it.
 #[tokio::test]
 async fn versiononly_renumbered_failed_install_is_continued_and_replaced() -> anyhow::Result<()> {
     use super::modpack::session::{Kind, Phase, Producer, RECORD, Session};
@@ -6416,12 +6373,9 @@ async fn versiononly_renumbered_failed_install_is_continued_and_replaced() -> an
 }
 
 /// A record from an earlier registration of the folder that Play can't
-/// continue (apply evidence beside it, and no archive to rebuild it from) is
-/// refused by Play, Edit and addon changes alike, naming the way out the
-/// instance has and without claiming it was copied. Nothing is written. Play
-/// used to fail with "foreign pending setup has no copy provenance; original
-/// inputs retained", and Edit and addon changes pointed at an original
-/// instance that a database reset leaves none of.
+/// continue (apply leftovers beside it, no archive to rebuild it from) is
+/// refused by Play, Edit and addon changes alike, naming the instance's own
+/// way out and not claiming it was copied. Nothing is written.
 #[tokio::test]
 async fn versiononly_renumbered_setup_with_apply_evidence_names_a_way_out() -> anyhow::Result<()> {
     use super::modpack::session::{Kind, Phase, Producer, RECORD, Session};
@@ -6570,12 +6524,10 @@ async fn versiononly_installed_pack(
     Ok((id, root, old))
 }
 
-/// A pack install whose files and configuration were published, but whose
-/// game version or loader install then failed, only waits for that install,
-/// like a completed import: another version or loader replaces it, as in
-/// 2.0.40. This is the only way out for an archive import without a
-/// platform match, which has no Repair. The pack's files and installed
-/// record stay; the finished install's archive is not kept.
+/// A pack install whose files are in place but whose game version or loader
+/// install failed only waits for that install: another version or loader
+/// replaces it (the only way out for an archive import with no Repair). The
+/// pack's files and record stay; the archive is not kept.
 async fn versiononly_installed_pack_with_failed_game_install_is_replaced(
     linked: bool,
 ) -> anyhow::Result<()> {
@@ -6641,12 +6593,9 @@ async fn versiononly_platform_pack_with_failed_game_install_is_replaced() -> any
     versiononly_installed_pack_with_failed_game_install_is_replaced(true).await
 }
 
-/// The same on a duplicate taken while that install waits: the copy's own
-/// packinfo.json is still the target the copied record promoted, so another
-/// version replaces the copied setup as it is. The copy does not have to
-/// rebuild the pack from the copied archive and fail at the same loader
-/// first, and nothing on the original changes. A copy whose installed record
-/// changed since still waits for Play.
+/// The same on a duplicate taken while that install waits: another version
+/// replaces the copied setup, and nothing on the original changes. A copy
+/// whose installed record changed since still waits for Play.
 #[tokio::test]
 async fn versiononly_copied_installed_pack_with_failed_game_install_is_replaced()
 -> anyhow::Result<()> {
@@ -6753,13 +6702,9 @@ fn versiononly_legacy_applied_pack(root: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 2.0.40 skipped the pack step beside that marker, so choosing another
-/// loader in Edit installed it straight away. It still does: the leftover is
-/// retired without the finished install's archive, and the new choice is
-/// prepared as a version-only install, with no pack rebuild and no failing
-/// Play first. Addon edits wait for Play, which finishes it (see
-/// `legacy_applied_pack_play_installs_only_the_game_version`). A leftover
-/// whose apply may not have finished still waits for Play.
+/// Choosing another loader in Edit beside that marker retires the leftover
+/// without its archive and prepares a version-only install. Addon edits wait
+/// for Play. A leftover whose apply may not have finished still waits for Play.
 #[tokio::test]
 async fn versiononly_2040_applied_pack_with_failed_game_install_is_replaced() -> anyhow::Result<()>
 {
@@ -6790,7 +6735,7 @@ async fn versiononly_2040_applied_pack_with_failed_game_install_is_replaced() ->
     assert!(!refusal.contains("Repair"), "{refusal}");
     assert_eq!(legacy_tree(&unlinked_root.join(".setup")), unlinked_setup);
 
-    // A promotion still waiting.
+    // A record still waiting to take over.
     let (pending, pending_root) =
         legacy_pack_fixture(&app, "versiononly-legacy-promoting", true, None).await?;
     versiononly_legacy_applied_pack(&pending_root)?;
@@ -6856,11 +6801,10 @@ async fn versiononly_2040_applied_pack_with_failed_game_install_is_replaced() ->
     Ok(())
 }
 
-/// What 2.0.40 leaves once it finished applying an update from A to B and
-/// the game version install then failed: B's files and the record apply
-/// promoted, the configuration naming B (2.0.40 wrote it before applying),
-/// and B's archive, its request and the apply markers beside modpack-complete
-/// in a `.setup` with no record.
+/// What 2.0.40 leaves once it applied an update from A to B and the game
+/// version install then failed: B's files and record, the configuration
+/// naming B, and B's archive, request and apply markers beside
+/// modpack-complete in a `.setup` with no record.
 async fn legacy_applied_update(
     app: &crate::App,
     name: &str,
@@ -6889,12 +6833,9 @@ async fn legacy_applied_update(
 }
 
 /// Play finishes a pack 2.0.40 had applied before its game version install
-/// failed by installing only the game version, as 2.0.40 did. It no longer
-/// rebuilds the pack from its archive and applies it again, which needs the
-/// platform's API and every file the pack lists: here the archive can't even
-/// be read, as when a rebuild can't reach the platform. The files, their
-/// record and the configuration stay as they are, and once the game install
-/// succeeds the setup goes.
+/// failed by installing only the game version, without rebuilding the pack
+/// (here the archive can't even be read). The files, record and configuration
+/// stay, and the setup goes once the game install succeeds.
 #[tokio::test]
 async fn legacy_applied_pack_play_installs_only_the_game_version() -> anyhow::Result<()> {
     use super::modpack::session::{Kind, Phase, Producer, Session};
@@ -6943,8 +6884,8 @@ async fn legacy_applied_pack_play_installs_only_the_game_version() -> anyhow::Re
 }
 
 /// When the game install fails again after Play adopted such a setup, a
-/// version or loader change still replaces it, as before: it is a fully
-/// installed pack. The retired setup keeps no archive.
+/// version or loader change still replaces it. The retired setup keeps no
+/// archive.
 #[tokio::test]
 async fn legacy_applied_pack_adopted_by_play_is_still_replaced_by_a_version_change()
 -> anyhow::Result<()> {
@@ -7142,10 +7083,7 @@ async fn duplicate_leaves_setup_leftovers_with_the_original() -> anyhow::Result<
 
 /// Duplicating an instance whose setup record can't be read (damaged, or
 /// written by a newer launcher) finishes like any other duplicate: the copy is
-/// listed at once, keeps the record as it is, and refuses addon edits with the
-/// same way out as the original. The duplicate used to fail after the copy's
-/// folder and database row existed, so the copy only showed up after a
-/// restart, one more with every retry.
+/// listed at once, keeps the record, and refuses addon edits like the original.
 #[tokio::test]
 async fn duplicating_an_instance_with_an_unreadable_setup_record_finishes_the_copy()
 -> anyhow::Result<()> {
@@ -7238,8 +7176,8 @@ async fn versiononly_failed_linked_import(
 }
 
 /// Its pack request is only the link, which Play never downloads or applies.
-/// Once the pack is unlocked, addon edits are allowed beside it, as in
-/// 2.0.40, and another version replaces it.
+/// Once the pack is unlocked, addon edits are allowed beside it, and another
+/// version replaces it.
 #[tokio::test]
 async fn versiononly_failed_linked_import_keeps_addon_edits_and_is_replaced() -> anyhow::Result<()>
 {
@@ -7421,11 +7359,10 @@ async fn play_refused_by_its_setup_step_shows_the_failed_task_in_the_library() -
     Ok(())
 }
 
-// Repair is the way out of every pending setup: it retires whatever is pending
-// (keeping it as `.setup-cancelled-<operation|legacy>-<uuid>`) and reinstalls
-// the configured pack, or the pack an interrupted apply was installing, from
-// a fresh download, planned against the root packinfo.json. It only discards
-// the setup the dialog showed.
+// Repair is the way out of every pending setup: it retires it (as
+// `.setup-cancelled-<operation|legacy>-<uuid>`) and reinstalls the configured
+// pack, or the one an interrupted apply was installing, from a fresh download.
+// It only discards the setup the dialog showed.
 
 fn repairblocked_request(version: &str) -> anyhow::Result<String> {
     Ok(serde_json::to_string(
@@ -7525,7 +7462,7 @@ async fn repairblocked_resolved_change(
     Ok((id, root, owner.unwrap()))
 }
 
-/// Runs the repair that `owner` admitted once its fresh archive of B has been
+/// Runs the repair that `owner` started, once its fresh archive of B has been
 /// downloaded, through apply, as Play's worker does.
 async fn repairblocked_finish_repair(
     app: &crate::App,
@@ -7602,9 +7539,8 @@ async fn repairblocked_assert_b_installed(
 }
 
 /// A first install whose staged jar disappeared (antivirus, a cleanup tool)
-/// fails the same way on every Play and can't be cancelled, as there is no
-/// earlier version. Repair retires it and installs the configured pack
-/// again; nothing in the instance changes before the new download is staged.
+/// fails on every Play and can't be cancelled. Repair retires it and installs
+/// the configured pack again; nothing changes before the new download is staged.
 #[tokio::test]
 async fn repairblocked_failed_first_install_is_replaced_by_repair() -> anyhow::Result<()> {
     use super::modpack::session::{Kind, Phase, Producer, RECORD, Session};
@@ -7730,9 +7666,9 @@ async fn repairblocked_failed_first_install_is_replaced_by_repair() -> anyhow::R
     Ok(())
 }
 
-/// An update whose files and configuration were published, but whose game
-/// install then failed (a loader processor, Java, assets), only waits for
-/// that install. Repair previews B over B's record and reinstalls B.
+/// An update whose files and configuration are in place but whose game install
+/// failed (a loader processor, Java, assets) only waits for that install.
+/// Repair previews B over B's record and reinstalls B.
 #[tokio::test]
 async fn repairblocked_committed_update_is_previewed_and_repaired() -> anyhow::Result<()> {
     use super::modpack::session::{Phase, Producer, Session};
@@ -7803,10 +7739,9 @@ async fn repairblocked_committed_update_is_previewed_and_repaired() -> anyhow::R
     Ok(())
 }
 
-/// An instance folder moved to another drive and linked back (a symlink, or a
-/// junction on Windows) updates and repairs as it did in 2.0.40: the update's
-/// target record in the instance folder is written through the link, and
-/// both setups apply and commit.
+/// An instance folder moved to another drive and linked back (a symlink or
+/// junction) updates and repairs: the target record is written through the
+/// link, and both setups apply and commit.
 async fn linked_root_updates_and_repairs(link: fn(&Path, &Path)) -> anyhow::Result<()> {
     use super::modpack::session::{Kind, Producer, Session};
     let app = crate::setup_managers_for_test().await;
@@ -7830,7 +7765,7 @@ async fn linked_root_updates_and_repairs(link: fn(&Path, &Path)) -> anyhow::Resu
         repairblocked_request("B")?,
     )
     .await?;
-    // Runs any admitted setup of B through apply, as Play's worker does.
+    // Runs any started setup of B through apply, as Play's worker does.
     repairblocked_finish_repair(&app, id, &root, session.owner()?).await?;
     repairblocked_assert_b_installed(&app, id, &root).await?;
 
@@ -7886,10 +7821,8 @@ async fn junctioned_instance_folder_updates_and_repairs() -> anyhow::Result<()> 
     .await
 }
 
-/// A Repair that continues an interrupted change finishes it, so it reports
-/// what that change would have: the warning isn't lost with the retired setup.
-/// One that doesn't continue it installs the configured pack instead, and that
-/// change's warning no longer applies.
+/// A Repair that continues an interrupted change reports that change's
+/// warning. One that installs the configured pack instead does not.
 #[tokio::test]
 async fn repairblocked_repair_continuing_a_change_keeps_its_warning() -> anyhow::Result<()> {
     use super::modpack::session::{Phase, Session};
@@ -7936,11 +7869,9 @@ async fn repairblocked_repair_continuing_a_change_keeps_its_warning() -> anyhow:
     Ok(())
 }
 
-/// An update that stopped while applying (part of B's files are in place,
-/// instance.json and packinfo.json still name A) can't be cancelled, and
-/// the installed record doesn't describe the files, so the preview is
-/// withheld. Repair retires it with its evidence and installs B, which the
-/// update was applying, over A's record.
+/// An update that stopped while applying (part of B in place, instance.json
+/// and packinfo.json still naming A) can't be cancelled and has no preview.
+/// Repair retires it with its leftovers and installs B over A's record.
 #[tokio::test]
 async fn repairblocked_interrupted_apply_is_replaced_by_its_target() -> anyhow::Result<()> {
     use super::modpack::session::{Phase, Producer, Session};
@@ -8067,10 +7998,9 @@ async fn repairblocked_interrupted_apply_is_replaced_by_its_target() -> anyhow::
             .is_err()
     );
 
-    // The repair fails too, after downloading and staging B (offline half
-    // way, or antivirus removing a staged jar), and the user repairs again.
-    // That repair never changed a file itself, so only its records stay; the
-    // interrupted update's evidence stays until a repair finishes.
+    // The repair fails too after staging B, and the user repairs again. Only
+    // its records stay; the interrupted update's leftovers stay until a
+    // repair finishes.
     repairblocked_archive_b(&root)?;
     let mut first = Some(repair.owner()?);
     let (shortpath, config) = app.instance_manager().current_config(id).await?;
@@ -8212,9 +8142,9 @@ async fn repairblocked_cancel_keeps_only_the_records() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// When the replacement can't take the pending setup's place after the
-/// setup was retired, the setup comes back exactly as it was, with its
-/// temporary record, and nothing of the replacement stays.
+/// When the replacement can't take the pending setup's place after the setup
+/// was retired, the setup comes back as it was and nothing of the replacement
+/// stays.
 #[tokio::test]
 async fn repairblocked_unpublished_replacement_puts_the_setup_back() -> anyhow::Result<()> {
     let app = crate::setup_managers_for_test().await;
@@ -8257,7 +8187,7 @@ async fn repairblocked_unpublished_replacement_puts_the_setup_back() -> anyhow::
             .join(super::modpack::session::RECORD)
             .is_file()
     );
-    // Its publication fails.
+    // Moving it into place fails.
     std::fs::remove_dir_all(&replacement[0])?;
     pause.release.notify_one();
     assert!(repair.await.is_err());
@@ -8267,10 +8197,9 @@ async fn repairblocked_unpublished_replacement_puts_the_setup_back() -> anyhow::
     Ok(())
 }
 
-/// A crash after Repair retired an interrupted setup and before its
-/// replacement took `.setup`'s place never leaves the instance looking like
-/// nothing is pending: the next start (or the Repair dialog) publishes the
-/// replacement, which Play then continues.
+/// After a crash between Repair retiring a setup and its replacement taking
+/// `.setup`'s place, the next start (or the Repair dialog) puts the
+/// replacement in place, and Play continues it.
 #[tokio::test]
 async fn repairblocked_crash_before_publication_keeps_the_replacement() -> anyhow::Result<()> {
     use super::modpack::session::{self, Kind, Producer, Session};
@@ -8322,12 +8251,10 @@ async fn repairblocked_crash_before_publication_keeps_the_replacement() -> anyho
     Ok(())
 }
 
-/// Every 2.0.40 leftover is replaced by Repair: the ones Play refuses to
-/// resume (and a record this build can't read) are retired as `legacy`, the
-/// untouched ones once the dialog adopted them. Pack B is what instance.json
-/// names (2.0.40 wrote it there before applying an update) while
-/// packinfo.json still records A's files: Repair installs B from a fresh
-/// archive, removes what only A owned, and never reads the retired staging.
+/// Repair replaces every 2.0.40 leftover: the ones Play won't resume (and an
+/// unreadable record) are retired as `legacy`, untouched ones once the dialog
+/// adopted them. instance.json names B while packinfo.json records A: Repair
+/// installs B fresh, removes what only A owned, and never reads the old staging.
 #[tokio::test]
 async fn repairblocked_legacy_leftovers_are_replaced_by_the_configured_pack() -> anyhow::Result<()>
 {
@@ -8366,8 +8293,8 @@ async fn repairblocked_legacy_leftovers_are_replaced_by_the_configured_pack() ->
             tokio::fs::write(root.join(".setup").join(RECORD), b"{damaged").await?;
         }
 
-        // The dialog adopts the shapes that provably never reached apply, as
-        // the earlier-launcher-version handling does; the rest stay unowned.
+        // The dialog adopts the leftovers that never reached apply; the rest
+        // are not adopted.
         let adopted = matches!(shape, "empty" | "request");
         let status = app.instance_manager().pending_setup(id).await?;
         assert!(status.pending, "{shape}");
@@ -8444,15 +8371,10 @@ async fn repairblocked_legacy_leftovers_are_replaced_by_the_configured_pack() ->
 }
 
 /// 2.0.40 leftovers that never changed the installed files, or finished
-/// changing them, keep the preview: an update to B that failed while
-/// downloading (instance.json and packinfo.json still name A, which is
-/// untouched), a repair of A that failed while downloading (2.0.40 repaired
-/// the configured pack, so its configuration switch changed nothing), and
-/// an install of B whose files applied before its game install failed, also
-/// once Play adopted it as committed and its game install failed again
-/// (2.0.40's apply marker is still beside it). Repair retires them without
-/// their downloads, and the repair that replaces them can still be
-/// cancelled back to what is installed.
+/// changing them, keep the preview: an update or repair that failed while
+/// downloading, and an install of B whose files applied before its game
+/// install failed (also after Play adopted it and failed again). Repair
+/// retires them without their downloads and can still be cancelled.
 #[tokio::test]
 async fn repairblocked_untouched_legacy_leftovers_keep_the_preview() -> anyhow::Result<()> {
     use super::modpack::{
@@ -8612,11 +8534,9 @@ async fn repairblocked_untouched_legacy_leftovers_keep_the_preview() -> anyhow::
     Ok(())
 }
 
-/// A 2.0.40 first install that failed while downloading never applied
-/// anything (2.0.40 hadn't given the instance its game version yet, and
-/// nothing records installed files), so the preview shows the pack with no
-/// record, as for this build's own first install. Repair retires it without
-/// its downloads; there is still no installed version to cancel back to.
+/// A 2.0.40 first install that failed while downloading applied nothing, so
+/// the preview shows the pack with no record. Repair retires it without its
+/// downloads; there is no installed version to cancel back to.
 #[tokio::test]
 async fn repairblocked_legacy_first_install_keeps_the_preview() -> anyhow::Result<()> {
     use super::modpack::session::{Producer, Session};
@@ -8687,11 +8607,9 @@ async fn repairblocked_legacy_first_install_keeps_the_preview() -> anyhow::Resul
     Ok(())
 }
 
-/// A Repair that failed while applying (a mod file locked by a game that
-/// crashed, a read-only file) keeps only its records when the next Repair
-/// replaces it: its downloads are fresh and nothing reads them again, and
-/// what its apply displaced is in `.repair-recovery`. The next Repair still
-/// continues it, as its files may be part-way.
+/// A Repair that failed while applying keeps only its records when the next
+/// Repair replaces it (what it displaced is in `.repair-recovery`). The next
+/// Repair still continues it, as its files may be part-way.
 #[tokio::test]
 async fn repairblocked_repair_that_failed_applying_keeps_only_its_records() -> anyhow::Result<()> {
     use super::modpack::session::{Phase, Producer, RECORD, Session};
@@ -8821,10 +8739,8 @@ async fn repairblocked_repair_that_failed_applying_keeps_only_its_records() -> a
 }
 
 /// When neither the replacement can take the pending setup's place nor the
-/// retired setup can be put back (two failed renames, say an instance folder
-/// that briefly turned read-only), the complete replacement stays: the next
-/// look at the instance publishes it, so there is never no setup where one
-/// that may have changed files was.
+/// retired setup can be put back, the complete replacement stays and the next
+/// look at the instance puts it in place.
 #[cfg(unix)]
 #[tokio::test]
 async fn repairblocked_unrestorable_setup_keeps_its_replacement() -> anyhow::Result<()> {
@@ -8858,8 +8774,8 @@ async fn repairblocked_unrestorable_setup_keeps_its_replacement() -> anyhow::Res
     assert!(!root.join(".setup").exists());
     assert_eq!(legacy_retired(&root)?.len(), 1);
 
-    // A version or loader change publishes the kept replacement first, then
-    // waits for it like any pending setup, without touching instance.json.
+    // A version or loader change puts the kept replacement in place first,
+    // then waits for it like any pending setup, without touching instance.json.
     let config = tokio::fs::read(root.join("instance.json")).await?;
     let refusal = app
         .instance_manager()
@@ -8898,7 +8814,7 @@ async fn repairblocked_unrestorable_setup_keeps_its_replacement() -> anyhow::Res
     Ok(())
 }
 
-/// An owned update to `version`, accepted after Repair's dialog opened, that
+/// An update to `version`, started after Repair's dialog opened, that
 /// stopped before its archive arrived.
 async fn repairblocked_pending_change(
     app: &crate::App,
@@ -9340,11 +9256,9 @@ async fn a_preparation_failing_before_its_downloads_leaves_no_folder() -> anyhow
     Ok(())
 }
 
-/// A Repair skips a mod that is intact when it checks the files. When that
-/// mod goes missing before the apply (antivirus, or a Repair interrupted and
-/// retried later), the apply refuses it with a reason, changes nothing, and
-/// sends the setup back to be prepared again: the next Play downloads the mod
-/// and restores it, instead of failing the same way on every Play.
+/// A Repair skips a mod that is intact when it checks the files. When that mod
+/// goes missing before the apply, the apply refuses with a reason, changes
+/// nothing, and sends the setup back to be prepared: the next Play restores it.
 #[tokio::test]
 async fn a_repair_whose_skipped_file_vanished_is_prepared_again() -> anyhow::Result<()> {
     use super::modpack::{
@@ -9446,11 +9360,9 @@ async fn a_repair_whose_skipped_file_vanished_is_prepared_again() -> anyhow::Res
     Ok(())
 }
 
-/// A pack record a sync tool emptied (or a partial copy cut short) no longer
-/// locks the instance. Play does not need the record. Repair, the way out,
-/// goes ahead as it does with no record and writes a new one. An update,
-/// which goes by the record to tell the pack's files from the player's,
-/// stops before changing anything and names Repair.
+/// A pack record a sync tool emptied does not lock the instance. Play does
+/// not need it; Repair goes ahead and writes a new one. An update, which needs
+/// the record, stops before changing anything and names Repair.
 #[tokio::test]
 async fn a_damaged_pack_record_is_repaired_by_repair_and_stops_only_an_update() -> anyhow::Result<()>
 {
@@ -9550,12 +9462,9 @@ async fn a_damaged_pack_record_is_repaired_by_repair_and_stops_only_an_update() 
     Ok(())
 }
 
-/// A Repair hashes the installed pack's files to know which it need not
-/// download again, and the tile shows that as a step counting those files.
-/// An intact file is not downloaded and a damaged one is. Nothing else in the
-/// instance is read for it: a file the record does not list is downloaded
-/// even when it is already there, and a link in a folder the pack never
-/// shipped, to a drive that is not plugged in, changes nothing.
+/// A Repair hashes the installed pack's files to skip intact ones, shown as a
+/// step on the tile. A damaged file is downloaded. Only files the record lists
+/// are read; a file it does not list is downloaded even when present.
 #[tokio::test]
 async fn a_repair_checks_the_packs_own_files_under_a_counted_step() -> anyhow::Result<()> {
     use super::modpack::{RepairMarkerFile, packinfo, session::Session};
@@ -9677,9 +9586,8 @@ async fn a_repair_checks_the_packs_own_files_under_a_counted_step() -> anyhow::R
     Ok(())
 }
 
-/// A pending change sent back to be prepared again is still one the user can
-/// cancel: the target record it released is kept as evidence, not left
-/// where cancelling would refuse it as unbound.
+/// A pending change sent back to be prepared again can still be cancelled:
+/// the target record it released is kept for that.
 #[tokio::test]
 async fn a_released_change_can_still_be_cancelled() -> anyhow::Result<()> {
     use super::modpack::session::{Phase, Session};
@@ -9720,8 +9628,8 @@ async fn a_released_change_can_still_be_cancelled() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// One preparation reads its pack archive in full once: the proof it binds
-/// is not hashed again when nothing wrote the archive since.
+/// One preparation reads its pack archive in full once; it is not hashed
+/// again when nothing wrote it since.
 #[tokio::test]
 async fn a_preparation_hashes_its_archive_once() -> anyhow::Result<()> {
     use super::modpack::origin_check::hash_count;
@@ -9736,7 +9644,7 @@ async fn a_preparation_hashes_its_archive_once() -> anyhow::Result<()> {
 }
 
 /// A pack that ships a file both enabled and as its `.disabled` twin
-/// installs the enabled one, as 2.0.40 did, instead of refusing the pack.
+/// installs the enabled one.
 #[tokio::test]
 async fn a_pack_shipping_a_file_enabled_and_disabled_installs_the_enabled_one() -> anyhow::Result<()>
 {
@@ -9882,7 +9790,7 @@ async fn duplicating_an_instance_holds_up_nothing_on_the_original() -> anyhow::R
     reach(&pause, duplicate.as_mut()).await;
 
     // Play, the game's playtime and exit, the Logs tab and settings all take
-    // the original's gate: none of them waits for the copy.
+    // the original's lock: none of them waits for the copy.
     let gate = tokio::time::timeout(PROMPTLY, manager.lock_instance(id))
         .await
         .expect("the copy held the original's gate");
@@ -9980,9 +9888,8 @@ async fn deleting_or_renaming_an_original_waits_for_its_copy() -> anyhow::Result
         .await?,
         b"kept"
     );
-    // Every gate is given back. The copy's own is taken once more, briefly
-    // and in the background, by the mod scan a new instance gets, so this
-    // waits for that instead of racing it.
+    // Every lock is given back. The copy's own is taken once more by the mod
+    // scan a new instance gets, so this waits for that.
     tokio::time::timeout(PROMPTLY, async {
         while !manager.instance_op_locks.is_empty() || !manager.instance_root_locks.is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -10153,11 +10060,9 @@ async fn memory_turned_off_and_on_again_does_not_bring_back_its_unknown_keys() -
     Ok(())
 }
 
-/// A data folder on a macOS network share refuses std's F_FULLFSYNC (the SMB
-/// client answers ENOTSUP), so instance.json was never saved there. Every
-/// save is flushed through `util::durable`, which falls back to the plain
-/// fsync such a share supports. The test stands in for that share on every
-/// platform, with a fresh hook per save so each save is checked on its own.
+/// A macOS network share refuses std's F_FULLFSYNC (ENOTSUP); instance.json
+/// saves go through `util::durable`, which falls back to a plain fsync.
+/// Simulated on every platform, with a fresh hook per save.
 #[cfg(unix)]
 #[tokio::test]
 async fn instance_json_is_saved_where_the_drive_refuses_a_full_flush() -> anyhow::Result<()> {
@@ -10440,10 +10345,9 @@ async fn a_past_session_is_read_off_the_thread_that_answers_requests() -> anyhow
     Ok(())
 }
 
-/// Starts a version change of `id` to pack B, whose archive is the one
-/// [`resume_pack`] writes, and stops it once its files are downloaded and
-/// unpacked, as antivirus software gets to them. Returns the change's task
-/// and its preparation folder.
+/// Starts a version change of `id` to pack B (the archive [`resume_pack`]
+/// writes) and stops it once its files are downloaded and unpacked. Returns
+/// the change's task and its preparation folder.
 async fn lost_files_change_downloaded(
     app: &crate::App,
     id: InstanceId,
@@ -10527,13 +10431,9 @@ async fn lost_files_reported(
     .await?)
 }
 
-/// A pack file removed between its download and the
-/// record of what to install (antivirus software taking a mod it has just
-/// seen written) used to leave the update one file short with no word of
-/// it: the old version's file deleted, the new one never installed. The
-/// update is given up before it changes anything, the installed version
-/// stays as it was, and the task ends saying which files went missing.
-/// Asking for the same version again then installs it.
+/// A pack file removed between its download and the install record (antivirus
+/// taking a new mod): the update is given up before it changes anything, and
+/// the task says which files went missing. Asking again then installs it.
 #[tokio::test]
 async fn an_update_that_loses_pack_files_is_given_up_for_the_installed_version()
 -> anyhow::Result<()> {
@@ -10657,11 +10557,10 @@ async fn a_given_up_update_reports_only_that_it_was_given_up() -> anyhow::Result
     Ok(())
 }
 
-/// A first install has no installed version to stay on, and neither has a
-/// version change of a pack that never finished installing: both go on as
-/// they always did, and their setup records which files it is missing, for
-/// the task that finishes it to say. The record of what was installed
-/// leaves those files out, so a Repair downloads them.
+/// A first install, or a version change of a pack that never finished
+/// installing, has no version to stay on: it goes on, records which files are
+/// missing for its task to say, and leaves them out of the record so Repair
+/// downloads them.
 #[tokio::test]
 async fn an_install_that_loses_pack_files_finishes_and_records_which() -> anyhow::Result<()> {
     use super::modpack::{
@@ -10951,12 +10850,9 @@ async fn kept_files_installed(
     Ok((id, root))
 }
 
-/// An update keeps every pack file whose bytes changed
-/// since install, and used to say nothing and throw the new version's copy
-/// away. Where the new version changed such a file too, the update now sets
-/// its copy aside and its task says which files those are. A kept file the
-/// new version left as it was is not named, and neither are the game's
-/// options, which are the player's own.
+/// An update keeps every pack file whose bytes changed since install. Where
+/// the new version changed such a file too, its copy is set aside and the task
+/// names the file. The game's options are never named.
 #[tokio::test]
 async fn an_update_sets_aside_and_names_the_kept_files_it_changed() -> anyhow::Result<()> {
     use super::modpack::{packinfo, session::Session};
@@ -10983,7 +10879,7 @@ async fn an_update_sets_aside_and_names_the_kept_files_it_changed() -> anyhow::R
     pause.release.notify_one();
     tokio::time::timeout(Duration::from_secs(30), staged.entered.notified()).await?;
 
-    // The update itself went as it always did.
+    // The update itself went as usual.
     let data = root.join("instance");
     for (path, bytes) in [
         ("mods/pack.jar", "B"),
@@ -11279,9 +11175,8 @@ async fn queue_state(app: &crate::App, id: InstanceId) -> anyhow::Result<&'stati
     )
 }
 
-/// Play on an instance that is already installed used to wait
-/// in the queue for as long as another instance's install had the turn. It
-/// now starts checking its own files at once. An install still waits.
+/// Play on an installed instance does not wait in the queue behind another
+/// instance's install. An install still waits.
 #[tokio::test]
 async fn play_on_an_installed_instance_does_not_wait_for_another_install() -> anyhow::Result<()> {
     let app = crate::setup_managers_for_test().await;
@@ -11309,10 +11204,9 @@ async fn play_on_an_installed_instance_does_not_wait_for_another_install() -> an
     app.instance_manager()
         .prepare_game(pending, Some(account()), None, false)
         .await?;
-    // The launch moves on (here, as far as a test without the game's files
-    // gets), while the install stays where it was. The turn is held for the
-    // whole test, so the wait proves the same thing however long it is; a
-    // busy Windows runner has needed more than ten seconds to get here.
+    // The launch moves on while the install stays where it was. The turn is
+    // held for the whole test, so the timeout can be generous (a busy Windows
+    // runner has needed more than ten seconds).
     tokio::time::timeout(Duration::from_secs(60), async {
         while queue_state(&app, installed).await? == "queued" {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -11449,10 +11343,8 @@ fn unpair(id: InstanceId) -> domain::InstanceSettingsUpdate {
     edit
 }
 
-/// An update of the pack that waits when the
-/// instance is unpaired used to stay queued, with nothing left to cancel it:
-/// Repair, and its Cancel, need the link. Unpair now cancels one that has
-/// changed nothing, as Repair's Cancel does.
+/// Unpair cancels a waiting pack update that has changed nothing, as Repair's
+/// Cancel does (Repair needs the link, so nothing else could).
 #[tokio::test]
 async fn unpair_cancels_the_packs_update_that_waits_and_has_changed_nothing() -> anyhow::Result<()>
 {
@@ -11615,7 +11507,7 @@ async fn an_update_left_waiting_on_an_unpaired_instance_is_settled_when_the_game
         async move {
             let (id, root) = repairblocked_installed(app, name, "A").await?;
             let session = repairblocked_pending_change(app, id, &root, "B").await?;
-            // As the old Unpair left it: the link gone, the update queued.
+            // The link gone, the update queued.
             {
                 let manager = app.instance_manager();
                 let mut instances = manager.instances.write().await;
@@ -11706,11 +11598,9 @@ async fn folder_of(app: &crate::App, id: InstanceId) -> anyhow::Result<String> {
         .shortpath)
 }
 
-/// The copy used to be made under the lock that
-/// hands out folder names, so for the minutes a large instance takes,
-/// creating, importing and renaming any other instance, and the last step of
-/// deleting one, waited. The lock is now held to choose the copy's name and
-/// to publish it; the name is kept for it in between.
+/// The lock that hands out folder names is held only to choose the copy's
+/// name and to move it into place; the name is reserved in between, so other
+/// instances can be created, renamed and deleted during the copy.
 #[tokio::test]
 async fn duplicating_an_instance_holds_up_no_other_instance_while_it_copies() -> anyhow::Result<()>
 {
@@ -11856,10 +11746,8 @@ fn all(name: &str) -> (String, String, String, String) {
     (name.into(), name.into(), name.into(), name.into())
 }
 
-/// A rename wrote the new name to instance.json,
-/// then moved the folder, then updated the library. A failure after the
-/// first step left them apart: after a restart the tile showed the old name
-/// and the instance page the new one, and renaming again did nothing.
+/// A rename that fails at any step leaves instance.json, the folder and the
+/// library agreeing on one name.
 #[tokio::test]
 async fn a_rename_that_fails_at_any_step_leaves_the_instance_as_it_was() -> anyhow::Result<()> {
     let app = crate::setup_managers_for_test().await;
@@ -12086,8 +11974,8 @@ async fn an_icon_change_never_removes_an_instance_file_named_as_the_old_icon() -
     Ok(())
 }
 
-/// An instance a failed rename of an earlier version left split: the
-/// library still has the old name, instance.json the new one.
+/// An instance a failed rename in an older version left split: the library
+/// still has the old name, instance.json the new one.
 #[tokio::test]
 async fn start_up_brings_the_library_name_in_line_with_the_instances_own_file() -> anyhow::Result<()>
 {
@@ -12121,7 +12009,7 @@ async fn start_up_brings_the_library_name_in_line_with_the_instances_own_file() 
         .unwrap();
     assert_eq!(listed.name, "New name");
 
-    // Renaming it now works, where it used to be taken for no change.
+    // Renaming it works.
     app.instance_manager()
         .update_instance(rename(id, "Old name"))
         .await?;
@@ -12175,10 +12063,8 @@ async fn folder_with_a_hand_deleted_instance(
     Ok((group, ids, instances_root))
 }
 
-/// The entry of an instance whose folder was
-/// removed by hand still pointed at its library folder, so "Delete folder
-/// and its instances" deleted the visible instances and then failed on the
-/// database's foreign key, leaving the emptied folder.
+/// "Delete folder and its instances" also works when an instance's folder
+/// was removed by hand and its entry still points at the library folder.
 #[tokio::test]
 async fn deleting_a_library_folder_with_its_instances_takes_a_hand_deleted_one_along()
 -> anyhow::Result<()> {
@@ -12213,7 +12099,7 @@ async fn deleting_the_last_shown_instance_removes_the_folder_and_keeps_the_hidde
 
     manager._delete_instance(ids[0]).await?;
 
-    // The emptied folder is removed, where the hidden entry used to keep it.
+    // The emptied folder is removed.
     assert!(instance_repo::get_group(&app.db, group.0).await?.is_none());
     // The entry itself moved to the default folder, as when a folder alone
     // is deleted, so the instance finds it again when put back by hand.

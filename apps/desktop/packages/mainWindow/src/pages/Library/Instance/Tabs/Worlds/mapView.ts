@@ -6,19 +6,15 @@ export interface View {
   zoom: number
 }
 
-/** A piece pixel smaller than this wastes the piece: the next scale up is
- *  as sharp on screen and a quarter of the pieces. */
+/** Below this the next scale up is as sharp on screen with a quarter of the pieces. */
 export const MIN_PIXELS_PER_PIECE_PIXEL = 0.75
 export const MAX_ZOOM = 8
 /** Pixels on a side of every piece, at every scale. */
 export const PIECE_PIXELS = 512
-/** Pieces are loaded a few at a time, nearest the centre first, so this
- *  only bounds the work per view: enough for a large world zoomed out. */
+/** Bounds the work per view; pieces load a few at a time, nearest first. */
 const MAX_PIECES = 256
 const MAX_SCALE = 4
 
-/** The finest scale whose piece pixel is still at least
- *  `MIN_PIXELS_PER_PIECE_PIXEL` screen pixels. */
 export function scaleFor(zoom: number): 0 | 1 | 2 | 3 | 4 {
   let scale = 0
   while (scale < MAX_SCALE && zoom * 2 ** scale < MIN_PIXELS_PER_PIECE_PIXEL)
@@ -36,8 +32,7 @@ export interface Piece {
   size: number
 }
 
-/** The pieces that cover at least one existing region and touch the screen,
- *  nearest the centre first, at most `MAX_PIECES`. */
+/** Pieces over an existing region that touch the screen, nearest first, at most `MAX_PIECES`. */
 export function visiblePieces(
   view: View,
   width: number,
@@ -84,9 +79,7 @@ export function visiblePieces(
     .map(({ distance: _distance, ...piece }) => piece)
 }
 
-/** A piece's box on screen in whole pixels. Each edge is rounded on its
- *  own, so neighbours share an edge exactly and no seam shows between them
- *  at any zoom. */
+/** Each edge is rounded on its own, so neighbours share edges and no seam shows. */
 export function pieceBox(
   view: View,
   piece: { scale: number; x: number; z: number },
@@ -112,8 +105,7 @@ export function pieceBox(
   }
 }
 
-/** Zooms by `factor` keeping the block under the screen point (px, pz)
- *  under it, the zoom held within `limits`. */
+/** Zooms by `factor`, keeping the block under (px, pz) in place, within `limits`. */
 export function zoomAround(
   view: View,
   factor: number,

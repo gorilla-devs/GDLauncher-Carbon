@@ -1,25 +1,7 @@
-//! Down-script generation by schema diff, the library half of the
-//! `new_migration` tool.
-//!
-//! A migration's two surrounding schemas are both mechanically constructible:
-//! applying the migrations before it yields the *before* schema `S(n-1)`, and
-//! applying its `up` on top yields the *after* schema `S(n)`. Diffing the two
-//! `sqlite_master` object sets gives the inverse DDL that turns `S(n)` back into
-//! `S(n-1)` — created objects get dropped, dropped objects get recreated from
-//! `S(n-1)`'s exact stored DDL, and a changed table is either walked back with
-//! `ALTER TABLE … DROP COLUMN` (when SQLite permits) or rebuilt from its old
-//! DDL. The generated down is then round-tripped in-process: applying `up` then
-//! the generated `down` must reproduce `S(n-1)`'s normalized schema byte-for-byte
-//! before the script is trusted.
-//!
-//! Two changes can't be inverted from the schema diff alone and are surfaced as
-//! human touchpoints instead of silently mis-generated: a **rename** (the diff
-//! can't tell a rename from an unrelated drop+add, so restoring data needs a
-//! hand-written reverse rename) and **DML on a pre-existing table** (data
-//! transforms aren't DDL and have no derivable inverse). Both are detected via
-//! SQLite's own authorizer / column metadata rather than SQL text parsing, and
-//! the tool refuses to auto-generate until the developer supplies a verified
-//! `down.sql`.
+//! Down-script generation for `new_migration`: diffs the `sqlite_master` of the
+//! schema before and after a migration's `up` into inverse DDL, which must
+//! restore the old schema byte for byte. A rename or DML on an existing table
+//! cannot be inverted from the diff and needs a hand-written `down.sql`.
 
 use crate::db_error::{DbError, DbResult};
 use crate::schema_dump::{dump_schema, normalize_ddl};
@@ -28,8 +10,8 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-/// Why the generator cannot produce a trustworthy `down.sql` on its own. The CLI
-/// turns each into a non-zero exit with an instruction for the developer.
+/// Why the generator cannot write `down.sql` on its own. The CLI turns each
+/// into a non-zero exit with an instruction for the developer.
 #[derive(Debug)]
 pub enum GenError {
     /// A SQLite error while building either surrounding schema or applying the
@@ -37,8 +19,8 @@ pub enum GenError {
     Sqlite(rusqlite::Error),
     /// Any other DB-layer failure (mirrors [`DbError`]).
     Db(DbError),
-    /// The generated (or hand-written) down did not reproduce `S(n-1)`: the
-    /// schema after `up`+`down` differs from the schema at `S(n-1)`.
+    /// The down did not reproduce `S(n-1)`: the schema after `up` and `down`
+    /// differs from it.
     RoundTripFailed {
         /// Normalized dump the down should have reproduced (`S(n-1)`).
         expected: String,
@@ -79,13 +61,13 @@ impl From<DbError> for GenError {
 /// A human touchpoint the diff cannot resolve, flagged for developer action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HumanAction {
-    /// The `up` renames a column, or changes a pre-existing table's columns with
-    /// both a removal and an addition (indistinguishable from a rename). The
-    /// developer must hand-write the reverse rename so data is preserved.
+    /// The `up` renames a column, or both removes and adds columns of an existing
+    /// table (indistinguishable from a rename). The developer must hand-write the
+    /// reverse rename so data is kept.
     Rename,
-    /// The `up` runs DML (`INSERT`/`UPDATE`/`DELETE`) against tables that already
-    /// existed before it. Each entry is a `"<OP> <table>"` label. Not auto-
-    /// invertible: the developer must provide and confirm an inverse `down.sql`.
+    /// The `up` runs `INSERT`/`UPDATE`/`DELETE` on tables that existed before it.
+    /// Each entry is a `"<OP> <table>"` label. The developer must supply and
+    /// confirm an inverse `down.sql`.
     Dml(Vec<String>),
 }
 
@@ -119,10 +101,9 @@ struct TableInfo {
     columns: Vec<String>,
 }
 
-/// The subset of `sqlite_master` the diff reasons over: user tables, and user
-/// indexes/triggers (those with a non-null `sql`, i.e. not SQLite's implicit
-/// auto-indexes, which follow their table's DDL). Bookkeeping tables are
-/// excluded exactly as [`dump_schema`] excludes them.
+/// The part of `sqlite_master` the diff works on: user tables, and user indexes
+/// and triggers with a non-null `sql` (not SQLite's implicit auto-indexes).
+/// Bookkeeping tables are left out as in [`dump_schema`].
 struct Schema {
     tables: BTreeMap<String, TableInfo>,
     /// index name -> (owning table, stored DDL).
@@ -131,14 +112,8 @@ struct Schema {
     triggers: BTreeMap<String, (String, String)>,
 }
 
-/// Applies `ups` in order to a fresh in-memory connection with foreign keys
-/// OFF (matching the migration connection's semantics), so the
-/// resulting schema is exactly what the runner would produce.
-///
-/// Shared with [`crate::manifest`], which builds the same surrounding schemas
-/// to derive migration kind and seed boundary-value data for the lossiness
-/// round-trip — one builder, identical connection semantics everywhere a
-/// scratch schema is constructed.
+/// Applies `ups` in order to a new in-memory connection with foreign keys off,
+/// as the migration runner does. Also used by [`crate::manifest`].
 pub(crate) fn build(ups: &[&str]) -> DbResult<Connection> {
     let conn = Connection::open_in_memory()?;
     conn.pragma_update(None, "foreign_keys", "OFF")?;
@@ -191,7 +166,7 @@ fn read_schema(conn: &Connection) -> DbResult<Schema> {
             "trigger" => {
                 triggers.insert(name, (tbl_name, sql));
             }
-            // Views are not produced by any migration; ignore defensively.
+            // No migration creates views.
             _ => {}
         }
     }
@@ -220,10 +195,10 @@ fn intersection<'a>(a: &'a [String], b: &[String]) -> Vec<&'a String> {
     a.iter().filter(|c| set.contains(*c)).collect()
 }
 
-/// True when `ALTER TABLE … DROP COLUMN` for every column in `added` is accepted
-/// by SQLite on the real `S(n)` schema and leaves `table` with DDL equal to
-/// `old_ddl`. SQLite refuses `DROP COLUMN` for PK/unique/indexed/generated-
-/// referenced columns; when it does, this returns false and the caller rebuilds.
+/// True when `ALTER TABLE … DROP COLUMN` for every column in `added` works on
+/// the real `S(n)` schema and leaves `table` with DDL equal to `old_ddl`.
+/// SQLite refuses it for PK, unique, indexed or generated-referenced columns;
+/// the caller then rebuilds.
 fn drop_column_feasible(all_ups: &[&str], table: &str, added: &[&String], old_ddl: &str) -> bool {
     let conn = match build(all_ups) {
         Ok(c) => c,
@@ -246,11 +221,9 @@ fn drop_column_feasible(all_ups: &[&str], table: &str, added: &[&String], old_dd
     }
 }
 
-/// The rebuild-dance statements that restore `table` to its `old` shape from its
-/// current `new` shape: rename the current table aside, recreate it from the old
-/// DDL, copy the columns the two shapes share, and drop the aside table. Columns
-/// present only in `old` come back empty (an inherent property of rollback, not
-/// of generation); columns present only in `new` are dropped.
+/// The statements that restore `table` from its `new` shape to its `old` one:
+/// rename the table aside, recreate it from the old DDL, copy the shared
+/// columns, drop the aside table. Columns only in `old` come back empty.
 fn rebuild_table(table: &str, old: &TableInfo, new: &TableInfo, out: &mut Vec<String>) {
     let tmp = format!("{table}_dgtmp");
     let shared = intersection(&old.columns, &new.columns);
@@ -278,10 +251,9 @@ fn rebuild_table(table: &str, old: &TableInfo, new: &TableInfo, out: &mut Vec<St
     out.push(format!("DROP TABLE {};", quote(&tmp)));
 }
 
-/// Builds the inverse-DDL statements turning `new` (`S(n)`) back into `old`
-/// (`S(n-1)`). Statement order: drop new/changed triggers and indexes, resolve
-/// table shape, then recreate the old indexes and triggers that a table rebuild
-/// (or recreation) removed or that the migration itself changed.
+/// Builds the inverse DDL turning `new` (`S(n)`) back into `old` (`S(n-1)`):
+/// drop new or changed triggers and indexes, restore table shapes, then
+/// recreate the old indexes and triggers a rebuild removed or the up changed.
 fn diff_down(all_ups: &[&str], old: &Schema, new: &Schema) -> Vec<String> {
     let mut drop_triggers = Vec::new();
     let mut drop_indexes = Vec::new();
@@ -289,8 +261,8 @@ fn diff_down(all_ups: &[&str], old: &Schema, new: &Schema) -> Vec<String> {
     let mut create_indexes = Vec::new();
     let mut create_triggers = Vec::new();
 
-    // Tables whose indexes/triggers are wiped by the down (rebuilt in place or
-    // recreated from scratch) and must therefore be fully re-established.
+    // Tables the down rebuilds or recreates, whose indexes and triggers must
+    // all be recreated.
     let mut wiped_tables: BTreeSet<String> = BTreeSet::new();
 
     // --- triggers added or changed by the up: drop them ---
@@ -375,12 +347,9 @@ fn diff_down(all_ups: &[&str], old: &Schema, new: &Schema) -> Vec<String> {
 }
 
 /// Generates the `down.sql` body that inverts `up` (applied after `prev_ups`),
-/// self-verified: the returned SQL is guaranteed to round-trip `S(n)` back to a
-/// byte-identical `S(n-1)` schema, or a [`GenError::RoundTripFailed`] is returned.
-///
-/// This is the pure schema inverse; rename/DML touchpoints are surfaced
-/// separately by [`analyze_up`] and are the CLI's gate for whether auto-
-/// generation is even attempted.
+/// checked to turn `S(n)` back into a byte-identical `S(n-1)`; otherwise
+/// [`GenError::RoundTripFailed`]. Renames and DML are flagged separately by
+/// [`analyze_up`].
 pub fn generate_down(prev_ups: &[&str], up: &str) -> Result<String, GenError> {
     let old_conn = build(prev_ups)?;
     let old = read_schema(&old_conn)?;
@@ -392,8 +361,8 @@ pub fn generate_down(prev_ups: &[&str], up: &str) -> Result<String, GenError> {
 
     let stmts = diff_down(&new_ups, &old, &new);
     let down = if stmts.is_empty() {
-        // A no-op migration (e.g. data-only, handled via the DML touchpoint) has
-        // an empty schema inverse.
+        // A migration with no schema change (data only, flagged as DML) has
+        // an empty inverse.
         String::new()
     } else {
         format!("{}\n", stmts.join("\n"))
@@ -403,9 +372,8 @@ pub fn generate_down(prev_ups: &[&str], up: &str) -> Result<String, GenError> {
     Ok(down)
 }
 
-/// Applies `up` then `down` on a fresh `S(n-1)` and asserts the resulting
-/// normalized schema equals `S(n-1)`'s. Used to self-check generated downs and
-/// to verify hand-written ones without overwriting them.
+/// Applies `up` then `down` on a new `S(n-1)` and checks the normalized schema
+/// equals `S(n-1)`'s. Checks generated downs and verifies hand-written ones.
 pub fn verify_round_trip(prev_ups: &[&str], up: &str, down: &str) -> Result<(), GenError> {
     let before = build(prev_ups)?;
     let expected = dump_schema(&before)?;
@@ -423,11 +391,9 @@ pub fn verify_round_trip(prev_ups: &[&str], up: &str, down: &str) -> Result<(), 
     }
 }
 
-/// Builds the schema that results from applying `prev_ups` then `up`, dumped
-/// through the shared normalizer. When `up` is the newest migration in the
-/// chain, this is the full chain's schema — what `new_migration` writes to
-/// `baseline/baseline.sql` after generating or verifying each migration's down
-/// (the baseline is regenerated on every new migration).
+/// The schema after `prev_ups` then `up`, through the shared normalizer. For
+/// the newest migration this is what `new_migration` writes to
+/// `baseline/baseline.sql`.
 pub fn full_schema_dump(prev_ups: &[&str], up: &str) -> DbResult<String> {
     let mut ups: Vec<&str> = prev_ups.to_vec();
     ups.push(up);
@@ -435,9 +401,8 @@ pub fn full_schema_dump(prev_ups: &[&str], up: &str) -> DbResult<String> {
     dump_schema(&conn)
 }
 
-/// The exact anchor comment `get_migrations()` in `lib.rs` carries inside its
-/// migration `vec!`. `new_migration` inserts each new `MigrationDef` entry
-/// directly above this line instead of printing it for a manual paste.
+/// The marker comment inside the migration `vec!` of `get_migrations()` in
+/// `lib.rs`. `new_migration` inserts each new `MigrationDef` directly above it.
 pub const MIGRATION_LIST_ANCHOR: &str =
     "// new-migration:anchor — the tool inserts new MigrationDef entries directly above this line";
 
@@ -446,12 +411,11 @@ pub const MIGRATION_LIST_ANCHOR: &str =
 pub enum InsertError {
     /// [`MIGRATION_LIST_ANCHOR`] does not appear in `lib_src` at all.
     AnchorMissing,
-    /// [`MIGRATION_LIST_ANCHOR`] appears more than once — the insertion point
-    /// is ambiguous.
+    /// [`MIGRATION_LIST_ANCHOR`] appears more than once.
     AnchorDuplicated,
-    /// The source/entry is outside the bounded generated migration-list shape.
+    /// The source or entry is not in the generated migration-list shape.
     EntryUnrecognized,
-    /// The identity exists, but its complete entry differs or is ambiguous.
+    /// An entry with this name exists, but it differs or is ambiguous.
     ExistingEntryConflict { name: String },
 }
 
@@ -485,11 +449,10 @@ impl std::fmt::Display for InsertError {
 
 impl std::error::Error for InsertError {}
 
-/// Inserts a generated `MigrationDef { … },` block directly above the unique
-/// migration-list anchor. A recognized same-identity rerun succeeds unchanged
-/// only when the complete entry matches (ignoring line indentation and CRLF).
-/// Changed, duplicate or handmade existing definitions refuse without rewriting
-/// source. This is a bounded generated-shape recognizer, not a Rust parser.
+/// Inserts a generated `MigrationDef { … },` block directly above the
+/// migration-list anchor. A rerun with the same name succeeds unchanged only
+/// when the whole entry matches (ignoring indentation and CRLF); otherwise it
+/// refuses without rewriting. Recognizes the generated shape only.
 pub fn insert_migration_entry(lib_src: &str, entry: &str) -> Result<String, InsertError> {
     let anchor_count = lib_src.matches(MIGRATION_LIST_ANCHOR).count();
     if anchor_count == 0 {
@@ -510,8 +473,8 @@ pub fn insert_migration_entry(lib_src: &str, entry: &str) -> Result<String, Inse
         .ok_or(InsertError::EntryUnrecognized)?;
     let conflict = || InsertError::ExistingEntryConflict { name: name.into() };
 
-    // Scope identity checks to the actual anchored vector, never an unrelated
-    // definition elsewhere in lib.rs. Refuse unsupported layouts conservatively.
+    // Only look for the name inside the anchored vector, and refuse any
+    // layout this does not recognize.
     let lines: Vec<&str> = lib_src.lines().map(str::trim).collect();
     let anchor = lines
         .iter()
@@ -541,9 +504,9 @@ pub fn insert_migration_entry(lib_src: &str, entry: &str) -> Result<String, Inse
         {
             return Err(conflict());
         }
-        // Only top-level generated blocks and the historical macro form can
-        // precede an idempotent rerun. Custom/nested/commented blocks cannot
-        // masquerade as a recognized entry merely by containing matching text.
+        // Only top-level generated blocks and the historical macro form
+        // count as an existing entry; custom, nested or commented blocks do
+        // not, even with matching text.
         let mut i = 0;
         let mut matched = false;
         while i < list.len() {
@@ -592,8 +555,8 @@ pub fn insert_migration_entry(lib_src: &str, entry: &str) -> Result<String, Inse
     Ok(out)
 }
 
-/// The fixed seven-line block emitted by the authoring tool. Field values
-/// remain part of the complete-content comparison; custom formatting refuses.
+/// The fixed seven-line block the tool writes. Field values are compared too;
+/// other formatting is refused.
 fn is_generated_entry(lines: &[&str]) -> bool {
     lines.len() == 7
         && lines[0] == "MigrationDef {"
@@ -617,19 +580,17 @@ pub fn analyze_up(prev_ups: &[&str], up: &str) -> DbResult<UpAnalysis> {
     })
 }
 
-/// The DML operations `up` performs against tables that already existed in
-/// `S(n-1)`, as attested by SQLite's authorizer while the `up` runs. Writes into
-/// tables the migration itself creates (the table-rebuild dance's temp table) are
-/// not reported, because those tables are absent from the pre-existing set.
+/// The DML `up` runs against tables that existed in `S(n-1)`, as SQLite's
+/// authorizer reports it. Writes to tables the migration creates (a rebuild's
+/// temp table) are not reported.
 pub fn detect_dml_on_existing_tables(prev_ups: &[&str], up: &str) -> DbResult<Vec<String>> {
     // CENSUS-RULE: downgen.dml-flag
     let conn = build(prev_ups)?;
     let existing: BTreeSet<String> = read_schema(&conn)?.tables.into_keys().collect();
 
-    // Bundled SQLite authorizes DROP TABLE and then its implicit DELETE for
-    // that resolved database/table. Exempt only that immediately paired top-level
-    // deletion, consuming the context on every callback. Explicit DML before or
-    // after a rebuild must survive, including DELETE on the same table.
+    // SQLite authorizes DROP TABLE and then its implicit DELETE on the same
+    // table. Only that paired DELETE is exempt; explicit DML before or after
+    // a rebuild still counts, DELETE on the same table included.
     let dml: Arc<Mutex<BTreeSet<(String, String)>>> = Arc::new(Mutex::new(BTreeSet::new()));
     let dml_sink = dml.clone();
     let existing_for_hook = existing.clone();
@@ -672,7 +633,7 @@ pub fn detect_dml_on_existing_tables(prev_ups: &[&str], up: &str) -> DbResult<Ve
     }))?;
 
     let applied = conn.execute_batch(up);
-    // Always detach the authorizer before surfacing any error.
+    // Detach the authorizer before returning any error.
     conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
     applied?;
 
@@ -685,16 +646,12 @@ pub fn detect_dml_on_existing_tables(prev_ups: &[&str], up: &str) -> DbResult<Ve
     Ok(out)
 }
 
-/// True when `up` renames a column or restructures a pre-existing table in a way
-/// the schema diff cannot distinguish from a rename:
+/// True when `up` renames a column or changes an existing table in a way the
+/// diff cannot tell from a rename:
 ///
-/// - a `RENAME COLUMN` appears in the `up` (matched outside string/identifier
-///   literals and comments), or
-/// - a table present in both `S(n-1)` and `S(n)` gains at least one column *and*
-///   loses at least one column (a drop+add the diff cannot tell from a rename),
-///   or
-/// - a table is dropped whose ordered column names exactly match those of a
-///   table the migration adds (a table rename expressed as drop+create).
+/// - `RENAME COLUMN` appears outside literals and comments, or
+/// - a table in both schemas both gains and loses a column, or
+/// - a dropped table has the same ordered columns as an added one.
 pub fn detect_rename(prev_ups: &[&str], up: &str) -> DbResult<bool> {
     // CENSUS-RULE: downgen.rename-flag
     if contains_rename_column(up) {
@@ -740,10 +697,8 @@ pub fn detect_rename(prev_ups: &[&str], up: &str) -> DbResult<bool> {
     Ok(false)
 }
 
-/// True when `sql` contains the keyword pair `RENAME COLUMN` outside any string
-/// literal, quoted identifier, or comment. A small scanner skips `'…'`, `"…"`,
-/// `[…]`, `` `…` ``, `-- …` line comments and `/* … */` block comments so the
-/// words matter only where SQLite would read them as syntax.
+/// True when `sql` contains `RENAME COLUMN` outside string literals, quoted
+/// identifiers and comments.
 fn contains_rename_column(sql: &str) -> bool {
     let stripped = strip_sql_noise(sql).to_ascii_uppercase();
     let mut tokens = stripped.split_whitespace().peekable();
@@ -755,8 +710,8 @@ fn contains_rename_column(sql: &str) -> bool {
     false
 }
 
-/// Replaces every string literal, quoted identifier, and comment span in `sql`
-/// with a single space, leaving only the bare SQL syntax for keyword scanning.
+/// Replaces every string literal, quoted identifier and comment in `sql` with
+/// a single space, for keyword scanning.
 fn strip_sql_noise(sql: &str) -> String {
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());

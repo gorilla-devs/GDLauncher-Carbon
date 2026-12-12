@@ -26,7 +26,7 @@ async function fetchManifest(): Promise<ManifestVersion[]> {
 function resolveSeed(): number {
   const raw = process.env.E2E_VERSION_SEED
   if (raw === undefined || raw === "") {
-    // Not crypto — this only needs to vary between runs and be printable.
+    // Not crypto: it only has to vary between runs and be printable.
     return Math.floor(Date.now() % 2147483647)
   }
   const parsed = Number.parseInt(raw, 10)
@@ -57,12 +57,8 @@ async function globalSetup(): Promise<void> {
   process.env.E2E_VERSION_SEED = String(seed)
   process.env.E2E_VERSION_MATRIX = encodeMatrix(matrix)
 
-  // `pickMatrix` silently filters `PINNED_VERSIONS` down to the ids actually
-  // present in the manifest (tolerance, not a bug — see versionMatrix.ts) —
-  // but a boundary version dropping out shrinks coverage with nothing else
-  // to say so. Diffed against the matrix's own pinned entries rather than
-  // the manifest directly, so this stays correct if `pickMatrix`'s filtering
-  // logic ever changes.
+  // `pickMatrix` drops pinned ids the manifest lacks. Report them, since a
+  // missing boundary version shrinks coverage with nothing else saying so.
   const presentPinnedIds = new Set(
     matrix.filter((e) => e.source === "pinned").map((e) => e.id)
   )
@@ -70,8 +66,7 @@ async function globalSetup(): Promise<void> {
     (id) => !presentPinnedIds.has(id)
   )
 
-  // Printed prominently: a failing run must be replayable from its output
-  // alone via E2E_VERSION_SEED=<seed>.
+  // A failing run must be replayable from its output via E2E_VERSION_SEED.
   console.log(
     [
       "",
@@ -89,20 +84,9 @@ async function globalSetup(): Promise<void> {
 
 export default globalSetup
 
-// Playwright imports this module for its `default` export and calls it
-// itself — it never runs this file as the process entry point, so this
-// branch is dead weight for that path and only fires when the file is
-// invoked directly (`pnpm exec tsx e2e-tests/globalSetup.ts`), which is the
-// supported way to inspect a matrix without paying for a full run. This is
-// also the reason `playwright test --list` can't be used for that instead:
-// list mode skips global setup entirely (see the README), so there is no
-// other supported way to see the matrix short of running it.
-//
-// `pathToFileURL` rather than a manual `file://${...}` template: on Windows
-// `process.argv[1]` is a backslash path (`C:\repo\...`) while
-// `import.meta.url` is `file:///C:/repo/...` — a string-built comparison
-// never matches there, which would silently restore the exact no-op this
-// self-invocation exists to eliminate.
+// Runs only when invoked directly (`pnpm exec tsx e2e-tests/globalSetup.ts`)
+// to print the matrix; `playwright test --list` skips global setup.
+// `pathToFileURL` because on Windows `process.argv[1]` is a backslash path.
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href

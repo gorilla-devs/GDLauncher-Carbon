@@ -152,10 +152,9 @@ module.exports = {
   rpm: { afterRemove: "build/linux-after-remove.tpl" },
   linux: {
     executableName: LINUX_EXECUTABLE,
-    // The menu entry keeps the name builds up to 2.0.40 installed
-    // (desktopName in package.json), so docks keep their pins and the
-    // system its link handler across the update. The window now names
-    // itself after that entry too.
+    // The menu entry keeps the name older versions installed (desktopName in
+    // package.json), so docks keep their pins and the system its link handler
+    // across the update. The window names itself after that entry too.
     syncDesktopName: true,
     icon: `build/${iconName}.png`,
     target:

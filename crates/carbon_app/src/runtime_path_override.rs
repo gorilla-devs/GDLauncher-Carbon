@@ -42,12 +42,11 @@ pub(crate) async fn get_runtime_path_override() -> PathBuf {
 /// Longest path Windows programs accept without the `\\?\` form.
 const WINDOWS_MAX_PATH: usize = 260;
 
-/// A network share in the form programs expect: `\\?\UNC\server\share\folder` as
-/// `\\server\share\folder`. Resolving a folder on a share or on a mapped network drive
-/// gives the first form, which dunce simplifies for local drives only and which Java
-/// does not take in a classpath. Like dunce for a drive, a path that only the `\\?\`
-/// form can name (too long, a reserved device name, a name ending in a dot or space)
-/// is returned as it is, and so is every other path.
+/// A network share in the form programs expect: `\\?\UNC\server\share\folder`
+/// as `\\server\share\folder`. Resolving a folder on a share gives the first
+/// form, which dunce simplifies only for local drives and Java rejects in a
+/// classpath. A path only the `\\?\` form can name (too long, a reserved name,
+/// a trailing dot or space) is returned as it is, as is every other path.
 pub(crate) fn plain_share_path(path: &Path) -> PathBuf {
     let Some(text) = path.to_str() else {
         return path.to_path_buf();
@@ -116,7 +115,7 @@ mod tests {
         );
     }
 
-    /// Every install that is not on a share keeps the path it has today.
+    /// Every install that is not on a share keeps its path.
     #[test]
     fn every_other_path_is_left_as_it_is() {
         for path in [

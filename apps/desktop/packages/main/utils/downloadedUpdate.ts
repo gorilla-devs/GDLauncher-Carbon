@@ -1,8 +1,8 @@
 import type { UpdateInfo } from "electron-updater"
 
-/** Pinned electron-updater 6.8.3 sets this helper before its outer downloaded
- * event on BaseUpdater and MacUpdater. Checking metadata performs no file IO
- * and does not claim native installation or Squirrel completion. */
+/** Whether `updater` holds a finished, checksum-matched download of `expected`.
+ * electron-updater 6.8.3 fills `downloadedUpdateHelper` before it emits
+ * `update-downloaded`. Reads metadata only, no files. */
 export function ownsDownloadedUpdate(
   updater: unknown,
   expected: UpdateInfo

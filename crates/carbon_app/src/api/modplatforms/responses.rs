@@ -389,7 +389,7 @@ pub struct FEUnifiedSearchResult {
     pub loaders: Vec<FEUnifiedModLoaderType>,
     pub versions: Option<Vec<String>>,
     pub main_file_id: Option<String>,
-    /// Exact version selected by a typed version link; distinct from defaults.
+    /// The version a typed version link selected; distinct from defaults.
     #[serde(default)]
     pub requested_version_id: Option<String>,
     pub server_pack_file_id: Option<String>,
@@ -444,7 +444,7 @@ impl From<CurseForgeResponse<Mod>> for FEUnifiedSearchResult {
 
 /// A CurseForge logo's small and full-size image: each falls back to the
 /// other when empty, as CurseForge leaves `thumbnailUrl` empty for some
-/// logos (a project then showed a broken image in search).
+/// logos.
 fn curseforge_logo_urls(
     logo: Option<&carbon_platforms::curseforge::ModAsset>,
 ) -> (Option<String>, Option<String>) {

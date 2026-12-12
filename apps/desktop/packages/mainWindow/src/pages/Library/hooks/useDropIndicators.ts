@@ -80,7 +80,7 @@ export function useDropIndicators(
     )
   })
 
-  // Folders-first rendering cannot honor an item before a folder.
+  // Folders render first, so nothing can go before a folder.
   const showInstanceAtFolderDropIndicator = () => false
 
   // Drop indicator logic for instances/servers

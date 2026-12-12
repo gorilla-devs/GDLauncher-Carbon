@@ -33,17 +33,16 @@ interface UseModInstallationOptions {
   instanceTarget?: (instanceId: number) => LinkTarget | undefined
   /** Release and loader of a server, for checking a linked file. */
   serverTarget?: (serverId: number) => LinkTarget | undefined
-  /** Whether the version `fileId` names is the project's data pack build
-   *  rather than its mod jar; undefined when that is not known. */
+  /** Whether `fileId` is the project's data pack build; undefined if unknown. */
   fileIsDatapackBuild?: () => boolean | undefined
 }
 
 export interface InstanceInstallTask {
   taskId: number
   title: string
-  /** A data pack that lands in the instance, to be added to a world there. */
+  /** A data pack placed in the instance, to be added to a world there. */
   staged: boolean
-  /** Set when the data pack went straight into this world. */
+  /** The world the data pack went into directly. */
   world?: string
 }
 
@@ -97,9 +96,10 @@ export const useModInstallation = (
     mutationKey: "server.installServerMod"
   }))
 
-  /** What an install into the instance itself puts there: the version
-   *  `fileId` pins as what it is, else what the project installs as there
-   *  in the search it is shown in. */
+  /**
+   * What an install into the instance puts there: what `fileId` is, else what
+   * the project installs as in the current search.
+   */
   const instanceInstallFor = (
     instanceId: number | undefined
   ): InstanceInstall => {
@@ -121,7 +121,7 @@ export const useModInstallation = (
     )
   }
 
-  // Build both wire variants before requirements yields to reactive selection.
+  // Build both request variants before requirements run.
   const captureInstallAttempt = (
     instanceId: number,
     replacesMod: string | null = null
@@ -129,8 +129,8 @@ export const useModInstallation = (
     const addon = props.addon
     if (!addon) return undefined
     const target = options.instanceTarget?.(instanceId)
-    // A link's file that does not fit this instance installs the instance's
-    // own version instead (2.0.40's path), and never replaces an installed copy.
+    // A link's file that does not fit installs the instance's own version and
+    // never replaces an installed copy.
     const fileId = effectiveFileId(
       props.fileId,
       props.linkedFile,
@@ -147,9 +147,8 @@ export const useModInstallation = (
       addonType: addon.type,
       title: addon.title,
       staged,
-      // The core's own pick of a latest version takes a Modrinth project for
-      // the mod it is typed as, so its data pack build is picked here, for
-      // the instance's game version once that is known.
+      // The core's latest-version pick treats a Modrinth project as the mod it
+      // is typed as, so pick the data pack build here.
       datapackBuild:
         !fileId && staged && addon.platform === "modrinth" && target?.mc_version
           ? { projectId: addon.id.toString(), gameVersion: target.mc_version }
@@ -164,9 +163,10 @@ export const useModInstallation = (
   const current = (attempt: InstallAttempt) =>
     active && attempts.get(attempt.instanceId) === attempt.owner
 
-  /** `attempt` as it is sent to the core: one for a Modrinth data pack build
-   *  names the newest such build for the game version. Undefined, after
-   *  saying why, when the project has none or they could not be listed. */
+  /**
+   * For a Modrinth data pack build, names the newest build for the game
+   * version. Undefined, after telling why, when there is none.
+   */
   const resolveInstallAttempt = async (
     attempt: InstallAttempt
   ): Promise<InstallAttempt | undefined> => {
@@ -226,8 +226,8 @@ export const useModInstallation = (
         instanceId
       ])
       if (active && !current(attempt)) return "retired"
-      // A captured direct install can continue in the background after disposal.
-      // A new wizard requires a live producer; retirement never means fallback.
+      // A direct install may finish in the background after disposal; a wizard
+      // needs a live caller, and retirement never falls back.
       if (recommendation.kind === "LoaderPresent") return "direct"
       if (!current(attempt)) return "retired"
 
@@ -335,7 +335,7 @@ export const useModInstallation = (
     }
   }
 
-  /** A data pack picked for one world of an instance in the dropdown. */
+  /** A data pack picked for one world in the dropdown. */
   const handleWorldSelection = async (
     instanceId: number,
     world: ReadableWorld
@@ -366,7 +366,7 @@ export const useModInstallation = (
         })
       )
     } catch {
-      // The core's refusal is shown by the global MutationCache.onError.
+      // The global MutationCache.onError shows the refusal.
       if (isCurrent()) clearInstanceLoadingState(instanceId)
     }
   }
@@ -385,9 +385,8 @@ export const useModInstallation = (
     })
   }
 
-  // Server install handler - uses server mutations with server_id. A link's
-  // file that does not fit the server installs the server's own version
-  // instead (2.0.40's path), the same rule as instances.
+  // A link's file that does not fit the server installs the server's own
+  // version, as for instances.
   const handleServerInstall = async (serverId: number) => {
     const addon = props.addon
     if (!addon) return

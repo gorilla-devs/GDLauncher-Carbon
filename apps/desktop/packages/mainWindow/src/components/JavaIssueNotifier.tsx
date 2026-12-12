@@ -7,8 +7,7 @@ import { createJavaIssuePrompts } from "@/utils/javaIssues"
 /** This session's prompts: each crash is asked about once. */
 const prompts = createJavaIssuePrompts()
 
-/** Opens the crash help dialog when a game crashes on a Java older than a
- *  mod needs. Renders nothing. */
+/** Opens the crash help dialog when a game crashes on a Java older than a mod needs. */
 const JavaIssueNotifier = () => {
   const modals = useModal()
   const location = useLocation()

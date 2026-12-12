@@ -13,7 +13,7 @@ export type Translate = (
   options?: Record<string, unknown>
 ) => string
 
-/** The one thing the toast's button does. */
+/** What the toast's button does. */
 export type WarningAction =
   | { kind: "repair"; instance: number; name: string }
   | { kind: "retryUpdate"; instance: number; modpack: Modpack }
@@ -63,16 +63,18 @@ const PLATFORM_NAME: Record<FEDependencyPlatform, string> = {
   Modrinth: "Modrinth"
 }
 
-// Names come from CurseForge, Modrinth and the user's own instance names, and
-// sonner renders the toast as text, so HTML escaping would show "&#39;".
+// Names come from platforms and users, and sonner renders text, so escaping
+// would show "&#39;".
 const noEscape = { escapeValue: false }
 
 function taskArgs(entry: FETaskWarnings): Record<string, unknown> {
   return "args" in entry.name ? entry.name.args : {}
 }
 
-/** The addon a task was about: its project title when the core names it
- * (Modrinth version names are often a bare "4.0"), else the task name's. */
+/**
+ * The project title when the core names it (Modrinth version names are often
+ * a bare "4.0"), else the task name's.
+ */
 export function warnedSubject(entry: FETaskWarnings, t: Translate): string {
   if (entry.subject) return entry.subject
   const args = taskArgs(entry)
@@ -88,9 +90,10 @@ interface NamedDependency {
   platform: FEDependencyPlatform
 }
 
-/** How a dependency is named: its title and id, the id alone when that is
- * all there is (a file name), or the platform's project id when the platform
- * no longer knows the project. */
+/**
+ * Title and id, the id alone when that is all there is (a file name), or the
+ * platform's project id when the platform no longer knows the project.
+ */
 export function dependencyLabel(
   warning: NamedDependency,
   t: Translate
@@ -105,7 +108,7 @@ export function dependencyLabel(
   })
 }
 
-/** Which pack files went missing: the first two by name, then how many more. */
+/** The first two names, then how many more. */
 function lostFiles(
   value: { files: string[]; total: number },
   t: Translate
@@ -186,12 +189,11 @@ function nonEmpty(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null
 }
 
-/** Toast content for a succeeded task's warnings: which required
- * dependencies were left out, are installed but disabled, or were installed
- * at another version than asked,
- * which of a modpack's files were not installed or went missing, which files
- * a modpack version change kept, or under which name a world was saved
- * because its own was taken, why, and what the user can do about it. */
+/**
+ * Toast content for a succeeded task's warnings: skipped, disabled or
+ * replaced dependencies, missing or kept pack files, or a renamed world, and
+ * what the user can do about it.
+ */
 export function describeTaskWarnings(
   entry: FETaskWarnings,
   t: Translate
@@ -199,8 +201,8 @@ export function describeTaskWarnings(
   const lines = entry.warnings.map((warning) => describeWarning(warning, t))
   if (lines.length === 0) return null
   const args = taskArgs(entry)
-  // Both run as the instance's preparation task, whose name carries the
-  // instance's name. A version change that was given up says nothing else.
+  // Both run as the instance's preparation task, named after the instance.
+  // An abandoned version change says nothing else.
   const abandoned = entry.warnings.find(
     (warning): warning is WarningOf<"PackUpdateAbandoned"> =>
       warning.type === "PackUpdateAbandoned"
@@ -223,7 +225,7 @@ export function describeTaskWarnings(
       }
     }
   }
-  // Raised alone, by the start of a game that settled it.
+  // Raised alone, by a game start that settled it.
   const unlinked = entry.warnings.find(
     (warning) => warning.type === "UnlinkedUpdateCancelled"
   )
@@ -262,7 +264,7 @@ export function describeTaskWarnings(
           .filter((warning) => warning !== missing)
           .map((warning) => describeWarning(warning, t))
       ],
-      // A pack installed from a file alone has nothing for Repair to download.
+      // A pack installed from a file has nothing for Repair to download.
       ...(missing.value.repairable && instance !== null
         ? {
             action: {
@@ -274,8 +276,8 @@ export function describeTaskWarnings(
         : {})
     }
   }
-  // The update went through, and kept files the new version changed too.
-  // Whatever else it kept is said under the same title.
+  // The update kept files the new version also changed; other kept files
+  // share the title.
   const kept = entry.warnings.find(
     (warning): warning is WarningOf<"PackFilesKept"> =>
       warning.type === "PackFilesKept"
@@ -298,7 +300,6 @@ export function describeTaskWarnings(
       ...(others.some((warning) => warning.type === "PreviousPackFilesKept")
         ? { hint: t("notifications:_trn_modpack_update_kept_files_hint") }
         : {}),
-      // The dialog names the instance, so it needs its name.
       ...(instance !== null
         ? {
             action: {
@@ -311,8 +312,7 @@ export function describeTaskWarnings(
         : {})
     }
   }
-  // A modpack version change runs as the instance's preparation task, whose
-  // name carries the instance's name.
+  // Runs as the instance's preparation task, named after the instance.
   if (
     entry.warnings.every((warning) => warning.type === "PreviousPackFilesKept")
   ) {
@@ -337,7 +337,7 @@ export function describeTaskWarnings(
     (warning) => warning.type === "SkippedDependency"
   )
   if (server !== null) {
-    // Only a server's modpack install raises this, and never with the others.
+    // Only a server modpack install raises this, and always alone.
     if (
       entry.warnings.every(
         (warning) => warning.type === "PackFilesSkippedAtLink"
@@ -368,8 +368,7 @@ export function describeTaskWarnings(
       )
     }
   }
-  // A world installed beside a save that already had its name; a world
-  // install raises nothing else.
+  // A world saved under another name because its own was taken; raised alone.
   if (entry.warnings.every((warning) => warning.type === "WorldNameTaken")) {
     return {
       title:
@@ -387,8 +386,7 @@ export function describeTaskWarnings(
       hint: t("notifications:_trn_world_saved_as_copy_hint")
     }
   }
-  // Required dependencies the user has disabled: they are installed, and
-  // enabling them is the way out.
+  // Required dependencies the user disabled: enabling them fixes it.
   const disabled = entry.warnings.every(
     (warning) =>
       warning.type === "SkippedDependency" &&

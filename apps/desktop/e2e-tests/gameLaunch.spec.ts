@@ -1,16 +1,7 @@
 /**
- * Minecraft process/startup-log smoke test, using its own isolated harness.
- *
- * Observes GAME_LAUNCHED, continued liveness through a bounded quiet-log
- * window, a loader-agnostic startup-marker quorum and no known JVM-fatal
- * signature. A client that exits fails the liveness check. A silent live
- * client can still be unresponsive: no render, menu or input response is
- * observed, so this does not prove a stable main menu or exclude hangs.
- *
- * The mock entitlement satisfies the launcher's gate; Minecraft accepts the
- * offline startup token, while its online services can reject it later.
- * Real game/loader downloads and working OpenGL are still required.
- * This owns the runtime and cleanup because a JVM can outlive its launcher.
+ * Minecraft launch smoke test: GAME_LAUNCHED, the process stays alive, a
+ * quorum of startup markers and no JVM-fatal signature. It cannot rule out a
+ * hang. Owns its runtime and cleanup because a JVM can outlive its launcher.
  */
 
 import fs from "node:fs"
@@ -125,23 +116,19 @@ test.describe("game launch", () => {
       stdout: string[]
     } | null = null
     let stdout: string[] = []
-    /** GAME_CLOSED count at the moment before Play was clicked. Declared out
-     *  here because `finally` is a different block scope from `try`, and
-     *  teardown needs it to tell "still running" from "already died". */
+    /** GAME_CLOSED count just before Play was clicked, so teardown can tell
+     *  "still running" from "already exited". */
     let closedBeforeLaunch = 0
     /** The instance's folder, for the game's own log on a failure. */
     let shortpath: string | undefined
 
-    /** Counted rather than searched for: `change_launch_state`
-     *  (`run/mod.rs`) prints GAME_CLOSED on every transition to Inactive,
-     *  and the *install* ends with one — so the string is already present
-     *  before anything launches, and a plain `includes` check is satisfied
-     *  instantly and proves nothing. */
+    /** Counted, not searched for: the install already ends with a
+     *  GAME_CLOSED (`change_launch_state` prints one on every move to
+     *  Inactive). */
     const closedCount = () => stdout.join("").split("GAME_CLOSED").length
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
+    // A cleanup failure never replaces a failing body's error (see
+    // `withCleanup`).
     await withCleanup(
       async () => {
         current = await launchApp(launchOpts)
@@ -176,7 +163,7 @@ test.describe("game launch", () => {
         })
 
         await test.step("assert live process and startup-log evidence", async () => {
-          // Process liveness is independent of silence; responsiveness is unobserved.
+          // Liveness only; responsiveness is not observed.
           expect(
             closedCount(),
             "the game exited before the quiet startup-log observation completed"
@@ -190,7 +177,7 @@ test.describe("game launch", () => {
             `the game log contains a JVM-fatal signature: ${fatal}`
           ).toBeUndefined()
 
-          // Corroboration, deliberately a quorum — see LAUNCH_MARKERS.
+          // A quorum, see LAUNCH_MARKERS.
           const matched = countMatchedMarkers(messages, LAUNCH_MARKERS)
           expect(
             matched,
@@ -222,9 +209,9 @@ test.describe("game launch", () => {
                 })
                 .toBeGreaterThan(before)
             },
-            // Before the harness goes: it deletes the runtime folder, the
-            // game's own log with it. `alreadyFailed` because inside a cleanup
-            // the test's status still reads passed.
+            // Before the harness deletes the runtime folder and the game's log
+            // with it. `alreadyFailed` because inside a cleanup the test's
+            // status still reads passed.
             async () => {
               if (!current) return
               await attachCoreLogOnFailure(
@@ -260,14 +247,9 @@ test.describe("game launch", () => {
 
   /**
    * "Launcher Action on Game Launch: Close Window". The window closes when
-   * the game starts, the launcher stays alive without a window, and exactly
-   * one window comes back when the game exits.
-   *
-   * Electron marks a window destroyed before it emits 'closed'. A 'closed'
-   * listener that read the window's webContents threw there: under this
-   * harness's --gdl_disable_sentry the launcher exited with 1 the moment the
-   * game started, and in a release build it stayed alive with no window,
-   * never reopened and ignored every later launch.
+   * the game starts, the launcher stays alive without a window, and one
+   * window comes back when the game exits. Electron marks the window
+   * destroyed before 'closed', so the listener must not read its webContents.
    */
   // eslint-disable-next-line no-empty-pattern
   test("Close Window on launch keeps the launcher alive and reopens one window when the game exits", async ({}, testInfo) => {
@@ -296,9 +278,7 @@ test.describe("game launch", () => {
 
   /**
    * While a Close Window game runs and no window exists, a second launch of
-   * GDLauncher (the single-instance lock's 'second-instance') shows one, and
-   * the game exiting later reuses it instead of opening another. Before the
-   * 'closed' listener stopped throwing, that second launch showed nothing.
+   * GDLauncher shows one, and the game exiting later reuses it.
    */
   // eslint-disable-next-line no-empty-pattern
   test("launching GDLauncher again during a Close Window game shows one window, which the game exit reuses", async ({}, testInfo) => {
@@ -351,9 +331,8 @@ interface CloseWindowLauncher {
 /**
  * Logs in, sets "Launcher Action on Game Launch: Close Window", installs a
  * Forge instance and runs `body`. Owns the harness and the cleanup, and ends
- * the game first: it outlives the launcher by design. Each Close Window test
- * gets its own launcher so one install and at most two windows fit well
- * inside the per-test budget.
+ * the game first since it outlives the launcher. Each test gets its own
+ * launcher to stay inside the per-test budget.
  */
 async function withCloseWindowLauncher(
   testInfo: TestInfo,

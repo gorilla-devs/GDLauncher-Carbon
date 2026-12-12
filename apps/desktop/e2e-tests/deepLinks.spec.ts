@@ -1,27 +1,10 @@
 /**
- * curseforge://, modrinth:// and gdlauncher:// links keep reaching a running
- * launcher after the user clicks an ordinary link inside it.
+ * Protocol links keep reaching a running launcher after the user clicks an
+ * ordinary link in it (main cancels that navigation), and a real reload hands
+ * the queue to the new document.
  *
- * A left click on a plain `<a href>` (a Discord or wiki link in a mod
- * description, a changelog, a news post) starts a main-frame navigation that
- * `main/index.ts`'s will-navigate handler cancels and opens in the browser.
- * The page never reloads, so the App's protocol subscription has to survive
- * it. When the protocol queue was revoked as soon as such a navigation
- * started, every later deep link only focused the window until a restart.
- *
- * A real reload must still hand the queue to the new document, so the check
- * runs again after `page.reload()`.
- *
- * Playwright learns that the click requested a navigation, but nothing tells
- * it the navigation was cancelled. Until the next navigation commits, every
- * auto-waiting locator action and assertion waits for that one and times
- * out. So between a link click and the next commit this spec only uses calls
- * that do not wait for it: a forced click, `dispatchEvent`, `isVisible()`
- * under `expect.poll`, and `page.evaluate`.
- *
- * Runs on the login page: App, which owns the protocol subscription, is
- * mounted there too, and a test-scoped launch keeps the reload away from
- * the shared logged-in app.
+ * Playwright is never told the navigation was cancelled, so after a link click
+ * every auto-waiting action times out: only non-waiting calls are used here.
  */
 
 import type { ElectronApplication, Locator, Page } from "playwright"
@@ -94,8 +77,7 @@ function expectVisibility(locator: Locator, visible: boolean) {
 
 /**
  * Marks the current document. The mark surviving a link click proves the
- * page did not reload, so the App that subscribed before the click is the
- * one the next deep link has to reach.
+ * page did not reload.
  */
 function markDocument(page: Page) {
   return page.evaluate(() => {
@@ -141,9 +123,8 @@ test.describe("deep links", () => {
     })
 
     await test.step("close the preview so the reload starts from a URL without the modal param", async () => {
-      // An open modal is written to the URL, which a reload keeps. A reload
-      // never reopens it (the modal stack starts empty), so this only keeps
-      // the reload below from starting on a URL that names the preview.
+      // An open modal is written to the URL, which a reload keeps. Close it so
+      // the reload does not start on a URL that names the preview.
       const close = page.locator(byTestId(TEST_IDS.modalClose)).last()
       await expectVisibility(close, true)
       // Dispatched rather than clicked: the modal may still be playing its

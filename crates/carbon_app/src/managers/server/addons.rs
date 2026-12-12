@@ -1,53 +1,21 @@
-//! Server-specific planning uses the real server game/loader and persisted owners.
-//!
-//! What runs on the server is decided as on instances (see [`resolve`]):
+//! Installing addons on a server, planned against the server's own game
+//! version, loader and installed addons. The rules match instances (see
+//! [`resolve`] and `instance/installer/dependency.rs`):
 //! - the version the user picks is installed whatever Minecraft versions it
-//!   lists, as in 2.0.40; only a jar built for other loaders is refused, with
-//!   a message naming both loaders. A jar that names no loader (most
-//!   CurseForge files for 1.7.10 to 1.12.2) runs on any loader, Fabric mods
-//!   run on Quilt and Forge mods on NeoForge 1.20.1;
-//! - a dependency is downloaded at the newest release for the server's
-//!   Minecraft version built for its loader, else at one that names no
-//!   loader, never at one for other loaders. A Modrinth pin is trusted for
-//!   the Minecraft version;
-//! - a Modrinth project is refused only when its authors say it does not run
-//!   on servers; most that leave it unknown are server mods;
-//! - on Quilt, a missing Fabric API is installed as Quilted Fabric API, or as
-//!   Fabric API when Quilted Fabric API has no version for the server.
+//!   lists; only a jar built for other loaders only is refused. A jar that
+//!   names no loader runs on any loader, Fabric mods run on Quilt and Forge
+//!   mods on NeoForge 1.20.1;
+//! - a dependency is downloaded at the newest release for the server, built
+//!   for its loader or naming none; a Modrinth pin that cannot run there is
+//!   replaced by the same release built for it, else the newest;
+//! - an enabled installed copy satisfies a requirement at any version and is
+//!   never touched; a disabled-only copy refuses a fresh install;
+//! - an unresolvable dependency is left out with a warning, but a connection
+//!   problem stays fatal;
+//! - on Quilt, Quilted Fabric API provides Fabric API.
 //!
-//! Required dependencies follow the rule of the instance installer
-//! (`instance/installer/dependency.rs`), as in 2.0.40, Prism Launcher and the
-//! Modrinth App:
-//! - an enabled installed copy satisfies the requirement, whatever its version,
-//!   next to any disabled or duplicate copy. It is never resolved, replaced or
-//!   deleted, and its own dependencies are not walked. On Quilt, Quilted Fabric
-//!   API provides Fabric API;
-//! - a disabled-only copy (no enabled jar of its mod id, scanned or not)
-//!   refuses a fresh install with a message naming it, but counts as present
-//!   when the selected addon replaces an installed version of itself;
-//! - a missing dependency that cannot be resolved is left out with a warning
-//!   naming it; only the addon the user picked has to resolve. A connection
-//!   problem stays fatal, so a transient failure never installs an addon
-//!   without its dependency;
-//! - a Modrinth pin that cannot be installed on the server is replaced by the
-//!   same release built for it, else by the newest version for it, with a
-//!   warning naming both versions when they are different releases;
-//! - a dependency one dependant accepts at any version and another pins is
-//!   planned at the pin, as if the pin had come first (see [`Repinned`]);
-//! - a version change only adds the requirements the new version introduces;
-//!   the ones the replaced version already declared are left as the user has
-//!   them (see [`Previous`]);
-//! - a downloaded dependency the server already has under its file name or its
-//!   mod id (a copy the platforms do not identify, scanned or not) is not
-//!   published again, and neither is what only that dependency required;
-//! - a `mods/` folder linked to a folder shared between servers is read
-//!   through, as publication writes through it (see [`occupant_at`]).
-//!
-//! Only the selected addon replaces an installed version of itself,
-//! whichever platform the installed copy came from; next to duplicates, the
-//! copy the server loads (see [`replaced_copy`]). Another file where the
-//! selected addon goes stops the installation before anything is published,
-//! unless it already has the selected bytes (see [`check_destination`]).
+//! Only the selected addon replaces an installed version of itself (see
+//! [`check_destination`]).
 use super::*;
 use crate::domain::vtask::{DependencyPlatform, SkippedDependencyReason, TaskWarning};
 use crate::managers::AppInner;
@@ -339,9 +307,8 @@ pub(super) async fn digest(path: &Path) -> anyhow::Result<Vec<u8>> {
     }
     Ok(digest.finalize().to_vec())
 }
-/// No-replace move through the shared publication helper. It copies when the
-/// server folder is on another drive than staging, so it runs on the
-/// blocking pool.
+/// No-replace move through `util::publish`. It copies when the server folder
+/// is on another drive than staging, so it runs on the blocking pool.
 async fn move_owned(source: &Path, destination: &Path) -> anyhow::Result<()> {
     crate::util::publish::move_noclobber_async(source, destination).await?;
     Ok(())
@@ -623,10 +590,9 @@ async fn occupant(path: &Path) -> std::io::Result<Option<bool>> {
 }
 
 /// [`occupant`] of an addon location relative to the server's data folder.
-/// A linked folder on the way (`mods/` as a symlink, or a junction on
-/// Windows, shared between servers) is followed, as publication follows it:
-/// this only reads, so it needs none of the ownership checks that guard
-/// replacing or deleting a file.
+/// A linked folder on the way (`mods/` as a symlink or junction shared between
+/// servers) is followed, as publishing follows it; this only reads, so it
+/// needs none of the checks that guard replacing or deleting a file.
 async fn occupant_at(data: &Path, location: &str) -> anyhow::Result<Option<bool>> {
     world::validate_local(location)?;
     Ok(occupant(&data.join(location)).await?)
@@ -889,11 +855,11 @@ impl InstalledAddons {
     }
 }
 
-/// The jars in `mods/` the scan has not recorded (on a server created moments
-/// ago, a jar dropped in by hand, or a symlink, which the scan skips), with the
-/// mod id each declares. Read only when a required project is there only
+/// The jars in `mods/` the scan has not recorded (a server created moments
+/// ago, a jar dropped in by hand, or a symlink the scan skips), with the mod
+/// id each declares. Read only when a required project is there only
 /// disabled, or a downloaded dependency's mod id matches nothing the scan
-/// recorded (at publication, under the gate).
+/// recorded (when publishing, under the gate).
 async fn unscanned_jars(data: &Path, unscanned: &[(String, bool)]) -> Vec<InstalledAddon> {
     let jars: Vec<(String, bool, PathBuf)> = unscanned
         .iter()
@@ -1007,7 +973,7 @@ impl Child {
 }
 
 /// A required dependency the server already has. It is checked again before
-/// publication, since the user can disable or delete it during the download.
+/// it is published, since the user can disable or delete it meanwhile.
 #[derive(Debug, Clone, PartialEq)]
 struct Present {
     requirement: Requirement,
@@ -1102,8 +1068,8 @@ struct Planned {
     replacing: bool,
     graph: Graph,
     /// Required dependencies the server has. Deeper in the graph, also the
-    /// ones it only has disabled: those refuse the installation at
-    /// publication if a published addon still needs them.
+    /// ones it only has disabled: those refuse the installation when it is
+    /// published if a published addon still needs them.
     present: Vec<Present>,
     kept_pins: Vec<KeptPin>,
     warned: Vec<Warned>,
@@ -1167,8 +1133,7 @@ impl Planned {
     /// A required dependency the server only has disabled. It counts as
     /// present when the selected addon replaces itself. The selected addon's
     /// own requirement refuses the installation now; a deeper one is checked
-    /// at publication, since the dependency that requires it may turn out to
-    /// be installed already.
+    /// when publishing, since what requires it may turn out to be installed.
     fn disabled_only(
         &mut self,
         from_root: bool,
@@ -1261,11 +1226,10 @@ async fn plan(
 }
 
 /// The requirements of the installed version the selected addon replaces.
-/// Those were already the user's to manage: 2.0.40 never added any on a
-/// version change, and the user may have removed one on purpose (a library
-/// that only runs on clients), so only the requirements the new version
-/// introduces are resolved, as on instances. Looked up once, and
-/// only when one of the selected addon's requirements is missing.
+/// Those are the user's to manage (they may have removed a client-only
+/// library on purpose), so only the requirements the new version introduces
+/// are resolved, as on instances. Looked up once, and only when one of the
+/// selected addon's requirements is missing.
 struct Previous<'a> {
     lookup: Option<
         std::pin::Pin<
@@ -1773,9 +1737,8 @@ where
             }
             if let Some(stand_in) = stand_in(&selection, installed.loader.as_deref()) {
                 // Quilted Fabric API is planned in its place like any other
-                // requirement, when it can be installed and no copy the
-                // platforms do not identify provides Fabric API already (that
-                // copy keeps Fabric API at publication).
+                // requirement, when it can be installed and no unidentified
+                // copy already provides Fabric API (that copy is kept).
                 let stand_key = stand_in.key().0;
                 let by_mod_id = installed
                     .mod_id(FABRIC_API_MOD_ID, installed.unscanned_jars().await)
@@ -1911,19 +1874,10 @@ fn keep_pin(kept: &mut Vec<KeptPin>, key: &str, copies: &[InstalledCopy], pin: &
     }
 }
 
-/// Resolves a selection for the server.
-///
-/// A pinned version (the one the user picked, or a Modrinth dependency's pin)
-/// is only checked for what it is: the project's own file, with a hash, a
-/// download and a usable name, and not a jar built for other loaders only
-/// (see [`validate_loader`]). Its Minecraft versions are not checked, as in
-/// 2.0.40, Prism Launcher and the Modrinth App: authors often list only the
-/// release (1.20 for 1.20.1) a file runs on, and the user or the dependant's
-/// author picked it.
-///
-/// Without a pin, the newest release for the server's Minecraft version is
-/// chosen among the files built for its loader, else among those that name
-/// no loader (see [`rule::best_candidate`]).
+/// Resolves a selection for the server: the newest release for it, or a
+/// pinned version checked only for being a usable file of the project that
+/// fits the loader. Authors often list only the release (1.20 for 1.20.1), so
+/// a pin's Minecraft versions are not checked.
 async fn resolve(
     catalogue: &dyn Catalogue,
     server: &server_repo::ServerRow,
@@ -2360,9 +2314,8 @@ async fn staged_mod_id(path: &Path) -> Option<String> {
 }
 
 /// Checks the dependencies the plan found installed once more, under the
-/// publication gate and for those a published addon needs: one that is only
-/// disabled (since the plan, or already then deeper in the graph) refuses a
-/// fresh install, and one deleted meanwhile is reported as missing.
+/// addon gate: one now only disabled refuses a fresh install, and one deleted
+/// meanwhile is reported as missing.
 async fn recheck_present(
     present: &[Present],
     installed: &InstalledAddons,
@@ -2394,16 +2347,11 @@ struct Settled {
     reach: Reach,
 }
 
-/// Decides, under the publication gate and before anything is published,
-/// which downloaded dependencies to publish. One the server already has as a
-/// copy no platform identifies (the same file name, enabled or as its
-/// `.disabled` twin, or a jar with the same mod id, scanned or not) is kept as
-/// it is: never overwritten and never published next to itself, so an
-/// occupied destination never fails the installation. What only a kept
-/// dependency required is not published either, since an installed copy's own
-/// requirements are never walked. A copy that is there only disabled, with no
-/// enabled jar of its mod id, refuses a fresh install as when the plan finds
-/// one, and only while a published addon needs it.
+/// Decides, under the addon gate and before anything is published, which
+/// downloaded dependencies to publish. One the server already has as an
+/// unidentified copy (same file name, enabled or disabled, or a jar with the
+/// same mod id) is kept as it is, and what only it required is skipped too. A
+/// disabled-only copy refuses a fresh install while a published addon needs it.
 async fn settle_dependencies(
     data: &Path,
     prepared: &[Prepared],
@@ -2419,7 +2367,7 @@ async fn settle_dependencies(
             continue;
         }
         let name = &item.artifact.name;
-        // Where publication writes it, through a linked `mods/` folder too.
+        // Where it is published, through a linked `mods/` folder too.
         let occupied = match occupant_at(data, &item.location).await {
             Ok(state) => state,
             Err(error) => {
@@ -2511,8 +2459,8 @@ async fn install_owned(
     let server = server_repo::get_server(&app.db, id.0)
         .await?
         .context("Server not found")?;
-    // One installation per server at a time, so two plans never supersede
-    // each other; the server gate stays free during metadata and downloads.
+    // One installation per server at a time, so two plans never overtake each
+    // other; the server gate stays free during metadata and downloads.
     let queue = app.server_manager.addon_queue(id);
     let task = crate::managers::vtask::VisualTask::new(
         crate::api::translation::Translation::ServerTaskInstallMod {
@@ -2840,10 +2788,9 @@ async fn install_owned(
                 Ok::<_, anyhow::Error>((warnings, subject))
             }
             .await;
-            // Whatever the outcome, the downloads are of no further use: a
-            // failed or cancelled installation published none of them, or
-            // only what it reports. Only a replaced addon that could not be
-            // put back stays, where its error says (see `settle_staging`).
+            // The downloads are of no further use whatever the outcome. Only a
+            // replaced addon that could not be put back stays, where its error
+            // says (see `settle_staging`).
             if let Some(staging) = &staging_dir {
                 settle_staging(staging).await;
             }
@@ -2901,10 +2848,10 @@ fn replacement_candidates<'a>(
         })
         .collect()
 }
-/// Only the selected addon replaces an installed version of itself
-///. A required dependency is planned only when the server does not
-/// have its project, so it never takes over, replaces or deletes an installed
-/// copy; one the planner could not identify is settled at publication.
+/// Only the selected addon replaces an installed version of itself. A required
+/// dependency is planned only when the server lacks its project, so it never
+/// replaces or deletes an installed copy; an unidentified one is settled when
+/// publishing.
 async fn prepare_artifact(
     data: &Path,
     folder: &Path,
@@ -2946,8 +2893,8 @@ async fn prepare_artifact(
         download,
         reuse,
     };
-    // Before downloading: a file the selected addon cannot be published over
-    // stops the installation now, and one with its bytes is not downloaded.
+    // Before downloading: a file the selected addon cannot replace stops the
+    // installation now, and one with its bytes is not downloaded.
     check_destination(data, &mut item, cached).await?;
     if let Some(adopted) = &item.adopt {
         item.reuse = Some(adopted.clone());
@@ -2964,12 +2911,10 @@ fn addon_kind(filename: &str) -> &'static str {
 }
 
 /// The installed copy the selected addon replaces, among the copies of its
-/// project in its folder (on either platform) whose file is still there. With
-/// several, as 2.0.40 left them when a version was picked next to another
-///, the copy the server loads is replaced and disabled copies are
-/// left as they are; when none is loaded, the one at the destination. Two
-/// loaded copies, or several disabled ones elsewhere, are the user's to sort
-/// out, and the refusal names them.
+/// project in its folder (either platform) whose file is still there. With
+/// several, the copy the server loads is replaced and disabled ones are left;
+/// when none is loaded, the one at the destination. Two loaded copies, or
+/// several disabled ones elsewhere, are refused with their names.
 async fn replaced_copy<'a>(
     data: &Path,
     artifact: &Artifact,
@@ -3026,16 +2971,11 @@ fn installed_more_than_once<'a>(
 
 /// The selected addon is published under its file name, enabled or as its
 /// `.disabled` twin, which has to be free or hold the copy it replaces. An
-/// enabled file there with the bytes of the download is that version
-/// already, installed by hand or from the other platform before a platform
-/// identified it: it is adopted, so only its source is recorded and the file
-/// is left as it is. The same bytes disabled are refused, since the server
-/// would still not load them, and so are they when the plan replaces a copy
-/// under another name, since the server would then have two. Any other file
-/// stops the installation before anything is published, and the refusal
-/// names it. Checked before the download and again under the publication
-/// gate. A required dependency's destination is settled at publication
-/// instead (see [`settle_dependencies`]).
+/// enabled file there with the same bytes is that version installed by hand:
+/// it is adopted and only its source is recorded. The same bytes disabled, or
+/// alongside a replaced copy under another name, are refused, as is any other
+/// file. Checked before the download and again under the addon gate; a
+/// dependency's destination is settled in [`settle_dependencies`] instead.
 async fn check_destination(
     data: &Path,
     item: &mut Prepared,
@@ -3142,8 +3082,8 @@ async fn check_destination(
     ))
 }
 
-/// Checks, under the publication gate and before anything is published, that
-/// every copy the plan replaces is unchanged and that the selected addon's
+/// Checks, under the addon gate and before anything is published, that every
+/// copy the plan replaces is unchanged and that the selected addon's
 /// destination can still take it (see [`check_destination`]).
 async fn validate_plan(
     data: &Path,
@@ -3254,11 +3194,10 @@ fn publish_selection(
     transaction.commit()?;
     Ok(())
 }
-/// Records a published addon's row and selected source. Its metadata row is
-/// made before the files move, and a metadata clean-up run by a delete
-/// elsewhere removes it while nothing refers to it yet; the write then fails
-/// on the missing row, so the row is made again and the write retried once,
-/// as `refresh_server_addon` does. A second failure is returned.
+/// Records a published addon's row and selected source. A metadata clean-up
+/// run by a delete elsewhere can remove the metadata row before anything
+/// refers to it, so a write that fails on the missing row makes it again and
+/// retries once, as `refresh_server_addon` does.
 #[allow(clippy::too_many_arguments)]
 async fn record_selection(
     app: &Arc<AppInner>,
@@ -3493,12 +3432,9 @@ mod tests {
             .remove(0);
         (conn, row)
     }
-    /// A dependency the server already has is never resolved, downloaded or
-    /// replaced; it is only checked again under the publication gate. One
-    /// disabled during the download still refuses a fresh install with the
-    /// message that names it; one deleted during the download leaves the
-    /// selected addon published with a warning that it is missing; other bytes
-    /// are still an enabled copy, kept as they are.
+    /// An installed dependency is never resolved or replaced, only checked
+    /// again under the addon gate: disabled meanwhile it refuses a fresh
+    /// install, deleted it leaves a warning, changed bytes are still kept.
     #[tokio::test]
     async fn satisfied_dependency_revalidated_after_operator_mutation() {
         use carbon_repos::db_exec::test_support::wg;
@@ -3512,7 +3448,7 @@ mod tests {
                 review_fixture(root.path(), "mods/dependency.jar", "dependency.jar", "mods");
             let installed =
                 InstalledAddons::read(root.path(), std::slice::from_ref(&row), Some("forge")).await;
-            // Production planner completes, then releases the gate for network.
+            // The planner finishes, then releases the gate for the downloads.
             let gate = tokio::sync::Mutex::new(());
             let owner = gate.lock().await;
             let planned = plan_graph(
@@ -3735,7 +3671,7 @@ mod tests {
     #[test]
     fn selected_jar_loader_is_independent_of_discovery_filter() {
         let forge = vec!["forge".into()];
-        // Both specific/latest resolution branches converge on this selected-file validator.
+        // Both the pinned and the newest-version paths end in this validator.
         assert!(
             validate_loader("pack.jar", &forge, None, "1.20.1").is_err(),
             "vanilla cannot load a Forge jar"
@@ -3797,8 +3733,8 @@ mod tests {
                                 )
                                 .unwrap();
                             }
-                            // This is the actual hash lookup used by ensure_mod_metadata, with a
-                            // pre-existing legitimate v3 owner. Identical bytes reuse that ID.
+                            // The hash lookup ensure_mod_metadata uses, with an
+                            // existing v3 row: identical bytes reuse its ID.
                             let shared = metadata::find_metadata_by_hashes_conn(
                                 &wg(&mut conn),
                                 &Sha512::digest(b"new"),
@@ -4053,7 +3989,7 @@ mod tests {
                             .unwrap(),
                         bytes
                     );
-                    // A different selected source belongs to this owner, without modifying shared hash metadata.
+                    // A different selected source for this server, leaving shared hash metadata alone.
                     let mut conflict = selected.clone();
                     conflict.version = "3".into();
                     assert!(
@@ -4171,10 +4107,8 @@ mod tests {
         assert_eq!(plan.artifacts.len(), 1);
     }
     /// Two dependants pinning different versions of one project keep the
-    /// first and name the dependency in a warning; the selected addon still
-    /// installs. A lookup failure that is not "cannot be installed" (offline,
-    /// a server error) stays an error, so a transient problem never installs
-    /// an addon without its dependency.
+    /// first and warn; the selected addon still installs. A lookup failure
+    /// other than "cannot be installed" (offline, server error) stays an error.
     #[tokio::test]
     async fn dependency_pin_conflict_warns_and_lookup_failure_is_an_error() {
         let installed = InstalledAddons::default();
@@ -4437,8 +4371,8 @@ mod dependency_tests {
         Selection::Modrinth("addon".into(), Some("1".into()))
     }
 
-    // (a) A required child installed at another version is kept: never
-    // resolved, its own requirements never walked, never planned.
+    // A required child installed at another version is kept: never resolved,
+    // its own requirements never walked, never planned.
     #[tokio::test]
     async fn installed_dependency_at_another_version_is_kept_and_not_walked() {
         let calls = Mutex::new(Vec::new());
@@ -4479,9 +4413,9 @@ mod dependency_tests {
         assert!(!planned.replacing);
     }
 
-    // (b) A disabled-only child refuses a fresh install with the named
-    // message; an enabled copy next to it satisfies it; when the selected
-    // addon replaces an installed version of itself it counts as present.
+    // A disabled-only child refuses a fresh install with the named message; an
+    // enabled copy next to it satisfies it; when the selected addon replaces
+    // an installed version of itself it counts as present.
     #[tokio::test]
     async fn disabled_only_dependency_refuses_a_fresh_install_but_not_a_replacement() {
         let graph = [("mr:addon", vec![mr("lib")]), ("mr:lib", vec![])];
@@ -4572,7 +4506,7 @@ mod dependency_tests {
 
     // A jar the scan cannot link to the project, enabled with the mod id of
     // the project's disabled copy, provides it (the Duplicate mods resolver
-    // leaves exactly this behind).
+    // leaves this behind).
     #[tokio::test]
     async fn enabled_jar_with_the_disabled_copys_mod_id_provides_it() {
         let graph = [("mr:addon", vec![mr("lib")]), ("mr:lib", vec![])];
@@ -4593,7 +4527,7 @@ mod dependency_tests {
         assert_eq!(planned.present[0].name, "lib-dev");
     }
 
-    // (c) A Modrinth pin other than the installed version keeps the installed
+    // A Modrinth pin other than the installed version keeps the installed
     // copy and is logged.
     #[tokio::test]
     async fn pinned_dependency_keeps_the_installed_version_and_logs_it() {
@@ -4635,9 +4569,8 @@ mod dependency_tests {
         assert!(planned.kept_pins.is_empty());
     }
 
-    // (d) A missing child that cannot be resolved leaves a plan with the
-    // selected addon and a warning naming it; the selected addon itself has
-    // to resolve.
+    // A missing child that cannot be resolved leaves a plan with the selected
+    // addon and a warning naming it; the selected addon itself has to resolve.
     #[tokio::test]
     async fn unresolvable_dependency_is_skipped_with_a_named_warning() {
         let graph = [
@@ -4685,7 +4618,7 @@ mod dependency_tests {
     }
 
     // A requirement found unresolvable while reading its parent (a version id
-    // Modrinth no longer serves) is a warning too.
+    // Modrinth does not serve) is a warning too.
     #[tokio::test]
     async fn requirement_unresolvable_inside_the_parent_is_a_warning() {
         let gone = Unresolvable {
@@ -4707,8 +4640,8 @@ mod dependency_tests {
         assert_eq!(planned.warnings(), vec![TaskWarning::from(gone)]);
     }
 
-    // (e) A Modrinth dependency declared by file name only is a warning, not
-    // an error; a copy with that file name, scanned or not, provides it.
+    // A Modrinth dependency declared by file name only is a warning, not an
+    // error; a copy with that file name, scanned or not, provides it.
     #[tokio::test]
     async fn dependency_declared_by_file_name_only_is_a_warning_not_an_error() {
         use carbon_platforms::modrinth::version::Dependency;
@@ -4780,7 +4713,7 @@ mod dependency_tests {
         );
     }
 
-    // (f) On Quilt, an installed Quilted Fabric API provides Fabric API, from
+    // On Quilt, an installed Quilted Fabric API provides Fabric API, from
     // either platform; on Fabric it does not.
     #[tokio::test]
     async fn quilted_fabric_api_provides_fabric_api_on_quilt() {
@@ -4891,7 +4824,7 @@ mod dependency_tests {
         }
     }
 
-    // (g) A copy installed from Modrinth whose bytes CurseForge also knows
+    // A copy installed from Modrinth whose bytes CurseForge also knows
     // satisfies a CurseForge requirement.
     #[tokio::test]
     async fn modrinth_sourced_copy_known_to_curseforge_satisfies_a_curseforge_requirement() {
@@ -4948,9 +4881,9 @@ mod dependency_tests {
             .unwrap()
     }
 
-    // (h) A downloaded dependency the server already has as a copy no
-    // platform identifies, by mod id or by file name, is kept: no second jar
-    // and no "destination collision".
+    // A downloaded dependency the server already has as an unidentified copy,
+    // by mod id or by file name, is kept: no second jar and no destination
+    // collision.
     #[tokio::test]
     async fn dependency_with_an_unidentified_installed_copy_is_not_published() {
         use carbon_repos::db_exec::test_support::wg;
@@ -5028,13 +4961,9 @@ mod dependency_tests {
         assert_eq!(std::fs::read_dir(data.join("mods")).unwrap().count(), 3);
     }
 
-    // A file name just under the system's limit (here a 250-byte ASCII name,
-    // too long on every system once `.disabled` is added) has a `.disabled`
-    // spelling the system cannot store. Dependency settlement counts such a
-    // dependency as missing while the server does not have it and keeps it
-    // once it does, and a recorded copy with such a name whose file is gone
-    // is not counted as installed. (A real server download of a name this
-    // long still fails earlier, at its longer staged name, as on develop.)
+    // A 250-byte name has a `.disabled` spelling no system can store. Such a
+    // dependency counts as missing until the server has it and is kept once it
+    // does, and a recorded copy whose file is gone does not count as installed.
     #[tokio::test]
     async fn dependency_whose_name_is_too_long_to_disable_is_published_while_missing() {
         use carbon_repos::db_exec::test_support::wg;
@@ -5125,11 +5054,9 @@ mod dependency_tests {
         )
     }
 
-    // A downloaded dependency whose mod id a jar the scan has not recorded
-    // declares (a server created from a pack moments ago, a jar dropped in by
-    // hand, a symlink) is kept as that jar, whatever its file name; a disabled
-    // twin of the download is kept when an enabled jar has its mod id; only a
-    // copy that is there disabled, with no enabled one, refuses.
+    // A downloaded dependency whose mod id an unscanned jar declares is kept as
+    // that jar, whatever its file name; a disabled twin of the download is kept
+    // when an enabled jar has its mod id; only a disabled-only copy refuses.
     #[tokio::test]
     async fn unscanned_jar_with_the_mod_id_keeps_the_dependency() {
         let root = tempfile::tempdir().unwrap();
@@ -5215,11 +5142,9 @@ mod dependency_tests {
         }
     }
 
-    // An old Fabric API, identified and disabled, next to an enabled Fabric
-    // API the scan has not recorded (a symlink to a library shared between
-    // servers, which the scan skips): the enabled jar provides it, when the
-    // plan finds it and again at publication, rather than a refusal telling
-    // the user to enable a second copy of a loaded mod.
+    // An old Fabric API, identified and disabled, next to an unscanned enabled
+    // Fabric API (a symlink the scan skips): the enabled jar provides it, both
+    // when planning and when publishing, instead of a refusal.
     #[tokio::test]
     async fn an_unscanned_enabled_jar_provides_a_project_installed_disabled() {
         use carbon_repos::db_exec::test_support::wg;
@@ -5312,7 +5237,7 @@ mod dependency_tests {
     // requirement plans L 2.x, which requires M, a library that is gone and
     // one the server has only disabled. Once the downloaded L 2.x turns out to
     // be the installed L (same mod id), none of that is published, reported
-    // or refused: the installed L's own requirements are never walked.
+    // or refused.
     #[tokio::test]
     async fn what_only_a_kept_dependency_requires_is_not_published() {
         use carbon_repos::db_exec::test_support::wg;
@@ -5398,7 +5323,7 @@ mod dependency_tests {
         );
 
         // Without L installed, L 2.x is published with all it requires, and
-        // the library the server has only disabled refuses at publication.
+        // the library the server has only disabled refuses when publishing.
         let bare = installed(vec![off()], "forge");
         let planned = plan_graph(root(), true, &bare, platform(&Mutex::default(), &graph))
             .await
@@ -5769,10 +5694,9 @@ mod dependency_tests {
     }
 
     // What the newest version of a repinned dependency decided goes with it:
-    // X's newest version pins W to w2 and pins Z to a version not for the
-    // server, X at the pin Y asks for pins W to w1 and accepts any Z. The
-    // server gets W w1 and Z's newest version, with no warning about pins no
-    // installed addon declares, and nothing is looked up twice.
+    // X's newest pins W to w2 and Z to a version not for the server, X at Y's
+    // pin pins W to w1 and accepts any Z. The server gets W w1 and Z's newest,
+    // with no stale pin warnings, and nothing is looked up twice.
     #[tokio::test]
     async fn a_repinned_dependency_drops_what_its_newest_version_decided() {
         let calls = Mutex::new(Vec::new());
@@ -5889,7 +5813,7 @@ mod dependency_tests {
             item.old.is_none(),
             "never 'Multiple installed owners' for a dependency"
         );
-        // The selected addon still refuses to pick one of two owners.
+        // The selected addon still refuses to pick one of two rows.
         let folder = data.join("mods");
         assert!(
             prepare_artifact(
@@ -5905,11 +5829,10 @@ mod dependency_tests {
         );
     }
 
-    /// The platforms of the integration tests: the add-on requires Create,
-    /// which the server has, a library the server has as an unscanned jar of
-    /// the same name, and a library that has no version for the server.
-    /// `meanwhile` runs once the plan has found Create installed, as a user
-    /// would act on the server while the installation runs.
+    /// The platforms of the integration tests: the add-on requires Create
+    /// (installed), a library the server has as an unscanned jar of the same
+    /// name, and a library with no version for the server. `meanwhile` runs
+    /// once the plan has found Create installed, as a user acting meanwhile.
     struct Catalogue {
         base: String,
         calls: Mutex<Vec<String>>,
@@ -6140,10 +6063,10 @@ mod dependency_tests {
         }
     }
 
-    // (i) A Forge server with Create 0.5.1 installed: installing an add-on
-    // that requires Create leaves Create's bytes and row as they were and
-    // publishes the add-on, keeps an unscanned library of the same file name
-    // and reports the dependency it could not install.
+    // A Forge server with Create 0.5.1 installed: installing an add-on that
+    // requires Create leaves Create's bytes and row as they were, publishes
+    // the add-on, keeps an unscanned library of the same file name and
+    // reports the dependency it could not install.
     #[tokio::test]
     async fn installing_an_addon_keeps_the_servers_create_and_publishes_the_addon() {
         let app = crate::setup_managers_for_test().await;
@@ -6256,7 +6179,7 @@ mod dependency_tests {
         assert_eq!(staging_left(&app), 0, "the downloads are removed");
     }
 
-    // (k) Create deleted while the installation runs: the add-on is still
+    // Create deleted while the installation runs: the add-on is still
     // published, and the toast says Create was removed.
     #[tokio::test]
     async fn a_dependency_deleted_during_the_installation_is_reported_missing() {
@@ -6302,10 +6225,9 @@ mod dependency_tests {
         assert_eq!(staging_left(&app), 0);
     }
 
-    // (k) Create disabled while the installation runs, or a downloaded
-    // library whose file the server has only disabled: the installation is
-    // refused with the message naming it, nothing is published and the
-    // downloads are removed.
+    // Create disabled while the installation runs, or a downloaded library
+    // the server has only disabled: the installation is refused with the
+    // message naming it, nothing is published and the downloads are removed.
     #[tokio::test]
     async fn a_disabled_dependency_refuses_the_installation_and_publishes_nothing() {
         for (lib, disable_create, message) in [
@@ -6369,11 +6291,10 @@ mod dependency_tests {
         }
     }
 
-    // A server whose `mods/` folder is a link to a folder shared between
-    // servers (a symlink; a junction on Windows behaves the same): Create,
-    // recorded by an earlier scan, still satisfies the add-on's requirement,
-    // the library already in the shared folder is kept, and the add-on is
-    // published into the shared folder as 2.0.40 did.
+    // A server whose `mods/` folder links to a folder shared between servers
+    // (a symlink, or a junction on Windows): Create, recorded by an earlier
+    // scan, still satisfies the requirement, the library already in the
+    // shared folder is kept, and the add-on is published into that folder.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_linked_mods_folder_keeps_its_libraries_and_publishes_the_addon() {
@@ -6678,10 +6599,9 @@ mod dependency_tests {
         )
     }
 
-    // (5) Fabric API installed from Modrinth meets a CurseForge mod's
-    // requirement of CurseForge's Fabric API, under the same file name: it is
-    // neither resolved, downloaded nor published again, and the server's addon
-    // list shows it under both platforms, so neither browser offers it again.
+    // Fabric API installed from Modrinth meets a CurseForge mod's requirement
+    // of CurseForge's Fabric API, under the same file name: it is not
+    // downloaded again, and the addon list shows it under both platforms.
     #[tokio::test]
     async fn fabric_api_installed_from_modrinth_meets_a_curseforge_requirement() {
         let app = crate::setup_managers_for_test().await;
@@ -6767,7 +6687,7 @@ mod dependency_tests {
         );
     }
 
-    // (7) A version picked from the other platform's page replaces the copy
+    // A version picked from the other platform's page replaces the copy
     // installed from the first: one jar and one row, carrying the new source.
     #[tokio::test]
     async fn a_version_picked_from_the_other_platform_replaces_the_installed_copy() {
@@ -6831,10 +6751,9 @@ mod dependency_tests {
         }
     }
 
-    // (6) Another file where the selected addon goes (one no platform knows,
-    // scanned or not, enabled or disabled) stops the installation before
-    // anything is downloaded. The file and the rows stay as they are, and the
-    // message names the file.
+    // Another file where the selected addon goes (unknown to the platforms,
+    // scanned or not, enabled or disabled) stops the installation before any
+    // download. The file and rows stay, and the message names the file.
     #[tokio::test]
     async fn another_file_where_the_selected_addon_goes_stops_the_installation() {
         for (unscanned, disabled) in [(false, false), (true, false), (false, true)] {
@@ -6894,10 +6813,9 @@ mod dependency_tests {
         }
     }
 
-    // (6) A file put where the selected addon goes while it downloads is
-    // checked again under the publication gate: other bytes stop the
-    // installation with nothing published or recorded; the selected addon's
-    // own bytes are adopted.
+    // A file put where the selected addon goes during the download is checked
+    // again under the addon gate: other bytes stop the installation with
+    // nothing published or recorded; the selected addon's own bytes are adopted.
     #[tokio::test]
     async fn a_file_put_where_the_selected_addon_goes_during_the_download_is_checked() {
         for (meanwhile, refused) in [(&b"another build"[..], true), (&b"addon"[..], false)] {
@@ -6944,11 +6862,10 @@ mod dependency_tests {
         }
     }
 
-    // (6) The selected addon's own bytes already where it goes (put there by
-    // hand, or scanned before any platform identified them): nothing is
-    // downloaded or moved, and its row, the same one when the scan recorded
-    // it, records the source. The same bytes disabled are refused, naming the
-    // file and both ways to enable it, since the server would not load them.
+    // The selected addon's own bytes already where it goes (put there by hand,
+    // or scanned before a platform identified them): nothing is downloaded or
+    // moved and its row records the source. The same bytes disabled are
+    // refused, naming the file and both ways to enable it.
     #[tokio::test]
     async fn the_selected_addons_own_bytes_where_it_goes_are_adopted() {
         for (unscanned, disabled) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -7029,10 +6946,9 @@ mod dependency_tests {
         }
     }
 
-    // A server 2.0.40 left with two copies of Fabric API: picking
-    // a version replaces the copy the server loads and leaves a disabled one
-    // as it is. When both are loaded the message names them, and nothing is
-    // downloaded or changed.
+    // A server with two copies of Fabric API: picking a version replaces the
+    // copy the server loads and leaves a disabled one as it is. When both are
+    // loaded the message names them, and nothing is downloaded or changed.
     #[tokio::test]
     async fn a_version_change_next_to_a_duplicate_replaces_the_loaded_copy() {
         for older_disabled in [true, false] {
@@ -7402,9 +7318,9 @@ mod dependency_tests {
         assert_eq!(rows(&app, id).await, before, "no row changes");
     }
 
-    // The selected addon's destination is checked again under the
-    // publication gate: adopted bytes removed meanwhile are published as
-    // downloaded, other bytes refuse, its own bytes are adopted.
+    // The selected addon's destination is checked again under the addon gate:
+    // adopted bytes removed meanwhile are published as downloaded, other bytes
+    // refuse, its own bytes are adopted.
     #[tokio::test]
     async fn the_destination_is_checked_again_under_the_gate() {
         let root = tempfile::tempdir().unwrap();
@@ -7438,10 +7354,9 @@ mod dependency_tests {
     }
 
     // -----------------------------------------------------------------------
-    // What a server takes (server-addon-selection-strict-tags): a file built
-    // for its loader or naming none, whatever Minecraft versions the picked
-    // file lists; Modrinth projects whose server side is unknown; Fabric mods
-    // and Quilted Fabric API on Quilt.
+    // What a server takes: a file built for its loader or naming none, whatever
+    // Minecraft versions the picked file lists; Modrinth projects whose server
+    // side is unknown; Fabric mods and Quilted Fabric API on Quilt.
 
     /// CurseForge and Modrinth as the catalogue answers them: files and
     /// versions newest first, and 404 for anything else. Every call is
@@ -8375,10 +8290,9 @@ mod dependency_tests {
         assert_eq!(keys(&planned), vec!["mr:lhGA9TYQ", "mr:P7dR8mSH"]);
     }
 
-    // On Quilt, a Fabric API that no platform identifies (a scan row with its
-    // mod id only, or a jar the scan has not recorded) keeps Quilted Fabric
-    // API out: Fabric API is planned, and publication keeps that jar for it.
-    // Both side by side would load two copies of the Fabric API.
+    // On Quilt, an unidentified Fabric API (a scan row with its mod id only,
+    // or an unscanned jar) keeps Quilted Fabric API out: Fabric API is planned
+    // and that jar is kept for it, so two copies are never loaded.
     #[tokio::test]
     async fn an_unidentified_fabric_api_on_quilt_keeps_quilted_fabric_api_out() {
         let base = "https://fixture.invalid";
@@ -8741,8 +8655,8 @@ mod dependency_tests {
     }
 
     // A second Install on the same server while the first is still planning
-    // is accepted, not refused: it waits for the first to publish, plans
-    // against what it published, and both addons are installed.
+    // waits for the first to publish, plans against what it published, and
+    // both addons are installed.
     #[tokio::test]
     async fn a_second_install_waits_for_the_first_and_both_are_installed() {
         let app = crate::setup_managers_for_test().await;
@@ -8808,9 +8722,9 @@ mod dependency_tests {
         assert_eq!(staging_left(&app), 0);
     }
 
-    // An addon picked while the server installs (its loader, or a modpack)
-    // or stops is installed once that has ended, as 2.0.40 installed it,
-    // instead of failing; nothing is planned or written meanwhile.
+    // An addon picked while the server installs (its loader, or a modpack) or
+    // stops is installed once that has ended, instead of failing; nothing is
+    // planned or written meanwhile.
     #[tokio::test]
     async fn an_install_waits_while_the_server_installs_or_stops() {
         use crate::domain::server::ServerState;
@@ -9017,7 +8931,7 @@ mod dependency_tests {
     const HELD_OPEN: i32 = if cfg!(windows) { 32 } else { 16 };
 
     // A replaced copy that cannot be moved aside because a process holds it
-    // open stops the publication before anything moves, and says so.
+    // open stops the install before anything moves, and says so.
     #[tokio::test]
     async fn a_replaced_copy_held_open_is_left_as_it_is() {
         use crate::util::publish::fault::{Step, inject, pending};
@@ -9167,10 +9081,9 @@ mod dependency_tests {
             .unwrap()
     }
 
-    /// Installs `selection` as `run_install` does, while a metadata clean-up,
-    /// as deleting a mod, an instance or another server's addon runs one,
-    /// collects the metadata row the installation made for `filename` before
-    /// anything refers to it.
+    /// Installs `selection` as `run_install` does, while a metadata clean-up
+    /// (as deleting a mod, instance or server addon runs) removes the metadata
+    /// row the installation made for `filename` before anything refers to it.
     async fn run_install_while_its_metadata_is_collected(
         app: &crate::TestEnv,
         id: i32,
@@ -9347,7 +9260,7 @@ mod dependency_tests {
         assert_eq!(staging_left(&app), 0);
     }
 
-    // Only a missing referenced row makes the publication write again.
+    // Only a missing referenced row makes the write run again.
     #[test]
     fn only_a_missing_referenced_row_is_a_metadata_owner_that_disappeared() {
         let sqlite = |code| {

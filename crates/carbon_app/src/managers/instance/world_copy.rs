@@ -188,8 +188,8 @@ pub(super) fn copy_tree(
             to.set_modified(modified)
                 .with_context(|| format!("setting the time of {}", target.display()))?;
         }
-        // So a copy published right after this returns cannot hold empty
-        // files after a power cut.
+        // So a copy moved into place right after this returns cannot hold
+        // empty files after a power cut.
         to.sync_all()
             .with_context(|| format!("syncing {}", target.display()))?;
     }

@@ -1,4 +1,5 @@
-//! Local addon publication. Provider acquisition stays outside the instance gate.
+//! Puts downloaded addons into the instance and undoes that on rollback.
+//! Downloads happen outside the instance lock.
 use super::super::mods::{addon_metadata, twin_copies_refusal, validate_addon_basename};
 use super::*;
 use crate::domain::instance::AddonType;
@@ -18,12 +19,10 @@ pub(crate) const SERVER_STAGING_PREFIX: &str = ".server-addon-";
 /// until its update commits, or for good when putting it back failed.
 const RECOVERY_PREFIX: &str = "previous-";
 
-/// Clears an install attempt's staging folder once nothing works in it any
-/// more: every download and extraction goes, and the folder too unless it
-/// still holds a replaced addon (see [`RECOVERY_PREFIX`]), which stays where
-/// the error that named it said. Best effort: a leftover is logged, and the
-/// startup sweep ([`sweep_stale_staging`]) tries again. Returns whether a
-/// replaced addon was kept.
+/// Clears an install attempt's staging folder: downloads and extractions go,
+/// and the folder too unless it still holds a replaced addon (see
+/// [`RECOVERY_PREFIX`]). Best effort; [`sweep_stale_staging`] retries at
+/// startup. Returns whether a replaced addon was kept.
 pub(crate) async fn settle_staging(staging: &Path) -> bool {
     let staging = staging.to_owned();
     tokio::task::spawn_blocking(move || settle_staging_blocking(&staging))
@@ -116,9 +115,8 @@ async fn remove_empty_staging(dir: Option<&Path>) {
 }
 
 /// At startup no install runs, so every staging folder in the data folder is
-/// left over from an earlier session (one that was quit or crashed mid-way,
-/// or an older build that kept them). Their downloads go; a replaced addon
-/// that was never put back stays with its folder. Best effort.
+/// a leftover. Downloads go; a replaced addon that was never put back stays
+/// with its folder. Best effort.
 pub(crate) async fn sweep_stale_staging(data_root: &Path) {
     let root = data_root.to_owned();
     let _ = tokio::task::spawn_blocking(move || {
@@ -182,15 +180,11 @@ pub(crate) fn filename(
     Ok(name.to_owned())
 }
 
-/// Whether a folder the user may have linked elsewhere is there. A symlink,
-/// or a junction on Windows, is followed and only its target has to be a
-/// folder: people link an instance, its `instance` folder or one addon
-/// folder to share packs or saves between instances or to move a big
-/// instance to another drive, and 2.0.40, Prism and server addons follow
-/// such links. Publication copies when the target is on another drive
-/// (`util::publish`). `Ok(false)` when nothing is there yet. This is the
-/// rule for containers only: the entry an action renames, replaces or
-/// deletes keeps its own checks ([`selected_file`], `remove_addon_from_disk`).
+/// Whether a folder the user may have linked elsewhere is there. A symlink or
+/// junction is followed and only its target has to be a folder, since people
+/// link instances and addon folders to share them or move them to another
+/// drive. `Ok(false)` when nothing is there yet. For folders only: the file
+/// an action changes has its own checks ([`selected_file`]).
 pub(crate) async fn followed_folder(path: &Path) -> anyhow::Result<bool> {
     match tokio::fs::metadata(path).await {
         Ok(meta) if meta.is_dir() => Ok(true),
@@ -266,9 +260,8 @@ pub(crate) async fn selected_file(
 }
 
 /// [`selected_file`] for an addon an action may replace, with its refusals
-/// in words. The rule stays: a link is not GDLauncher's to replace (the file
-/// it points to may be shared with other instances), and of two copies none
-/// is picked. `verb` is what the action would do to a copy.
+/// in words. A link is never replaced (its target may be shared), and of two
+/// copies none is picked. `verb` is what the action would do to a copy.
 pub(crate) async fn replaceable_file(
     folder: &Path,
     name: &str,
@@ -371,10 +364,8 @@ pub(super) async fn verify_acquired(path: &Path, download: &Downloadable) -> any
 
 /// Whether the addon is already in place: its install name in its kind's
 /// folder holds one regular copy, enabled or disabled, whose size and hash
-/// match the download. No cache row is needed: a file copied in by hand,
-/// imported, or added while scans wait for a running game is this artifact
-/// before a scan records it, and a different file under that name never is.
-/// The kind is checked by its folder.
+/// match the download. No cache row is needed, so a file a scan has not
+/// recorded yet counts too.
 pub(super) async fn is_satisfied(
     resource: &dyn ResourceInstaller,
     app: &Arc<AppInner>,
@@ -482,13 +473,10 @@ impl ReplacementPlan {
     }
 }
 
-/// Rename-without-replacement through the shared publication helper, which
-/// also copies across volumes (staging lives in the data folder, the
-/// instance may be on another drive). Failure retains the source. The moved
-/// file may be a copy, so stamps are taken from where it ends up, and the
-/// move runs on the blocking pool so a large copy never stalls the runtime.
-/// Every file moved here was just written or moved, which some scanners
-/// hold for a moment on Windows, so a refusal of that kind is waited out.
+/// Moves without replacing, copying across volumes (the instance may be on
+/// another drive than the data folder). A failure keeps the source. Runs on
+/// the blocking pool. A just-written file that a Windows scanner briefly
+/// holds is waited for.
 async fn move_noclobber(source: &Path, destination: &Path) -> std::io::Result<()> {
     crate::util::publish::move_new_file_noclobber(source, destination).await
 }
@@ -598,9 +586,8 @@ pub(super) async fn publish_file_owned(
     } else {
         format!("{name}.disabled")
     });
-    // No-clobber publication, copied when the instance is on another volume. Keep the
-    // original recoverable until local cache finalization succeeds; failure never
-    // deletes new public bytes.
+    // Keep the original recoverable until the cache rows are written; a
+    // failure never deletes the new file.
     let backup = staged
         .parent()
         .context("missing staging directory")?
@@ -771,8 +758,8 @@ pub(super) fn world_archive_stem(
         .context("Invalid world archive name")
 }
 
-/// Explicit world versions are new saves. The guard binds the current instance;
-/// this plan never grants deletion authority over the mutable original world.
+/// A world version the user picked goes into a new save; the original world
+/// is never removed.
 pub(super) async fn publish_world_version(
     resource: &dyn ResourceInstaller,
     app: &Arc<AppInner>,
@@ -878,12 +865,9 @@ fn regular_file(path: &Path) -> bool {
 const WORLD_SEARCH_DEPTH: usize = 3;
 
 /// The worlds in an extracted archive. The archive is one world when
-/// `level.dat` is at its root. Otherwise each folder holding a `level.dat`
-/// at the shallowest depth that has one is a world of its own, as 2.0.40
-/// installed every save of a map pack, and wrapper folders around them are
-/// looked through. A README, credits, a bundled resource pack, `__MACOSX` and
-/// other folders without a world are left out. A `level.dat` deeper inside a
-/// world (a backup, say) is part of that world.
+/// `level.dat` is at its root. Otherwise each folder holding a `level.dat` at
+/// the shallowest depth that has one is a world (a map pack can hold several).
+/// Folders without a world are left out; a deeper `level.dat` is part of its world.
 fn world_roots(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     if regular_file(&root.join("level.dat")) {
         return Ok(vec![root.to_owned()]);
@@ -1059,13 +1043,10 @@ fn prefix_of(stale: &Path, source: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Removes `candidate` when it is a save an earlier install of this same
-/// world left unfinished (GDLauncher quit or crashed during it, or a failure
-/// could not clean up): a marker of no install that still runs, and besides
-/// it only folders and files this world also has, each file whole or cut
-/// short. Such a leftover holds nothing this install does not bring back, so
-/// its name is used again. Anything else in it, such as Minecraft's
-/// `session.lock` once someone opened it, keeps it as it is.
+/// Removes `candidate` when it is a save an earlier install of this world left
+/// unfinished: a marker of no running install, and only files this world also
+/// has, each whole or cut short. Anything else in it (such as `session.lock`)
+/// keeps it.
 fn reclaim_leftover(candidate: &Path, world: &WorldSource) -> bool {
     if !std::fs::symlink_metadata(candidate).is_ok_and(|meta| meta.is_dir()) {
         return false;
@@ -1197,8 +1178,7 @@ fn reserve_tree(saves: &Path, world: WorldSource, naming: Naming) -> anyhow::Res
             .open(&marker)?;
         created = true;
         file.write_all(token.as_bytes())?;
-        // Through the helper: a data folder on a macOS network share
-        // refuses std's F_FULLFSYNC, and 2.0.40 installed worlds there.
+        // Through the helper: a macOS network share refuses std's F_FULLFSYNC.
         crate::util::durable::sync_file(&file)
     })();
     if let Err(error) = written {
@@ -1375,9 +1355,9 @@ pub(crate) mod world_fault {
     }
 }
 
-/// Copies a world file the way a move to another volume would, but without
-/// a flush per file, which made large maps slow (2.0.40 did not flush them
-/// either). The destination is created new, so nothing is ever replaced.
+/// Copies a world file the way a move to another volume would, without a flush
+/// per file (too slow for large maps). The destination is created new, so
+/// nothing is replaced.
 fn copy_world_file(
     source: &Path,
     target: &Path,
@@ -1484,12 +1464,10 @@ fn publish_trees(trees: &[ReservedTree]) -> anyhow::Result<Vec<WorldTree>> {
     published.map_err(|error| undo_trees(trees, &placed, error))
 }
 
-/// Undoes a publication that failed (a full disk, a file another program
-/// holds, something put into the save meanwhile): what it placed goes, then
-/// the marker and the save folder, so the save neither lingers hidden nor
-/// blocks a retry. Something it cannot remove keeps the folder, and the
-/// error names it; while some of this install is still in there the marker
-/// stays, so a retry recognizes the leftover ([`reclaim_leftover`]).
+/// Undoes a failed world install: what it placed goes, then the marker and the
+/// save folder. Something it cannot remove keeps the folder, named in the
+/// error; while any of this install is left the marker stays, so a retry can
+/// reclaim it ([`reclaim_leftover`]).
 fn undo_trees(
     trees: &[ReservedTree],
     placed: &[PlacedTree],
@@ -1581,8 +1559,8 @@ impl ReservedWorld {
     }
 }
 
-/// Called only while the instance gate is held and the exact requested artifact
-/// has been verified. No-clobber publication refuses a late enabled occupant.
+/// Enables an addon [`is_satisfied`] found disabled. Call with the instance
+/// lock held. Refused if an enabled file appeared under the name meanwhile.
 pub(super) async fn enable_satisfied(
     resource: &dyn ResourceInstaller,
     app: &Arc<AppInner>,
@@ -1612,14 +1590,10 @@ pub(super) async fn enable_satisfied(
     Ok(())
 }
 
-/// Gives an addon that [`is_satisfied`] accepted without a cache row (its
-/// identical file was already in the folder: copied in by hand, imported,
-/// or added while a game ran and scans waited) the row and platform
-/// identity a publication gives, so the Addons tab, the shader check and the
-/// Browse page see it at once. Called with the instance gate held. Rows name
-/// files exactly as the folder lists them, so a copy listed under another
-/// spelling (on a case-insensitive drive) is left to a queued scan. Best
-/// effort: the file is in place either way.
+/// Gives an addon [`is_satisfied`] accepted without a cache row the row and
+/// platform identity an install gives, so the UI sees it at once. Call with
+/// the instance lock held. A file listed under another spelling (on a
+/// case-insensitive drive) is left to a scan. Best effort.
 pub(super) async fn record_satisfied(
     resource: &dyn ResourceInstaller,
     app: &Arc<AppInner>,
@@ -1682,7 +1656,7 @@ pub(super) async fn record_satisfied(
     }
 }
 
-/// Whether `folder` lists `path`'s file under exactly that spelling. On a
+/// Whether `folder` lists `path`'s file under that same spelling. On a
 /// case-insensitive drive a path also opens a file listed as another.
 async fn listed_exactly(folder: &Path, path: &Path) -> std::io::Result<bool> {
     let Some(wanted) = path.file_name() else {
@@ -1697,8 +1671,8 @@ async fn listed_exactly(folder: &Path, path: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
-/// Authority to undo one actual publication, never a project/filename guess.
-/// The inode/metadata stamp also distinguishes a later equal-byte occupant.
+/// What one install put in place, for undoing exactly that. The stamp tells
+/// it from a later file with the same bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FileStamp {
     len: u64,
@@ -1793,10 +1767,10 @@ impl FileReceipt {
         Ok(())
     }
 }
-/// Leaves a dependency this attempt published installed instead of removing
-/// it, as 2.0.40 always did: another install that ran on the instance at the
-/// same time may rely on it (see [`super::LiveGraphs`]). Only a new file: a
-/// replaced version still goes back. Returns whether it kept one.
+/// Keeps a dependency this attempt installed instead of removing it, since
+/// another install running at the same time may rely on it (see
+/// [`super::LiveGraphs`]). A replaced version still goes back. Returns whether
+/// it kept one.
 pub(super) async fn keep_new_dependency(slot: &ReceiptSlot) -> bool {
     let mut receipt = slot.lock().await;
     match receipt.as_ref() {
@@ -1851,10 +1825,9 @@ pub(super) async fn rollback_receipt(
             bail!("Original addon location has a later occupant; recovery retained");
         }
     }
-    // Gate-held checks and exact receipt are the deletion authority. A
-    // replaced version with another name goes back first, so a failure between
-    // the two steps never leaves the instance with neither version; under the
-    // same name the new file has to make room for it first.
+    // Only the receipt decides what is removed. A replaced version with
+    // another name goes back first, so a failure never leaves neither version;
+    // under the same name the new file has to make room first.
     let restore_first = proof
         .previous
         .as_ref()
@@ -1974,9 +1947,8 @@ fn directory_stamp(path: &Path) -> anyhow::Result<DirectoryStamp> {
         file_id: super::super::addon_retry::link_identity(path, &meta)?,
     })
 }
-/// One save a world publication made: every folder and file it placed, each
-/// stamped once complete. Recorded as they were placed, never inferred by
-/// scanning a save after publication.
+/// One save a world install made: every folder and file it placed, each
+/// stamped once complete, recorded as they were placed.
 #[derive(Clone)]
 struct WorldTree {
     destination: PathBuf,
@@ -1986,7 +1958,7 @@ struct WorldTree {
 }
 
 impl WorldTree {
-    /// Whether the save is still exactly what was published. Stamps (size,
+    /// Whether the save is still what was installed. Stamps (size,
     /// modified and created time, device and inode on Unix, and each folder's
     /// volume and file index on Windows) show any edit, such as Minecraft
     /// opening the world, without reading a large map again.
@@ -2028,7 +2000,7 @@ impl WorldTree {
     }
 }
 
-/// Authority to undo one complete world publication: the saves it made.
+/// The saves one complete world install made, for undoing it.
 pub(super) struct WorldReceipt {
     root: PathBuf,
     trees: Vec<WorldTree>,

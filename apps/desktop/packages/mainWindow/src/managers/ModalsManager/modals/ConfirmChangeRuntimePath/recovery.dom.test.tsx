@@ -58,7 +58,7 @@ const c = vi.hoisted(() => {
   }
 })
 vi.mock("@gd/ui", async () => import("@/test/uiFormsRealInputs.fixture"))
-// The app's i18next, with its default escaping, renders these as text like Trans does.
+// The app's i18next with default escaping; Trans renders these as text.
 let english: ReturnType<typeof i18next.createInstance> | undefined
 function translate(key: string, options?: Record<string, unknown>) {
   if (!english) {
@@ -118,9 +118,8 @@ vi.mock("../ShaderLoaderSetup/state", () => ({
 }))
 const roots: string[] = []
 let dispose: (() => void) | undefined
-// The manager loads this modal with `lazy(() => import(...))`. Load it once,
-// under the hook timeout, so the first test's `vi.waitFor` does not race its
-// cold transform under parallel load.
+// The manager lazy-loads this modal. Load it once under the hook timeout so
+// the first test's `vi.waitFor` does not race a cold transform.
 beforeAll(async () => {
   await import("./index")
 })
@@ -172,8 +171,7 @@ function callback(
   )
 }
 async function fixture(relocate: typeof relocateRuntime = relocateRuntime) {
-  // Canonical, like the paths the relocation code compares against: the
-  // system temp dir is behind a symlink on macOS (/var -> /private/var).
+  // Canonical paths: the temp dir is a symlink on macOS (/var -> /private/var).
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "gdl-runtime-"))
   )
@@ -743,7 +741,7 @@ it("a copy that stops early and cannot be removed names the unfinished folder an
   await submit(f)
   expect(fss.existsSync(path.join(f.target, MIGRATION_MARKER))).toBe(true)
   const text = document.body.textContent
-  // A calm headline: nothing was published or removed, so nothing is corrupted.
+  // Nothing was switched or removed, so not the error headline.
   expect(text).toContain("java:_trn_migration_stopped")
   expect(text).not.toContain("java:_trn_migration_errored")
   // The sentence names the folder to delete; the modal behind it is blurred.
@@ -867,8 +865,7 @@ it("an unresolved move that the core then refuses becomes dismissible", async ()
   expect(document.body.textContent).toContain(
     javaText["_trn_runtime_relocation_busy.title"]
   )
-  // The core confirmed it holds no move, so the shared lock is lifted too:
-  // the modal closes normally and the next one opens unlocked.
+  // The core holds no move, so the shared lock is lifted too.
   expect(runtimeRecoveryRequired()).toBe(false)
   expect(c.protection()).toBe(false)
 })
@@ -951,8 +948,8 @@ it("a restart that fails keeps the calm view, says nothing was moved and can sti
   )
   await settle()
   const text = document.body.textContent
-  // Nothing was moved: no red "State might be corrupted" screen and no
-  // request ids or internal reasons, which go to the log instead.
+  // Nothing was moved: no "State might be corrupted" screen and no request
+  // ids or internal reasons (those go to the log).
   expect(text).not.toContain("java:_trn_migration_errored")
   expect(text).not.toContain("3f2a")
   expect(text).not.toContain("reconciliation is pending")
@@ -980,8 +977,7 @@ it("an unconfirmed task offers Try again, which succeeds once it settles, and no
   const text = document.body.textContent
   expect(text).toContain(javaText["_trn_runtime_relocation_busy.unconfirmed"])
   expect(text).not.toContain("forge installer")
-  // A restart would stop servers and freeze the core while it is still
-  // unconfirmed, so it is not offered from here.
+  // A restart would stop servers while the core is unconfirmed, so it is not offered.
   expect(hasButton(javaText["_trn_runtime_relocation_busy.restart"])).toBe(
     false
   )
@@ -1043,7 +1039,7 @@ it("a process from an earlier session shows the PID to look for, with the progra
         pid: 12345,
         program: "javaw.exe"
       },
-      // A game published without a folder is named by its PID alone.
+      // A game reported without a folder is named by its PID alone.
       { kind: "previousGame", name: "", pid: 678, program: "java" },
       // The core could not read which program holds it.
       { kind: "previousProcess", name: "/data/servers/Old", pid: 910 }
@@ -1081,9 +1077,8 @@ it("never tells the user to end a PID that may belong to a program other than Ja
   expect(row).toContain("Process ID (PID): 9876 (Discord & Co.exe)")
   const label = javaText["_trn_runtime_relocation_busy.previous_process"]
   expect(row).toContain(label)
-  // Minecraft is closed normally, so it saves. Ending is advised only for
-  // Java that is not the user's own server or program; anything else gets
-  // a restart instead.
+  // Ending a process is advised only for Java that is not the user's own;
+  // Minecraft should be closed normally so it saves.
   expect(label).not.toContain("End the process")
   expect(label).toMatch(/If it is Minecraft, close the game normally/)
   expect(label).toMatch(
@@ -1337,7 +1332,7 @@ it("a move that does not fit says what the data needs and what the drive has, wi
       "Move anyway"
     ].join("")
   )
-  // Neither the error as main worded it nor the red failure view.
+  // Neither main's raw error text nor the red failure view.
   expect(document.body.textContent).not.toContain("bytes")
   expect(document.body.textContent).not.toContain("java:_trn_migration")
   expect(document.querySelector(".bg-red-900")).toBeNull()

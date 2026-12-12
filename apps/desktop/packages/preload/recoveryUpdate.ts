@@ -18,14 +18,9 @@ export type UpdateView =
 const CHECK_FAILED = "Failed to check for updates"
 
 /**
- * Follows main's update state and reports what to show for it. It checks at
- * once when nothing has been checked yet. `click` is what a click on the control
- * does and works at once, checking for updates until main's state has arrived;
- * `ready` settles when that state has been read, and checked if it was idle.
- * `ready` never rejects.
- *
- * The core is down on these screens, so main picks the channel: the one last
- * checked, else this build's own, and never an older release.
+ * Follows main's update state and reports what to show, checking at once if
+ * nothing was checked yet. `ready` settles, never rejects, once that state is
+ * read. Main picks the channel, since the core is down on these screens.
  */
 export function followRecoveryUpdate(io: {
   ipc: Pick<IpcRenderer, "invoke" | "on">

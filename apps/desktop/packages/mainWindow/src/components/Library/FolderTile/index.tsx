@@ -158,8 +158,7 @@ const FolderTile = (props: FolderTileProps) => {
   const sizeClasses = () => TILE_SIZES[props.size].container
   const iconSizeClasses = () => TILE_SIZES[props.size].icon
 
-  // Each context menu entry asks only about what it names: removing the
-  // folder alone, or deleting the instances in it as well.
+  // Each menu entry asks only about its action: the folder alone, or with its instances.
   const openFolderDeletion = (mode: FolderDeletionMode) => {
     const g = group()
     if (!g) return
@@ -223,8 +222,7 @@ const FolderTile = (props: FolderTileProps) => {
 
       <ContextMenuTrigger>
         <div class="relative isolate" data-gdl="library.tile library.folder">
-          {/* Sized to the picture: the frame below is as wide as the grid
-              cell, so filling it would make the outline narrower. */}
+          {/* Sized to the picture, since the frame is as wide as the grid cell. */}
           <SelectionBorder
             isSelected={props.isSelected ?? false}
             size={props.size}

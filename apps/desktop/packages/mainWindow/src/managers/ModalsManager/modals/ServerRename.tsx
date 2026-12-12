@@ -24,9 +24,8 @@ const ServerRename = (props: ModalProps) => {
     updateServerMutation.mutate({
       id: props.data?.id,
       name: trimmed,
-      // `null` leaves these untouched. extraJavaArgs is the exception — it is
-      // a double-Option where `null` clears the stored value — so a rename
-      // omits it entirely rather than blanking the server's java args.
+      // `null` leaves these untouched. extraJavaArgs is a double Option where
+      // `null` clears it, so it is omitted.
       xmx: null,
       xms: null,
       autoRestart: null

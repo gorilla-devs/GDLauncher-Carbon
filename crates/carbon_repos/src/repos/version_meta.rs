@@ -1,9 +1,7 @@
-//! Repository queries for the four version-meta KV-blob caches:
+//! Repository queries for the four version-meta blob caches:
 //! `VersionInfoCache`, `PartialVersionInfoCache`, `LwjglMetaCache`,
-//! `AssetsMetaCache`. All four share the same shape: a `String` id (PK), a
-//! `Bytes` payload, and a `lastUpdatedAt` freshness column that every upsert
-//! here sets explicitly (the freshness lint in `tests/query_checker.rs` guards
-//! this).
+//! `AssetsMetaCache`. Each has a `String` id (PK), a `Bytes` payload, and a
+//! `lastUpdatedAt` freshness column every upsert sets.
 
 use crate::dbtypes::DbDateTime;
 use crate::queries;

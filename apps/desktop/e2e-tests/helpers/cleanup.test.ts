@@ -11,8 +11,7 @@ describe("withCleanup", () => {
     consoleErrorSpy.mockRestore()
   })
 
-  // The four quadrants of (body ok/fail) x (cleanup ok/fail) — the whole
-  // point of this helper is picking the right outcome in each.
+  // The four cases of (body ok/fail) x (cleanup ok/fail).
   it("body ok, cleanup ok: resolves with the body's value, no console.error", async () => {
     const cleanup = vi.fn().mockResolvedValue(undefined)
 
@@ -74,9 +73,7 @@ describe("withCleanup", () => {
     )
   })
 
-  // A literal `throw undefined` from the body must still read as "the body
-  // failed", not be mistaken for a passing body via an "error is undefined"
-  // sentinel — see the doc comment on withCleanup.
+  // A literal `throw undefined` from the body still counts as a failed body.
   it("treats a body that throws undefined as a failure, not a pass", async () => {
     const cleanupError = new Error("cleanup boom")
     const cleanup = vi.fn().mockRejectedValue(cleanupError)

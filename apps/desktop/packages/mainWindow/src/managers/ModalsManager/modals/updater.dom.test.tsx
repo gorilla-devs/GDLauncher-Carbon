@@ -247,7 +247,7 @@ const batch = (count: number) =>
     has_update: true,
     addon_type: "mods"
   }))
-it("F21 runs several updates at once instead of one after another", async () => {
+it("runs several updates at once instead of one after another", async () => {
   let next = 10
   c.accept.mockImplementation(async () => next++)
   const finished = new Set<number>()
@@ -275,7 +275,7 @@ it("F21 runs several updates at once instead of one after another", async () => 
   expect(c.close).toHaveBeenCalledTimes(1)
   expect(toast.warning).not.toHaveBeenCalled()
 })
-it("F21 closing the updater says how many updates never started", async () => {
+it("closing the updater says how many updates never started", async () => {
   let next = 10
   c.accept.mockImplementation(async () => next++)
   c.read.mockResolvedValue(running)
@@ -298,7 +298,7 @@ it("F21 closing the updater says how many updates never started", async () => {
   expect(toast.success).not.toHaveBeenCalled()
   expect(toast.error).not.toHaveBeenCalled()
 })
-it("F21 closing the updater once every update has started warns about nothing", async () => {
+it("closing the updater once every update has started warns about nothing", async () => {
   c.accept.mockResolvedValue(11)
   c.read.mockResolvedValue(running)
   mount(batch(2))

@@ -27,7 +27,7 @@ export type ParsedThemeKey =
 const USER_PREFIX = "user:"
 const USER_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/
 
-// Ids stored by releases up to v2.0.21; they were never migrated
+// Ids stored by releases up to v2.0.21, still found in older settings
 const LEGACY_IDS = new Set(["default", "light", "poison-green", "dracula"])
 
 export function parseThemeKey(key: string | undefined): ParsedThemeKey {
@@ -53,10 +53,8 @@ const reported = new Set<string>()
 // The user theme initThemes last put on the page, by key and serialised
 // content. Any other apply (hover preview, Reset, a failure fallback) clears
 // it, so a later refetch puts the theme back; a refetch with equal content is
-// skipped, which keeps the effects from restarting for nothing. solid-query
-// turns structural sharing off, so every refetch is a new object and the
-// comparison has to be by content. Asset URLs carry a version (`v=`), so an
-// edited file still differs.
+// skipped, so effects don't restart. Every refetch is a new object, so compare
+// content (asset URLs carry `v=`, so an edited file still differs).
 let initApplied: { key: string; content: string } | null = null
 
 const baseTheme = () => getBuiltinTheme("main")

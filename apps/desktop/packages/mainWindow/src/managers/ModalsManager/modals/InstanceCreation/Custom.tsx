@@ -172,8 +172,8 @@ const Custom = (
     pair.kind === instanceData()?.modloader &&
     pair.version === instanceData()?.modloaderVersion
 
-  // A game/loader/metadata change selects a compatible fallback; a deliberate
-  // loader selection is checked again at the dispatch boundary.
+  // A game, loader or metadata change picks a compatible fallback; a chosen
+  // loader is checked again on submit.
   createEffect(
     on([mcVersion, loader, loaderVersions], () => {
       if (untrack(() => editsLocked() || originalPair())) return
@@ -194,8 +194,8 @@ const Custom = (
         (item.type === "old_beta" && oldBetaVersionFilter()) ||
         (item.type === "old_alpha" && oldAlphaVersionFilter())
     )
-    // Keep the installed original available when its class is hidden or its
-    // manifest is temporarily absent. Never silently edit its game version.
+    // Keep the installed original listed even when hidden or missing from the
+    // manifest; never change its game version.
     if (originalGame() && !filtered.some((v) => v.id === mcVersion())) {
       filtered.unshift(
         all.find((v) => v.id === mcVersion()) || {
@@ -337,7 +337,7 @@ const Custom = (
   const prepareCreated = async (instanceId: number) => {
     await prepareInstanceMutation.mutateAsync(instanceId)
     if (!alive) return
-    // This RPC acknowledges preparation admission; installation continues in Library.
+    // Accepted for preparation; installation continues in the Library.
     if (stackEntry && !stackEntry.closeOwn()) return
     navigator.navigate("/library")
     toast.success(t("instances:_trn_custom_create_admitted"))
@@ -369,7 +369,7 @@ const Custom = (
       setError(t("errors:_trn_error.missing_field_title"))
       return
     }
-    // Own the complete validated intent synchronously, before icon IO.
+    // Capture the validated input before any icon IO.
     const draft = {
       name,
       group:
@@ -411,8 +411,8 @@ const Custom = (
           }
         }
       })
-      // Publication can precede either a lost acknowledgement or a later manager error.
-      // Only the returned identity authorizes a same-instance preparation retry.
+      // The instance may exist even if the reply is lost or a later error
+      // follows; only the returned id allows a retry on the same instance.
       if (!alive) return
       setCreatedId(instanceId)
       await prepareCreated(instanceId)
@@ -478,8 +478,8 @@ const Custom = (
       } catch (err) {
         console.error(err)
         if (!alive) return
-        // Keep the dialog and the user's choices, and say why the core
-        // refused (for example an unfinished modpack update and its way out).
+        // Keep the dialog and choices, and show why the core refused (e.g. an
+        // unfinished modpack update).
         setError(
           extractErrorDisplay(err).trim() ||
             t("instances:_trn_custom_update_failed")

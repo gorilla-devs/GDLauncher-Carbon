@@ -78,15 +78,10 @@ async fn read_pinned_or_warn(db: &Db) -> Option<HashSet<String>> {
 }
 
 impl ManagerRef<'_, JavaManager> {
-    /// Moves the profiles, instance path overrides and per-major defaults that
-    /// use `old` onto `new`, a build of the same major. What `new` can't serve
-    /// stays on `old`:
-    /// - a system profile `new` doesn't satisfy;
-    /// - an instance that names `old`, by path or through a custom profile,
-    ///   and needs a build below `new` (Forge 1.16.5, see
-    ///   [`bounded_requirement`]).
-    ///
-    /// Returns whether anything stayed.
+    /// Moves the profiles, instance path overrides and per-major defaults that use `old` onto
+    /// `new`, a build of the same major. A system profile `new` doesn't satisfy stays on `old`,
+    /// as does an instance that names `old` and needs a build below `new` (Forge 1.16.5, see
+    /// [`bounded_requirement`]). Returns whether anything stayed.
     pub async fn move_java_users(&self, old: &JavaRow, new: &JavaRow) -> anyhow::Result<bool> {
         let new_version = JavaVersion::try_from(&*new.full_version)?;
         let instances = instance_javas(self.app).await;
@@ -175,16 +170,10 @@ impl ManagerRef<'_, JavaManager> {
         Ok(outcome)
     }
 
-    /// Deletes the Javas whose removal was deferred. The ones the user deleted
-    /// go first, whatever uses them, each once no running game or server may
-    /// run on it (see [`running_javas`]). The others wait while any game or
-    /// server runs: a replaced Java may still run a game started before. Of
-    /// those, a Java that gained a user while it waited (see
-    /// [`javas_with_users`]) is kept and no longer pending; a replaced Java's
-    /// users moved already, so it goes. While what some instance uses is
-    /// unknown, none of those go yet. A Java that cannot be deleted stays
-    /// pending and is logged, and the others still go. Returns how many were
-    /// deleted.
+    /// Deletes the Javas whose removal was deferred. Those the user deleted go first, each once
+    /// nothing running may use it (see [`running_javas`]). The replaced ones wait while any game
+    /// or server runs, and a Java that gained a user meanwhile is kept. A Java that cannot be
+    /// deleted stays pending. Returns how many were deleted.
     pub async fn process_pending_removals(&self) -> anyhow::Result<usize> {
         // Read before taking removal_lock, since it may wait on the network.
         // The lists are free meanwhile, so a replace can still add to them.

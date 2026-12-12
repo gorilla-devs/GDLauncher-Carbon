@@ -58,11 +58,9 @@ const MR_PROJECT_TYPES = {
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /**
- * Strip HTML tags from platform-supplied text (name/summary/title/description).
- * Defense in depth alongside the JSON-LD script-context escaping in
- * BaseHead.astro: a CurseForge/Modrinth project can name itself anything, so
- * keep raw markup out of the shards themselves rather than relying solely on
- * downstream consumers to escape it correctly.
+ * Strips HTML tags from platform text (name, summary, title, description). A
+ * project can name itself anything, so markup stays out of the shards
+ * themselves, besides the JSON-LD escaping in BaseHead.astro.
  */
 function stripHtml(value) {
   if (typeof value !== "string") return value
@@ -476,7 +474,7 @@ async function main() {
   const limitIdx = args.indexOf("--limit")
   const LIMIT = limitIdx !== -1 ? parseInt(args[limitIdx + 1], 10) : 1000
 
-  // Refuse damaged history before provider work or any shard publication.
+  // Refuse damaged history before any provider call or shard write.
   prevalidateShards(DATA_DIR, [
     ...Object.keys(CF_CLASS_IDS).map((type) => ["curseforge", type]),
     ...Object.keys(MR_PROJECT_TYPES).map((type) => ["modrinth", type]),

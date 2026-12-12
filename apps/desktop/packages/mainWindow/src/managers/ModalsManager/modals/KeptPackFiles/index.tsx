@@ -8,17 +8,17 @@ import { ModalProps, useModal } from "../.."
 import ModalLayout from "../../ModalLayout"
 import { remaining, splitPath } from "./files"
 
-/** The files a modpack update kept as the player has them although the new
- * version changed them too, with the one way to take the modpack's instead.
- * Opened from the notice the update leaves and from the instance settings;
- * `data.files` is its list. */
+/**
+ * Files a modpack update kept as the player had them although the new version
+ * changed them, with a way to take the modpack's instead. Opened from the
+ * update notice and the instance settings; `data.files` is the list.
+ */
 const KeptPackFiles = (props: ModalProps) => {
   const [t] = useTransContext()
   const modalsContext = useModal()
   const instance = () => props.data?.id as number
   const [files, setFiles] = createSignal<string[]>(props.data?.files ?? [])
-  // Picking files is for the player who wants to keep some; by default the
-  // one button takes them all.
+  // Picking files is opt-in; by default the button takes them all.
   const [choosing, setChoosing] = createSignal(false)
   const [skipped, setSkipped] = createSignal<ReadonlySet<string>>(new Set())
   const [failure, setFailure] = createSignal<string | null>(null)

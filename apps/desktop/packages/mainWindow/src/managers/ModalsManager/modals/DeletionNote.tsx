@@ -40,10 +40,7 @@ export function DeletionNoteLine(props: {
   )
 }
 
-/**
- * Where what is deleted goes: the Recycle Bin or nowhere. Nothing is said
- * until the setting is known.
- */
+/** The Recycle Bin or nowhere; nothing is said until the setting is known. */
 export function DeletionTargetLine(props: {
   target: DeletionTarget
   recycleBin: JSX.Element

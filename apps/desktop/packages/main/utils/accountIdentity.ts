@@ -5,7 +5,8 @@ export interface AccountIdentityEvent {
   selected: string | null
   email: string | null
 }
-/** Local handoff only: the sink performs the existing SDK call when ready. */
+/** Keeps the selected account's email from the core and hands its hashes to
+ * `send` once ready. */
 export class AccountIdentityReceiver {
   private session = ""
   private revision = -1

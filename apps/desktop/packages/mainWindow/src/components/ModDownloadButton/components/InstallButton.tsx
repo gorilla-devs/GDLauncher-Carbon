@@ -24,13 +24,12 @@ interface InstallButtonProps {
   iconOnly?: boolean
   staged?: boolean
   copyPresentation?: ReturnType<typeof worldVersionCopy>
-  /** Set when a link's file does not fit this instance: the game versions it
-   *  lists, shown as "26.3 · NeoForge" (or a generic notice when they name
-   *  none). The instance's own version is installed instead, and the tooltip
-   *  says so. */
+  /**
+   * Set when a link's file does not fit: its game versions, shown as
+   * "26.3 · NeoForge" in a tooltip saying the instance's version installs instead.
+   */
   linkedFileMismatch?: readonly string[]
-  /** The target cannot take an install now (a world that is gone or could
-   *  not be read): the button is disabled and installs nothing. */
+  /** The target cannot take an install now (world gone or unreadable). */
   unavailable?: boolean
   testId?: string
 }

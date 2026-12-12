@@ -10,9 +10,8 @@ import {
   parseLogMessages
 } from "./gameLog.js"
 
-/** One log4j event in the exact shape the launcher writes — see
- *  `format_message_as_log4j_event` in the Rust core, and the captured probe
- *  log this fixture was copied from. */
+/** One log4j event in the shape the launcher writes (see
+ *  `format_message_as_log4j_event` in the core). */
 function event(message: string, level = "INFO"): string {
   return [
     `<log4j:Event logger="GDLAUNCHER" timestamp="1785492632751" level="${level}" thread="N/A">`,
@@ -21,10 +20,10 @@ function event(message: string, level = "INFO"): string {
   ].join("\n")
 }
 
-/** A Forge 47.0.1 launch on windows-2022 whose game logging left the XML
- *  layout after "Launching target" (run 42060254731), shortened: log4j could
- *  not parse the Windows path of its config, so the game printed plain lines
- *  from then on. The game's own events are indented and end in CRLF. */
+/** A shortened Forge 47.0.1 launch on Windows whose logging left the XML
+ *  layout after "Launching target": log4j could not parse the Windows path of
+ *  its config, so the game printed plain lines from then on. The game's own
+ *  events are indented and end in CRLF. */
 const leftXmlLayout = [
   event("LWJGL Meta org.lwjgl3 - 3.3.1"),
   [
@@ -55,7 +54,7 @@ describe("parseLogMessages", () => {
   })
 
   it("keeps multi-line payloads intact", () => {
-    // The launcher writes pretty-printed Rust structs into single events —
+    // The launcher writes pretty-printed Rust structs into single events:
     // "Using Java: JavaComponent { ... }" spans a dozen lines in a real log.
     const raw = event("Using Java: JavaComponent {\n    major: 17,\n}")
 
@@ -87,9 +86,8 @@ describe("parseLogMessages", () => {
 
 describe("countMatchedMarkers", () => {
   it("counts distinct markers, not total matches", () => {
-    // Eleven atlases are created in a real startup; that is still one marker
-    // satisfied, not eleven. Counting matches instead of markers would let a
-    // single chatty subsystem reach quorum on its own.
+    // A real startup creates eleven atlases; that is still one marker, so a
+    // single chatty subsystem cannot reach quorum on its own.
     const messages = [
       "Created: 1024x512x4 minecraft:textures/atlas/blocks.png-atlas",
       "Created: 256x256x4 minecraft:textures/atlas/signs.png-atlas",
@@ -148,9 +146,8 @@ describe("findFatalSignature", () => {
   })
 
   it("does not treat the mock account's expected auth failures as fatal", () => {
-    // Both of these appear in every launch under the e2e mock account, which
-    // holds a token real session servers reject. Treating them as failures
-    // would make this assertion permanently red rather than meaningful.
+    // Both appear in every launch under the e2e mock account, whose token
+    // real session servers reject.
     const messages = [
       "Failed to verify authentication",
       "Failed to retrieve profile key pair",
@@ -174,8 +171,8 @@ describe("findFatalSignature", () => {
 })
 
 describe("findGraphicsUnavailable", () => {
-  // Forge's early-window error from develop's windows-2022 run 32960118348,
-  // as one multi-line log4j event.
+  // Forge's early-window error from a Windows CI run, as one multi-line
+  // log4j event.
   const forgeEarlyWindow = [
     "ERROR DISPLAY",
     "Failed to initialize graphics window with current settings.",
@@ -266,7 +263,7 @@ describe("findGraphicsUnavailable", () => {
 })
 
 describe("findStopOpeningWindow", () => {
-  // The macos-15 game the system killed in run 41774657124, in log order.
+  // A macOS game the system killed, in log order.
   const killedOpeningWindow = [
     "Setting user: e2e",
     "LWJGL Meta org.lwjgl3 - 3.3.1",
@@ -329,7 +326,7 @@ describe("judgeGraphicsUnavailable", () => {
       "ERROR"
     )
   ].join("\n")
-  // The macos-15 game the system killed in run 41774657124.
+  // A macOS game the system killed.
   const stoppedOpeningWindow = [
     event("Setting user: e2e"),
     event("Backend library: LWJGL version 3.3.1 SNAPSHOT"),
@@ -358,7 +355,7 @@ describe("judgeGraphicsUnavailable", () => {
   })
 
   it("fails on the JVM crash banner in the Windows OpenGL driver too", () => {
-    // Printed raw, outside any log4j event (run 41774657124).
+    // Printed raw, outside any log4j event.
     const raw = [
       event("Backend library: LWJGL version 3.3.1 SNAPSHOT"),
       "# Problematic frame:",

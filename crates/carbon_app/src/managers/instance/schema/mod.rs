@@ -40,13 +40,10 @@ pub async fn parse_and_update_instance_config(
 /// Whether `config_str` is valid JSON whose `_version` is a whole number
 /// above 1, i.e. a format written by a newer build.
 ///
-/// A `_version` counts when it is a JSON string made only of ASCII digits
-/// (`"2"`, `"02"`) or a JSON integer (`2`), and the value, as a `u64`, is
-/// above 1. Anything else does not: text that is not a number (`"abc"`, `""`,
-/// `"1.5"`, `"-2"`, `"+2"`, `" 2"`), fractions (`2.0`), negatives, zero, one,
-/// a value too large for `u64`, a missing `_version`, and text that is not
-/// valid JSON, and a top level that is not an object, or an object with
-/// the key repeated. Only meant for a file the normal parse has already rejected.
+/// Only a JSON object counts, and only a `_version` that is a JSON integer or
+/// a string of ASCII digits (`2`, `"2"`, `"02"`) whose `u64` value is above 1.
+/// Signs, spaces, fractions, overflow and a repeated key do not. Only meant
+/// for a file the normal parse has already rejected.
 pub fn is_newer_format(config_str: &str) -> bool {
     #[derive(Deserialize)]
     struct VersionOnly {
@@ -403,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_without_unknown_keys_serialises_exactly_as_before() {
+    fn a_file_without_unknown_keys_serialises_to_the_expected_bytes() {
         for (input, written) in [
             (FULL_CURSEFORGE, FULL_CURSEFORGE_WRITTEN),
             (FULL_MODRINTH_CUSTOM, FULL_MODRINTH_CUSTOM_WRITTEN),
@@ -1021,7 +1018,7 @@ mod tests {
         let saved = make_instance_config(parse_instance_config(&text).unwrap()).unwrap();
         assert_eq!(json(&saved)["future_last"], json(&deep));
 
-        // Deeper than the reader goes: an error, as before.
+        // Deeper than the reader goes: an error.
         let deeper = format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000));
         let text = WITH_NEWER_KEYS.replace(
             r#""future_last": "end""#,

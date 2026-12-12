@@ -33,7 +33,7 @@ import WorldTitle from "./WorldTitle"
 export interface WorldDatapacksActions {
   openFolder: () => void
   duplicate: () => void
-  /** Settles when the world is renamed; throws when it was refused. */
+  /** Throws when the rename was refused. */
   rename: (_name: string) => Promise<void>
   deleteWorld: () => void
   addDatapacks: () => void
@@ -52,14 +52,14 @@ export interface WorldDatapacksActions {
 export interface WorldDatapacksProps {
   instanceId: number
   world: FEWorld
-  /** The world's row in the instance's addon list, once that has loaded. */
+  /** The world's row in the instance's addon list, once loaded. */
   worldRow: Mod | undefined
   blocked: ChangesBlocked
   /** This world is being duplicated: it cannot be changed meanwhile. */
   beingCopied: boolean
   /** The instance is duplicating a world, this one or another. */
   copyRunning: boolean
-  /** A delete just pressed in this tab: the Deletes wait it out. */
+  /** A delete was just pressed in this tab; Deletes wait for it. */
   deletesWaiting?: boolean
   copiesWithUpdate: (_pack: FEWorldDatapack) => number
   isPending: (_packId: string) => boolean
@@ -68,16 +68,14 @@ export interface WorldDatapacksProps {
 }
 
 export interface WorldMapPanelProps {
-  /** The facts of this world's map, once read. */
   facts: FEWorldMap | undefined
-  /** What the map's view belongs to: the same across a rename. */
+  /** Key for the map's view, kept across a rename. */
   viewOf: string
   /** The dimension shown, once the facts list one. */
   dimension: string | undefined
   onDimension: (_id: string) => void
   filled: boolean
   onFill: (_filled: boolean) => void
-  /** Told when the panel comes on screen or leaves it. */
   onScreen: (_visible: boolean) => void
 }
 
@@ -107,12 +105,12 @@ const MapPanel = (props: {
     onCleanup(() => observer.disconnect())
   })
 
-  // Escape gives the tab back, unless an open menu, list or dialog takes it.
+  // Escape gives the tab back, unless a menu, list or dialog is open.
   createEffect(() => {
     if (!props.map.filled) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return
-      // A dialog that refuses to close keeps the Escape too.
+      // Also when a dialog refuses to close.
       if (
         document.querySelector('[role="listbox"],[role="menu"],[role="dialog"]')
       )
@@ -130,8 +128,7 @@ const MapPanel = (props: {
       data-testid="world-map-panel"
       class="bg-darkSlate-900 relative overflow-hidden"
       classList={{
-        // 280 px, but at most 45 percent of the pane, so that on a short
-        // window the data pack table below keeps its room.
+        // At most 45% of the pane, so the data pack table keeps room on short windows.
         "max-h-[45%] min-h-0 shrink basis-[280px]": !props.map.filled,
         "min-h-0 flex-1": props.map.filled
       }}
@@ -139,8 +136,7 @@ const MapPanel = (props: {
       <Show
         when={reason()}
         fallback={
-          // Mounted once per world and only with its own facts: the map
-          // opens on what it is given first.
+          // Mounted once per world with its own facts: the map opens on the first ones.
           <Show when={props.map.viewOf} keyed>
             <Show
               when={
@@ -262,11 +258,11 @@ const UpdateCell = (props: {
 
 const WorldDatapacks = (props: WorldDatapacksProps) => {
   const readable = () => props.world.identity !== null
-  // The copy is given a new name, so its old one must be readable.
+  // The copy needs a new name, so the old one must be readable.
   const copyable = () => readable() && props.world.title !== null
   const downloaded = () =>
     !!(props.worldRow?.curseforge || props.worldRow?.modrinth)
-  // Changes to this world wait for its copy; `blocked` says its own reason.
+  // Changes wait for the world's copy; `blocked` gives its own reason.
   const held = () => !!props.blocked || props.beingCopied
   const heldReason = () => (props.beingCopied ? <BeingCopiedText /> : undefined)
 
@@ -299,7 +295,7 @@ const WorldDatapacks = (props: WorldDatapacksProps) => {
             ) : props.beingCopied ? (
               <BeingCopiedText />
             ) : props.copyRunning ? (
-              // Another world is being copied, not this one.
+              // Another world is being copied.
               <Trans key="content:_trn_worlds.copying_unknown" />
             ) : undefined
           }
@@ -309,7 +305,6 @@ const WorldDatapacks = (props: WorldDatapacksProps) => {
           icon="i-hugeicons:delete-02"
           label={<Trans key="content:_trn_delete_mod" />}
           onClick={props.actions.deleteWorld}
-          // The game has the save open and writes it when it closes.
           disabled={held() || !!props.deletesWaiting}
           blocked={props.blocked}
           reason={heldReason()}

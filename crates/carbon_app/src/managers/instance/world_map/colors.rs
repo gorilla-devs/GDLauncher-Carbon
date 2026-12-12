@@ -14,8 +14,7 @@ pub(super) enum Look {
     SeeThrough,
 }
 
-/// Made once by a local tool from the game's own textures. A bad line is skipped at run time;
-/// `every_line_of_both_tables_parses` is what keeps the shipped files free of them.
+/// Made once by a local tool from the game's own textures. A bad line is skipped at run time.
 const BLOCK_COLORS: &str = include_str!("block_colors.tsv");
 const LEGACY_BLOCK_COLORS: &str = include_str!("legacy_block_colors.tsv");
 

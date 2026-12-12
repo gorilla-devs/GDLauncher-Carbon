@@ -28,9 +28,9 @@ const WIRE_Y = 8
 const HOOK_INSET = 14
 const BULB_T = [0.22, 0.5, 0.78] as const
 
-// A bulb's glow, in bulb units (scaled by `size`), as in the approved mock: a
-// disc of radius 10, 12 below the socket, blurred with sigma 4.5 and drawn
-// at 0.55. GLOW_RADIUS is where the blur has faded out.
+// A bulb's glow, in bulb units (scaled by `size`): a disc of radius 10, 12
+// below the socket, blurred with sigma 4.5 and drawn at 0.55. GLOW_RADIUS is
+// where the blur has faded out.
 export const GLOW_RADIUS = 20
 const GLOW_CENTER_Y = 12
 const GLOW_DISC = 10
@@ -95,7 +95,7 @@ export function layoutLights(
 ): { hooks: number[]; bulbs: Bulb[]; controlY: number[] } {
   const span = Math.max(0, width - HOOK_INSET * 2)
   const spacing = opts.spacing > 0 ? opts.spacing : LIGHTS_DEFAULTS.spacing
-  // Whole spans only: the last hook lands exactly on width - 14.
+  // Whole spans only: the last hook lands on width - 14.
   const spans = Math.max(1, Math.round(span / spacing))
   const step = span / spans
   const colors = opts.colors.length > 0 ? opts.colors : LIGHTS_DEFAULTS.colors

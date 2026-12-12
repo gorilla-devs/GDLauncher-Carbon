@@ -8,8 +8,8 @@ export const isSupportedProtocol = (url: string) =>
   ["gdlauncher://", "curseforge://", "modrinth://"].some((prefix) =>
     url.startsWith(prefix)
   )
-/** FIFO stays main-owned until the current App callback acknowledges acceptance.
- * A crash after a side effect but before ACK can cause redelivery on next mount. */
+/** Protocol links waiting for the window, in order. A link stays queued until
+ * the window acknowledges it, so a crash before that delivers it again. */
 export class ProtocolQueue<S> {
   private nextId = 1
   private generation = 0

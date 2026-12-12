@@ -3,10 +3,8 @@ import { STANDALONE_STUBS, standaloneStub } from "./proxy.js"
 
 describe("standaloneStub", () => {
   it("covers every route the launcher hits before the library renders", () => {
-    // Confirmed against the call sites in gdl_account.rs, terms_and_privacy.rs,
-    // api/mod.rs, and managers/mod.rs (the singular `/v1/announcement`, a
-    // separate call from the plural `/v1/announcements`). A missing entry
-    // surfaces as a 501 naming the route.
+    // `/v1/announcement` and `/v1/announcements` are separate calls. A route
+    // missing here answers 501 with its name.
     expect(Object.keys(STANDALONE_STUBS).sort()).toEqual([
       "/v1/announcement",
       "/v1/announcements",
@@ -24,9 +22,7 @@ describe("standaloneStub", () => {
 
     expect(stub?.status).toBe(200)
     // Every GDLUser field that is neither `Option<_>` nor `#[serde(default)]`
-    // must be present under its exact serde name — this is the assertion
-    // that catches a renamed or missing required field, not just "some json
-    // came back".
+    // must be present under its serde name.
     expect(user).toMatchObject({
       email: expect.any(String),
       microsoft_oid: expect.any(String),
@@ -40,9 +36,8 @@ describe("standaloneStub", () => {
   })
 
   it("returns raw text, not a json envelope, for the consent routes", () => {
-    // TermsAndPrivacy::get_latest_consent_sha and ::record_consent
-    // (terms_and_privacy.rs) both read the response with `.text()`; a JSON
-    // body would be stored verbatim as the literal string `{"checksum":...}`.
+    // TermsAndPrivacy::get_latest_consent_sha and ::record_consent read the
+    // body with `.text()`, so a JSON body would be stored as a literal string.
     expect(standaloneStub("/v1/latest_consent_checksum")?.contentType).toBe(
       "text/plain"
     )

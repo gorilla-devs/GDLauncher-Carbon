@@ -580,7 +580,7 @@ fn block(coordinate: f64) -> Option<i32> {
     (block >= i32::MIN as f64 && block <= i32::MAX as f64).then_some(block as i32)
 }
 
-/// The player of a world whose `level.dat` holds none, when the world holds exactly one
+/// The player of a world whose `level.dat` holds none, when the world holds only one
 /// player file; a file that cannot be read gives no player.
 fn lone_player(world: &Path) -> Option<MapPoint> {
     let files = [&["players", "data"][..], &["playerdata"][..]]

@@ -10,17 +10,18 @@ import { DialogFooter } from "../../DialogFooter"
 import { TextLink } from "@/components/TextLink"
 import { progressLabel, progressView } from "./managedJavaCatalog"
 
-/** After a game crashed on a Java older than a mod needs: one button sets
- *  the instance to the oldest Java that works, downloading it when there is
- *  none, and plays. Before a launch on a Java that doesn't fit, the same
- *  button moves it to one that fits, and a quiet link plays anyway. */
+/**
+ * After a crash on a Java older than a mod needs, one button sets the oldest
+ * working Java (downloading it if needed) and plays. Before a launch on a
+ * Java that does not fit, it switches to one that fits; a link plays anyway.
+ */
 const JavaIssueModal = (props: ModalProps) => {
   const [t] = useTransContext()
   const entry = useModalStackEntry()
   const data = () => props.data as JavaIssuePrompt
   const beforeLaunch = () => data().beforeLaunch === true
   const [busy, setBusy] = createSignal(false)
-  // The button's width when it was pressed, so its spinner doesn't shrink it.
+  // Width when pressed, so the spinner does not shrink the button.
   const [busyWidth, setBusyWidth] = createSignal<number>()
 
   const fix = rspc.createMutation(() => ({
@@ -39,7 +40,7 @@ const JavaIssueModal = (props: ModalProps) => {
     disposed = true
   })
 
-  // While fixing, the install of the Java the fix downloads, if it does.
+  // The install of the Java the fix downloads, if any.
   const installs = rspc.createQuery(() => ({
     queryKey: ["java.getManagedJavaInstalls"],
     enabled: busy()
@@ -69,7 +70,7 @@ const JavaIssueModal = (props: ModalProps) => {
   let primary: HTMLButtonElement | undefined
   onMount(() => primary?.focus())
 
-  // Its own entry: another dialog may have opened on top meanwhile.
+  // Its own entry: another dialog may be on top.
   const close = () => entry?.close()
 
   const play = async () => {
@@ -80,14 +81,13 @@ const JavaIssueModal = (props: ModalProps) => {
       await (beforeLaunch() ? fixMismatch : fix).mutateAsync(data().instanceId)
       if (!disposed) close()
     } catch (error) {
-      // The fix applied, and the launch stopped to warn about memory: that
-      // dialog opens over this one, and its "Play anyway" plays the fixed
-      // Java, so this one has nothing left to do.
+      // Fixed, but the launch stopped with a memory warning: that dialog's
+      // "Play anyway" plays the fixed Java, so close this one.
       if (rspcErrorCode(error) === "INSUFFICIENT_MEMORY") {
         if (!disposed) close()
         return
       }
-      // The mutation's error toast tells the user; this keeps the detail.
+      // The mutation's toast tells the user; this keeps the detail.
       console.error("Could not fix the instance's Java:", error)
       if (disposed) return
       setBusy(false)
@@ -95,7 +95,7 @@ const JavaIssueModal = (props: ModalProps) => {
     }
   }
 
-  // Launches on the Java it's set to, with no second ask.
+  // Launches on the current Java without asking again.
   const playAnyway = () => {
     if (busy()) return
     launch.mutate({ id: data().instanceId, skipJavaCheck: true })
@@ -143,8 +143,7 @@ const JavaIssueModal = (props: ModalProps) => {
             )}
           </Show>
         </div>
-        {/* Each keeps to one line. A row too long for both wraps upwards:
-            the button on top, the link under it. */}
+        {/* When both do not fit on one row, the button wraps above the link. */}
         <DialogFooter>
           <TextLink
             class="whitespace-nowrap"

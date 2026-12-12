@@ -1,5 +1,5 @@
-//! Process-scoped ordered snapshots of the actual current map. Call while the
-//! instance map is held; no settings, provider or filesystem await occurs here.
+//! Sends the list of running instances, numbered by a revision so the UI keeps
+//! only the newest. Call while holding the instance map; nothing here awaits.
 use super::run::LaunchState;
 use super::{Instance, InstanceId, InvalidInstanceIdError};
 use crate::domain::vtask::VisualTaskId;

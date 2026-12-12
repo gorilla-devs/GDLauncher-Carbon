@@ -102,7 +102,7 @@ fn a_2_0_40_database_upgrades_with_empty_stamps_and_down_restores_the_old_schema
     );
     assert_eq!(rows(&conn), upgraded);
 
-    // The migration's down script restores exactly the previous schema.
+    // The migration's down script restores the previous schema.
     let (current, _) = carbon_repos::get_migrations();
     let down = current
         .migrations
@@ -150,7 +150,7 @@ fn rewriting_a_server_row_clears_its_stamp() {
         now(),
     )
     .unwrap();
-    // A publication replacing the bytes must not inherit the old stamp.
+    // A write that replaces the file's bytes must not keep the old stamp.
     mfc::upsert_server_mod_file_cache_at_location_conn(
         &wg(&mut conn),
         7,

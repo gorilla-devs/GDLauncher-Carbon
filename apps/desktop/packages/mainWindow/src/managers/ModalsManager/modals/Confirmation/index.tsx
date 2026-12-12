@@ -16,8 +16,7 @@ const Confirmation = (props: ModalProps) => {
   const updateInstanceMutation = rspc.createMutation(() => ({
     mutationKey: ["instance.updateInstance"]
   }))
-  // Unpairing cancels an update of the pack that waits and has changed
-  // nothing: said before it is confirmed, and only then.
+  // Unpairing cancels a pending pack update that changed nothing; say so before confirming.
   const pendingSetup = rspc.createQuery(() => ({
     queryKey: ["instance.getPendingSetup", data().instanceId],
     enabled: data().instanceState === "unpair"

@@ -90,8 +90,8 @@ pub async fn check_and_install(
         .with_context(|| anyhow!("System java version unsupported"))?;
 
     // The profile actually installed and validated (Forge 1.16.5 needs `LegacyFixed1`). That
-    // patched value must NOT leak into the comparison above, or a system override on a 1.16.5
-    // Forge instance would stop being auto-managed.
+    // patched value stays out of the comparison above, or a system override on a 1.16.5 Forge
+    // instance would stop being managed automatically.
     let effective_java_system_profile = effective_profile(required_java_system_profile, version);
 
     tracing::debug!(
@@ -143,10 +143,9 @@ pub async fn check_and_install(
     )
     .await?;
 
-    // A user-set or imported override is used verbatim. Warn (without blocking, since the
-    // override is a deliberate escape hatch) when its major version does not match the
-    // profile this instance expects, so the user has a clear reason if the game fails to
-    // start. Automatic only ever picks a Java that serves the instance.
+    // A user-set or imported override is used as is. Warn, without blocking the launch, when
+    // its major version does not match what this instance expects, so the user knows why the
+    // game may fail to start. Automatic only picks a Java that serves the instance.
     if is_override
         && !accepted_requirements(effective_java_system_profile, java_floor)
             .iter()
@@ -162,8 +161,6 @@ pub async fn check_and_install(
             java.version.major,
         );
         tracing::warn!("{warn_msg}");
-        // Best-effort: this warning must not block the launch (the override is a deliberate
-        // escape hatch).
         log_line(log, &mut file, &warn_msg).await;
     }
 
@@ -275,16 +272,9 @@ async fn launch_java(
 const AUTOMATIC_JAVA_ATTEMPTS: usize = 7;
 
 /// The automatic choice for `profile`, raised to the Java `floor`, checked,
-/// linked to that major's system profiles, and downloaded first when there is
-/// none. When the download fails, a found or user-added Java that serves the
-/// instance is used instead.
-///
-/// When another install of the needed build is running (a background update
-/// or the Add dialog), it waits for that one, without holding up other
-/// launches, and gives up on it when it stops making progress.
-///
-/// A download is an install like any other, so the run takes the install
-/// `turn` for it; `cancel` ends the wait for the Java check.
+/// and downloaded first when there is none (falling back to a found Java that
+/// serves the instance). Waits for another install of the same build that is
+/// still making progress; `cancel` ends the wait.
 async fn automatic_java(
     app: &App,
     profile: SystemJavaProfileName,

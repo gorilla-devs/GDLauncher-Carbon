@@ -25,9 +25,8 @@ type selectRootProps<Option, OptGroup = never> = SelectRootProps<
   Option,
   OptGroup
 > & {
-  /** Derives the id an option is compared by when deciding whether a fresh
-   *  `options` array actually changed identity. See `optionsEqual` for the
-   *  default when this isn't provided. */
+  /** The id an option is compared by when a new `options` array arrives.
+   *  See `optionsEqual` for the default. */
   optionKey?: (option: Option | OptGroup) => string
 }
 
@@ -43,11 +42,8 @@ export const Select = <
     "optionKey"
   ])
 
-  // `Select`'s listbox is keyed off `options`' identity, so a fresh-but-
-  // equivalent array (a memo invalidated by an unrelated field, a refetch
-  // returning byte-for-byte the same rows) tears the open dropdown down and
-  // rebuilds it under the user's cursor. Comparing structurally instead of
-  // by reference stops that — see `optionsEqual`.
+  // A new but equal `options` array would rebuild the open dropdown under
+  // the cursor, so arrays compare by content (see `optionsEqual`).
   const stableOptions = createMemo(() => local.options, undefined, {
     equals: (prev, next) => optionsEqual(prev, next, local.optionKey)
   })

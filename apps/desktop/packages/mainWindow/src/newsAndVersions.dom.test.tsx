@@ -156,7 +156,7 @@ it("a failed patch load is shown in place only, without the global toast", async
   })!
   expect(query.state.status).toBe("error")
   expect(root.querySelector('[role="alert"]')).not.toBeNull()
-  // The app's QueryCache leaves a query with this meta to its own error UI.
+  // The app's QueryCache leaves queries with this meta to their own error UI.
   expect(query.meta?.localErrorToast).toBe(true)
 })
 it("empty success reopens from the same real cache without loading or fetching", async () => {

@@ -1,44 +1,17 @@
-// Keeps keyboard focus with the open dialogs: it moves in when one opens,
-// stays inside the top one while it's open, and goes back when it closes.
-// Free of solid-js and app imports, so jsdom tests can drive it; the
-// ModalsManager wires one instance to its stack.
-//
-// Kobalte's `createFocusScope` doesn't fit: it pulls focus back to nothing
-// when nothing inside had focus yet (the Download Java case), it knows
-// nothing of somoto's toasts, and it can't wait for an `autofocus` control
-// that isn't ready yet.
-//
-// A dialog opens with focus on the dialog element itself, so nothing shows
-// focus, no tooltip opens and Enter does nothing until the user moves on;
-// Tab then goes to the first control and Shift+Tab to the last. A dialog
-// that should start on a control puts `autofocus` on it. If that control
-// can't take focus yet (disabled while its data loads, or lazy content not
-// there yet), focus moves to it once it can, unless the user moved focus
-// meanwhile.
-//
-// A dialog can also focus a control in `onMount`, but one opened from a
-// menu's `onSelect` may lose that focus to the menu's focus scope, which
-// lasts until the menu closes in a timeout. The trap then tries again, on
-// the control that had focus last, so `autofocus` is the reliable way.
-//
-// Focus goes back on close to the control that opened the dialog. Opened
-// from a menu item, that item goes away, and a DropdownMenu then refocuses
-// its trigger, which becomes the one to go back to. A Kobalte ContextMenu
-// refocuses nothing, so a dialog opened from one returns focus to body.
+// Keeps keyboard focus inside the open dialogs and restores it on close.
+// Put `autofocus` on a control to start there (it gets focus once focusable);
+// focusing in `onMount` loses to the focus scope of a menu that opened it.
 
-/** Marks content a dialog renders outside its own element through a
- *  Portal. It still belongs to the dialog: focus may go there, and Tab stays
- *  inside it while focus is there. Nothing moves focus there, so the dialog
- *  does that itself when the content shows. */
+/**
+ * Marks content a dialog portals outside its element. Focus may go there and
+ * Tab stays inside it, but the dialog must move focus there itself.
+ */
 export const DIALOG_PORTAL_ATTR = "data-dialog-portal"
 
-/** How often, and how far apart, the trap tries again to move focus into a
- *  dialog when something takes it straight back. */
+/** Retries when something takes focus straight back out of a dialog. */
 const MAX_RETRIES = 10
 const RETRY_DELAY_MS = 20
 
-/** The attributes that can make an `autofocus` control ready (or not) to
- *  take focus. */
 const FOCUSABILITY_ATTRIBUTES = [
   "autofocus",
   "disabled",
@@ -48,12 +21,10 @@ const FOCUSABILITY_ATTRIBUTES = [
   "tabindex"
 ]
 
-/** Kobalte's wrapper around portalled popper content: Select listboxes,
- *  menus, popovers, tooltips. */
+/** Kobalte's portalled popper content: listboxes, menus, popovers, tooltips. */
 export const POPPER_SELECTOR = "[data-popper-positioner]"
 
-/** Content that stays usable over an open dialog: somoto's toast lists,
- *  Kobalte's top layer, and a dialog's own portalled content. */
+/** Usable over an open dialog: toasts, Kobalte's top layer, dialog portals. */
 const ALWAYS_REACHABLE_SELECTOR = `[data-somoto-toaster], [data-kb-top-layer], [${DIALOG_PORTAL_ATTR}]`
 
 const FOCUSABLE_SELECTOR = [
@@ -67,10 +38,10 @@ const FOCUSABLE_SELECTOR = [
   "[tabindex]"
 ].join(",")
 
-/** Whether `el` can take focus, by its selectors and attributes: jsdom has no
- *  layout. `aria-hidden` counts only up to `boundary` (the dialog), since a
- *  Kobalte modal popup aria-hides everything around itself, dialogs
- *  included. Where the browser can say whether CSS hides it, it asks. */
+/**
+ * Checks selectors and attributes (jsdom has no layout). `aria-hidden` counts
+ * only up to `boundary`, since a Kobalte modal popup aria-hides its dialog.
+ */
 export const isFocusable = (
   el: Element | null | undefined,
   boundary?: Element
@@ -98,9 +69,7 @@ const inTabOrder = (el: HTMLElement) => {
 const isGroupedRadio = (el: Element): el is HTMLInputElement =>
   el instanceof HTMLInputElement && el.type === "radio" && el.name !== ""
 
-/** The controls inside `container` that Tab reaches, in DOM order. A named
- *  radio group is one stop, as Tab stops there once: its checked radio, else
- *  its first. */
+/** Tab stops in DOM order. A radio group is one stop: its checked radio. */
 export const getTabbables = (container: HTMLElement): HTMLElement[] => {
   const tabbables = Array.from(
     container.querySelectorAll(FOCUSABLE_SELECTOR)
@@ -119,15 +88,13 @@ export const getTabbables = (container: HTMLElement): HTMLElement[] => {
   })
 }
 
-/** Where focus starts in a dialog: an `autofocus` control that can take
- *  focus, else the dialog itself. */
+/** An `autofocus` control that can take focus, else the dialog itself. */
 export const initialFocusTarget = (dialog: HTMLElement): HTMLElement =>
   Array.from(dialog.querySelectorAll("[autofocus]")).find(
     (el): el is HTMLElement => isFocusable(el, dialog)
   ) ?? dialog
 
-/** Where Tab (or Shift+Tab, `backwards`) from `active` must send focus to
- *  stay inside `dialog`, or null when the browser's own move stays inside. */
+/** Where Tab must send focus to stay in `dialog`, or null if it already does. */
 export const tabWrapTarget = (
   dialog: HTMLElement,
   active: Element | null,
@@ -155,24 +122,23 @@ export const tabWrapTarget = (
   return index === tabbables.length - 1 ? first : null
 }
 
-/** Whether focus may sit on `target`, outside the top dialog: in open Kobalte
- *  popper content (over a dialog, only one opened from it can be open; a
- *  page menu that opened the dialog is on its way out, `data-closed`), in
- *  the toast region, or in content the dialog portals out. */
+/**
+ * Focus may sit outside the top dialog in open popper content (a closing
+ * menu has `data-closed`), the toast region or the dialog's portals.
+ */
 export const isOutsideFocusAllowed = (target: Element): boolean => {
   const popper = target.closest(POPPER_SELECTOR)
   if (popper) return popper.querySelector(":scope > [data-closed]") === null
   return (
     target.closest(ALWAYS_REACHABLE_SELECTOR) !== null ||
-    // The section somoto wraps its toast lists in.
     target.querySelector(":scope > [data-somoto-toaster]") !== null
   )
 }
 
-/** Whether closing `closed` should put focus back on `opener`: only when
- *  focus was left on body or inside the closed dialog (so not when the
- *  opener moved it itself), the opener can still take it, and it isn't
- *  outside a dialog that is still on top. */
+/**
+ * Only when focus was left on body or in the closed dialog, the opener can
+ * still take it, and it is not outside a dialog still on top.
+ */
 export const shouldRestoreFocus = ({
   opener,
   active,
@@ -193,20 +159,16 @@ export const shouldRestoreFocus = ({
 
 interface Entry {
   dialog: HTMLElement
-  /** Where focus goes back to on close. */
   opener: HTMLElement | null
-  /** The opener was in popper content (a menu item): it goes away, and the
-   *  popper then refocuses its trigger, which is where to go back to. */
+  /** The opener was a popper item: the popper refocuses its trigger instead. */
   openerInPopper: boolean
   lastFocused: HTMLElement | null
-  /** A move in has landed: focus has been on the dialog or inside it. */
+  /** Focus has been on or inside the dialog. */
   placed: boolean
-  /** Tries again so far after a move in was taken straight back. */
   retries: number
-  /** A control inside has focus, by our doing or the dialog's own. */
+  /** A control inside has focus. */
   settled: boolean
-  /** Watches for an `autofocus` control getting ready, in lazy content or
-   *  by losing `disabled`, until settled. */
+  /** Watches for an `autofocus` control becoming ready, until settled. */
   observer: MutationObserver
 }
 
@@ -221,8 +183,7 @@ export const createDialogFocus = (doc: Document) => {
   const focus = (el: HTMLElement) => el.focus({ preventScroll: true })
   const isBody = (el: Element | null) => !el || el === doc.body
 
-  /** Where focus belongs in `entry`: where it last was inside, else its
-   *  `autofocus` control, else the dialog itself. */
+  /** Where focus last was inside, else the `autofocus` control, else the dialog. */
   const homeOf = (entry: Entry) =>
     entry.lastFocused &&
     entry.dialog.contains(entry.lastFocused) &&
@@ -235,13 +196,11 @@ export const createDialogFocus = (doc: Document) => {
     entry.observer.disconnect()
   }
 
-  /** Moves focus into `entry` if it's on top and no control inside has it
-   *  yet. Until a move has landed it takes focus from wherever it is. After
-   *  that it moves focus from body, and from the dialog itself to an
-   *  `autofocus` control that got ready, but only while focus is still
-   *  where the trap left it: not once the user went to a toast, or into the
-   *  dialog and back out to the dialog itself. A move taken straight back
-   *  (a closing menu's focus scope) is tried again a few times. */
+  /**
+   * Moves focus into `entry` if it is on top and nothing inside has it. Once
+   * a move has landed it only moves focus that is still where the trap left
+   * it. A move taken straight back (a closing menu) is retried.
+   */
   const moveIn = (entry: Entry) => {
     if (entry.settled || entry !== top() || !entry.dialog.isConnected) return
     const active = doc.activeElement
@@ -272,11 +231,10 @@ export const createDialogFocus = (doc: Document) => {
     if (target !== entry.dialog) settle(entry)
   }
 
-  /** Focus that went to a toast or a popper over the top dialog falls to
-   *  body when that control goes (a toast's action closes the toast) or
-   *  focus leaves it for nowhere: it then comes back to the dialog. A
-   *  removed element may not get a focusout, so while focus is out there,
-   *  removals are watched too. */
+  /**
+   * Focus in a toast or popper falls to body when that control goes: bring it
+   * back. Removed elements may not fire focusout, so removals are watched too.
+   */
   const pullBackFromBody = () => {
     const entry = top()
     if (!entry || !isBody(doc.activeElement)) return
@@ -312,9 +270,7 @@ export const createDialogFocus = (doc: Document) => {
     focus(homeOf(entry))
   }
 
-  /** Focus leaving something outside the top dialog for nowhere. Focus
-   *  that only left the window stays where it was, so nothing moves. Focus
-   *  falling to body from inside the dialog is the dialog's own business. */
+  /** Focus that only left the window stays put; body from inside is the dialog's business. */
   const onFocusOut = (event: FocusEvent) => {
     const entry = top()
     if (!entry || event.relatedTarget !== null) return
@@ -329,10 +285,10 @@ export const createDialogFocus = (doc: Document) => {
     const entry = top()
     if (!entry) return
     const active = doc.activeElement
-    // Content the dialog portals out keeps Tab to itself while focus is in it.
+    // A dialog portal keeps Tab to itself while focus is in it.
     const portal = active?.closest(`[${DIALOG_PORTAL_ATTR}]`)
     const scope = portal instanceof HTMLElement ? portal : entry.dialog
-    // A popper or the toasts: their own Tab handling applies.
+    // A popper or the toasts handle Tab themselves.
     if (!isBody(active) && !scope.contains(active)) return
     const target = tabWrapTarget(scope, active, event.shiftKey)
     if (!target) return
@@ -346,15 +302,13 @@ export const createDialogFocus = (doc: Document) => {
     stack.splice(index, 1)
     entry.observer.disconnect()
     if (stack.length === 0) watchOutside(false)
-    // A dialog this one opened goes back to where this one would have.
     for (const other of stack) {
       if (other.opener && entry.dialog.contains(other.opener)) {
         other.opener = entry.opener
         other.openerInPopper = entry.openerInPopper
       }
     }
-    // After the closing modal's cleanup and its element's removal, and after
-    // a backdrop mousedown's default focus change.
+    // After the modal's cleanup and a backdrop mousedown's focus change.
     setTimeout(() => {
       const newTop = top()
       if (
@@ -388,8 +342,7 @@ export const createDialogFocus = (doc: Document) => {
       for (const entry of stack) entry.observer.disconnect()
       stack.length = 0
     },
-    /** Call when a dialog opens, with its element (it may still be empty and
-     *  not in the document yet). */
+    /** Call when a dialog opens. Its element may still be empty and detached. */
     open: (dialog: HTMLElement): DialogFocusHandle => {
       const active = doc.activeElement
       const opener =
@@ -418,9 +371,10 @@ export const createDialogFocus = (doc: Document) => {
   }
 }
 
-/** Whether focus was lost (nowhere, the body, or one of the dialog's own
- *  buttons that just went disabled), as opposed to moved on purpose to
- *  something else such as an error overlay's Dismiss button. */
+/**
+ * Focus was lost (nowhere, body, or a dialog button that just went disabled)
+ * rather than moved on purpose, e.g. to an error overlay's Dismiss button.
+ */
 export const focusWasDropped = (
   active: Element | null,
   body: HTMLElement,

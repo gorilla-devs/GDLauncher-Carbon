@@ -1,11 +1,7 @@
 //! One backup of the database per release channel, so a build of a lower
-//! channel can come back to the database as its channel last left it.
-//!
-//! A backup is a slim copy taken before this build changes the format going
-//! forward, or when a build of a higher channel first opens a database. It goes
-//! into the file of the channel that last opened the database. When a build
-//! refuses a database, the newest backup it can open without undo scripts is
-//! the one offered back.
+//! channel can come back to the database as its channel last left it. A slim
+//! copy is taken before a format change or when a higher channel first opens
+//! the database; a refused database offers the newest backup that opens as is.
 
 /// Where the copy taken before undo scripts run lives beside the database.
 pub use crate::compat::snapshot_path_for;
@@ -402,19 +398,12 @@ const WAL_VERSION: u8 = 2;
 const LEGACY_VERSION: u8 = 1;
 
 /// For every backup beside `db_path` (the four channel backups and the
-/// pre-downgrade snapshot): deletes the Account row `uuid`, sets
-/// AppConfiguration.activeAccountUuid and gdlAccountUuid to NULL where they
-/// equal it (gdlAccountStatus with gdlAccountUuid), and rewrites the file. A
-/// file that cannot be rewritten is deleted: a missing backup is safer than
-/// one holding a removed sign-in.
-///
-/// Each file is read from its bytes into memory, where the rows are changed;
-/// the result is written over the file as a new slim copy with the file's own
-/// date. No free page of the new file keeps the tokens, and no other file
-/// ever holds them. A file larger than [`LARGEST_BACKUP_READ`] is deleted
-/// unread. A column or table an older format lacks is skipped. Files that do
-/// not exist are not in the result, and neither is a file that could be
-/// neither rewritten nor removed, which is logged.
+/// pre-downgrade snapshot): deletes the Account row `uuid`, clears the
+/// settings columns that name it, and rewrites the file as a new slim copy with
+/// its own date, so no free page keeps the tokens. A file that cannot be
+/// rewritten, or is larger than [`LARGEST_BACKUP_READ`], is deleted: a missing
+/// backup is safer than one holding a removed sign-in. Missing files, and files
+/// that could be neither rewritten nor removed (logged), are not in the result.
 pub fn remove_account(db_path: &Path, uuid: &str) -> Vec<(PathBuf, Scrubbed)> {
     remove_account_within(db_path, uuid, LARGEST_BACKUP_READ)
 }
@@ -481,9 +470,8 @@ fn scrub(path: &Path, uuid: &str, largest: u64) -> DbResult<Scrubbed> {
     delete_account_rows(&memory, uuid)?;
     // CENSUS-RULE: backup.removal-rewrites-holder
     if let Err(error) = write_copy(&memory, path, taken_at) {
-        // A new copy needs room for one more beside it. Without it the
-        // backup, often the only way back to 2.0.40, is written over in
-        // place instead, which needs none.
+        // A new copy needs room for one more file beside it. Without that
+        // room the backup is written over in place, which needs none.
         tracing::warn!(
             "could not write {} again ({error}); writing it over in place",
             path.display()
@@ -645,10 +633,8 @@ mod tests {
         assert!(!stable.exists());
     }
 
-    /// Removing an account rewrites each backup without it, which needs room
-    /// for one more copy. Without that room the backup, the only way back to
-    /// 2.0.40, used to be deleted. It is now written over in place: whole,
-    /// with its date, without the account or any byte of its sign-in.
+    /// On a full disk, removing an account writes the backup over in place:
+    /// whole, with its date, without the account or any byte of its sign-in.
     #[test]
     fn removing_an_account_on_a_full_disk_keeps_the_backup() {
         let dir = tempfile::tempdir().unwrap();
@@ -696,10 +682,8 @@ mod tests {
         assert_eq!(names.len(), 1, "{names:?}");
     }
 
-    /// An update whose backup the full disk refused used to go ahead and run
-    /// out of room part way, leaving a database neither build opened (and
-    /// on macOS one called damaged). It now stops before changing anything,
-    /// as a full disk, so the start-up screen asks for room.
+    /// An update whose backup the full disk refused stops before changing
+    /// anything, as a full disk, so the start-up screen asks for room.
     #[test]
     fn an_update_without_room_for_its_backup_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();

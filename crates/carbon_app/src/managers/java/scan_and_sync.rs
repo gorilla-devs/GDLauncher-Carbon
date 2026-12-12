@@ -1208,9 +1208,8 @@ mod tests {
             Some(id)
         );
     }
-    /// A found Java that failed one check (a drive not mounted yet at
-    /// startup) keeps its system profile link, as in 2.0.40, even with another
-    /// valid compatible found Java: Play checks it again.
+    /// A found Java that failed one check (a drive not mounted yet at startup) keeps its system
+    /// profile link, even with another valid found Java: Play checks it again.
     #[tokio::test]
     async fn java_that_failed_one_check_keeps_its_system_profile_link() {
         let (_root, db) = fixture().await;

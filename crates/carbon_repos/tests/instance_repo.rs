@@ -3,10 +3,8 @@ use carbon_repos::repos::app_configuration as ac;
 use carbon_repos::repos::instance as i;
 use rusqlite::Connection;
 
-/// Migrates a fresh tempfile, then opens the async `Db` pool over it. The
-/// instance repo's transaction fns (`add_instance_tx`, `move_instance_tx`, …)
-/// are write-pool wrappers, so the whole suite drives the real pool and its
-/// read/write wrappers.
+/// Migrates a temp file and opens the async `Db` pool over it, so the suite
+/// runs the real pool and its read/write wrappers.
 async fn migrated_db() -> (tempfile::TempDir, Db) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("t.db");
@@ -19,7 +17,6 @@ async fn migrated_db() -> (tempfile::TempDir, Db) {
     (dir, db)
 }
 
-/// Seed a group and return its id.
 async fn seed_group(db: &Db, name: &str, group_index: i32) -> i32 {
     i::insert_group(db, name.to_owned(), group_index, None)
         .await

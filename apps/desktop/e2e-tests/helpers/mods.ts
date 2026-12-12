@@ -1,29 +1,8 @@
 /**
- * Drives the real UI flow for finding a mod on CurseForge/Modrinth and
- * installing it into a specific instance, plus reading the app's own
- * post-install mod list back out.
- *
- * Every navigation here goes through the actual UI (clicks), the same way
- * every other helper in this suite drives the app — there is no `page.goto`
- * anywhere in the existing suite, and introducing one here would reload the
- * whole renderer and risk losing the worker-scoped login/session state
- * `installedInstance` depends on. The one non-obvious wrinkle this uncovers:
- * `ModDownloadButton` (`components/ModDownloadButton/index.tsx`) only renders
- * the anchored, single-click `addon-install-button` when the addon page was
- * reached with `?instanceId=<id>` already in the URL — otherwise it renders
- * an unanchored "Add to an Instance" dropdown instead (confirmed by reading
- * `ModDownloadButton`'s `<Match when={!props.selectedInstanceId}>` branch).
- * The real app only ever sets that query param one way: the instance
- * Addons tab's own "Add Addons" button
- * (`Library/Instance/Tabs/Addons/hooks/useAddonMutations.tsx`'s
- * `gotoSearchPage`, `navigator.navigate(\`/search/${type}?instanceId=${id}\`)`).
- * So `searchForMod` below assumes it is called right after
- * `openInstanceAddons` has landed on that instance's Addons tab — clicking
- * "Add Addons" from there is what carries the instance id through search and
- * onto the addon page, which is what makes `addon-install-button` show up at
- * all. This was confirmed against the live packaged app (throwaway probe
- * spec, deleted before commit) before writing this
- * file, not assumed from source alone.
+ * Finds, installs and reads back mods through the UI. Navigation is by clicks
+ * only (`page.goto` reloads the renderer and loses the login). The one-click
+ * install button needs `?instanceId=`, so `searchForMod` follows
+ * `openInstanceAddons`.
  */
 
 import fs from "node:fs"
@@ -48,14 +27,9 @@ import {
 export type ModPlatform = "curseforge" | "modrinth"
 
 /**
- * `AddonType`'s serialised wire form (`crates/carbon_app/src/domain/instance/mod.rs`,
- * `#[serde(rename_all = "lowercase")]`) — every value `Mod.addon_type` can
- * carry, i.e. `"mods"` plus this suite's own `NonModAddonType`
- * (`helpers/addonFixtures.ts`). Kept as an independent literal union here
- * rather than importing that type: `mods.ts` is the more foundational file
- * (every mod spec depends on it; only `addonPlacement.spec.ts` depends on
- * `addonFixtures.ts`), so it carries its own copy of the wire values instead
- * of reaching "upward" for a narrower helper's type.
+ * `AddonType`'s serialised form: every value `Mod.addon_type` can carry.
+ * Written out here rather than imported from `addonFixtures.ts`, which
+ * depends on this file.
  */
 export type ModAddonType =
   | "mods"
@@ -65,78 +39,39 @@ export type ModAddonType =
   | "worlds"
 
 /**
- * The subset of the `Mod` struct (`crates/carbon_app/src/api/instance/mod.rs`)
- * this helper reads out of the app's own `instance.getInstanceMods` rspc
- * response. Deliberately not imported from `@gd/core_module/bindings` — this
- * suite has no existing dependency on the frontend's generated bindings
- * package (`loaderInstall.spec.ts`'s own `LoaderManifest`/`LoaderManifestVersion`
- * mirror the rspc response shape the same way, rather than importing it), so
- * this keeps that precedent instead of introducing a new cross-package import
- * just for this one type.
+ * The fields of the `Mod` struct this helper reads from the app's
+ * `instance.getInstanceMods` response. Mirrored here; this suite does not
+ * import the generated bindings.
  */
 export interface InstalledMod {
   id: string
   filename: string
   fileSize: number
   enabled: boolean
-  /** `Mod.addon_type` (`crates/carbon_app/src/api/instance/mod.rs`) — which
-   *  on-disk folder this file actually lives in
-   *  (`AddonType::get_folder_path`), not merely which catalogue tab the
-   *  search that found it used. Every mod every spec before
-   *  `addonPlacement.spec.ts` has installed happens to be `"mods"` (the only
-   *  type any of them ever installs), so this is the first reader of any
-   *  other value. */
+  /** `Mod.addon_type`: the folder the file lives in
+   *  (`AddonType::get_folder_path`), not the search tab that found it. */
   addonType: ModAddonType
   curseforgeProjectId: number | null
   modrinthProjectId: string | null
-  /** `modrinth.version_id` (`ModrinthModMetadata.version_id`,
-   *  `api/instance/mod.rs:1606`) — the specific Modrinth version the app
-   *  actually resolved and downloaded, as distinct from `modrinthProjectId`
-   *  (the mod itself, stable across every build). `null` when the file has
-   *  no Modrinth association. Confirmed live to arrive
-   *  as a plain string, e.g. `"xhLT3C5f"`. */
+  /** `modrinth.version_id`: the Modrinth version the app downloaded, as
+   *  opposed to `modrinthProjectId`. `null` without a Modrinth association. */
   modrinthVersionId: string | null
-  /** `curseforge.file_id` (`CurseForgeModMetadata.file_id`,
-   *  `api/instance/mod.rs:1594`) — the specific CurseForge file the app
-   *  actually resolved and downloaded, as distinct from
-   *  `curseforgeProjectId`. `null` when the file has no CurseForge
-   *  association. Confirmed live to arrive as a plain
-   *  JSON number, e.g. `8443275` — not a string. */
+  /** `curseforge.file_id`: the CurseForge file the app downloaded, as a JSON
+   *  number. `null` without a CurseForge association. */
   curseforgeFileId: number | null
-  /** `metadata.sha_1` off the cached mod-file-cache row. `null` when the app
-   *  has no metadata for this file (should not happen for a file it just
-   *  installed itself, but this mirrors the struct's own `Option`). */
+  /** `metadata.sha_1` from the mod file cache, `null` when the app has no
+   *  metadata for the file. */
   sha1: string | null
-  /** `metadata.modloaders` (`ModFileMetadata.modloaders`,
-   *  `api/instance/mod.rs:1579`), lowercased. Parsed from the **downloaded
-   *  jar's own manifest** — `fabric.mod.json`/`mods.toml`/`quilt.mod.json`
-   *  (`managers/metadata/mods.rs`'s `ModFileMetadata` conversions) — never
-   *  from a platform API, which is what makes this useful as an
-   *  independent check on which build actually got installed. Confirmed
-   *  live to arrive as an array of single lowercase
-   *  words already (`FEInstanceModloaderType`'s `#[serde(rename_all =
-   *  "camelCase")]` on a fieldless variant name, e.g. `Fabric` ->
-   *  `"fabric"`), so the `.toLowerCase()` in the mapping below is
-   *  belt-and-braces, not load-bearing today — kept anyway so a call site
-   *  comparing against `"fabric"`/`"forge"` never silently breaks on a
-   *  future multi-word or differently-cased variant.
+  /** `metadata.modloaders`, lowercased. Parsed from the downloaded jar's own
+   *  manifest (`fabric.mod.json`, `mods.toml`, `quilt.mod.json`), never from
+   *  a platform API, so it shows which build was installed.
    *
-   *  Empty (`[]`) whenever the app has no parsed metadata for this file
-   *  yet — same asynchronous-pass caveat `hasUpdate` below documents: the
-   *  jar-parsing metadata pass is not guaranteed to have completed by the
-   *  time a freshly installed mod is read back, so callers needing this
-   *  populated must wait for it rather than reading it immediately after
-   *  install (this helper adds no polling for that — see
-   *  `waitForModUpdateAvailable`/`waitForModFilenameChange` for the
-   *  existing poll-loop pattern a caller can reuse). */
+   *  Empty until the metadata pass has parsed the jar, which can be after a
+   *  fresh install; callers that need it must poll. */
   modloaders: string[]
-  /** `Mod.has_update` (`crates/carbon_app/src/managers/instance/mods.rs`'s
-   *  `list_mods`) — true once the metadata-cache pass has both run for this
-   *  file and found a newer, channel-eligible build for the instance's own
-   *  Minecraft version/loader. Populated asynchronously (see
-   *  `modLifecycle.spec.ts`'s update test doc comment for the timing this
-   *  drives), so a freshly installed mod reads `false` here until that pass
-   *  completes, independent of whether a newer build genuinely exists. */
+  /** `Mod.has_update`: true once the metadata cache pass has found a newer
+   *  build for the instance's Minecraft version and loader. Set
+   *  asynchronously, so a fresh install reads `false` until then. */
   hasUpdate: boolean
 }
 
@@ -152,65 +87,30 @@ interface RawModResponse {
   has_update: boolean
 }
 
-/** How long a real search against the live CurseForge/Modrinth APIs (via the
- *  proxied backend) is given to return at least one result. Mirrors
- *  `helpers/instances.ts`'s `LOADER_VERSION_WAIT_TIMEOUT`. Measured directly
- *  against Modrinth's search endpoint (2026-08-01, three probes, independent
- *  of the app): a query's first-ever hit is genuinely cold and took 30.2s,
- *  while every later hit for that *same* query took 0.08s. A 30s bound sits
- *  exactly on that cold-path boundary and fails deterministically whenever a
- *  spec's search happens to be the first hit for its query string — the
- *  common case here, since this suite's specs mostly each search a different
- *  mod/pack. 90_000 is ~3x the measured cold path, not a
- *  guess, and still bounded well under the 15-minute test ceiling. This
- *  deliberately makes a genuinely broken search take longer to fail — the
- *  correct trade (a slow red beats a false red from a cold cache) — so
- *  don't "optimise" this back down without re-measuring the cold path
- *  first. */
+/** How long a live CurseForge/Modrinth search gets to return a result. A
+ *  query's first hit on Modrinth can take about 30 s cold (later hits are
+ *  instant), and most specs search a different mod. */
 const SEARCH_RESULTS_TIMEOUT = 90_000
 
-/** How long a real mod download+install (against the live CDN) is given to
- *  finish. Both mods this suite installs are a few MB, so this is generous
- *  headroom for CI network variance, not a reflection of expected
- *  wall-clock. Exported so a caller
- *  supplying `installModIntoInstance`'s `waitForCompletion` (e.g.
- *  `addonPlacement.spec.ts`'s disk poll for a world install) can bound it by
- *  the same figure rather than carrying a second copy of this number. */
+/** How long a mod download and install against the live CDN gets. Exported
+ *  so a caller's own `waitForCompletion` can use the same bound. */
 export const INSTALL_TIMEOUT = 120_000
 
 /** How long a fresh `instance.getInstanceMods` response is awaited after
- *  navigating onto the instance's Addons tab. The query has no configured
- *  `staleTime` (`utils/rspcClient.ts`'s `queryClient` — default queries
- *  config sets `refetchOnWindowFocus`/`networkMode`/`retry` only), so it
- *  refetches on every mount; confirmed live rather than assumed from the
- *  defaults alone. */
+ *  opening the Addons tab. The query has no `staleTime`, so it refetches on
+ *  every mount. */
 const MODS_RESPONSE_TIMEOUT = 15_000
 
 function byPrimaryButton(page: Page, text: string) {
-  // `AddonFilters.tsx`'s top-bar "Add Addons" button (`type="primary"`) is
-  // the one call site that exists regardless of whether the addons list is
-  // currently empty — `NoAddons.tsx` renders a second, `type="secondary"`
-  // button with the same accessible name only in the empty-list fallback.
-  // Scoping on the custom `type="primary"` attribute (a real DOM attribute
-  // `@gd/ui`'s `Button` spreads through, not the native HTML `type`) picks
-  // the one that's always there, so this works whether or not a previous
-  // test's mod is still listed. Confirmed live: a plain
-  // `getByRole('button', { name: 'Add Addons' })` resolves to 3 elements on
-  // an empty addons list — the third came from a
-  // Kobalte tooltip-trigger wrapper duplicating the accessible name, not
-  // from a second real click target.
+  // The top bar's "Add Addons" button (`type="primary"`, an attribute
+  // `@gd/ui`'s `Button` passes through) is there whether or not the list is
+  // empty; the empty-list fallback adds a secondary button with the same name.
   return page.locator(`button[type="primary"]`, { hasText: text })
 }
 
 /**
- * Returns to `/library` from wherever `page` currently is, via the
- * navbar logo (`Navbar.tsx`'s `onClick={() => navigator.navigate("/library")}`).
- * Anchored on `TEST_IDS.navbarLogo`, a `data-testid` on the logo `<img>`
- * itself, rather than a structural match ("the only `<img>` under the top
- * `<nav>`"), which is brittle in the dangerous direction: a second `<img>`
- * added under `<nav>` would silently click the wrong element rather than
- * fail. See `TEST_IDS.navbarLogo`'s doc comment in
- * `selectors.ts` for why this anchor is safe from both documented hazards.
+ * Returns to `/library` from anywhere through the navbar logo
+ * (`TEST_IDS.navbarLogo`).
  */
 async function goToLibrary(page: Page): Promise<void> {
   await page.click(byTestId(TEST_IDS.navbarLogo))
@@ -218,22 +118,8 @@ async function goToLibrary(page: Page): Promise<void> {
 }
 
 /**
- * Navigates to `instanceName`'s Addons tab from wherever `page` currently is,
- * and returns the app's own current mod list for that instance — read off a
- * fresh `instance.getInstanceMods` rspc response triggered by the tab's own
- * mount (`Addons/hooks/useAddonData.tsx`), not out of the DOM. This is the
- * app's own mod list, which is how a just-installed mod's
- * `filename`/`file_size` is read without guessing a CDN filename: calling this
- * again right after `installModIntoInstance` returns a list that is
- * guaranteed to have been fetched *after* the install (a fresh navigation
- * onto the tab, not a reused cached response), so there is no race between
- * "the button says Downloaded" and "the list the caller reads reflects it."
- *
- * Also used before ever installing anything (first call in a test), where it
- * simply returns whatever the instance already has — `[]` for the warm,
- * freshly-installed Fabric instance `installedInstance` hands out, or
- * whatever a previous test in the same worker left behind, which is exactly
- * why this suite's own tests must each clean up what they installed.
+ * Opens `instanceName`'s Addons tab and returns its mod list, read from the
+ * `instance.getInstanceMods` response rather than the DOM.
  */
 export async function openInstanceAddons(
   page: Page,
@@ -242,15 +128,11 @@ export async function openInstanceAddons(
   await goToLibrary(page)
   await page.click(byInstanceName(instanceName))
 
-  // The body is read inside the predicate, and a response whose body cannot
-  // be read is passed over for the next one. The app aborts an in-flight
-  // `getInstanceMods` fetch whenever the core invalidates that query again
-  // (the rspc client hands TanStack Query's abort signal to `fetch`), and the
-  // core does that several times in a row straight after an install. An
-  // aborted request has already fired Playwright's "response" event on its
-  // headers, but its body is gone, so reading it fails with "No data found
-  // for resource with given identifier". The request that replaced it is the
-  // one that carries the list.
+  // A response whose body cannot be read is skipped for the next one. The app
+  // aborts an in-flight `getInstanceMods` fetch whenever the core invalidates
+  // the query again, which happens several times right after an install; the
+  // aborted response has no body ("No data found for resource with given
+  // identifier"), and the request that replaced it carries the list.
   const read: { body?: RspcEnvelope } = {}
   const modsResponsePromise = page
     .waitForResponse(
@@ -299,9 +181,7 @@ export async function openInstanceAddons(
     )
   }
 
-  // Sanity anchor that the tab actually finished rendering, not just that
-  // the network call resolved — the "Add Addons" button is present whether
-  // the list is empty or not (see `byPrimaryButton`'s doc comment).
+  // The tab finished rendering, not just the request.
   await expect(byPrimaryButton(page, "Add Addons")).toBeVisible()
 
   return mods.map(toInstalledMod)
@@ -324,41 +204,15 @@ function toInstalledMod(m: RawModResponse): InstalledMod {
   }
 }
 
-/** How long `dismissSearchOnboardingTip` waits for the spotlight overlay to
- *  appear before concluding this tip has already been seen (the common case
- *  after the first call in a worker). `OnboardingTip`'s own click handler
- *  fires on a 200ms delay (`EnhancedSearchBar.tsx`'s `delay={200}`), so this
- *  needs to clear that plus render time — generous margin over it, not a
- *  tuned minimum. */
+/** How long `dismissSearchOnboardingTip` waits for the spotlight overlay
+ *  before taking the tip as already seen. The tip opens after a 200 ms
+ *  delay. */
 export const ONBOARDING_TIP_WAIT = 1_000
 
 /**
- * Dismisses the `search-input-syntax` onboarding tip
- * (`components/Onboarding/SpotlightOverlay.tsx`) if a click that just landed
- * inside `EnhancedSearchBar`'s `OnboardingTip`-wrapped div triggered it. A
- * no-op, bounded by `ONBOARDING_TIP_WAIT`, when the tip does not appear
- * (already seen, or `settings.isFirstLaunch` never resolved to `false` — see
- * `OnboardingContext.tsx`'s `isEnabled`).
- *
- * Only a backstop now: `dismissStartupModals` (`fixtures/login.ts`) marks the
- * tip seen right after login, because on a busy renderer it has opened after
- * this wait gave up and then blocked the next click for 30s.
- *
- * Dismissed via Escape (`SpotlightOverlay`'s own `keydown` handler calls
- * `onboarding.hideTip()`), not a click on the backdrop or its popover:
- * neither carries a `data-testid`, and Escape needs no selector at all. The
- * backdrop itself — `div.fixed.inset-0.z-99999` — is used only to *detect*
- * the tip; grepping the frontend source turned up exactly one component
- * rendering that exact class combination, so this is safe from hazard 2 in
- * `selectors.ts`'s header (nothing else on this page can match it), but it
- * is still a class selector, not an anchor, so it is kept unexported from
- * `selectors.ts` — this one detection use is the only thing that needs it.
- *
- * Shared between the two drivers in this suite that click somewhere inside
- * that wrapped div and can trigger the tip: `searchForMod` below, on
- * `TEST_IDS.addonTypeDropdownTrigger`, and `helpers/modpacks.ts`'s
- * `openModpackPage`, on `TEST_IDS.searchInput` — see that function's call
- * site for why it, uniquely among modpack specs, needs this at all.
+ * Dismisses the search syntax tip with Escape if a click in the search bar
+ * opened it within `ONBOARDING_TIP_WAIT`. It has no test id, so its backdrop
+ * is matched by class.
  */
 export async function dismissSearchOnboardingTip(page: Page): Promise<void> {
   const overlay = page.locator("div.fixed.inset-0.z-99999").first()
@@ -373,20 +227,10 @@ export async function dismissSearchOnboardingTip(page: Page): Promise<void> {
 }
 
 /**
- * From an instance's Addons tab (must be called right after
- * `openInstanceAddons` — see this module's doc comment for why), clicks
- * "Add Addons", selects `platform`, optionally switches the search page's
- * content-type filter, and searches for `query`, waiting for at least one
- * live result.
- *
- * `opts.searchType` is optional and left undefined by every mod spec that
- * predates `addonPlacement.spec.ts` — their behaviour is unchanged. It takes
- * a `FEUnifiedSearchType` (`@gd/core_module/bindings`, not imported here —
- * see this module's doc comment on why `mods.ts` carries no dependency on the
- * frontend bindings package) other than `"mod"`, e.g. `"resourcePack"`,
- * `"shader"`, `"datapack"`, `"world"`: `addonPlacement.spec.ts` passes
- * `ADDON_FIXTURES[].searchType` (`helpers/addonFixtures.ts`) to reach a
- * catalogue other than the mod/shader default "Add Addons" lands on.
+ * From an instance's Addons tab (right after `openInstanceAddons`), clicks
+ * "Add Addons", selects `platform`, optionally switches the content type to
+ * `opts.searchType` (a `FEUnifiedSearchType` such as `"resourcePack"`), and
+ * searches for `query`, waiting for at least one live result.
  */
 export async function searchForMod(
   page: Page,
@@ -394,25 +238,12 @@ export async function searchForMod(
 ): Promise<void> {
   await byPrimaryButton(page, "Add Addons").click()
 
-  // "Add Addons" picks the search page's content type from
-  // `Addons/index.tsx`'s `defaultSearchType()`, which falls back to
-  // `hasModloaders() ? "mods" : "shaders"` — and `hasModloaders()` reads
-  // `instance.getInstanceDetails.modloaders`. On a cold app that query can
-  // still be in flight when this click lands. `defaultSearchType()` treats
-  // a still-loading instance as modded; before it did, the app navigated to
-  // the *shaders* search here and every later step in this helper searched
-  // the wrong catalogue, failing as a mystifying "no search-result-row"
-  // several steps downstream of its cause. This assertion guards that
-  // fallback. `gotoSearchPage` (`Addons/hooks/useAddonMutations.tsx`)
-  // encodes the choice directly in the route it navigates to — `/search/mod`
-  // vs `/search/shader` — so the route is where a lost race is both visible
-  // and unambiguous. Asserted on the rendered outcome rather than on the
-  // `getInstanceDetails` response that decides it, so a details query that
-  // is simply slow cannot fail a healthy app; only actually landing on the
-  // wrong catalogue can. Polled: the attempts made before the navigation
-  // lands record the instance's own `/library/<id>/addons` URL as their
-  // received value (visible as failed steps in a trace even when the poll
-  // passes) — only a final `/search/shader` means the race was lost.
+  // "Add Addons" opens `/search/mod` for a modded instance and
+  // `/search/shader` otherwise, read from `getInstanceDetails`, which can
+  // still be loading on a cold app. Check where it landed, since searching the
+  // wrong catalogue fails much later as a missing result row. Polled: until
+  // the navigation lands the URL is still the Addons tab; only a final
+  // `/search/shader` is a failure.
   await expect
     .poll(() => page.url(), {
       message:
@@ -426,15 +257,9 @@ export async function searchForMod(
     .toMatch(/#\/search\/mod(?:[?/]|$)/)
 
   if (opts.searchType && opts.searchType !== "mod") {
-    // `AddonTypeDropdown` (`components/AddonTypeDropdown.tsx`) is the search
-    // page's content-type filter — switching it is the only way to reach a
-    // catalogue other than the mod/shader default "Add Addons" landed on
-    // above. Its trigger lives inside `EnhancedSearchBar`'s `OnboardingTip`-
-    // wrapped div (see `TEST_IDS.addonTypeDropdownTrigger`'s doc comment),
-    // and this is the first *real* click `searchForMod` ever makes inside
-    // that region — every other interaction here is a `.fill()`, or a click
-    // outside it — so it carries the identical one-shot onboarding-tip
-    // hazard `openModpackPage` (`helpers/modpacks.ts`) already documents.
+    // Switching `AddonTypeDropdown` is the only way to another catalogue. Its
+    // trigger is inside the onboarding tip's wrapper, so the click can open
+    // the tip.
     await page.click(byTestId(TEST_IDS.addonTypeDropdownTrigger))
 
     const option = page.locator(byAddonTypeOption(opts.searchType))
@@ -447,12 +272,8 @@ export async function searchForMod(
     }).toBeVisible()
     await option.click()
 
-    // Dismiss now — after the option click, not before it — so an Escape
-    // meant only for the onboarding overlay cannot also close the dropdown
-    // before its option gets clicked (the overlay's own delay is 200ms, and
-    // this function does nothing else in between the two clicks above).
-    // Safe to call unconditionally: a bounded no-op once the tip has been
-    // seen, which is every call after the first in a given worker.
+    // Dismiss after the option click, so the Escape cannot close the
+    // dropdown first.
     await dismissSearchOnboardingTip(page)
 
     await expect
@@ -469,19 +290,9 @@ export async function searchForMod(
       ? TEST_IDS.searchPlatformCurseforge
       : TEST_IDS.searchPlatformModrinth
   const platformWrapper = page.locator(byTestId(platformTestId))
-  // The native `<input type="radio">` `Radio` renders inside its label
-  // (transparent, and the pointer passes through it, but a real DOM node
-  // with a real `checked` property, see `Radio/index.tsx` and
-  // `selectors.ts`'s hazard-1 comment), which is why the click below goes
-  // to the wrapper. Reading it first is what makes the click a *set* rather
-  // than the *toggle* `PlatformFilter.handleSelect` (`PlatformFilter.tsx:22-38`)
-  // actually implements: it deselects (`searchApi: null`) when the clicked
-  // value already equals the current selection, and the filter's provider
-  // lives at the app level (`pages/withAds.tsx:53`), so a selection made on
-  // an earlier search survives every `/library` -> `/search` round trip this
-  // suite makes. Clicking unconditionally would silently flip an
-  // already-`opts.platform` filter to "search both" instead of leaving it
-  // set.
+  // The click goes to the wrapper, but the radio inside it has a real
+  // `checked` state. Read it first: the filter toggles (clicking the current
+  // platform clears it), and its state survives every trip back to search.
   const platformRadio = platformWrapper.locator('input[type="radio"]')
   if (!(await platformRadio.isChecked())) {
     await platformWrapper.click()
@@ -494,17 +305,11 @@ export async function searchForMod(
       "failing loudly"
   }).toBeChecked()
 
-  // Rows on screen right after the fill can belong to an earlier query. The
-  // list follows `debouncedSearchQuery()` (`utils/platformSearch.ts`, 500ms
-  // leading + trailing), and the fill lands within 500ms of the previous
-  // filter change (the platform click above), so the filled text is only
-  // sent 500ms after the fill. Until then
-  // the previous list stays up, and for a popular project it already holds
-  // the row `openAddonPage` wants. On macOS CI (run 41466362930) that row was
-  // hovered 170-355ms after the fill and clicked 544-715ms after it, just as
-  // the list was swapped for the filled query's: the click landed on the new
-  // row's own Download button, which installs instead of opening the page.
-  // So wait for the filled query's own search to finish first.
+  // Rows on screen right after the fill can belong to an earlier query: the
+  // list follows `debouncedSearchQuery()` (500 ms, leading and trailing), so
+  // the filled text is sent 500 ms later. A row of the old list was once
+  // clicked just as the list changed, landing on the new row's Download
+  // button. Wait for the filled query's own search to finish.
   const ownSearch = page
     .waitForEvent("requestfinished", {
       predicate: (r) => isSearchRequestFor(r.url(), opts.query, opts.platform),
@@ -540,29 +345,20 @@ export async function searchForMod(
 
 /**
  * Where the row helpers click a search result row: its icon, the first
- * `<img>` in the row (the blurred backdrop behind it is a CSS background, not
- * an image). The icon sits at the row's left edge, and a click on it bubbles
- * to the row's own `onClick`. The row's Download button is anchored at the
- * other end (`Search/ListItem.tsx`), and while its hover slide-in runs it
- * sits invisible but clickable 4rem left of where it shows, which on a
- * narrow window, or in a row with a short download count, can reach the
- * row's centre. A click the button takes installs the addon instead of
- * opening its page, so the helpers keep well clear of it.
+ * `<img>` in the row, at the left edge. The row's Download button sits at the
+ * other end, but during its hover slide-in it is invisible and clickable
+ * further left, which on a narrow window can reach the row's centre. A click
+ * the button takes installs instead of opening the page.
  */
 export function searchRowIcon(row: Locator): Locator {
   return row.locator("img").first()
 }
 
 /**
- * What lies under a click on `target` inside search result `row`, as one line
- * for an error message: the click point (the centre of `target`, which is
- * where Playwright clicks), the element `document.elementFromPoint` finds
- * there, and the boxes of the row and of each of its buttons, the Download
- * button among them. Taken just before the click, because a click the row's
- * Download button took installs the addon, and for a modpack that also moves
- * the app to the library, so the row is gone by the time the wait for its
- * page fails. Never throws: it only feeds an error message, and must not
- * fail a click that would have worked.
+ * What lies under a click on `target` inside `row`, as one line for an error
+ * message: the click point, the element found there and the boxes of the row
+ * and its buttons. Taken before the click, since a click the Download button
+ * takes can remove the row. Never throws.
  */
 export async function describeSearchRowClick(
   row: Locator,
@@ -610,16 +406,13 @@ export async function describeSearchRowClick(
   }
 }
 
-/**
- * Opens the addon page for `identifier` (the platform's own project id, e.g.
- * Modrinth's `"P7dR8mSH"` or CurseForge's `"394468"` — a stable identifier
- * for the mod itself, unlike a build's filename, so hardcoding it at call
- * sites is safe, and not the "constructing a filename" anti-pattern this
- * suite avoids) from the current search results.
- */
 /** Covers the row's 100ms hover transition, with room for a slow frame. */
 const HOVER_SETTLE_MS = 300
 
+/**
+ * Opens the addon page for `identifier`, the platform's project id (stable,
+ * unlike a build's filename), from the current search results.
+ */
 export async function openAddonPage(
   page: Page,
   identifier: string
@@ -628,12 +421,8 @@ export async function openAddonPage(
     `${byTestId(TEST_IDS.searchResultRow)}[data-project-id="${identifier}"]`
   )
   await expect(row).toBeVisible({ timeout: SEARCH_RESULTS_TIMEOUT })
-  // Clicked on its icon, far from the row's own Download button (see
-  // `searchRowIcon`), and hovered and settled first: the row lifts on hover
-  // (`hover:scale-[1.02]` over `duration-100`, `Search/ListItem.tsx`) inside
-  // a virtualised list, and a click delivered in the same breath as the hover
-  // lands while it is still moving. A real user has long since settled the
-  // hover by the time they click.
+  // Click the icon, away from the Download button (see `searchRowIcon`),
+  // after hovering and letting the row's hover lift settle.
   const icon = searchRowIcon(row)
   await icon.hover()
   await page.waitForTimeout(HOVER_SETTLE_MS)
@@ -642,9 +431,8 @@ export async function openAddonPage(
   await expect(page.locator(byTestId(TEST_IDS.addonInstallButton)))
     .toBeVisible()
     .catch(async (error: unknown) => {
-      // The row also holds its own Download button (`Search/ListItem.tsx`),
-      // which installs and stops the click from opening the page. Its label
-      // tells that apart from a click that opened the page or did nothing.
+      // The row's Download button installs instead of opening the page; its
+      // label tells that apart from a click that did nothing.
       const rowButtons = await row
         .locator("button")
         .allInnerTexts()
@@ -662,10 +450,7 @@ export async function openAddonPage(
 }
 
 /** Whether `url` is the app's `modplatforms.unifiedSearch` request for
- *  `query` on `platform`. `rspcFetch` (`utils/rspcClient.ts`) sends a query's
- *  input as `?input=<encodeURIComponent(JSON.stringify(input))>`, and
- *  `platformInfiniteOptions` (`utils/platformSearch.ts`) names the text
- *  `searchQuery` and the platform `searchApi`. */
+ *  `query` on `platform` (input sent as `?input=<encoded JSON>`). */
 export function isSearchRequestFor(
   url: string,
   query: string,
@@ -691,21 +476,10 @@ export function isSearchRequestFor(
   return fields.searchQuery === query && fields.searchApi === platform
 }
 
-/** Upper bound on how long the `ShaderLoaderSetup` wizard's "Continue
- *  anyway" control is given to become visible, checked **concurrently**
- *  with (not sequentially before) the install's own completion wait —
- *  see `installModIntoInstance`'s doc comment for why this must be a race,
- *  not an upfront await. Only the branch that actually detects a real
- *  sighting ever resolves; if the wizard never appears, this bound is what
- *  stops that detector from listening forever, not a cost anything else
- *  waits on. `maybeOpenShaderWizard`
- *  (`ModDownloadButton/hooks/useModInstallation.ts`) makes a real
- *  `instance.checkShaderRequirements` round trip before deciding whether to
- *  open the modal at all — a local rspc call, not a network one, but real
- *  IPC rather than a synchronous UI toggle — so this carries more margin
- *  than `ONBOARDING_TIP_WAIT`'s 1s. Confirmed live (`addonPlacement.spec.ts`'s
- *  two shader fixtures) that the wizard, when it does appear, does so in
- *  well under this bound. */
+/** How long the `ShaderLoaderSetup` wizard's "Continue anyway" gets to show.
+ *  Raced against the install's completion (see `installModIntoInstance`), so
+ *  it only bounds the listener. The wizard opens after an
+ *  `instance.checkShaderRequirements` round trip. */
 const SHADER_WIZARD_WAIT = 5_000
 
 /** How long one read straight from the core may take. These reads only
@@ -719,8 +493,7 @@ interface CoreAddress {
   token: string
 }
 
-/** The core's address as the renderer holds it (`window.getCoreModule()`,
- *  the route `fixtures/login.ts`'s `markSearchTipSeen` takes). */
+/** The core's address as the renderer holds it (`window.getCoreModule()`). */
 async function coreAddressOf(page: Page): Promise<CoreAddress> {
   const core = await page.evaluate(async () => {
     const module = await window.getCoreModule()
@@ -733,8 +506,7 @@ async function coreAddressOf(page: Page): Promise<CoreAddress> {
 }
 
 /** Reads the rspc query `key` straight from the core, past the renderer and
- *  its query cache, so nothing the app shows changes. Sent the way
- *  `rspcFetch` (`utils/rspcClient.ts`) sends a query. */
+ *  its query cache, sent the way `rspcFetch` sends a query. */
 async function readCore(
   page: Page,
   core: CoreAddress,
@@ -782,9 +554,8 @@ export interface AddonPageTarget {
 }
 
 /** Reads `AddonPageTarget` off the addon page's hash route,
- *  `#/addon/:id/:platform[/<tab>]?instanceId=<id>` (`route/index.tsx`; the
- *  search page adds the query, `Search/List.tsx`, and the page's tabs keep
- *  it). Undefined anywhere else. */
+ *  `#/addon/:id/:platform[/<tab>]?instanceId=<id>`. Undefined anywhere
+ *  else. */
 export function addonPageTarget(url: string): AddonPageTarget | undefined {
   try {
     // Everything after `#`, query included, is the app's own route.
@@ -823,16 +594,9 @@ function platformIdentity(mod: InstalledMod, platform: ModPlatform) {
 }
 
 /**
- * Says why an install button for `target` never read "Downloaded", from the
- * instance's mods listed before the click (`before`, undefined if that read
- * failed) and after the wait (`after`). `versionId` is set for a Versions-tab
- * row, whose button also needs that version.
- *
- * The button reads "Downloaded" only once a listed file carries the addon's
- * own platform identity (`findInstalledAddon`). The core learns that identity
- * from a hash lookup after the file lands, and a lookup that misses leaves
- * the file installed but anonymous for the rest of the session. On the button
- * that looks the same as no install at all, so the two are told apart here.
+ * Says why an install button never read "Downloaded": the file did not land,
+ * or it landed without the addon's platform identity (a missed hash lookup),
+ * which looks the same on the button.
  */
 export function explainNotDownloaded(
   target: AddonPageTarget,
@@ -907,12 +671,8 @@ export function explainNotDownloaded(
 }
 
 /**
- * Returns a wait for `button` to read "Downloaded" within `timeout`, to start
- * right after the install click. Call it before the click: it lists the
- * instance's mods first, so that when the button never flips the error can
- * say whether the file landed without its identity or did not land, and name
- * it (`explainNotDownloaded`). These reads never fail the install
- * themselves; a read that fails is named in the error instead.
+ * Returns a wait for `button` to read "Downloaded". Call it before the click:
+ * it lists the mods first so a timeout can be explained (`explainNotDownloaded`).
  */
 async function armDownloadedWait(
   page: Page,
@@ -959,96 +719,10 @@ async function armDownloadedWait(
 }
 
 /**
- * Clicks the addon page's install button and waits for it to report success.
- * `instanceName` is not otherwise used (the page is already scoped to a
- * single instance by the `?instanceId=` the earlier `searchForMod` navigated
- * through) — it is taken purely so a failure here names which instance's
- * install did not complete, the same way every other cleanup/wait helper in
- * this suite (`waitForInstallComplete`, `deleteInstanceViaUi`, ...) takes a
- * name for its error messages even when the current page already implies it.
- *
- * Does not itself read back the installed mod's `filename`/`file_size` —
- * call `openInstanceAddons` again afterward for that (see its doc comment
- * for why that is the race-free way to get them from the app's own list).
- *
- * Asserts the button does not already read "Downloaded" before clicking, so
- * the post-click assertion proves a transition happened here rather than
- * being satisfied by state this call never caused. `InstallButton.tsx:56-57`
- * renders "Downloaded" whenever `isInstalled()`, independent of who
- * installed it — reachable via a leftover from a swallowed cleanup failure
- * in a previous test (every spec here deliberately swallows cleanup errors
- * when the body already failed), which would otherwise make this a silent
- * no-op against an already-installed mod.
- *
- * A **shader** install additionally routes through the `ShaderLoaderSetup`
- * wizard instead of installing directly whenever the target instance has no
- * shader-loading mod (Iris/Oculus) already present — confirmed live
- * (`addonPlacement.spec.ts`'s curseforge-shaders case, run against the bare
- * Fabric `installedInstance` fixture): the click above completes, but
- * `maybeOpenShaderWizard` returns `true` and `handleDownload` returns before
- * ever calling the install mutation, so nothing happens on the Rust side at
- * all and the button silently never leaves "Download" — no console error, no
- * core log line, no rejected promise anywhere. `addon.type !== "shader"`
- * short-circuits this for every other addon type, so the wizard locator
- * itself never becomes visible for them.
- *
- * That check is **raced** against the real completion signal below
- * (`Promise.race`), not awaited up front before it. Awaiting it first would
- * make every call pay `SHADER_WIZARD_WAIT` unconditionally: the locator
- * predictably never appears for any other addon type, so the wait would run
- * to its own timeout before the completion wait even started, landing a
- * flat, fixed 5s tax on every one of this function's other call sites
- * (`modInstall.spec.ts`, `modLifecycle.spec.ts`, `modResolution.spec.ts`,
- * `persistence.spec.ts`, `modpackLock.spec.ts`, ...), none of which this
- * task touches otherwise. Racing it instead means the two checks run
- * concurrently: whichever settles first — the install's own completion (the
- * common case, and usually well inside `SHADER_WIZARD_WAIT` for the small
- * files this suite installs) or a genuine sighting of the wizard — decides
- * what happens
- * next, and the loser is simply abandoned rather than paid for. When the
- * wizard does win the race, this clicks "Continue anyway"
- * (`TEST_IDS.shaderLoaderContinueAnyway`) — installs just the shader file,
- * the closest match to what a single "Download" click already does for
- * every other addon type — never "Auto setup" (installs a whole extra
- * loader mod, a different feature this helper does not exercise) — and then
- * falls through to the very same completion wait every other install
- * already uses.
- *
- * A **world** install (`fixture.addonType === "worlds"` in
- * `addonPlacement.spec.ts`) never reports success via the button's text at
- * all, by design — `ModDownloadButton`'s own comment states it plainly ("For
- * worlds: show toast when loading finishes (since they never show as
- * installed)"), because `isInstalled()` structurally can never match one. A
- * mod/resourcepack/shader/datapack keeps a stable platform file id to
- * compare an installed row against; a world does not, because
- * `CurseforgeModInstaller::post_process` (`managers/instance/installer/mod.rs`)
- * extracts the downloaded zip into `saves/` and deletes it, so what ends up
- * on disk is an extracted folder with no on-disk trace of the file id that
- * was installed.
- *
- * The spinner now shows; `ModDownloadButton` uses `pendingInstall` to mark
- * the not-yet-tracked window between click and vtask completion. The e2e also
- * keeps the filesystem completion signal because it is what proves the
- * install finished — `opts.waitForCompletion`, an optional caller-supplied
- * check awaited instead of the text-based wait below. `addonPlacement.spec.ts`
- * passes one that polls the real target directory it already resolved for its
- * own placement assertion — disk state independent of any UI
- * signal. Left undefined by every caller that predates the world case, so
- * their behaviour (the text-based wait) is unchanged.
- *
- * `opts.assertLoadingVisible`, opt-in and off by default: asserts the
- * button's own loading `Spinner` (`@gd/ui`, an `svg.animate-spin` with no
- * `data-testid` of its own — `InstallButton.tsx`'s `<Show when={props.loading()}>`)
- * becomes visible right after the click, before the completion wait below
- * even starts. Only `addonPlacement.spec.ts`'s world fixture passes this: a
- * world's own completion signal is a raw disk poll (`opts.waitForCompletion`
- * above) that proves nothing about what the button itself showed in between,
- * which is exactly the gap `pendingInstall` (`ModDownloadButton`) was added to
- * close. Left off every other caller for the same "don't tax callers that
- * don't need it" reason the wizard race below exists: the loading window for
- * a small mod/resourcepack/shader file can be a handful of milliseconds, and
- * asserting on it there would risk flaking a check unrelated to what those
- * callers are actually testing.
+ * Clicks the addon page's install button and waits for success. A shader
+ * install without Iris or Oculus answers the setup wizard with "Continue
+ * anyway". A world never reads "Downloaded", so its caller passes
+ * `opts.waitForCompletion` to check the disk.
  */
 export async function installModIntoInstance(
   page: Page,
@@ -1068,9 +742,8 @@ export async function installModIntoInstance(
       "failed cleanup), so a real install here cannot be proven"
   }).not.toHaveText(/downloaded/i)
 
-  // Armed before the click: the text-based wait lists the instance's mods
-  // first, so a button that never reads "Downloaded" can say which file this
-  // install added (see `armDownloadedWait`).
+  // Armed before the click: it lists the instance's mods first, so a button
+  // that never reads "Downloaded" can say which file was added.
   const waitForCompletion =
     opts.waitForCompletion ??
     (await armDownloadedWait(
@@ -1097,26 +770,18 @@ export async function installModIntoInstance(
     byTestId(TEST_IDS.shaderLoaderContinueAnyway)
   )
 
-  // Started before the race below, not inside it: this is the same promise
-  // the wizard branch falls through to afterward, so an install that never
-  // shows the wizard at all is satisfied by this one wait alone, and an
-  // install that does show it resumes waiting on this exact operation
-  // (already in flight) rather than starting a second, fresh one.
+  // Started before the race: an install with the wizard resumes this same
+  // wait after "Continue anyway".
   const completion: Promise<void> = waitForCompletion()
 
-  // Resolves to "wizard" only on a genuine sighting. A "never appeared"
-  // outcome is deliberately left pending forever (its own `waitFor`
-  // rejection is swallowed) rather than resolved to some "false" sentinel —
-  // resolving it at all on that path would let it win the race below purely
-  // by timing out, which is exactly the fixed-cost bug this replaced. Only
-  // `completion` settling (by resolving or rejecting) can end the race for
-  // every install the wizard never touches.
+  // Resolves only when the wizard shows. If it never does, it stays pending,
+  // so only `completion` can end the race.
   const wizardAppeared = new Promise<"wizard">((resolve) => {
     continueAnyway
       .waitFor({ state: "visible", timeout: SHADER_WIZARD_WAIT })
       .then(() => resolve("wizard"))
       .catch(() => {
-        /* never appeared within the window — let `completion` decide */
+        /* never appeared: `completion` decides */
       })
   })
 
@@ -1131,29 +796,21 @@ export async function installModIntoInstance(
   }
 }
 
-/** Envelope every rspc response in this app shares. Named because
- *  `openInstanceAddons` and the lifecycle drivers below all parse it. */
+/** The envelope every rspc response shares. */
 interface RspcEnvelope {
   result?: { type?: string; data?: unknown }
 }
 
-/** How long a rename-only mutation (`instance.enableMod`/`instance.disableMod`
- *  /`instance.deleteMod`) is given to answer. All three do their filesystem
- *  work synchronously inside the handler before returning (confirmed against
- *  `crates/carbon_app/src/managers/instance/mods.rs`'s `enable_mod` and
- *  `delete_mod` — no `tokio::spawn`/`VisualTaskId` involved, unlike install
- *  or update), so this is a bound on a local rename/unlink plus one DB write,
- *  not a network download — short next to `INSTALL_TIMEOUT`. */
+/** How long `instance.enableMod`, `disableMod` or `deleteMod` gets to answer.
+ *  Each renames or unlinks the file before returning, so this bounds local
+ *  work, not a download. */
 const LIFECYCLE_MUTATION_TIMEOUT = 15_000
 const ROW_TIMEOUT = 30_000
 
 /**
- * Awaits `mutationName`'s rspc response (already in flight or about to be —
- * call before triggering the action) and throws if it came back an rspc
- * error. Returns nothing on success: callers that need the mutation's own
- * return value read it off `openInstanceAddons` afterward instead, the same
- * "trust a fresh list read, not the mutation's own payload" precedent
- * `installModIntoInstance`'s callers already follow.
+ * Awaits `mutationName`'s rspc response (call before triggering the action)
+ * and throws on an rspc error. Callers read the result from a fresh
+ * `openInstanceAddons`.
  */
 async function awaitMutationOk(
   page: Page,
@@ -1180,15 +837,8 @@ async function awaitMutationOk(
 
 /**
  * Toggles `filename`'s enabled state from the instance's Addons tab (must
- * already be there — same precondition as `searchForMod`), to `enabled`.
- *
- * Waits on the real `instance.enableMod`/`instance.disableMod` rspc
- * response, not on the switch's own visual state: `handleToggleMod`
- * (`Addons/hooks/useAddonMutations.tsx`) flips the row's `enabled` field in
- * the reconciled store *before* awaiting the mutation (`optimisticToggleAddon`
- * runs synchronously ahead of `mutateAsync`), so the switch's rendered state
- * is not proof the on-disk rename this suite actually cares about has
- * happened yet — only the resolved network response is.
+ * already be there). Waits on the `instance.enableMod`/`disableMod`
+ * response: the switch flips optimistically before the rename happens.
  */
 export async function toggleModEnabled(
   page: Page,
@@ -1209,27 +859,18 @@ export async function toggleModEnabled(
 }
 
 /**
- * Deletes `filename` from the instance's Addons tab via its row's delete
- * control, and waits for the real `instance.deleteMod` rspc response before
- * returning — not merely for the row to disappear from the DOM.
- * `handleDeleteMod` (`Addons/hooks/useAddonMutations.tsx`) removes the row
- * from the reconciled store optimistically, ahead of awaiting the mutation,
- * same reasoning as `toggleModEnabled`'s doc comment: the row vanishing is
- * not proof the file is actually gone from disk. Also asserts the row is
- * gone afterward as a sanity check on the app's own bookkeeping, but that is
- * secondary to the awaited response.
+ * Deletes `filename` through its row's delete control on the Addons tab and
+ * waits for the `instance.deleteMod` response; the row is removed
+ * optimistically before the file is.
  */
 export async function deleteModViaUi(
   page: Page,
   filename: string
 ): Promise<void> {
   const row = page.locator(byModRow(filename))
-  // modInstall's Sodium cleanup has waited here for a row that never
-  // rendered, after a read had listed the mod: name what the tab showed.
-  // The deleteMod wait starts only once the row is there: started first, its
-  // 15s timeout fired before this 30s one could report (Linux, run
-  // 41466362930: "no instance.deleteMod response observed", then this
-  // report failed on a closed page).
+  // Name what the tab showed if the row never renders. The deleteMod wait
+  // starts only once the row is there, so its shorter timeout cannot fire
+  // before this report.
   await row
     .waitFor({ state: "visible", timeout: ROW_TIMEOUT })
     .catch(async (error: unknown) => {
@@ -1256,47 +897,8 @@ export async function deleteModViaUi(
 }
 
 /**
- * Re-fetches the mod list fresh (never a value captured earlier in a test
- * body — a body can fail partway through an install) and, if `matches` finds
- * an entry, deletes it via the UI and confirms it is genuinely gone from
- * disk afterward. A no-op if nothing matches: every test in this suite is
- * expected to leave at most one such entry, but a test that failed before
- * installing anything must not throw again here.
- *
- * Shared by `modInstall.spec.ts` and `modLifecycle.spec.ts` so the two
- * cannot drift apart on the subtlety below.
- *
- * The leftover check must look for both the base name and the `.disabled`
- * variant. `toRemove.filename` is the app's cached *base* name — the backend
- * never writes the `.disabled` suffix into that column
- * (`managers/instance/mods.rs`'s `enable_mod`) — while the directory listing
- * below returns real on-disk names, including a suffixed one after a disable.
- * A check against the base name alone can never go red for the one path that
- * actually leaves the file disabled, because `delete_mod`
- * (`managers/instance/mods.rs`) removes whichever variant is present
- * regardless.
- *
- * That listing is a plain, extension-agnostic `fs.readdirSync`, deliberately
- * **not** `listModFiles` (`helpers/modVerify.ts`), which by its own doc
- * comment filters unconditionally to `.jar`/`.jar.disabled`. That filter is
- * correct for its other callers (every one of them checks a `mods/` folder),
- * but it made this check structurally incapable of going red for any non-mod
- * addon: a resource pack's `.zip`, or a world's extracted directory, can
- * never appear in a jar-only result, so a genuine leftover passed silently.
- * `addonLifecycle.spec.ts` carried a local re-check for exactly this reason;
- * the check lives here instead so the next non-mod spec inherits it rather
- * than the hole, and so the suite has one leftover check to keep in sync
- * rather than two.
- *
- * Deliberately does not chase down dependency jars a platform declares
- * alongside the target mod: every install this suite performs sends
- * `install_deps: true` (`useModInstallation.ts:144`), so a dependency
- * CurseForge/Modrinth start declaring for Fabric API or Sodium would land in
- * the shared warm instance and outlive this cleanup, silently accumulating
- * across a worker's run. Accepted as a known gap rather than an oversight —
- * harmless today (neither current target mod declares one), not something
- * this helper can distinguish from a mod the test itself is responsible for
- * without knowing the full dependency graph a live platform returned.
+ * Deletes the mod `matches` finds through the UI and checks that neither it
+ * nor its `.disabled` variant is left on disk. Does nothing if none matches.
  */
 export async function cleanupInstalledMod(
   page: Page,
@@ -1325,64 +927,25 @@ export async function cleanupInstalledMod(
   }
 }
 
-/** A version listed on an addon's Versions tab — the subset `pickOlderVersion`
- *  needs, read off the platform's own rspc response rather than the rendered
- *  date text (see `openAddonVersions`'s doc comment for why). */
+/** A version listed on an addon's Versions tab, read from the platform's
+ *  rspc response rather than the rendered date text. */
 export interface AddonVersionSummary {
-  /** Modrinth version id — the same value `ModDownloadButton`'s `fileId`
-   *  prop installs and `byAddonVersionRow` keys its DOM anchor on. */
+  /** Modrinth version id: what `ModDownloadButton`'s `fileId` installs and
+   *  `byAddonVersionRow` matches. */
   fileId: string
-  /** ISO 8601 (Modrinth `date_published`, already that format on the wire —
-   *  never reformatted here). */
+  /** ISO 8601 (Modrinth `date_published`, as sent). */
   datePublished: string
 }
 
-/** How long the addon page's Versions tab is given to answer with the
- *  project's version list — a real network round trip to the proxied
- *  backend.
- *
- *  **Deliberately still 30s while `SEARCH_RESULTS_TIMEOUT` is 90s, and not a
- *  stale copy of it.** They cover different endpoints: search goes through
- *  Modrinth's Typesense layer, which was measured at 30.204s cold on
- *  2026-08-01 and forced that constant up; `getProjectVersions` is a plain
- *  unpaginated read that has never been observed anywhere near this bound.
- *  This value has never been measured directly, though, so if it ever starts
- *  failing, measure the cold path before raising it — do not simply copy
- *  whatever `SEARCH_RESULTS_TIMEOUT` happens to be. */
+/** How long the Versions tab gets to answer with the project's versions.
+ *  Shorter than `SEARCH_RESULTS_TIMEOUT`: `getProjectVersions` is a plain
+ *  read, not the search layer that can be slow cold. Measure before raising
+ *  it. */
 const VERSIONS_RESPONSE_TIMEOUT = 30_000
 
 /**
- * Attaches a `response` listener matching `matcher`, runs `opts.run`, then
- * waits for the matched list to stop growing — held steady for a full
- * second — before returning it. Always detaches the listener before
- * returning, success or failure, so a caller's own later navigation never
- * accumulates a stale listener from an earlier call.
- *
- * A single matching response is not necessarily the last one: this suite has
- * two confirmed sources of a legitimate second (still-matching) fetch for the
- * same list — `openAddonVersions` below, once the addon's supported loaders
- * are known, `ExploreVersionsNavbar` resets a loader filter the addon does
- * not offer (a Forge instance opening a Fabric-only mod); `resolutionCapture.ts`'s
- * `captureModrinthVersions`, the scoping effect firing twice in a row behind
- * its own `getInstanceDetails` round trip. Either kind of refetch replaces
- * the whole result set out from under a caller that raced ahead on the
- * first response — observed hard-failing `openAddonVersions`'s original
- * caller with a mid-click "element detached" error. So this never returns on
- * the instant one match lands; it waits for the count to stop changing for a
- * full `SETTLE_WINDOW`, so a caller that immediately acts on the returned
- * list isn't racing a re-render still in flight.
- *
- * Listening starts before `opts.run`, not after: attaching the listener
- * first is what makes catching every matching response (including one that
- * fires synchronously off `run`'s own first await) deterministic rather than
- * a race against Playwright's own event delivery.
- *
- * Was two independent copies of this exact attach/settle/detach loop, one in
- * `openAddonVersions` below, one in `resolutionCapture.ts`'s
- * `captureModrinthVersions` — same `lastCount`/`stableSince`/`SETTLE_WINDOW`
- * logic, differing only in what counted as a match and how long the overall
- * wait was given, both of which are exactly `matcher` and `opts.timeout`
- * here.
+ * Runs `opts.run` and returns the responses matching `matcher` once none has
+ * arrived for `SETTLE_WINDOW`: the list can be refetched after the first one.
  */
 export async function settleOnScopedResponses(
   page: Page,
@@ -1425,45 +988,9 @@ export async function settleOnScopedResponses(
 }
 
 /**
- * From an addon page reached with `?instanceId=<id>` (i.e. via
- * `openAddonPage`, called right after `searchForMod` — same precondition
- * chain), opens the Versions tab and returns every Modrinth version reported
- * for this project, read off the underlying
- * `modplatforms.modrinth.getProjectVersions` rspc response rather than
- * parsed from the rendered `safeFormat`'d date text — so `pickOlderVersion`'s
- * ordering never depends on a display string round-tripping back into a
- * real timestamp.
- *
- * Modrinth only, deliberately: a symmetric CurseForge branch
- * (`modplatforms.curseforge.getModFiles`) would be unvalidated,
- * symmetric-looking coverage that nothing in this suite executes —
- * CurseForge's `getModFiles` is actually paginated
- * (`ModFilesParametersQuery`'s `index`/`pageSize`), unlike Modrinth's
- * single-response `getProjectVersions`, so the dual-request race logic
- * `settleOnScopedResponses` runs (tuned against Modrinth's specific timing)
- * is not merely untested against CurseForge, it is plausibly wrong for it. A
- * future CurseForge update test should write that branch fresh, against
- * CurseForge's real paginated behavior confirmed live, not inherit this.
- *
- * This list is scoped to the instance's own Minecraft version and loader.
- * `InfiniteScrollVersionsQueryWrapper` gates its query on that scope, so the
- * request only goes out once `instance.getInstanceDetails` has resolved and
- * it carries `game_versions`/`loaders` from the start — which is what this
- * matches on, by the `game_version` param the request URL carries.
- *
- * Matching the URL rather than the query name is still deliberate. The query
- * name is shared by every fetch for this project, so it cannot distinguish
- * them, and an unscoped request reaching the wire again would mean the gate
- * has regressed: unscoped, this call returns 1165 versions for Fabric API
- * where the instance matches 27, and renders all of them until the scoped
- * answer replaces the list under whoever is already clicking it. Waiting on
- * `game_version` specifically keeps that failure visible instead of silently
- * accepting whichever response is first.
- *
- * Also waits for at least one row to mount in the DOM
- * (`TEST_IDS.addonVersionRow`), since `installAddonVersion` needs it there,
- * not merely present in the network response — this list is virtualized
- * (`@tanstack/solid-virtual`) and only mounts rows near the viewport.
+ * Opens the Versions tab and returns the project's Modrinth versions from the
+ * `getProjectVersions` response scoped to the instance's `game_version`.
+ * Modrinth only: CurseForge's list is paginated.
  */
 export async function openAddonVersions(
   page: Page,
@@ -1487,13 +1014,10 @@ export async function openAddonVersions(
       }))
     )
 
-  // Let the list stop changing before reading it. A first render can be
-  // replaced as the scoped answer arrives, and a caller handed rows from the
-  // outgoing list clicks a button that is detached by the time the click
-  // lands — which surfaces as `<html> intercepts pointer events`, not as
-  // anything naming this function. The old network-settle did this as a side
-  // effect of waiting for responses to stop; this waits on the rows
-  // themselves, so it holds when a warm cache means no response ever arrives.
+  // Let the rows stop changing before reading them: the first render can be
+  // replaced when the scoped answer arrives, and a click on an outgoing row
+  // fails as `<html> intercepts pointer events`. Waits on the rows, so it
+  // also holds when a warm cache sends no request.
   const ROWS_SETTLE_MS = 1_000
   const deadline = Date.now() + VERSIONS_RESPONSE_TIMEOUT
   let rendered = await readRows()
@@ -1522,13 +1046,8 @@ export async function openAddonVersions(
     )
   }
 
-  // The scoping guard, asserted on what is displayed. Unscoped, this list is
-  // every version the project ever published — 1165 for Fabric API against an
-  // instance that matches 27 — so a row offering a build for some other
-  // Minecraft version means the list on screen is not this instance's, however
-  // it got there. Checking the rendered rows catches that whether it came from
-  // an unscoped request or from a cache entry belonging to another instance,
-  // which watching the wire could not.
+  // The rows on screen must be this instance's: a row for another Minecraft
+  // version means an unscoped list or another instance's cache entry.
   const declared = rendered.filter((v) => v.gameVersions.length > 0)
 
   if (opts.gameVersion) {
@@ -1544,12 +1063,9 @@ export async function openAddonVersions(
       )
     }
   } else if (declared.length > 1) {
-    // Without the instance's version to compare against, the scoped list is
-    // still recognisable by what it has in common: every row in it builds for
-    // the instance's Minecraft version, so at least one version is shared by
-    // all of them. An unscoped list is the project's entire history — 1165
-    // versions for Fabric API spanning years of Minecraft releases — and has
-    // no version common to every row.
+    // Without the instance's version to compare, every row of the scoped list
+    // still shares at least one Minecraft version; the project's whole
+    // history does not.
     const shared = declared
       .map((v) => v.gameVersions)
       .reduce((acc, next) => acc.filter((g) => next.includes(g)))
@@ -1580,14 +1096,8 @@ export async function openAddonVersions(
 }
 
 /**
- * Picks a version from `versions` (as returned by `openAddonVersions`) that
- * is deliberately not the newest — what the update lifecycle test installs
- * so a later update is genuinely available to move to. Sorts by
- * `datePublished` itself rather than trusting whatever order the platform's
- * API returned them in, and returns the second-newest: exactly one
- * already-confirmed-newer, real candidate exists (the newest), so the later
- * update assertion has something concrete to have moved to, without reaching
- * as far back as the oldest available build for no added guarantee.
+ * Picks the second-newest of `versions` by `datePublished`, so the update
+ * test has a newer build to move to.
  */
 export function pickOlderVersion(
   versions: AddonVersionSummary[]
@@ -1604,95 +1114,25 @@ export function pickOlderVersion(
   return sorted[1]
 }
 
-/** How long one virtualizer scroll step is given to mount its new rows and,
- *  when it hits the bottom, for the infinite query to deliver another page.
- *  Short by design, since it is paid up to `maxSteps` times in the worst
- *  case (a version genuinely absent from the list) — deliberately not tied
- *  to `openAddonVersions`'s own 1000ms settle window, which times a
- *  different race (Modrinth's double-fired scoped query after a tab
- *  switch), not a scroll-triggered `fetchNextPage`. */
+/** How long one scroll step gets to mount rows or load another page. Short,
+ *  since it is paid up to `maxSteps` times. */
 const VERSION_PAGE_SETTLE = 200
 
-/** How long a scroll that hit the bottom waits for the infinite query to
- *  deliver another page before concluding the list really has ended.
- *
- *  Sized for a real network round trip, unlike `VERSION_PAGE_SETTLE`, because
- *  it is paid at most once per genuine end-of-list rather than once per
- *  scroll step. CurseForge's version list is paginated
- *  (`InfiniteScrollVersionsQueryWrapper`'s `getNextPageParam`, 20 per page),
- *  and a `fetchNextPage` goes through the proxied backend to CurseForge —
- *  200ms was never enough for one, which is how a version that simply had not
- *  been paged in yet got reported as "may not exist" (seen once in a full
- *  run: `4713831`, 24 rows mounted). */
+/** How long a scroll that hit the bottom waits for the next page before
+ *  taking the list as ended. Paid once per real end of list, so sized for a
+ *  round trip: CurseForge pages 20 versions at a time through the backend. */
 const VERSION_PAGE_LOAD_TIMEOUT = 15_000
 
-/** How long a row that has mounted is given to become visible after being
- *  scrolled to. Short: at this point the element exists and the only work
- *  left is layout. */
+/** How long a mounted row gets to become visible after the scroll. */
 const VERSION_ROW_TIMEOUT = 5_000
 
-/** How long the scroll-container lookup below tolerates finding zero rows
- *  mounted before concluding the container is genuinely unreachable, rather
- *  than throwing on the first miss. A wide enough infinite query can tear
- *  down every mounted row and remount a fresh batch in the brief gap between
- *  the entry wait (below) resolving and the very next lookup — a momentary
- *  re-render, not an absent container — and this only needs to outlast that
- *  gap, not a real page fetch (`VERSION_PAGE_SETTLE` is what times those). */
+/** How long the container lookup tolerates zero mounted rows: the infinite
+ *  query can briefly remount every row between two lookups. */
 const CONTAINER_LOOKUP_RETRY_WINDOW = 2_000
 
 /**
- * Scrolls an addon's Versions tab until the row for `fileId` mounts.
- *
- * The list is virtualized (`@tanstack/solid-virtual`, `estimateSize: 70`,
- * `overscan: 5`) over an infinite query, so only rows near the viewport exist
- * in the DOM at all, and a row far enough down needs both scrolling *and* a
- * further page fetch before it appears. Scrolling the virtualizer's own
- * scroll parent — found by walking up for the first ancestor with
- * `overflow(-y): auto|scroll`, the same predicate `Versions/index.tsx`'s own
- * `getScrollElement` uses — is what advances both. The starting point
- * differs, though: the component walks up from `versionsContainerRef` (the
- * tab's own outer wrapper), while this walks up from a mounted
- * `addon-version-row`, several levels deeper — through the virtualizer's
- * absolutely-positioned sizer `<div>` and the `flex-1 px-6` wrapper around
- * it. The two walks land on the same element only because neither
- * intervening wrapper sets `overflow-y` today; a future style change that
- * gave one of them scroll would make this walk stop early and scroll the
- * wrong, non-scrolling element instead of the real container — a hazard
- * worth knowing about even though nothing live triggers it now.
- *
- * Not every caller's own setup guarantees a row has already painted before
- * this runs. `openAddonVersions` does (it waits for one itself), but
- * `modResolution.spec.ts`'s update test instead reaches this through
- * `helpers/resolutionCapture.ts`'s `captureModrinthVersions`, which only
- * waits for the scoped network response to settle and never queries the DOM
- * at all — unlike its CurseForge sibling `captureCurseforgeVersions`, which
- * does wait for a row (confirmed by reading both). So this waits for a
- * first row itself, up to the same `VERSIONS_RESPONSE_TIMEOUT` the flat
- * `expect(row).toBeVisible(...)` precondition this helper replaced used to
- * wait — preserving that precondition's guarantee for every caller, rather
- * than narrowing it to zero retry for whichever one doesn't already provide
- * it upstream.
- *
- * Bounded and loud: `maxSteps` viewport-sized scrolls, then a failure naming
- * the id, how many rows ended up mounted, and how far down the container it
- * got. A silent give-up here would look identical to "the version does not
- * exist", which is a materially different bug — so this distinguishes three
- * outcomes (found; bottom of the list reached without finding it; step
- * budget exhausted) with its own message, rather than one generic timeout
- * covering all three.
- */
-/**
- * Waits for the Versions list to grow past `previousScrollHeight`, i.e. for
- * the infinite query's next page to render.
- *
- * Returns true if it grew, false if it stayed put for the whole
- * `VERSION_PAGE_LOAD_TIMEOUT` — which is the only evidence available that the
- * list has genuinely ended rather than being mid-fetch.
- *
- * Re-walks up from a row each poll rather than caching the container element:
- * the list is virtualized, so the row a handle was taken from can be unmounted
- * between polls. Missing the container is treated as "no growth yet, keep
- * polling" — a momentary re-render, not an answer.
+ * Waits for the Versions list to grow past `previousScrollHeight`. False after
+ * `VERSION_PAGE_LOAD_TIMEOUT`, the only sign the list has ended.
  */
 async function waitForListGrowth(
   page: Page,
@@ -1730,6 +1170,10 @@ async function waitForListGrowth(
   return false
 }
 
+/**
+ * Scrolls the virtualized Versions tab, fetching further pages, until the row
+ * for `fileId` mounts, for at most `maxSteps`.
+ */
 export async function scrollVersionRowIntoView(
   page: Page,
   fileId: string,
@@ -1739,19 +1183,13 @@ export async function scrollVersionRowIntoView(
   const target = page.locator(byAddonVersionRow(fileId))
   let lastScrollTop = 0
 
-  // Shared by the fast path below and the post-settle recheck inside the
-  // bottom-reached branch, so a row found either way is confirmed and
-  // returned the same way. Load-bearing, not cosmetic — see that branch's
-  // own comment for why `continue`ing back to the loop instead of calling
-  // this directly is a real bug, not just a style choice.
+  // Used by the fast path and the bottom-reached branch alike.
   const confirmFound = async (): Promise<void> => {
     await target.scrollIntoViewIfNeeded()
     await expect(target).toBeVisible({ timeout: VERSION_ROW_TIMEOUT })
   }
 
-  // See the doc comment above: not every caller's own setup already proves
-  // a row painted, so this does — before spending any of the scroll-step
-  // budget below, and bounded the same way the old precondition was.
+  // Not every caller has waited for a row to paint.
   await expect(page.locator(byTestId(TEST_IDS.addonVersionRow)).first(), {
     message:
       `scrollVersionRowIntoView: no version row of any kind ever mounted ` +
@@ -1759,14 +1197,9 @@ export async function scrollVersionRowIntoView(
       "rendered yet"
   }).toBeVisible({ timeout: VERSIONS_RESPONSE_TIMEOUT })
 
-  // Looks for the target row and, only if it is not there, scrolls one
-  // viewport, in a single evaluate. The renderer runs that as one task, so a
-  // page cannot land between the look and the scroll. With the two as
-  // separate calls, a page landing in that gap while the list sat at its
-  // old bottom made the scroll jump a full viewport past the new page's
-  // first rows, which then never existed at any look: on macOS CI 4713831,
-  // the first row of CurseForge's 4th page, was reported missing from a list
-  // that had all 75 rows.
+  // Look for the row and, only if it is missing, scroll one viewport, in one
+  // evaluate: as two calls, a page landing between them made the scroll skip
+  // that page's first rows.
   const checkOrScroll = () =>
     page.evaluate((targetSelector) => {
       if (document.querySelector(targetSelector)) {
@@ -1802,10 +1235,8 @@ export async function scrollVersionRowIntoView(
   for (let step = 0; step < maxSteps; step++) {
     let advanced = await checkOrScroll()
 
-    // A miss here does not by itself mean the container is gone for good —
-    // see CONTAINER_LOOKUP_RETRY_WINDOW's doc comment. Retried, bounded, and
-    // re-checked against a freshly (re)mounted row each time, rather than
-    // thrown on the first miss.
+    // A miss can be a momentary remount (see CONTAINER_LOOKUP_RETRY_WINDOW),
+    // so retry against a fresh row, bounded.
     if (!advanced) {
       const retryDeadline = Date.now() + CONTAINER_LOOKUP_RETRY_WINDOW
       while (!advanced && Date.now() < retryDeadline) {
@@ -1833,15 +1264,10 @@ export async function scrollVersionRowIntoView(
     }
     lastScrollTop = advanced.after
 
-    // A scroll that did not move means the bottom is reached and no further
-    // page is coming. Give the infinite query one settle window to prove
-    // otherwise before declaring the id absent. Calling `confirmFound`
-    // directly here (rather than `continue`ing back to the loop) matters on
-    // the *last* permitted iteration specifically: `continue` re-runs the
-    // `for` statement's own update/condition, which on that iteration
-    // increments `step` to `maxSteps` and exits the loop instead of
-    // re-entering the body — falling into the unconditional post-loop throw
-    // one line after this branch already confirmed the row exists.
+    // A scroll that did not move means the bottom. Give the next page one
+    // chance before calling the id absent. Call `confirmFound` here rather
+    // than `continue`: on the last step `continue` would exit the loop into
+    // the throw below.
     if (advanced.after === advanced.before) {
       await page.waitForTimeout(VERSION_PAGE_SETTLE)
       if ((await target.count()) > 0) {
@@ -1849,15 +1275,9 @@ export async function scrollVersionRowIntoView(
         return
       }
 
-      // A scroll that cannot move means one of two things, and `scrollTop`
-      // alone cannot tell them apart: the list has genuinely ended, or it has
-      // ended *so far* while `fetchNextPage` is still in flight. Treating both
-      // as "ended" is how a paged-out version gets reported as non-existent.
-      //
-      // Growth of the container's `scrollHeight` is the signal a page landed —
-      // it rises as soon as the new rows render, whether or not any of them is
-      // mounted in the viewport, so it does not depend on the virtualizer's
-      // choices the way a mounted-row count would.
+      // The bottom may be the real end or a page still loading. Growth of
+      // `scrollHeight` shows a page landed, whether or not its rows are
+      // mounted.
       const grew = await waitForListGrowth(page, advanced.scrollHeight)
       if ((await target.count()) > 0) {
         await confirmFound()
@@ -1887,51 +1307,25 @@ export async function scrollVersionRowIntoView(
   )
 }
 
-/** How long installing one specific version off the Versions tab is given to
- *  report success — mirrors `INSTALL_TIMEOUT`, the same real-CDN-download
- *  bound `installModIntoInstance` uses for the addon page's main button. */
+/** How long installing one version from the Versions tab gets, as
+ *  `INSTALL_TIMEOUT`. */
 const VERSION_INSTALL_TIMEOUT = 120_000
 
 /**
- * Installs `version.fileId` off the addon page's Versions tab — the
- * `INSTALL_MOD` path (a specific file/version id), never `INSTALL_LATEST_MOD`:
- * `ModDownloadButton`'s `fileId` prop is always set for a version row
- * (`RowContainer.tsx`), which is what routes the click through
- * `instance.installMod` rather than `instance.installLatestMod`
- * (`ModDownloadButton/hooks/useModInstallation.ts`'s `handleDownload`) — the
- * mechanism this suite relies on to install something other than latest.
- *
- * `openAddonVersions` only confirms *some* row mounted, not this specific
- * one: the list is virtualized (`@tanstack/solid-virtual`) and only mounts
- * rows near the viewport, while `pickOlderVersion` picks by `datePublished`
- * order — an order that happens to match the API's (and thus the DOM's
- * mount) order today, but nothing guarantees it stays that way. So this
- * calls `scrollVersionRowIntoView` first, which drives the virtualizer's own
- * scroll parent — and, once it bottoms out, the infinite query's next page —
- * until the target row mounts, rather than assuming `openAddonVersions`
- * already left it on screen.
+ * Installs `version.fileId` from the addon page's Versions tab. A version row
+ * always passes `fileId`, so this goes through `instance.installMod`, not
+ * `installLatestMod`. Scrolls the row into view first, since the list is
+ * virtualized.
  */
 export async function installAddonVersion(
   page: Page,
   version: AddonVersionSummary
 ): Promise<void> {
   const row = page.locator(byAddonVersionRow(version.fileId))
-  // Not just `row.locator("button")`: a version row resolves to three
-  // `<button>`s — the row's own name `Tooltip`'s trigger, the install
-  // button's `Tooltip` trigger (Kobalte renders both as real `<button>`
-  // elements that duplicate the install button's accessible name, "Download
-  // Version" — confirmed live), and the actual
-  // `@gd/ui` `Button` underneath. `variant` is a real prop `Button` always
-  // spreads onto its own native element regardless of value (confirmed
-  // live) — neither Kobalte trigger ever carries it, in any of *their*
-  // states. Matching the attribute's mere presence (`[variant]`), not a
-  // specific value, matters: scoping on `[variant="primary"]` (tried first)
-  // stops matching the instant install succeeds and `InstallButton` flips
-  // the installed row's `variant` to `"green"` (`InstallButton.tsx`), and
-  // scoping on the Kobalte triggers' own `data-closed` (tried second, to
-  // exclude them instead) is not reliable either — that attribute itself
-  // toggles to `data-expanded` once a trigger's tooltip opens, which the
-  // click below can trigger incidentally.
+  // A version row holds three buttons: two Kobalte tooltip triggers with the
+  // same accessible name and the real `Button`. Only the real one carries a
+  // `variant` attribute; match its presence, since the value changes to
+  // "green" once installed.
   const button = row.locator("button[variant]")
   // Armed before the scroll, so the click still follows it straight away.
   const waitForDownloaded = await armDownloadedWait(
@@ -1948,32 +1342,18 @@ export async function installAddonVersion(
   await waitForDownloaded()
 }
 
-/** How long `waitForModFilenameChange` polls before giving up. The update
- *  task itself downloads a real file off the proxied CDN and then blocks on
- *  `override_caching_and_wait` before its `VisualTaskId` resolves
- *  (`managers/instance/installer/mod.rs`) — generous next to the couple of
- *  MB either fixture mod measures, same order of
- *  magnitude as `INSTALL_TIMEOUT`. */
+/** How long `waitForModFilenameChange` polls: the update downloads a real file
+ *  and waits for metadata caching before its task resolves. */
 const UPDATE_TIMEOUT = 120_000
 
 /** How long `waitForModFilenameChange` sleeps between polls. */
 const UPDATE_POLL_INTERVAL = 2_000
 
 /**
- * Polls the app's own mod list (fresh `instance.getInstanceMods` reads via
- * `openInstanceAddons`, never a cached value — same reasoning as
- * `modInstall.spec.ts`'s re-fetch in its own `finally`) until `matches` finds
- * an entry whose `filename` no longer equals `oldFilename`, or throws after
- * `UPDATE_TIMEOUT`.
- *
- * Exists because `instance.updateMod`'s rspc response only confirms the
- * update *task* was accepted (`update_mod` returns a `VisualTaskId`
- * immediately after spawning the background download —
- * `managers/instance/mods.rs`), not that it finished; the frontend's own
- * `handleUpdateMod` (`Addons/hooks/useAddonMutations.tsx`) polls for exactly
- * this reason but caps itself at 10 real seconds before giving up on the
- * spinner, which is not long enough to trust for a real network download and
- * is a UI polish detail this suite must not inherit as its own bound.
+ * Polls fresh `openInstanceAddons` reads until `matches` finds an entry whose
+ * `filename` is no longer `oldFilename`, or throws after `UPDATE_TIMEOUT`.
+ * `instance.updateMod` only returns the task id, and the UI's own 10 s poll
+ * is too short for a real download.
  */
 export async function waitForModFilenameChange(
   page: Page,
@@ -1997,9 +1377,7 @@ export async function waitForModFilenameChange(
 }
 
 /** How long the update click's `instance.updateMod` request may take to
- *  appear. The click handler sends it at once (`handleUpdateMod` ->
- *  `mutateAsync` -> `fetch`, `Addons/hooks/useAddonMutations.tsx`), so this
- *  only absorbs a busy runner. */
+ *  appear. It is sent at once, so this only absorbs a busy runner. */
 const UPDATE_REQUEST_TIMEOUT = 10_000
 
 /** How long `updateModViaRow` listens for the request and its answer. It
@@ -2022,17 +1400,11 @@ export function updateTaskId(body: string): number | undefined {
 }
 
 /**
- * Clicks the update icon on `opts.oldFilename`'s row of the instance's Addons
- * tab (must already be there) and waits for the update to land, through
- * `waitForModFilenameChange` and its `UPDATE_TIMEOUT`.
- *
- * An update once sat for the whole 120 s with nothing in the renderer's or
- * the core's log, and nothing could tell whether the click sent
- * `instance.updateMod`, whether the core answered it, or whether the task it
- * started stalled. So this watches the request and its answer, logs both, and
- * a failure says which of those happened. A click that sends no request fails
- * after `UPDATE_REQUEST_TIMEOUT`. The answer is only watched: a slow one still
- * gets all of `UPDATE_TIMEOUT`.
+ * Clicks the update icon on `opts.oldFilename`'s row of the Addons tab (must
+ * already be there) and waits for the update through
+ * `waitForModFilenameChange`. Watches and logs the `instance.updateMod`
+ * request and its answer, so a failure says whether the request was sent,
+ * answered or stalled. No request within `UPDATE_REQUEST_TIMEOUT` fails.
  */
 export async function updateModViaRow(
   page: Page,
@@ -2152,27 +1524,17 @@ export async function updateModViaRow(
   }
 }
 
-/** How long `waitForModUpdateAvailable` polls before giving up. Generous
- *  next to what this actually measured live (886ms):
- *  installing a mod always ends by blocking on the same
- *  `override_caching_and_wait(instance_id, true, true)` an update install
- *  does (`managers/instance/installer/mod.rs`), which is what computes this
- *  file's `update_paths` — so `has_update` is already correct by the time
- *  `installAddonVersion` returns, with no dependency on the slower periodic
- *  background metadata-cache sweep (`MetaCacheManager::launch_background_tasks`)
- *  a first read might suggest. Kept generous anyway rather than tightened to
- *  the observed number: one proxied-backend measurement on one run is not a
- *  guaranteed bound. */
+/** How long `waitForModUpdateAvailable` polls. An install already waits for
+ *  the metadata caching that sets `has_update`, so it is usually set at once;
+ *  this leaves room. */
 const HAS_UPDATE_TIMEOUT = 60_000
 
 /** How long `waitForModUpdateAvailable` sleeps between polls. */
 const HAS_UPDATE_POLL_INTERVAL = 2_000
 
 /**
- * Polls the app's own mod list until `matches` finds an entry with
- * `hasUpdate: true`, or throws after `HAS_UPDATE_TIMEOUT`. See
- * `HAS_UPDATE_TIMEOUT`'s doc comment for why this is expected to resolve
- * almost immediately rather than needing the periodic background scan.
+ * Polls the app's mod list until `matches` finds an entry with
+ * `hasUpdate: true`, or throws after `HAS_UPDATE_TIMEOUT`.
  */
 export async function waitForModUpdateAvailable(
   page: Page,

@@ -1,15 +1,15 @@
 import type { TypedTFunction } from "@gd/i18n"
 
-/** Toasts render addon titles as text, so i18next must not HTML-escape them
- *  ("Farmer&#39;s Delight"). */
+/** Toasts render titles as text, so no HTML escaping ("Farmer&#39;s Delight"). */
 const titleOptions = (title: string) => ({
   title,
   interpolation: { escapeValue: false }
 })
 
-/** Completion text for the selected installation destination. A data pack
- *  that lands in the instance (`staged`) says where to add it next, unless it
- *  was installed straight into `world`. */
+/**
+ * A data pack placed in the instance (`staged`) says where to add it next,
+ * unless it went into `world` directly.
+ */
 export function addonInstallCompletion(
   t: TypedTFunction,
   title: string,

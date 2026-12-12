@@ -141,9 +141,9 @@ pub trait ResourceInstaller: Sync {
     ) -> anyhow::Result<bool>;
     fn display_name(&self) -> String;
     async fn rollback(&self, instance_data: &mut InstanceData) -> anyhow::Result<()>;
-    /// Records the platform version this addon is as the identity of the file
-    /// just published (its metadata row `metadata_id`), so it keeps its
-    /// project when the platform's hash lookup misses it.
+    /// Records this addon's platform version on the file just put in place
+    /// (metadata row `metadata_id`), so it keeps its project when the
+    /// platform's hash lookup misses it.
     async fn record_identity(
         &self,
         _app: &Arc<AppInner>,
@@ -250,16 +250,15 @@ struct InstallerRollbackContext {
     app: Arc<AppInner>,
     receipt: publication::ReceiptSlot,
     /// For a dependency, its graph's overlap flag ([`InstallGraph::overlapped`]):
-    /// once another install ran on the instance meanwhile, a dependency this
-    /// one published stays, since that install may rely on it. `None` for the
-    /// addon the user picked.
+    /// once another install ran on the instance meanwhile, the dependency stays
+    /// on rollback. `None` for the addon the user picked.
     dependency_of: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl InstallerRollbackContext {
     pub async fn rollback(&self, inciting_error: Option<&anyhow::Error>) -> anyhow::Result<()> {
-        // Never wait for this error handler's own ACK. Ownership settlement is
-        // recursive even when an ancestor completed its worker or had no worker.
+        // Never wait for this node's own completion; wait for every
+        // descendant, even below a node that has finished or never started.
         self.ownership.settle_children().await?;
         let processed_deps = self.processed_deps.lock().await.clone();
         let mut errors = Vec::new();
@@ -280,8 +279,8 @@ impl InstallerRollbackContext {
                 errors.push(format!("{error:#}"));
             }
         }
-        // Custom resource cleanup follows confirmed descendant settlement. Built-in
-        // file rollback is exclusively receipt-based above.
+        // Custom resource cleanup runs once descendants have finished. File
+        // rollback goes only through the receipts above.
         let manager = self.app.instance_manager();
         let _operation = manager.lock_instance(self.instance_id).await;
         let mut instances = manager.instances.write().await;
@@ -320,8 +319,8 @@ enum AdmissionPhase {
     Unknown,
 }
 
-// Live-work ownership is independent of the completed-artifact bookkeeping.
-// A node is registered before any recursive work and outlives its own worker ACK.
+// Tracks running install work, apart from the record of files put in place.
+// A node is registered before any child work and outlives its own worker.
 struct InstallOwnership {
     owner: Arc<Mutex<InstallerAbortHandle>>,
     admission: Arc<Mutex<()>>,
@@ -367,12 +366,12 @@ impl InstallOwnership {
         if let Err(error) = result {
             let owner = activity.take().expect("retained addon operation");
             owner.unknown(format!("Addon tree settlement unconfirmed: {error:#}"));
-            // Drop retains Unknown; no rollback or new admission is authorized.
+            // Dropping leaves the state Unknown, which blocks rollback and new work.
         }
     }
 
-    // Observe normal completion without cancelling healthy siblings. The same
-    // admission/ACK authority as settle applies, including Unknown rejection.
+    // Waits for normal completion without cancelling siblings. As in settle,
+    // an Unknown state is an error.
     #[async_recursion::async_recursion]
     async fn wait(&self) -> anyhow::Result<()> {
         let admission = self.admission.lock().await;
@@ -410,7 +409,7 @@ impl InstallOwnership {
         let completion = self.owner.lock().await.completion.clone();
         drop(admission);
         let own = wait_install_completion(completion).await;
-        // Drain all known children even when our own completion is uncertain.
+        // Wait for every known child even when this node's own result is unknown.
         let children = self.settle_children().await;
         if unknown {
             bail!("Installer admission ended without an acknowledgment; settlement unknown");
@@ -455,8 +454,8 @@ impl InstallerAbortHandle {
         self.completion = Some(completion);
         let task = tokio::spawn(async move {
             work(cancel).await;
-            // Acknowledgment is emitted after the entire owned operation returns.
-            // Panic/abort closes the channel without authorizing filesystem rollback.
+            // Sent once the whole operation returns. A panic or abort closes the
+            // channel instead, which forbids file rollback.
             let _ = completed.send(true);
         });
         self.handle = Some(task.abort_handle());
@@ -522,8 +521,9 @@ impl Installer {
         }
     }
 
-    /// Ok proves admission and every admitted descendant worker settled. Unknown
-    /// admission or a missing worker ACK returns Err and forbids filesystem rollback.
+    /// `Ok` once this node and every descendant worker have finished. An
+    /// unknown state or a worker that never reported returns `Err`, and files
+    /// are not rolled back.
     pub async fn abort(&self, inciting_error: Option<&anyhow::Error>) -> anyhow::Result<()> {
         self.ownership.settle().await?;
         self.rollback(inciting_error).await
@@ -564,8 +564,8 @@ impl Installer {
                         admission.await
                     }
                 };
-                // Preserve the existing API's task-id timing, while the retained
-                // operation continues through the existing tree ACK/rollback authority.
+                // Reply with the task id now; the operation carries on and
+                // finishes or rolls back as a tree.
                 let _ = send.send(result);
                 installer.ownership.settle_runtime(slot, cancel).await;
             })
@@ -620,8 +620,7 @@ impl Installer {
                     // metadata still being scanned), so a plain install of a file that
                     // is already on disk is a successful no-op rather than an error.
                     // Dropping the task right after spawning completes it immediately.
-                    // Explicit replacement continues into staged publication even when
-                    // bytes match; it never follows the ordinary no-op branch.
+                    // A replacement is installed even when the bytes match.
                     if replaces_mod_id.is_none() && !(install_deps && download_deps) {
                         if self.required_enabled.is_some() {
                             publication::enable_satisfied(&**lock, app, &operation).await?;
@@ -641,7 +640,7 @@ impl Installer {
                         return Ok::<_, anyhow::Error>((None, id));
                     }
 
-                    // An explicit replacement must still publish and preserve its intent.
+                    // A replacement still goes on to install.
                 }
 
                 let task = VisualTask::new(
@@ -697,8 +696,7 @@ impl Installer {
             return Ok(task_id);
         };
         drop(operation);
-        // One line per step up to publication, so a silent install shows
-        // where it stopped: planning, download, or its turn to publish.
+        // One log line per step, so a stuck install shows where it stopped.
         let addon = self.inner.lock().await.id();
         tracing::debug!(
             instance = instance_id.0,
@@ -708,12 +706,10 @@ impl Installer {
             "Admitted addon install, instance gate released"
         );
         let task = Arc::new(Mutex::new(task));
-        // A replacement keeps the replaced copy's state, so that state decides
-        // whatever the caller asked: an enabled one gets the libraries its new
-        // version adds, and a disabled one keeps the game as it is, as 2.0.40
-        // did. A library would be published enabled and could stop the game
-        // from starting, although the updated addon stays off; this holds for
-        // an update and for a version picked in the addon's Versions list.
+        // A replacement keeps the replaced copy's state, which decides
+        // dependencies: an enabled one gets the libraries its new version adds,
+        // a disabled one gets none, since a new enabled library could stop the
+        // game while the addon stays off.
         let resolve_dependencies = match replacement.as_ref() {
             Some(plan) => plan.enabled(),
             None => install_deps,
@@ -732,8 +728,8 @@ impl Installer {
                     ),
                 }
             }
-            // Planning is part of the same admission authority. Abort
-            // drains it, and a dropped planning future remains Unknown.
+            // Planning is tracked like the rest: abort waits for it, and a
+            // dropped planning future leaves the state Unknown.
             let started = std::time::Instant::now();
             let admission = self.admission.lock().await;
             let record = AdmissionRecord::begin(self.ownership.clone());
@@ -877,10 +873,9 @@ impl Installer {
             Err(error) => {
                 visited_ids.fail(&error);
                 self.ownership.cancel.cancel();
-                // Admission errors occur before our own worker is spawned. Retain
-                // this node's admission guard through its error cleanup, but never
-                // wait for our own admission/ACK. Children do not need this guard.
-                // A dropped cleanup must remain Unknown to a concurrent abort.
+                // The error came before this node's worker started. Keep its
+                // guard through cleanup but wait only for children; a dropped
+                // cleanup stays Unknown to a concurrent abort.
                 let error = match self.ownership.settle_children().await {
                     Err(settlement) => {
                         error.context(format!("Installer settlement is uncertain: {settlement:#}"))
@@ -929,8 +924,7 @@ impl Installer {
         let app = app.clone();
         graph.retain_finalizer();
         owner.spawn(move |cancel| async move {
-            // This worker owns the root ACK. Only wait for descendants, never
-            // for our own ACK or admission guard.
+            // This worker reports for the root, so wait only for descendants.
             let result = async {
                 context.ownership.wait_children().await?;
                 graph.wait_planned().await;
@@ -1035,8 +1029,8 @@ impl Installer {
                                 dep,
                                 self.ownership.cancel.child_token(),
                             ));
-                            // Register BOTH live-work and rollback identity before child admission,
-                            // including a child whose own admission later returns an error.
+                            // Register the child for both tracking and rollback before
+                            // starting it, even if its start then fails.
                             self.ownership
                                 .children
                                 .lock()
@@ -1088,8 +1082,8 @@ impl Installer {
                     .is_already_installed(app, instance_id)
                     .await?
             {
-                // The file may be one no scan has recorded yet. The gate comes
-                // before this installer's lock, as in publication and rollback.
+                // The file may be one no scan has recorded yet. The instance
+                // lock comes before this installer's lock, as everywhere else.
                 let operation = app.instance_manager().lock_instance(instance_id).await;
                 publication::record_satisfied(&**self.inner.lock().await, app, &operation).await;
                 return Ok(());
@@ -1126,10 +1120,8 @@ impl Installer {
             {
                 abort_handle.spawn(move |cancel| async move {
                     // This attempt's private folder: its download, and the
-                    // replaced version until the update commits. Explicit
-                    // cancellation settles download and publication IO before
-                    // rollback can inspect it; it is cleared once this worker
-                    // is done (see `settle_staging` below).
+                    // replaced version until the update commits. Cleared once
+                    // this worker is done (`settle_staging` below).
                     let staging = tempfile::Builder::new()
                         .prefix(publication::STAGING_PREFIX)
                         .tempdir_in(
@@ -1191,8 +1183,8 @@ impl Installer {
                             let file = downloadable.url.split(['?', '#']).next().and_then(|url| url.rsplit('/').next()).unwrap_or_default();
                             tracing::debug!(instance = instance_id.0, %addon, file, size = ?downloadable.size, "Addon download started");
                             let started = std::time::Instant::now();
-                            // Sender closure ends observation, never certifies transfer success.
-                            // Both futures settle before publication or failure handling.
+                            // The progress channel closing says nothing about success;
+                            // both futures finish before the result is handled.
                             let (result, progress) = tokio::join!(transfer, progress);
                             tracing::debug!(instance = instance_id.0, %addon, ok = result.is_ok(), elapsed_ms = started.elapsed().as_millis() as u64, "Addon download finished");
                             result?;
@@ -1220,9 +1212,8 @@ impl Installer {
                                 let lock = inner.lock().await;
                                 tracing::debug!(instance = instance_id.0, %addon, "Publishing addon");
                                 if lock.addon_type() == instance::AddonType::Worlds {
-                                    // Extracted before the instance gate: Play, addon
-                                    // changes and scans of this instance do not wait
-                                    // for a large map to unpack.
+                                    // Extracted before taking the instance lock, so
+                                    // nothing waits for a large map to unpack.
                                     let current =
                                         publication::current_path(&app_clone, instance_id).await?;
                                     let prepared = publication::prepare_world(
@@ -1302,9 +1293,8 @@ impl Installer {
                                     publication::record_identity(&**lock, &app_clone, instance_id).await;
                                 }
                             }
-                            // What is left of the download (a world's archive, or a
-                            // file already in place) goes now; a replacement backup
-                            // stays in staging until graph success.
+                            // What is left of the download goes now; a replaced
+                            // copy stays in staging until the graph succeeds.
                             publication::settle_staging(&staging).await;
                         }
 
@@ -1313,9 +1303,8 @@ impl Installer {
                             bail!("Addon installation cancelled");
                         }
                         // Keep the task alive until the instance's rows are current.
-                        // Publication already hashed what it wrote, so this pass
-                        // trusts unchanged files on their stamps and only holds
-                        // the instance gate to snapshot and commit.
+                        // The install already hashed what it wrote, so unchanged
+                        // files are trusted on their stamps.
                         app_clone
                             .meta_cache_manager()
                             .override_caching_and_wait(
@@ -1349,10 +1338,9 @@ impl Installer {
                             Some(error)
                         }
                     };
-                    // Nothing works in staging any more: a failed or cancelled
-                    // download goes, and so does the folder, unless it still
-                    // holds a replaced addon (an update that commits later, or
-                    // one rollback could not put back, which its error names).
+                    // Remove the staging folder, unless it still holds a
+                    // replaced addon (an update that commits later, or one
+                    // rollback could not put back, which its error names).
                     if let Some(staging) = &staging_dir {
                         publication::settle_staging(staging).await;
                     }
@@ -1369,16 +1357,12 @@ impl Installer {
     }
 }
 
-// Publication-time guard for a dependency the plan downloads: resolve physical
-// enabled ownership before accepting cached platform identity. Planning never
-// calls this for a dependency the instance already has (dependency.rs), so it
-// only refuses when a copy appeared or changed while the plan was acquired.
+// Checks, before installing a dependency the plan downloads, whether a copy
+// of it appeared or changed in the instance meanwhile.
 //
-// `pin` is the Modrinth version the plan downloads and `planned` its artifact.
-// Modrinth's hash lookup links a file to one version, and one jar can belong
-// to several versions of a project (libjf, gputape and player-animation-library
-// attach the same jar to builds for several Minecraft versions), so a copy
-// linked to another version is the planned one when its bytes are.
+// `pin` is the Modrinth version the plan downloads and `planned` its file.
+// One jar can belong to several versions of a project, so a copy linked to
+// another version is the planned one when its bytes match.
 async fn required_project(
     app: &Arc<AppInner>,
     id: InstanceId,
@@ -1755,7 +1739,7 @@ impl ResourceInstaller for CurseforgeModInstaller {
     }
 
     async fn rollback(&self, _instance_data: &mut InstanceData) -> anyhow::Result<()> {
-        // Installer publication receipts own rollback; a resource ID is not deletion authority.
+        // Rollback goes through the installer's receipts, not the resource id.
         Ok(())
     }
 
@@ -1997,7 +1981,7 @@ impl ResourceInstaller for ModrinthModInstaller {
     }
 
     async fn rollback(&self, _instance_data: &mut InstanceData) -> anyhow::Result<()> {
-        // Installer publication receipts own rollback; a resource ID is not deletion authority.
+        // Rollback goes through the installer's receipts, not the resource id.
         Ok(())
     }
 

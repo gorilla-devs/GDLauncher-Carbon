@@ -10,18 +10,14 @@ import {
 } from "./modpacks.js"
 import { MODPACK_CF_PROJECT, MODPACK_MR_PROJECT } from "./modpackFixtures.js"
 
-/** Matches `parseMrpackIndex`'s own hash choice for override content — see
- *  `PackOverrideFile`'s doc comment for why sha256. */
+/** The same hash `parseMrpackIndex` uses for override content. */
 function sha256(body: string): string {
   return createHash("sha256").update(Buffer.from(body, "utf8")).digest("hex")
 }
 
-/** Builds a minimal, spec-conformant ZIP with every entry compressed by
- *  `method` — 0 (stored, where the "compressed" bytes are just the raw
- *  bytes and the two size fields are equal) or 8 (deflate, the default).
- *  Also accepts a method number outside that pair unchanged, so a test can
- *  build an archive `readZip` must reject. Enough for the parser under
- *  test; not a general-purpose zip writer. */
+/** Builds a minimal ZIP with every entry stored with `method`: 0 (stored),
+ *  8 (deflate, the default) or any other number, for archives `readZip`
+ *  must reject. */
 function buildZip(entries: Record<string, string>, method = 8): Buffer {
   const locals: Buffer[] = []
   const central: Buffer[] = []
@@ -160,9 +156,8 @@ describe("parseMrpackIndex", () => {
   it("throws when the central directory header signature is corrupted", () => {
     const zip = buildZip({ "a.txt": "x" })
     const corrupted = Buffer.from(zip)
-    // No comment field, so the EOCD is exactly the last 22 bytes — read its
-    // central-directory-offset field the same way readZip does, then
-    // corrupt the signature it points at.
+    // No comment field, so the EOCD is the last 22 bytes. Corrupt the central
+    // directory signature its offset field points at.
     const eocdOffset = corrupted.length - 22
     const cdOffset = corrupted.readUInt32LE(eocdOffset + 16)
     corrupted.writeUInt32LE(0xdeadbeef, cdOffset)

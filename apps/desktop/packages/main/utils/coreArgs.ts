@@ -9,11 +9,8 @@ export interface CoreArgsOptions {
 export const EXIT_WITH_LAUNCHER_ARG = "--exit_with_launcher"
 
 /**
- * The argv handed to the core module.
- *
- * The e2e overrides are forwarded unconditionally; a core module built without
- * the `e2e` cargo feature ignores them, which keeps the gate in exactly one
- * place instead of splitting it across two build systems.
+ * The argv for the core module. The e2e overrides are always passed: a core
+ * built without the `e2e` cargo feature ignores them.
  */
 export function buildCoreModuleArgs(opts: CoreArgsOptions): string[] {
   const args = ["--runtime_path", opts.runtimePath]
@@ -30,10 +27,9 @@ export function buildCoreModuleArgs(opts: CoreArgsOptions): string[] {
     args.push("--e2e_entitlement_key", opts.e2eEntitlementKey)
   }
 
-  // The core watches the pipe this process holds to its standard input, and
-  // shuts down when this process is gone (a crash or a kill included): on
-  // unix nothing else would end it. Last, so it is never taken for the value
-  // of an argument before it.
+  // The core shuts down when the pipe on its standard input closes, which on
+  // unix is the only thing that ends it after a launcher crash or kill. Last,
+  // so it is never read as the value of the argument before it.
   args.push(EXIT_WITH_LAUNCHER_ARG)
 
   return args

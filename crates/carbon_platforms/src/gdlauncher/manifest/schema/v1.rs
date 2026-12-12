@@ -128,16 +128,10 @@ pub struct OptionalFeature {
 
 /// Folds a hex digest to lowercase as it is read.
 ///
-/// A gdlpack is an interchange format, so its hashes are written by whatever
-/// exporter produced the pack, and hex case carries no meaning: `AB12` and
-/// `ab12` are the same digest. Consumers both compare these strings and key maps
-/// by them (the Modrinth resolution map is keyed by the hash sent in the query,
-/// then looked up again by this field), so a digest that arrives in a different
-/// case than the platform reports it would match one use and miss the other.
-/// Folding once here leaves every downstream use working on one casing.
-///
-/// ASCII-only on purpose: a hex digest is ASCII, and full Unicode folding would
-/// let a locale-specific rule alter a character it should leave alone.
+/// Any exporter may write a gdlpack, and hex case carries no meaning. Consumers
+/// compare these strings and also key maps by them (the Modrinth resolution
+/// map), so one casing everywhere keeps both uses in agreement. ASCII only: a
+/// digest is ASCII, and Unicode folding could change other characters.
 fn deserialize_lowercase_hex<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -317,10 +311,8 @@ mod tests {
         }
     }
 
-    /// A pack written by another launcher may spell its digests in upper case.
-    /// Both carriers of `FileHashes` -- the required platform entry and an
-    /// optional feature's `platforms` list -- must land lowercased, so the
-    /// resolution map is keyed and looked up on one casing.
+    /// Upper-case digests from another launcher are read lowercased, in both the
+    /// required platform entry and an optional feature's `platforms` list.
     #[test]
     fn uppercase_manifest_hashes_are_read_as_lowercase() {
         let json = r#"{
@@ -367,8 +359,7 @@ mod tests {
         }
     }
 
-    /// Mixed case must fold too -- a digest is not required to arrive uniformly
-    /// cased, and a lowercase one must pass through untouched.
+    /// Mixed case folds too, and a lowercase digest passes through unchanged.
     #[test]
     fn mixed_and_lower_case_hashes_both_normalize() {
         let hashes: FileHashes =

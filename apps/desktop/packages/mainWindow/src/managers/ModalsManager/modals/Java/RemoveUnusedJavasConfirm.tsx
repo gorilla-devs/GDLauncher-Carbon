@@ -13,7 +13,7 @@ export interface RemoveUnusedJavasConfirmData extends ConfirmCallbacks {
   totalBytes: number
 }
 
-/** Lists the GDLauncher Javas nothing uses, and what removing them frees. */
+/** Lists the GDLauncher Javas nothing uses and the space removing them frees. */
 const RemoveUnusedJavasConfirm = (props: ModalProps) => {
   const [t] = useTransContext()
   const size = useFormatSize()

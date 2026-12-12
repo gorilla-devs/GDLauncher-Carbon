@@ -127,14 +127,10 @@ fn upsert(out: &mut Vec<RequiredFile>, path: PathBuf, expected_sha1: Option<Stri
     }
 }
 
-/// Whether an existing output looks complete rather than half-written.
-///
-/// Processors stream their target out of a JVM subprocess, so an interruption
-/// leaves a zero-byte or truncated file at exactly the path an existence check
-/// accepts. Hashes cannot stand in for this on a normal launch — generated jars
-/// legitimately hash differently across environments — so the test is confined
-/// to what is unambiguous: a file with no bytes, or an archive with no
-/// end-of-central-directory record, cannot be a finished output.
+/// Whether an existing output looks complete rather than half-written. Processors stream
+/// their target out of a JVM, so an interruption leaves an empty or truncated file where an
+/// existence check would accept it. Generated jars hash differently across machines, so only
+/// the unambiguous cases count: no bytes, or an archive without an end-of-central-directory.
 fn is_structurally_complete(path: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;
@@ -154,8 +150,8 @@ fn is_structurally_complete(path: &Path) -> bool {
     has_zip_end_of_central_directory(path, metadata.len())
 }
 
-/// Parse the complete EOCD (including comments/ZIP64) and every declared
-/// central-directory entry. A signature in partial output is not a directory.
+/// Parses the whole end-of-central-directory record (comments and ZIP64 included) and every
+/// central-directory entry it declares. A signature inside partial output is not a directory.
 fn has_zip_end_of_central_directory(path: &Path, len: u64) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = std::fs::File::open(path) else {
@@ -178,8 +174,8 @@ fn has_zip_end_of_central_directory(path: &Path, len: u64) -> bool {
     let end_offset = len - tail_len + end as u64;
     let size = u32::from_le_bytes(tail[end + 12..end + 16].try_into().unwrap());
     let offset = u32::from_le_bytes(tail[end + 16..end + 20].try_into().unwrap());
-    // ZIP64's complete locator/directory are parsed by zip below. Ordinary
-    // directory bounds must also fit: zip accepts some impossible empty offsets.
+    // zip parses the ZIP64 locator and directory below. Plain directory bounds must also fit,
+    // since zip accepts some impossible empty offsets.
     if size != u32::MAX && offset != u32::MAX && u64::from(size) + u64::from(offset) > end_offset {
         return false;
     }
@@ -519,10 +515,8 @@ mod tests {
 
     #[tokio::test]
     async fn empty_output_counts_as_missing_on_a_normal_launch() {
-        // A processor writes its target incrementally; an interruption after the
-        // file is created leaves a zero-byte jar at the path existence alone
-        // accepts, and the launch then fails with a missing-dependency error
-        // that never regenerates it.
+        // An interrupted processor leaves an empty jar that existence alone accepts, and the launch
+        // then fails with a missing dependency that is never generated again.
         let dir = tempfile::tempdir().unwrap();
         let empty = write_file(dir.path(), "a/b/1/b-1.jar", b"");
         let required = vec![RequiredFile {
@@ -624,36 +618,11 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------
-    // Golden cross-check against the TS port
-    // -----------------------------------------------------------------
-    //
-    // `required_files` is load-bearing production code (called from
-    // `managers/instance/run/minecraft.rs` to decide whether Forge/NeoForge
-    // processors need to re-run at launch), and the e2e suite
-    // (`apps/desktop/e2e-tests/loaderInstall.spec.ts`) carries an
-    // independent TypeScript port of it
-    // (`apps/desktop/e2e-tests/helpers/processorOutputs.ts`) so the
-    // processor-artifact assertion can run without a Rust binding into the
-    // Playwright process. Two independent implementations of the same
-    // logic drift silently unless something forces them to agree: this
-    // test computes `required_files`'s real output for a fixed, committed
-    // input fixture and compares it byte-for-byte against a committed
-    // golden output file; `processorOutputs.test.ts` reads the exact same
-    // two files (`../../../../crates/carbon_app/fixtures/processor_outputs_golden/`
-    // from its own location) and asserts its port produces the same
-    // (order-normalized) result. A behavior change here either breaks this
-    // test (if the golden wasn't regenerated) or, once the golden is
-    // deliberately regenerated to reflect an intended change, breaks the TS
-    // test until that port is updated to match — either way a human is
-    // told, rather than the two implementations quietly disagreeing while
-    // each individually keeps passing its own tests.
-    //
-    // `outputs` on `Processor` is a `HashMap`, so multiple entries in one
-    // processor's `outputs` map can be visited in different orders across
-    // runs — this normalizes that away by sorting on `relative_path` before
-    // serializing, on both sides, so the comparison is over the *set* of
-    // required files, not incidental Rust HashMap iteration order.
+    // Golden cross-check against the TypeScript port. The e2e suite carries a TypeScript copy of
+    // `required_files` (`apps/desktop/e2e-tests/helpers/processorOutputs.ts`). This test and
+    // `processorOutputs.test.ts` both compare against the committed files in
+    // `fixtures/processor_outputs_golden/`, sorted by `relative_path` since `outputs` is a
+    // `HashMap`, so the two cannot drift apart unnoticed.
 
     #[derive(Serialize, Deserialize, Debug, Clone)]
     struct GoldenCase {
@@ -679,13 +648,8 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/processor_outputs_golden")
     }
 
-    /// Converts `required_files`'s output to the portable golden shape:
-    /// forward-slash paths (Rust's own `PathBuf` join uses `\` on Windows,
-    /// which would make the committed golden file platform-dependent
-    /// otherwise — the TS port always produces `/`-joined paths when run on
-    /// Linux/macOS CI, and this keeps the comparison meaningful regardless
-    /// of which OS generated or reads the golden), sorted by path for the
-    /// HashMap-ordering reason above.
+    /// Converts `required_files`'s output to the golden shape: `/`-separated paths, so the file
+    /// does not depend on the OS, sorted by path.
     fn to_golden(required: &[RequiredFile]) -> Vec<GoldenRequiredFile> {
         let mut out: Vec<GoldenRequiredFile> = required
             .iter()
@@ -704,11 +668,7 @@ mod tests {
         cases
             .iter()
             .map(|case| {
-                // `Path::new("")` mirrors `requiredLibraryPaths`'s TS side
-                // (which never joins a libraries root at all): joining onto
-                // an empty base leaves `RequiredFile::path` exactly the
-                // relative path, so nothing here needs to strip a prefix
-                // back off before comparing.
+                // An empty base, as in the TypeScript port, leaves `RequiredFile::path` the relative path.
                 let required = required_files(&case.processors, Some(&case.data), Path::new(""));
                 GoldenOutputCase {
                     name: case.name.clone(),
@@ -718,13 +678,9 @@ mod tests {
             .collect()
     }
 
-    /// Compares `required_files`'s real output against a committed golden
-    /// file (see the module-level comment above this test for why this
-    /// exists). Run with `UPDATE_GOLDEN_PROCESSOR_OUTPUTS=1` to regenerate
-    /// the golden after a deliberate behavior change — review the diff like
-    /// any other source change, and update `processorOutputs.test.ts`'s
-    /// port to match before committing it, since that test will otherwise
-    /// go red against the new golden.
+    /// Compares `required_files`'s output with the committed golden file. Run with
+    /// `UPDATE_GOLDEN_PROCESSOR_OUTPUTS=1` to regenerate it after an intended change, and update
+    /// the port in `processorOutputs.test.ts` to match.
     #[test]
     fn required_files_matches_committed_golden() {
         let dir = golden_dir();

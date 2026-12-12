@@ -1,4 +1,4 @@
-/** SSR-only configuration boundary. Only this public URL crosses the island. */
+/** Server-side only. Only this public URL is passed to the island. */
 export function resolveNewsletterEndpoint(base: unknown): string {
   if (typeof base !== "string" || !base.trim()) {
     throw new Error("ENDERIUM_API_BASE is not set. Add it to .env or the deploy environment.")

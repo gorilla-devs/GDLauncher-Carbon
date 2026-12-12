@@ -217,7 +217,7 @@ for (const fileId of ["version-A", undefined]) {
     it(`direct button retains clicked target/replacement/${fileId ?? "latest"} through ${response.kind}`, async () => {
       const read = pending<ShaderRecommendation>()
       c.query.mockReturnValue(read.promise)
-      // Latest is unowned so its ordinary already-installed guard permits click.
+      // Latest has no fixed file, so the already-installed guard allows the click.
       const o = buttonOwner(fileId)
       if (!fileId) o.update("selectedInstanceMods", [])
       const attempt = o.download()

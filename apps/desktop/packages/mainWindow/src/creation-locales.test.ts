@@ -43,7 +43,7 @@ test.each(Object.keys(resources) as (keyof typeof resources)[])(
       expect(resources[language][key].trim().length).toBeGreaterThan(0)
       expect(i18n.t(`instances:${key}`)).toBe(resources[language][key])
     }
-    // The player knows the instance by its name; the database id is internal.
+    // Players know the instance by name; the database id is internal.
     const snapshot = i18n.t("instances:_trn_custom_existing_snapshot", {
       name: "Bob's & Alice's pack",
       interpolation: { escapeValue: false }

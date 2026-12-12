@@ -34,8 +34,7 @@ const ConfirmMsWithGDLAccountRemoval = (props: ModalProps) => {
         navigator.navigate("/")
       }
     } catch {
-      // Leave the modal open so the user can retry instead of silently
-      // losing the request to an unhandled rejection.
+      // Keep the modal open for a retry instead of an unhandled rejection.
       toast.error("Request Failed", {
         description: "Unable to remove the account. Please try again later."
       })

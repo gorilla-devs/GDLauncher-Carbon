@@ -205,8 +205,8 @@ test("measured dynamic heights contribute to total and spacer bounds after shrin
 
 test("ordinary large-table body end remains reachable below an occupied sticky header", () => {
   mount()
-  // Owner bottom=600, sticky header bottom=200: the body has 400px available.
-  // Page body origin=300 and content=30000, so native 29900 places its end at600.
+  // Owner bottom 600, sticky header bottom 200: 400px for the body. Body origin
+  // 300 and content 30000, so scrollTop 29900 puts its end at 600.
   owner.scrollTop = 29900
   owner.dispatchEvent(new Event("scroll"))
   expect(ids().at(-1)).toBe("499")

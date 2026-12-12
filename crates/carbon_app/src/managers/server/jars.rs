@@ -6,10 +6,9 @@ use reqwest_middleware::ClientWithMiddleware;
 use std::path::Path;
 use tracing::info;
 
-/// Build the `Downloadable` for a server jar from the version manifest's
-/// `downloads.server` object, carrying over its checksum/size so carbon_net's
-/// downloader can skip an already-valid file and verify a freshly downloaded
-/// one actually landed intact instead of trusting mere existence.
+/// Build the `Downloadable` for a server jar from the manifest's
+/// `downloads.server` object, with its checksum and size so the downloader can
+/// skip a valid file and verify a new one.
 fn server_jar_downloadable(
     server_download: &serde_json::Value,
     jar_path: &Path,
@@ -31,12 +30,9 @@ fn server_jar_downloadable(
 
 /// Download a vanilla Minecraft server jar for the given version.
 ///
-/// Uses the Mojang version manifest to find the download URL, expected size and
-/// SHA1 checksum, then downloads through carbon_net's shared downloader — the
-/// same retry/connect-timeout/checksum machinery every other download in the
-/// app goes through, instead of an unsupervised bare `reqwest::Client` that
-/// never verified what actually landed on disk. If a `progress` subtask is
-/// provided, reports download progress.
+/// Finds the URL, size and SHA1 in the Mojang version manifest and downloads
+/// through carbon_net's shared downloader (retries, timeouts, checksum).
+/// Reports progress to `progress` when given.
 pub async fn download_vanilla_server_jar(
     client: &ClientWithMiddleware,
     game_version: &str,
@@ -115,9 +111,8 @@ pub async fn download_vanilla_server_jar(
         }
     }
 
-    // Bridge carbon_net's byte-count progress channel into the subtask. Using
-    // `tokio::join!` (rather than spawning) lets this run concurrently with
-    // the download without requiring `progress` to be `'static`.
+    // Bridge carbon_net's byte-count progress into the subtask. `tokio::join!`
+    // runs it next to the download without needing `progress` to be `'static`.
     let (progress_tx, mut progress_rx) = tokio::sync::watch::channel(carbon_net::Progress::new());
 
     let forward_progress = async {
@@ -173,8 +168,6 @@ mod tests {
 
     #[test]
     fn server_jar_downloadable_carries_checksum_and_size_from_manifest() {
-        // Regression: this used to read only `size`, ignoring the manifest's
-        // `sha1` entirely, so a truncated/corrupted download was never caught.
         let server_download = serde_json::json!({
             "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
             "size": 12345,
@@ -196,8 +189,7 @@ mod tests {
 
     #[test]
     fn server_jar_downloadable_tolerates_a_manifest_missing_sha1_or_size() {
-        // Defensive: an unexpected manifest shape should skip verification of
-        // the missing field rather than fail the whole download outright.
+        // A missing field skips that check instead of failing the download.
         let server_download = serde_json::json!({
             "url": "https://example.com/server.jar",
         });

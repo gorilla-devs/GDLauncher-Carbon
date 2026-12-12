@@ -29,7 +29,7 @@ export type LinkedSearchResult = FEUnifiedSearchResult & {
   linkedFile?: LinkedFile
   /** The link named a file that could not be loaded (deleted, unavailable
    *  or a failed lookup). The row then has no pin and installs the version
-   *  resolved for each target, as 2.0.40 did; the row says so. */
+   *  resolved for each target; the row says so. */
   linkedFileUnavailable?: boolean
 }
 
@@ -67,12 +67,10 @@ export function toLinkedFile(
 }
 
 /**
- * Whether a linked file can go into the instance as-is. Mirrors what
- * `install_latest_curseforge_mod` filters on: the instance's exact release
- * must be listed, and for mods a listed loader must be the instance's
- * (Fabric files run on Quilt; files with no loader tag are legacy Forge
- * uploads and count as a match). An instance without a known release keeps
- * the pin, since there is nothing to resolve a compatible file against.
+ * Whether a linked file can go into the instance as-is, by the same filter as
+ * `install_latest_curseforge_mod`: its release listed and, for mods, its loader
+ * (Fabric runs on Quilt; untagged files are legacy Forge). An unknown release
+ * keeps the pin.
  */
 export function linkedFileFitsInstance(
   gameVersions: readonly string[],
@@ -97,9 +95,9 @@ export function linkedFileFitsInstance(
 /**
  * The file to install for a target: the pinned one when there is no linked
  * file to check or it fits, otherwise undefined, which installs the version
- * the backend resolves for that instance (2.0.40's path for link rows).
- * A link's file is not trusted where it cannot be checked: an instance that
- * cannot be read, or metadata that describes a different file than the pin.
+ * the backend resolves for that instance. A link's file is not trusted where
+ * it cannot be checked: an instance that cannot be read, or metadata that
+ * describes a different file than the pin.
  */
 export function effectiveFileId<T extends string | number>(
   fileId: T | undefined,

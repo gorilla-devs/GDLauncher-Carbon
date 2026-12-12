@@ -332,8 +332,8 @@ export class AnimationControllerImpl implements AnimationController {
     )
       return
 
-    // Accept opposing intent before waiting: rendered state alone cannot
-    // establish ownership while an older request is still waiting for refs.
+    // Record the new intent before waiting: an older request may still be
+    // waiting for refs.
     const generation = ++intent.generation
     intent.visible = visible
     const owns = () =>
@@ -359,7 +359,7 @@ export class AnimationControllerImpl implements AnimationController {
       return
     }
 
-    // Revoking a show that never started needs no hide animation.
+    // Cancelling a show that never started needs no hide animation.
     if (this[stateKey] === finalState && !predecessor) return
     await this.waitForRefs()
     if (!owns()) return
@@ -394,8 +394,8 @@ export class AnimationControllerImpl implements AnimationController {
       await animation.finished
       if (ownsAnimation()) this[stateKey] = finalState
     } catch {
-      // Cancellation is expected. Only a current failure releases its intent;
-      // an older AbortError must leave replacement state and handle untouched.
+      // Cancellation is expected. Only the current request clears its intent;
+      // an older AbortError leaves the newer state alone.
       if (ownsAnimation()) intent.visible = undefined
     } finally {
       if (ownsAnimation()) this[animationKey] = null

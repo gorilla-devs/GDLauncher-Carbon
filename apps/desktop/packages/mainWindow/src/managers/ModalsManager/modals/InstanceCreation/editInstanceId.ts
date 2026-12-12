@@ -2,7 +2,7 @@ export function hasEditContext(data: { id?: unknown } | undefined): boolean {
   return data?.id !== undefined && data.id !== null
 }
 
-/** Match the complete supported numeric/string instance ID, never a prefix. */
+/** Accepts only a whole numeric id (number or string), never a prefix. */
 export function editInstanceId(
   data: { id?: unknown } | undefined
 ): number | undefined {

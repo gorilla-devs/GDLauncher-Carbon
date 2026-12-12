@@ -398,9 +398,8 @@ async fn install_forge(
 
     info!("Forge server installed successfully");
 
-    // Forge ships a self-contained launcher jar (the "shim" on modern versions,
-    // the universal jar on pre-1.17) that knows how to bootstrap itself. Prefer
-    // it when present — it needs no argument-file handling at all.
+    // Forge ships a self-contained launcher jar (the shim on modern versions,
+    // the universal jar before 1.17). Prefer it: it needs no argument file.
     if let Some(jar) = find_forge_launcher_jar(&data_path).await {
         info!("Using Forge launcher jar {}", jar);
         return Ok(LaunchConfig {
@@ -491,9 +490,8 @@ async fn install_neoforge(
         return Ok(LaunchConfig::from_args_file(args_file));
     }
 
-    // Falling back to a vanilla config here would silently boot the server
-    // without NeoForge, which clients then fail to join with a confusing
-    // "server is not running NeoForge" error. Fail the install instead.
+    // A vanilla fallback would boot the server without NeoForge, which clients
+    // then fail to join, so fail the install instead.
     bail!(
         "NeoForge {} installer completed but produced no {} — cannot determine how to launch the server",
         neoforge_version,
@@ -608,9 +606,8 @@ async fn run_installer_with_progress(
     Ok(())
 }
 
-/// Find Forge's self-contained launcher jar at the data root — the "shim" jar on
-/// modern versions, the universal jar on pre-1.17. Excludes the installer jar,
-/// which is a different thing that must be *run*, not launched.
+/// Find Forge's self-contained launcher jar at the data root (the shim on
+/// modern versions, the universal jar before 1.17), never the installer jar.
 async fn find_forge_launcher_jar(data_path: &Path) -> Option<String> {
     let mut entries = tokio::fs::read_dir(data_path).await.ok()?;
     while let Ok(Some(entry)) = entries.next_entry().await {
@@ -622,13 +619,9 @@ async fn find_forge_launcher_jar(data_path: &Path) -> Option<String> {
     None
 }
 
-/// Build a launch config for a modloader that a server pack already ships
-/// pre-installed, letting us skip downloading and running the installer
-/// entirely. Returns `None` when the loader still has to be installed.
-///
-/// CurseForge server packs are usually distributed with the loader already
-/// unpacked (that is what makes them "server packs" rather than client
-/// modpacks), so this is the common path for modpack-created servers.
+/// Build a launch config for a loader the server pack already ships installed,
+/// skipping the installer. Returns `None` when the loader still has to be
+/// installed. Most CurseForge server packs come this way.
 pub async fn existing_install_launch_config(
     server_path: &ServerPath,
     modloader_type: &str,
@@ -679,9 +672,8 @@ pub async fn existing_install_launch_config(
     }
 }
 
-/// Name of the Forge/NeoForge argument file for the current platform. Shared
-/// with `modpack`'s pack-detection scan so it requires the same evidence
-/// (the argfile actually present) that the launch-time lookup does.
+/// Name of the Forge/NeoForge argument file for this platform. The pack scan in
+/// `modpack` uses it too, so both look for the same file.
 pub(crate) fn platform_args_file_name() -> &'static str {
     if cfg!(windows) {
         "win_args.txt"
@@ -690,14 +682,11 @@ pub(crate) fn platform_args_file_name() -> &'static str {
     }
 }
 
-/// Locate a Forge/NeoForge argument file, returning its path relative to the
-/// server data dir with forward slashes — portable across platforms and safe to
-/// hand to the JVM as `@<path>`.
+/// Locate a Forge/NeoForge argument file, as a forward-slash path relative to
+/// the data dir that can be passed to the JVM as `@<path>`.
 ///
-/// Modern installers (Forge 1.17+, every NeoForge) write this file under
-/// `libraries/<vendor_path>/<loader_version>/`, not at the data root. Callers
-/// pass `preferred_version` when the loader version is known so a data dir
-/// holding more than one installed version resolves unambiguously.
+/// Forge 1.17+ and NeoForge write it under `libraries/<vendor_path>/<version>/`.
+/// `preferred_version` picks one when several versions are installed.
 async fn find_loader_args_file(
     data_path: &Path,
     vendor_path: &str,
@@ -746,9 +735,8 @@ async fn find_loader_args_file(
 #[cfg(test)]
 mod tests {
     /// Quilt's installer given a folder whose path holds a space prints its
-    /// usage, exits with success and installs nothing: no Quilt server could
-    /// be made on a Mac ("Application Support"), or on Windows under a user
-    /// name with a space. It runs in the server's folder, so it is given that.
+    /// usage, exits with success and installs nothing (macOS "Application
+    /// Support", Windows user names with a space), so it gets `.` instead.
     #[test]
     fn the_quilt_installer_is_given_its_own_folder_by_no_path() {
         assert_eq!(
@@ -782,9 +770,8 @@ mod tests {
     }
     use super::*;
 
-    /// Build the directory layout that `neoforge-<ver>-installer.jar
-    /// --installServer` actually produces: the argument files live under
-    /// `libraries/net/neoforged/neoforge/<ver>/`, never at the data root.
+    /// The layout `neoforge-<ver>-installer.jar --installServer` produces: the
+    /// argument files are under `libraries/net/neoforged/neoforge/<ver>/`.
     fn write_neoforge_install(data_path: &Path, version: &str) {
         let loader_dir = data_path
             .join("libraries/net/neoforged/neoforge")
@@ -796,8 +783,6 @@ mod tests {
 
     #[tokio::test]
     async fn finds_neoforge_args_file_under_libraries() {
-        // Regression: this lookup used to check only the data root, so it never
-        // matched and the server silently fell back to a vanilla launch config.
         let dir = tempfile::tempdir().unwrap();
         write_neoforge_install(dir.path(), "21.1.77");
 
@@ -848,8 +833,7 @@ mod tests {
                 .as_str()
             )
         );
-        // Nothing else should be set — the argument file supplies main class,
-        // module path and game args on its own.
+        // The argument file supplies main class, module path and game args.
         assert_eq!(config.jar_path, None);
         assert_eq!(config.main_class, None);
     }

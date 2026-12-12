@@ -1,11 +1,9 @@
 import { JSX, createSignal } from "solid-js"
 
-/** The world map fills the tab: the instance page folds its header away, as
- *  for the Logs tab's full screen. */
+/** The map fills the tab and the instance header folds away, like the Logs full screen. */
 export const [isMapFilled, setMapFilled] = createSignal(false)
 
-// The list and the pane scroll on their own, so the tab takes the height
-// left under the instance header, as the Logs tab does.
+// The list and pane scroll themselves, so the tab takes the remaining height.
 const WorldsRouteWrapper = (props: { children?: JSX.Element }) => {
   return (
     <div

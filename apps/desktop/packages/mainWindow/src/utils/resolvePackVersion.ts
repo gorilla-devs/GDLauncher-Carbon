@@ -1,7 +1,8 @@
 import type { FEUnifiedSearchResult } from "@gd/core_module/bindings"
 import { TranslatedError } from "./translatedError"
 
-/** Project.versions/mainFileId has no current-version ordering contract. */
+/** The pack version to install: the one picked, else CurseForge's main file or
+ *  the first version Modrinth lists. */
 export async function resolvePackVersion(
   addon: FEUnifiedSearchResult,
   explicit: string | number | undefined,

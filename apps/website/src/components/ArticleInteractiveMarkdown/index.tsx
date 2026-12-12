@@ -35,8 +35,8 @@ const ArticleInteractiveMarkdown = () => {
     retireArticle = cleanup;
     onCleanup(cleanup);
 
-    // Retire only nodes and handlers this mount owns. Authored TOC entries
-    // and heading markup survive both repeated mounts and Solid disposal.
+    // Remove only the nodes and handlers this mount added. Authored TOC
+    // entries and heading markup survive repeated mounts and Solid disposal.
     const ownNode = (node: Element) => cleanups.push(() => node.remove());
     const rememberHandlers = (heading: HTMLHeadingElement) => {
       const previous = {

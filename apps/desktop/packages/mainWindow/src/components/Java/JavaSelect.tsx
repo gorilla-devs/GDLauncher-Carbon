@@ -12,19 +12,18 @@ import { sourceLine } from "@/pages/Settings/java/javaOverviewView"
 import { labelHints, middleTruncate } from "@/utils/java/javaText"
 import { useFormatSize } from "@/utils/java/useFormatSize"
 
-// What a 20rem list fits in text-xs after the source, so the path is never
-// cut twice.
+// Fits a 20rem list in text-xs after the source, so the path is cut only once.
 const PATH_MAX = 32
 
-/** Picks one of the listed Javas. The value reads "Java 17 · Azul Zulu
- *  17.0.18"; each option adds where the Java comes from, as Settings › Java
- *  lists it. Javas that don't start or are about to be removed can't be
- *  picked. */
+/**
+ * The value reads "Java 17 · Azul Zulu 17.0.18"; options add their source as
+ * Settings › Java does. Javas that do not start or are being removed are disabled.
+ */
 const JavaSelect = (props: {
   javas: FEJavaEntry[]
   value: string | null
   onChange: (javaId: string) => void
-  /** Names what the Java is for, as the select has no visible label. */
+  /** Accessible name, as the select has no visible label. */
   label?: string
   disabled?: boolean
   class?: string
@@ -35,7 +34,7 @@ const JavaSelect = (props: {
     props.javas.find((e) => e.id === id)
   const hints = createMemo(() => labelHints(props.javas))
 
-  /** "Java 17 · Azul Zulu 17.0.18", and what tells it from a twin. */
+  /** "Java 17 · Azul Zulu 17.0.18", plus what tells it apart from a twin. */
   const Name = (nameProps: { java: FEJavaEntry }) => (
     <span class="flex min-w-0 items-baseline gap-2">
       <span class="text-lightSlate-50 min-w-0 truncate">
@@ -53,8 +52,7 @@ const JavaSelect = (props: {
     </span>
   )
 
-  /** Where the Java comes from: "Installed by GDLauncher · 48 MB", or its
-   *  source and path. */
+  /** "Installed by GDLauncher · 48 MB", or the source and path. */
   const Source = (sourceProps: { java: FEJavaEntry }) => {
     const line = () => sourceLine(sourceProps.java, t, size)
     return (

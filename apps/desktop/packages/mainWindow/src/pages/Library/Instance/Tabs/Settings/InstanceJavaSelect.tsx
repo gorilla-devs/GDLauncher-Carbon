@@ -53,13 +53,14 @@ import {
 
 interface Props {
   details: InstanceDetails
-  /** Stores the instance's Java override; `null` is Automatic. */
+  /** `null` is Automatic. */
   setOverride: (javaOverride: FEJavaOverride | null) => void
 }
 
-/** Reads and writes an instance through the plain client, not this page's
- *  queries: after an install the user may be on another page, or none. The
- *  core then refreshes the instance's details wherever they're shown. */
+/**
+ * Uses the plain client, not this page's queries: after an install the user
+ * may be on another page. The core refreshes the details wherever shown.
+ */
 const instanceJavaClient: InstanceJavaClient = {
   details: (instanceId) =>
     rspc.useContext().client.query(["instance.getInstanceDetails", instanceId]),
@@ -72,16 +73,16 @@ const instanceJavaClient: InstanceJavaClient = {
       ])
 }
 
-/** A line of muted text next to an option's name. */
 const Muted = (props: { children: JSX.Element }) => (
   <span class="text-lightSlate-700 min-w-0 truncate text-xs">
     {props.children}
   </span>
 )
 
-/** The Java an instance runs on, in one dropdown: Automatic, a Java, a
- *  profile, or a file. A Java that doesn't suit the instance's Minecraft
- *  version gets a yellow icon whose popover offers a Java that does. */
+/**
+ * Automatic, a Java, a profile or a file. A Java that does not suit the
+ * Minecraft version gets a yellow icon whose popover offers one that does.
+ */
 const InstanceJavaSelect = (props: Props) => {
   const [t, { getI18next }] = useTransContext()
   const modalsContext = useModal()
@@ -89,8 +90,8 @@ const InstanceJavaSelect = (props: Props) => {
   const [adding, setAdding] = createSignal(false)
   const [mismatchOpen, setMismatchOpen] = createSignal(false)
   const [listOpen, setListOpen] = createSignal(false)
-  // After "Download Java N" or "Choose a file" the list hands focus back to
-  // the trigger while a dialog is up, so its tooltip waits for a blur.
+  // After an action the list returns focus to the trigger while a dialog is
+  // open, so its tooltip waits for a blur.
   const [afterAction, setAfterAction] = createSignal(false)
 
   const overview = createJavaOverviewQuery()
@@ -103,7 +104,7 @@ const InstanceJavaSelect = (props: Props) => {
   const mcVersion = () => props.details.version ?? ""
   const need = createMemo(() => javaNeed(props.details))
   const resolved = () => props.details.resolvedJava
-  // What Automatic downloads at launch, while no Java that fits is there.
+  // What Automatic downloads at launch while no fitting Java is installed.
   const download = () => {
     const major = props.details.downloadMajor
     return major === null ? null : { major, below: props.details.downloadBelow }
@@ -136,8 +137,7 @@ const InstanceJavaSelect = (props: Props) => {
       : javaNeedText(mcVersion(), n.major, n.below, t, n.floor)
   }
 
-  /** What Automatic gives the instance, whatever it's set to: "Java 21 ·
-   *  Azul Zulu 21.0.13.1", or that it downloads at launch. */
+  /** "Java 21 · Azul Zulu 21.0.13.1", or that Automatic downloads at launch. */
   const automaticDetail = () => {
     const java = props.details.automaticJava
     if (typeof java?.major !== "number") return undefined
@@ -154,7 +154,7 @@ const InstanceJavaSelect = (props: Props) => {
 
   const javaName = (e: FEJavaEntry) => `${e.vendorName} ${e.version}`.trim()
 
-  /** Where a Java comes from, when it isn't GDLauncher's own. */
+  /** Undefined for GDLauncher's own Javas. */
   const source = (e: FEJavaEntry) => {
     if (e.id === "") return undefined
     switch (e.source) {
@@ -167,8 +167,6 @@ const InstanceJavaSelect = (props: Props) => {
     }
   }
 
-  /** The trigger: its name, muted detail, tooltip lines and path, and
-   *  whether its Java doesn't start. */
   const shown = createMemo(
     (): {
       name: string
@@ -190,7 +188,7 @@ const InstanceJavaSelect = (props: Props) => {
           }
         }
         case "java": {
-          // A path no list has hasn't been checked, so it isn't known broken.
+          // An unlisted path has not been checked, so it is not known broken.
           const broken = option.entry.id !== "" && !option.entry.isValid
           return {
             name: javaName(option.entry),
@@ -229,7 +227,6 @@ const InstanceJavaSelect = (props: Props) => {
     }
   )
 
-  /** The trigger's name, then its muted detail at the end. */
   const TriggerContent = () => (
     <>
       <span class="flex min-w-0 items-center gap-1.5">
@@ -270,18 +267,17 @@ const InstanceJavaSelect = (props: Props) => {
     if (isAction(option)) {
       setAfterAction(true)
       if (option.kind === "download") {
-        // This instance, whatever page the user is on once it's installed.
+        // This instance, whatever page the user is on once it is installed.
         const instanceId = props.details.id
         modalsContext?.openModal(
           { name: "addManagedJava" },
           {
             major: option.major,
-            // Forge 1.16.5: the newest build it can run on comes first.
+            // Forge 1.16.5: the newest build it can run comes first.
             below: option.below,
             minecraftVersion: mcVersion(),
-            // Automatic picks the new build up. An instance set to a Java
-            // that doesn't fit goes back to Automatic to use it; one set to
-            // a Java that fits keeps it.
+            // An instance on a Java that does not fit moves to Automatic to
+            // pick up the new build; one that fits keeps its Java.
             onInstalled: () =>
               automaticIfStillMismatched(instanceId, instanceJavaClient)
           }
@@ -297,8 +293,7 @@ const InstanceJavaSelect = (props: Props) => {
   const fixMismatch = rspc.createMutation(() => ({
     mutationKey: ["instance.fixJavaMismatch"]
   }))
-  // The Java the fix moves the instance to: Automatic's when that fits,
-  // otherwise one that does, as the dialog before a launch would.
+  // Automatic's Java when it fits, otherwise one that does.
   const fixMajor = () =>
     props.details.javaMismatchFixMajor ??
     props.details.automaticJava?.major ??
@@ -308,7 +303,7 @@ const InstanceJavaSelect = (props: Props) => {
     if (fixMismatch.isPending) return
     const close = () => {
       setMismatchOpen(false)
-      // The icon goes away with the mismatch, so focus moves to the select.
+      // The icon goes away with the mismatch, so focus the select.
       requestAnimationFrame(() => trigger?.focus())
     }
     if (props.details.javaMismatchFixMajor === null) {
@@ -332,7 +327,7 @@ const InstanceJavaSelect = (props: Props) => {
         )
       case "java": {
         const e = option.entry
-        // A Java that doesn't fit is dimmed, and its description says why.
+        // Misfits are dimmed and the description says why.
         return (
           <span class="flex min-w-0 items-center gap-2">
             <span class="shrink-0">{optionLabel(option, need(), t)}</span>
@@ -376,19 +371,17 @@ const InstanceJavaSelect = (props: Props) => {
     }
   }
 
-  /** A profile's Java, from the list, when it starts: one that doesn't
-   *  leaves the profile on Automatic. */
+  /** The profile's Java if it starts; otherwise the profile runs on Automatic. */
   const profileJava = (name: string) => {
     const javaId = profiles.data?.find((p) => p.name === name)?.javaId
     return entries().find((e) => e.id === javaId && e.isValid)
   }
 
-  /** Whether an option is dimmed: a Java or profile that doesn't fit. */
   const dimmed = (option: JavaOption) =>
     (option.kind === "java" && !option.fits) ||
     (option.kind === "profile" && option.fits === false)
 
-  /** An option's accessible extra, for what its icons say. */
+  /** Accessible text for what an option's icons say. */
   const optionDescription = (option: JavaOption) => {
     if (option.kind === "profile") {
       const java = option.fits === false ? profileJava(option.name) : undefined
@@ -416,8 +409,7 @@ const InstanceJavaSelect = (props: Props) => {
           onOpenChange={setMismatchOpen}
           placement="bottom-end"
         >
-          {/* The popover says the same, and a tooltip left open under the
-              pointer would take the Esc meant for the popover. */}
+          {/* A tooltip left open under the pointer would take the popover's Esc. */}
           <Tooltip open={mismatchOpen() ? false : undefined}>
             <PopoverTrigger
               as={TooltipTrigger}
@@ -435,7 +427,7 @@ const InstanceJavaSelect = (props: Props) => {
               name: props.details.name
             })}
             class="w-80"
-            // One sentence and one button: Esc or a click outside closes it.
+            // Esc or a click outside closes it.
             hideCloseButton
           >
             <div class="flex flex-col gap-3">
@@ -458,7 +450,6 @@ const InstanceJavaSelect = (props: Props) => {
         value={current()}
         options={sections()}
         optionValue={optionKey}
-        // Typeahead matches what each option shows.
         optionTextValue={(option) => optionLabel(option, need(), t)}
         optionDisabled={(option) =>
           option.kind === "java" &&
@@ -472,11 +463,11 @@ const InstanceJavaSelect = (props: Props) => {
         }
         onChange={choose}
         onOpenChange={setListOpen}
-        // A path or profile the list doesn't have still shows.
+        // Shows a path or profile the list does not have.
         placeholder={<TriggerContent />}
         placement="bottom-end"
         sameWidth={false}
-        // A long list stays in the window and scrolls, Automatic included.
+        // Long lists scroll within the window.
         fitViewport
         itemComponent={(itemProps) => {
           const option = itemProps.item.rawValue
@@ -494,7 +485,7 @@ const InstanceJavaSelect = (props: Props) => {
           <Show
             when={sectionProps.section.rawValue.header}
             fallback={
-              // A rule above "Choose a file", as it's not a Java.
+              // A rule above "Choose a file", which is not a Java.
               <Show
                 when={sectionProps.section.rawValue.options[0]?.kind === "file"}
               >
@@ -510,7 +501,7 @@ const InstanceJavaSelect = (props: Props) => {
           </Show>
         )}
       >
-        {/* Not over the open list, nor over the dialog an action opened. */}
+        {/* Hidden over the open list and over a dialog an action opened. */}
         <Tooltip
           placement="top-end"
           open={listOpen() || afterAction() ? false : undefined}
@@ -535,8 +526,7 @@ const InstanceJavaSelect = (props: Props) => {
             </Show>
           </TooltipContent>
         </Tooltip>
-        {/* As tall as the window lets it be, less its border, then it
-            scrolls. */}
+        {/* As tall as the window allows, less the border, then scrolls. */}
         <SelectContent class="min-w-80 max-w-[28rem] [&>div]:max-h-[calc(var(--kb-popper-content-available-height)-2px)]" />
       </Select>
     </div>

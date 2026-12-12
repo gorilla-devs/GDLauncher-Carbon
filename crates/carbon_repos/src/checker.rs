@@ -1,53 +1,30 @@
-//! Test-time query checker ("SQLx at test time", fixture-free).
+//! Test-time query checker: verifies every registered `QueryCheck` against a
+//! migrated schema through SQLite's own statement metadata:
 //!
-//! Verifies every registered `QueryCheck` against a real migrated schema. The
-//! verdicts are driven off SQLite's own statement metadata — an authorizer, the
-//! `column_metadata` APIs, parameter enumeration, and `EXPLAIN QUERY PLAN` — so
-//! each check reflects what SQLite actually compiles rather than what the SQL
-//! string happens to spell:
-//!
-//! - [`check_module`]: the SQL prepares (unknown tables/columns/syntax fail),
-//!   declared param names are exactly the statement's bound params (no extras,
-//!   none missing), no query uses a positional `?`, and every expected column
-//!   appears in the result set.
-//! - [`check_manifests`]: an authorizer records the write actions each statement
-//!   performs; a write to a freshness table must set that table's freshness
-//!   column.
-//! - [`check_nullability`]: each result column's origin is resolved via
-//!   `column_metadata`; a column whose source is nullable must be `Option`, and
-//!   an expression column with no resolvable origin must be `Option` or carry an
-//!   explicit `#[nullable(...)]` override. It also catches the one case where a
-//!   `NOT NULL`-by-schema column must still be `Option`: sourced from a table
-//!   this query joins via an *unambiguous* `LEFT [OUTER] JOIN` (see
-//!   [`unambiguous_left_join_tables`] for exactly what that covers and does
-//!   not — a deliberately conservative, self-join-safe subset of general
-//!   outer-join nullability, not a full join-position analysis).
-//! - [`check_query_plans`]: `EXPLAIN QUERY PLAN` must not full-scan a guarded
-//!   hot cache table unless the query is explicitly allowlisted.
-//! - [`check_insert_datetime_columns`]: every registered `INSERT`'s explicit
-//!   column list (parsed from the SQL text, not SQLite metadata) must name
-//!   every `DATETIME`-typed column of its target table, so none can fall back
-//!   to a DDL default silently.
-//!
-//! Exported so later plans/tasks can call these directly instead of redefining
-//! them per test file.
+//! - [`check_module`]: the SQL prepares, declared param names equal the bound
+//!   params, no positional `?`, and every expected column is in the result.
+//! - [`check_manifests`]: a write to a freshness table sets its freshness column.
+//! - [`check_nullability`]: a column with a nullable source, an expression
+//!   source, or a source on the optional side of a `LEFT JOIN` must be `Option`
+//!   or carry `#[nullable(...)]`.
+//! - [`check_query_plans`]: no full scan of a guarded cache table unless the
+//!   query is allowlisted.
+//! - [`check_insert_datetime_columns`]: every `INSERT` lists all `DATETIME`
+//!   columns of its table, so none falls back to a DDL default.
 
 use crate::registry::{QueryCheck, QueryClass};
 use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::sync::{Arc, Mutex};
 
-/// Checks the structural properties of every `QueryCheck` in `queries` against
-/// `conn`'s schema, returning one human-readable violation string per problem
-/// found. An empty result means every query passed.
+/// Checks the structural properties of every query in `queries` against
+/// `conn`'s schema. Returns one message per problem; empty means all passed.
 pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
-        // 0. leading whitespace must be ASCII: `is_write_sql` (which drives
-        // pool routing) skips only ASCII whitespace as a const fn, falling
-        // back conservatively to Write on anything else. Registered SQL with
-        // leading Unicode whitespace would classify Write regardless of verb;
-        // this rule makes that state unrepresentable instead of merely rare.
+        // Leading whitespace must be ASCII: `is_write_sql`, which picks the
+        // pool, skips only ASCII whitespace and treats anything else as a
+        // write.
         // CENSUS-RULE: checker.sql-ascii-leading
         let ascii_trimmed = q.sql.trim_start_matches([' ', '\t', '\n', '\r']);
         if ascii_trimmed.len() != q.sql.trim_start().len() {
@@ -56,7 +33,7 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
                 q.name
             ));
         }
-        // 1. prepare: syntax, tables, columns, params must exist
+        // Syntax, tables, columns and params must exist.
         // CENSUS-RULE: checker.prepare
         let st = match conn.prepare(q.sql) {
             Ok(st) => st,
@@ -65,9 +42,7 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
                 continue;
             }
         };
-        // 2. param-name enumeration: the declared param set must equal the set
-        // of named parameters SQLite actually bound (exact equality — an extra
-        // declared name or an undeclared SQL param are both violations).
+        // The declared params must equal the named params SQLite binds.
         let count = st.parameter_count();
         let mut actual: Vec<&str> = Vec::new();
         for i in 1..=count {
@@ -90,17 +65,14 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
                 ));
             }
         }
-        // 3. every param must be named (no bare '?'), scanning only outside
-        // string literals so a literal '?' in a text value is not mistaken for a
-        // positional placeholder. The generated wrappers bind a name/value slice,
-        // which routes to rusqlite's named binding and never fills a positional
-        // slot — an unbound placeholder then reads as NULL rather than failing —
-        // so this holds however many named params the query also declares.
+        // Every param must be named. String literals are skipped so a `?` in
+        // text is not a placeholder. The generated wrappers bind by name, so a
+        // positional slot would stay unbound and read as NULL.
         // CENSUS-RULE: checker.positional-param
         if sql_has_positional_param(q.sql) {
             violations.push(format!("{}: query uses positional '?'", q.name));
         }
-        // 4. result shape vs COLUMNS metadata
+        // Result shape against COLUMNS metadata.
         if let Some(cols) = q.columns {
             let actual_cols: Vec<String> =
                 st.column_names().iter().map(|s| s.to_string()).collect();
@@ -113,13 +85,9 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
                     ));
                 }
             }
-            // 5. duplicate result-column names (case-insensitive, matching
-            // rusqlite's own case-insensitive by-name column resolution): the
-            // generated `FromRow::from_row` reads every field by name, and
-            // that lookup resolves to the first matching column index — an
-            // unaliased join exposing two same-named columns (e.g. both sides
-            // having an `id`) silently binds the left one, with the right one
-            // never reachable by name despite appearing in the result set.
+            // Duplicate result-column names, compared case-insensitively like
+            // rusqlite: `FromRow` reads by name and gets the first match, so the
+            // second column of an unaliased join (`id` on both sides) is unreachable.
             let mut seen: Vec<String> = Vec::new();
             for name in &actual_cols {
                 let lower = name.to_ascii_lowercase();
@@ -140,19 +108,10 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
     violations
 }
 
-/// Strips SQL `-- ...` line comments and `/* ... */` block comments from
-/// `sql`, replacing each with a single space (never nothing — `foo--bar`
-/// stripped to `foobar` would wrongly merge two tokens into one) so callers
-/// that tokenize or scan the result never mistake commented-out SQL for live
-/// SQL. Quote-aware: a `--` or `/*` inside a `'...'` string literal or a
-/// `"..."` / `` `...` `` / `[...]` quoted identifier is left untouched — a
-/// literal like `'a--b'` survives intact — matching the same span rules
-/// [`sql_tokens`] itself understands (`''` doubles an embedded quote inside a
-/// `'...'` string; the other quote kinds have no doubling here, same as
-/// `sql_tokens`'s own reader). Used by both [`sql_tokens`] and
-/// [`sql_has_positional_param`] so a comment can neither feed a phantom
-/// LEFT JOIN/table reference into the former nor trip a false positional-`?`
-/// hit in the latter.
+/// Replaces SQL `--` and `/* */` comments in `sql` with a single space (so
+/// `foo--bar` does not merge into one token). Quote-aware with the same rules
+/// as [`sql_tokens`]: markers inside `'...'`, `"..."`, `` `...` `` or `[...]`
+/// are kept. Used by [`sql_tokens`] and [`sql_has_positional_param`].
 fn strip_sql_comments(sql: &str) -> String {
     let mut out = String::with_capacity(sql.len());
     let mut chars = sql.chars().peekable();
@@ -207,12 +166,8 @@ fn strip_sql_comments(sql: &str) -> String {
     out
 }
 
-/// True when `sql` contains a positional `?` placeholder outside any string
-/// literal, quoted identifier, or SQL comment. Comments are stripped first
-/// (see [`strip_sql_comments`]) so a literal `?` inside a `-- ...` or
-/// `/* ... */` comment never reads as a placeholder. A tiny state machine then
-/// skips `'...'` and `"..."` spans (SQLite doubles the quote to escape it) so
-/// a literal `?` inside a text value doesn't either.
+/// True when `sql` has a positional `?` outside string literals, quoted
+/// identifiers and comments.
 fn sql_has_positional_param(sql: &str) -> bool {
     #[derive(PartialEq)]
     enum State {
@@ -255,9 +210,9 @@ fn sql_has_positional_param(sql: &str) -> bool {
     false
 }
 
-/// Tables whose freshness column must be set explicitly on every write that can
-/// update an existing row. Missing one breaks cache-expiry reads silently (the
-/// two modpack `updatedAt` columns feed a 7-day freshness gate).
+/// Tables whose freshness column must be set on every write that can update an
+/// existing row; cache-expiry reads depend on it (the two modpack `updatedAt`
+/// columns feed a 7-day freshness check).
 pub const FRESHNESS: &[(&str, &str)] = &[
     ("VersionInfoCache", "lastUpdatedAt"),
     ("PartialVersionInfoCache", "lastUpdatedAt"),
@@ -285,15 +240,11 @@ struct WriteManifest {
 }
 
 impl WriteManifest {
-    /// True when the statement performs no write action at all (no insert,
-    /// update, or delete) — the manifest-lock rule's definition of "actually a
-    /// read".
+    /// True when the statement inserts, updates and deletes nothing.
     fn is_empty(&self) -> bool {
         self.updates.is_empty() && self.inserts.is_empty() && self.deletes.is_empty()
     }
 
-    /// Human-readable summary of every write action recorded, for violation
-    /// messages.
     fn describe(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         for table in &self.inserts {
@@ -309,9 +260,8 @@ impl WriteManifest {
     }
 }
 
-/// Runs the authorizer over `sql`'s preparation to capture its write manifest.
-/// Preparation errors are surfaced (they are separately reported by
-/// [`check_module`], so callers skip on error).
+/// Runs the authorizer over the preparation of `sql` to collect its writes.
+/// Preparation errors are returned; [`check_module`] reports them.
 fn build_manifest(conn: &Connection, sql: &str) -> rusqlite::Result<WriteManifest> {
     let collected = Arc::new(Mutex::new(WriteManifest::default()));
     let sink = collected.clone();
@@ -345,11 +295,9 @@ fn build_manifest(conn: &Connection, sql: &str) -> rusqlite::Result<WriteManifes
     Ok(manifest)
 }
 
-/// Manifest-based freshness lint: any statement that updates a freshness table
-/// (a plain `UPDATE` or the `DO UPDATE SET` branch of an upsert) must set that
-/// table's freshness column. Reads the write actions from the authorizer rather
-/// than the SQL text, so it can't be fooled by the column name merely appearing
-/// elsewhere in the statement.
+/// Any statement that updates a freshness table (plain `UPDATE` or an upsert's
+/// `DO UPDATE SET`) must set the table's freshness column. Reads the writes from
+/// the authorizer, not the SQL text.
 pub fn check_manifests(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
@@ -376,23 +324,11 @@ pub fn check_manifests(conn: &Connection, queries: &[QueryCheck]) -> Vec<String>
     violations
 }
 
-/// Manifest-locked classification rule: every `Read`-classified [`QueryCheck`]
-/// must have an empty authorizer write-set. `class` is derived at compile time
-/// from the SQL's leading verb (`SELECT`/`WITH` ⇒ `Read`), which the async
-/// wrapper trusts to route the query to the read-only pool connection — but a
-/// `WITH` CTE can wrap a data-modifying statement (`WITH x AS (DELETE FROM t
-/// RETURNING *) SELECT * FROM x`) whose leading verb lies about what the
-/// engine actually executes. This rule asks the authorizer instead of the SQL
-/// text: any insert/update/delete action on a `Read`-classified statement is a
-/// violation, because the wrapper would route it to the read-only pool where
-/// it either fails loudly (best case) or, if the pool is not truly read-only in
-/// some future configuration, silently corrupts data.
-///
-/// `Write`-classified queries are never checked here: a `Write` class routes to
-/// the writer connection regardless of whether the statement happens to write
-/// anything, so an empty write-set on a `Write`-classified query (a `Write`ish
-/// `SELECT`-adjacent statement misclassified conservatively) is legal — the
-/// conservative default can never be a violation of this rule.
+/// Every `Read`-class query must write nothing according to the authorizer.
+/// `class` comes from the leading verb and routes the query to the read-only
+/// pool, but a `WITH` can wrap a write (`WITH x AS (DELETE ... RETURNING *)
+/// SELECT ...`). `Write`-class queries go to the writer either way, so they are
+/// not checked.
 pub fn check_classification(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
@@ -415,24 +351,13 @@ pub fn check_classification(conn: &Connection, queries: &[QueryCheck]) -> Vec<St
     violations
 }
 
-/// Pool-routing rule: every registered query's [`QueryCheck::routes_write`]
-/// must agree with its [`QueryCheck::class`] (`routes_write == (class ==
-/// Write)`).
+/// Every query's [`QueryCheck::routes_write`] must equal `class == Write`.
 ///
-/// `class` is derived from the SQL's leading verb; `routes_write` is a
-/// *second*, independently hard-coded fact — which `queries!` arm actually
-/// fired, since only the `usize`/`execute` arm routes to the writer and every
-/// row-returning arm (`Option<Row>`, `Vec<Row>`, `i64`, bare `Row`) routes to
-/// the read-only pool regardless of what the SQL does. The two facts agree for
-/// every query in this codebase today, but nothing stopped a future write
-/// declared through a row-returning arm (`UPDATE … RETURNING id -> i64`) from
-/// silently keying its runtime pool off the return-type shape rather than the
-/// SQL verb: `check_classification` above only catches a *misclassified*
-/// `class` (a `WITH`-wrapped write that lies about its own leading verb) — it
-/// is structurally blind to a *correctly*-classified `Write` query that was
-/// declared via a read-routing arm anyway, because that arm's `class_of($sql)`
-/// call computes `Write` right alongside the very `routes_write: false` that
-/// disagrees with it. This rule is the one place both facts are compared.
+/// `routes_write` records which `queries!` arm was used: only the
+/// `usize`/`execute` arm goes to the writer, every row-returning arm goes to the
+/// read-only pool. A write declared through a row-returning arm
+/// (`UPDATE … RETURNING id -> i64`) has the right `class` but the wrong pool,
+/// which [`check_classification`] cannot see.
 pub fn check_pool_routing(queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
@@ -451,27 +376,10 @@ pub fn check_pool_routing(queries: &[QueryCheck]) -> Vec<String> {
     violations
 }
 
-/// Origin-based nullability lint. For every row-returning query, each expected
-/// column is matched to its result column and its origin resolved via
-/// `column_metadata`:
-///
-/// - a plain column whose source is nullable must be declared nullable
-///   (`Option`), otherwise a NULL read panics at runtime;
-/// - a column with no resolvable origin (a SQL expression / aggregate) must be
-///   declared nullable or carry an explicit `#[nullable(...)]` override, since
-///   its nullability can't be inferred;
-/// - a column sourced from a table this query joins via an unambiguous `LEFT
-///   [OUTER] JOIN` must also be declared nullable, even when that table's own
-///   schema marks the column `NOT NULL` — see [`unambiguous_left_join_tables`]
-///   for exactly what "unambiguous" means and what is deliberately left
-///   uncovered.
-///
-/// The source-NOT-NULL direction is intentionally not enforced *in general*: a
-/// LEFT JOIN can make a NOT-NULL source column NULL in the result, so
-/// declaring such a column `Option` is correct, not a violation. The
-/// unambiguous-LEFT-JOIN case above is the one exception where this rule does
-/// still enforce that direction, precisely because it can tell (from the SQL
-/// text) that the column's table sits on the optional side.
+/// Origin-based nullability lint, through `column_metadata`. A column must be
+/// `Option` when its source is nullable or on the optional side of an
+/// unambiguous `LEFT JOIN`; one with no origin must be `Option` or carry
+/// `#[nullable(...)]`.
 pub fn check_nullability(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
@@ -485,7 +393,7 @@ pub fn check_nullability(conn: &Connection, queries: &[QueryCheck]) -> Vec<Strin
         };
         let left_join_tables = unambiguous_left_join_tables(q.sql);
         for spec in cols {
-            // An explicit override takes the developer at their word.
+            // An explicit override is trusted.
             if spec.explicit_nullable {
                 continue;
             }
@@ -535,50 +443,12 @@ pub fn check_nullability(conn: &Connection, queries: &[QueryCheck]) -> Vec<Strin
     violations
 }
 
-/// The schema table names (upper-cased) this query joins via an *unambiguous*
-/// `LEFT [OUTER] JOIN`: introduced exactly once in the whole query, and that
-/// one introduction is a `LEFT`/`LEFT OUTER` join. Used by [`check_nullability`]
-/// to catch a `NOT NULL`-by-schema column widened to nullable purely by
-/// sitting on a LEFT JOIN's optional side — something `column_metadata` alone
-/// can never see, since SQLite reports a column's schema constraint, not its
-/// join position.
-///
-/// "Unambiguous" is deliberately conservative, trading recall for zero false
-/// positives:
-///
-/// - **Self-joins are skipped.** A table introduced more than once (`FROM Foo
-///   a LEFT JOIN Foo b ON …`) is dropped entirely: `column_metadata` reports
-///   the bare schema name ("Foo") with no way to tell which occurrence a given
-///   result column came from, so treating *any* occurrence as authoritative
-///   for *every* occurrence would flag the preserved side (`a`) as if it were
-///   the optional one (`b`).
-/// - **Only `LEFT`/`LEFT OUTER JOIN` is recognised.** A `RIGHT JOIN` (which
-///   widens the *preceding* tables instead) and a `FULL [OUTER] JOIN` (which
-///   widens both sides) are not detected — neither appears anywhere in this
-///   codebase's registered queries today, so the added complexity of tracking
-///   them is deferred rather than risking an incorrect implementation.
-/// - **No multi-hop propagation.** Only the table named directly after the
-///   `LEFT JOIN` keyword is considered widened. A further `INNER JOIN` chained
-///   onto that table's alias does not have its own widening modelled.
-/// - **Derived tables and CTEs resolve safely, not necessarily precisely.** A
-///   `LEFT JOIN (SELECT …) AS sub` has no bare identifier after `JOIN` (a `(`
-///   token instead), so it never matches a real schema table name — the
-///   heuristic silently does not apply rather than misfiring.
-/// - **Old-style comma joins count too.** `FROM a, b` introduces `b` exactly
-///   as an explicit `JOIN b` would; a comma seen while still inside a `FROM`
-///   clause's table list is treated as another occurrence, so a table also
-///   reached this way still correctly counts toward the ambiguity check
-///   below.
-///
-/// None of these gaps can produce a false positive; they can only make the
-/// rule miss a case, which is exactly the existing status quo this rule
-/// improves on rather than regresses.
+/// Upper-cased table names this query names only once, by a
+/// `LEFT [OUTER] JOIN`. Conservative: self-joins, `RIGHT`/`FULL` joins, joins
+/// chained onto the joined table and derived tables are not recognised.
 fn unambiguous_left_join_tables(sql: &str) -> std::collections::HashSet<String> {
-    // Keywords/punctuation that close a `FROM` clause's comma-separated table
-    // list once seen. `JOIN` itself is handled separately below (it starts its
-    // own explicit join rather than continuing a comma list); plain
-    // identifiers — bare table names, aliases, `AS` — never appear here, so
-    // they never terminate the list before its next comma.
+    // Words that end a `FROM` clause's comma-separated table list. `JOIN` is
+    // handled separately below.
     const FROM_LIST_TERMINATORS: &[&str] = &[
         "WHERE",
         "INNER",
@@ -629,9 +499,8 @@ fn unambiguous_left_join_tables(sql: &str) -> std::collections::HashSet<String> 
         if !is_from && !is_join && !is_from_list_comma {
             continue;
         }
-        // A bare identifier must follow; a `(` (derived table) or anything
-        // else never matches a real schema table name later, so recording it
-        // is harmless, but only an identifier can ever actually match.
+        // A `(` (derived table) or other non-identifier recorded here never
+        // matches a schema table name later, so it is harmless.
         let Some(name) = tokens.get(i + 1) else {
             continue;
         };
@@ -646,9 +515,8 @@ fn unambiguous_left_join_tables(sql: &str) -> std::collections::HashSet<String> 
         *occurrences.entry(key.clone()).or_insert(0) += 1;
 
         if is_join {
-            // Walk back over join-modifier keywords immediately preceding
-            // this `JOIN` to see whether `LEFT` (with an optional `OUTER`
-            // between it and `JOIN`) introduced it.
+            // Walk back over the join modifiers before this `JOIN` to see
+            // whether `LEFT` (optionally followed by `OUTER`) introduced it.
             let mut j = i;
             let mut is_left = false;
             while j > 0 {
@@ -692,10 +560,9 @@ pub const SCAN_GUARDED_TABLES: &[&str] = &[
 /// Registered queries whose full scan of a guarded table is intentional or
 /// unavoidable on the frozen schema. Each entry is a query `name`.
 pub const SCAN_ALLOWLIST: &[&str] = &[
-    // Whole-cache collection uses a fixed number of set-based scans. Reference
-    // metadataId indexes also bound SQLite's implicit FK checks for every
-    // deleted parent. The metadata_gc tests measure the complete transaction with
-    // both FK-off cleanup and FK-on growing live/orphan populations.
+    // Whole-cache collection uses a fixed number of set-based scans; the
+    // metadataId indexes bound SQLite's implicit FK checks. The metadata_gc
+    // tests time the whole transaction.
     "gc_local_images",
     "gc_cf_images",
     "gc_mr_images",
@@ -703,17 +570,15 @@ pub const SCAN_ALLOWLIST: &[&str] = &[
     "gc_cf_cache",
     "gc_mr_cache",
     "gc_orphan_metadata_rows",
-    // Content-hash dedup lookup on ModMetadata by `(sha512, murmur2)`, neither
-    // of which is indexed in the schema. The schema is frozen here, so an index
-    // would need a future migration.
+    // Dedup lookup on ModMetadata by `(sha512, murmur2)`; neither column is
+    // indexed, and adding an index needs a migration.
     "find_metadata_by_hashes",
 ];
 
-/// EXPLAIN QUERY PLAN lint: every registered query's plan is inspected and any
-/// full scan (`SCAN <table>` with no index/PK use) of a [`SCAN_GUARDED_TABLES`]
-/// table fails, unless the query is named in [`SCAN_ALLOWLIST`]. Parameters are
-/// bound to NULL — the plan's scan/search structure does not depend on their
-/// values.
+/// Fails any full scan (`SCAN <table>` without an index or primary key) of a
+/// [`SCAN_GUARDED_TABLES`] table in a query's plan, unless the query is in
+/// [`SCAN_ALLOWLIST`]. Parameters are bound to NULL; the plan's shape does not
+/// depend on them.
 pub fn check_query_plans(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
@@ -737,9 +602,8 @@ pub fn check_query_plans(conn: &Connection, queries: &[QueryCheck]) -> Vec<Strin
             Ok(d) => d,
             Err(_) => continue,
         };
-        // The plan names whatever the FROM/JOIN clause bound the table to, so
-        // each guarded table is matched against its own name plus any alias the
-        // query gives it.
+        // The plan uses whatever name the FROM/JOIN clause gave the table, so
+        // match its own name and any alias.
         let guarded_names: Vec<(&str, Vec<String>)> = SCAN_GUARDED_TABLES
             .iter()
             .map(|table| {
@@ -767,11 +631,8 @@ pub fn check_query_plans(conn: &Connection, queries: &[QueryCheck]) -> Vec<Strin
 }
 
 /// Splits `sql` into identifier and single-character punctuation tokens,
-/// unwrapping quoted identifiers and dropping string literals. Comments are
-/// stripped first (see [`strip_sql_comments`]), so `-- ...` / `/* ... */` text
-/// — including a commented-out `LEFT JOIN` or table reference — is never
-/// tokenized as live SQL. Enough structure to tell an alias from the keyword
-/// or punctuation that would otherwise follow a table name; not a SQL parser.
+/// unwrapping quoted identifiers and dropping string literals and comments.
+/// Enough to tell an alias from what else may follow a table name; not a parser.
 fn sql_tokens(sql: &str) -> Vec<String> {
     let mut out = Vec::new();
     let sql = strip_sql_comments(sql);
@@ -892,9 +753,8 @@ fn table_aliases(sql: &str, table: &str) -> Vec<String> {
     aliases
 }
 
-/// True when an EQP `detail` line describes a full table scan of `table` — a
-/// `SCAN <table>` with no `USING (COVERING) INDEX` / `USING INTEGER PRIMARY KEY`
-/// qualifier. `SEARCH ...` (indexed) and index scans are not full scans.
+/// True when an EQP `detail` line is a full scan of `table`: `SCAN <table>`
+/// without `USING (COVERING) INDEX` or `USING INTEGER PRIMARY KEY`.
 fn plan_full_scans_table(detail: &str, table: &str) -> bool {
     let rest = match detail.trim().strip_prefix("SCAN ") {
         Some(r) => r,
@@ -904,10 +764,8 @@ fn plan_full_scans_table(detail: &str, table: &str) -> bool {
     object == table && !rest.contains("USING")
 }
 
-/// Finds the first case-insensitive whole-word occurrence of `word` in `text`,
-/// returning its byte offset. "Whole word" means neither neighbor is an
-/// identifier character, so a keyword embedded in a longer identifier is never
-/// mistaken for the keyword itself.
+/// Byte offset of the first case-insensitive whole-word match of `word` in
+/// `text`, so a keyword inside a longer identifier does not count.
 fn find_word(text: &str, word: &str) -> Option<usize> {
     let upper = text.to_ascii_uppercase();
     let word_upper = word.to_ascii_uppercase();
@@ -969,11 +827,9 @@ fn strip_ident_quotes(s: &str) -> &str {
     s
 }
 
-/// Parses `INSERT [OR …] INTO <table> (<col1>, <col2>, …)`, returning the
-/// (unquoted) table name and column list. Returns `None` when the statement
-/// has no explicit column list (`INSERT INTO t VALUES …`) — the DDL defaults
-/// then apply silently, which [`check_insert_datetime_columns`] treats as an
-/// outright violation since it can't be verified safe without the list.
+/// Parses `INSERT [OR …] INTO <table> (<col1>, <col2>, …)` into the unquoted
+/// table name and column list. `None` without a column list
+/// (`INSERT INTO t VALUES …`), which [`check_insert_datetime_columns`] flags.
 fn parse_insert_target(sql: &str) -> Option<(String, Vec<String>)> {
     let into_at = find_word(sql, "INTO")?;
     let rest = sql[into_at + 4..].trim_start();
@@ -990,19 +846,10 @@ fn parse_insert_target(sql: &str) -> Option<(String, Vec<String>)> {
     Some((table, columns))
 }
 
-/// INSERT-datetime lint: every registered query whose SQL is an `INSERT` must
-/// list every `DATETIME`-typed column of its target table (per `PRAGMA
-/// table_info`) explicitly in its column list. Every migration DDL declares
-/// its `DATETIME` columns with `DEFAULT CURRENT_TIMESTAMP` (a TEXT string) or
-/// leaves them nullable with no default — either way, a bare `INSERT` that
-/// omits the column relies on the DDL rather than [`crate::dbtypes::DbDateTime`],
-/// so a column meant to hold epoch-millis silently gets a `CURRENT_TIMESTAMP`
-/// text value the moment a future migration adds a default to it. Listing the
-/// column explicitly (bound to `DbDateTime`, or a literal `NULL` when the value
-/// is not yet known) is required no matter what the current DDL default is,
-/// so the query stays correct even if the DDL default later changes.
-/// A column-list-less `INSERT INTO t VALUES …` is flagged outright: without a
-/// column list there is nothing to verify against.
+/// Every `INSERT` must name every `DATETIME` column of its table (per `PRAGMA
+/// table_info`) in its column list, bound to `DbDateTime` or a literal `NULL`.
+/// An omitted column would take the DDL default (`CURRENT_TIMESTAMP` text or
+/// NULL) instead of epoch millis. An `INSERT` with no column list is flagged.
 pub fn check_insert_datetime_columns(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
@@ -1052,12 +899,10 @@ pub fn check_insert_datetime_columns(conn: &Connection, queries: &[QueryCheck]) 
 }
 
 /// CENSUS-RULE: checker.handwritten-sql-registered — every hand-written SQL
-/// statement in a repos module must receive its SQL through an UPPER_SNAKE
-/// const that a `QueryCheck` in the same file also references (`sql: CONST`),
-/// so the checker provably validates the exact string the code executes.
-/// Inline string literals, `format!` expressions, and other non-const
-/// arguments are violations. Receivers `st`/`stmt` are prepared-statement
-/// method calls (their first argument is params, not SQL) and are skipped.
+/// statement in a repos module takes its SQL from an UPPER_SNAKE const that a
+/// `QueryCheck` in the same file also references (`sql: CONST`), so the checker
+/// validates the string that runs. Literals and `format!` are violations.
+/// Calls on `st`/`stmt` are prepared-statement methods and are skipped.
 pub fn check_handwritten_sql(files: &[(String, String)]) -> Vec<String> {
     let mut violations = Vec::new();
     for (name, src) in files {
@@ -1153,9 +998,7 @@ mod tests {
 
     #[test]
     fn strip_sql_comments_preserves_string_literals_containing_comment_markers() {
-        // A literal like 'a--b' or '/* not a comment */' must survive intact —
-        // the scan must not mistake a marker inside a string for a real
-        // comment start.
+        // A literal like 'a--b' or '/* not a comment */' is not a comment.
         let sql = "SELECT 'a--b', '/* not a comment */' FROM Foo";
         let stripped = strip_sql_comments(sql);
         assert!(
@@ -1184,9 +1027,7 @@ mod tests {
 
     #[test]
     fn unambiguous_left_join_tables_ignores_a_phantom_left_join_in_a_comment() {
-        // Before comment-stripping, this comment's "LEFT JOIN Bar" text alone
-        // tokenized as a real, unambiguous (occurring exactly once) LEFT JOIN
-        // of a table that never actually appears anywhere in the live SQL.
+        // The commented-out "LEFT JOIN Bar" must not count as a join.
         let sql = "-- old shape: LEFT JOIN Bar b ON b.foo_id = Foo.id\nSELECT Foo.id FROM Foo";
         let widened = unambiguous_left_join_tables(sql);
         assert!(
@@ -1197,9 +1038,8 @@ mod tests {
 
     #[test]
     fn unambiguous_left_join_tables_counts_comma_introduced_tables() {
-        // `Foo` is introduced twice: once by the old-style comma join in the
-        // FROM list, once by the explicit LEFT JOIN — genuinely ambiguous,
-        // like a self-join, and must be excluded from widening.
+        // `Foo` is introduced twice (comma join and LEFT JOIN), so it is
+        // ambiguous and not widened.
         let sql = "SELECT Foo.label FROM Bar, Foo LEFT JOIN Foo f2 ON f2.id = Foo.parent_id";
         let widened = unambiguous_left_join_tables(sql);
         assert!(

@@ -91,8 +91,8 @@ test("dry-run preserves byte-identical history and missing shards", t => {
   assert.deepEqual(publishShards(dir,[["curseforge","mods",[fresh]],["modrinth","mods",[fresh]]],{dryRun:true}),[])
   assert.equal(fs.readFileSync(file,"utf8"),bytes);assert.deepEqual(fs.readdirSync(dir),["curseforge-mods.json"])
 })
-// Execute the current CLI main body, changing only input directory and external
-// providers to inert handlers. Importing the guarded updater itself has no IO.
+// Runs the CLI's main body with only the input directory and the external
+// providers swapped for inert handlers. Importing the updater does no IO.
 function cli(dir,dryRun) {
   let source=fs.readFileSync(new URL("./update-addons.mjs",import.meta.url),"utf8")
   source=source.replace(/^import\s+[\s\S]*?from "[^"]+"\n/gm,"").replace(/^export /gm,"")

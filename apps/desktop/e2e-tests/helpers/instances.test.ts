@@ -6,9 +6,7 @@ import {
   type Loader
 } from "./instances.js"
 
-// A realistic-length list, shaped like a real Forge version dropdown for one
-// Minecraft release (a live DOM probe against 26.2 returned exactly this
-// many options).
+// The length of a real Forge version dropdown for one Minecraft release.
 const OPTIONS = [
   "26.2-65.0.9",
   "26.2-65.0.8",
@@ -30,10 +28,8 @@ describe("pickSeededOption", () => {
   })
 
   it("lets the seed actually drive the draw", () => {
-    // Asserting that two specific seeds differ would be a coin flip, not a
-    // test: any given pair can legitimately collide on a 10-element list.
-    // The real property is that the seed is consulted at all, so sample many
-    // seeds and require the draws to spread across the option list.
+    // Any two seeds may collide on a 10-element list, so sample many seeds
+    // and require the draws to spread across the list.
     const distinct = new Set(
       Array.from({ length: 30 }, (_, seed) => pickSeededOption(OPTIONS, seed))
     )
@@ -67,23 +63,9 @@ describe("loaderVersionIdFromTestId", () => {
   })
 
   it("recovers the id of whichever option Custom.tsx pre-selects (index 0), unaffected by its checkmark markup", () => {
-    // Regression guard: `SelectItem` (packages/ui/src/Select/index.tsx)
-    // renders a `<svg><title>Checked</title></svg>` ahead of the label for
-    // whichever option is currently selected, and `Custom.tsx` pre-selects
-    // the first loader-version option before the dropdown is ever opened.
-    // Recovering ids via `allTextContents()` returns that one option's "id"
-    // as `"Checked1.20.1-47.4.22"` — never equal to its own `data-testid`
-    // suffix, which would break both a
-    // seeded pick landing on index 0 (clicks a testid that doesn't exist)
-    // and an explicit `loaderVersion` equal to index 0's real id (fails the
-    // `offeredVersions.includes(...)` check with a false "not offered"
-    // error). Confirmed live against the packaged app: reading `textContent`
-    // captures the raw contamination as
-    // `offered=Checked1.20.1-47.4.22|1.20.1-47.4.21|...`.
-    // The `data-testid` attribute this function reads is never touched by
-    // that rendering — extracting from it directly (rather than from
-    // `textContent`) makes the checkmark irrelevant regardless of which
-    // index is selected.
+    // `SelectItem` renders `<svg><title>Checked</title></svg>` before the
+    // selected option's label, so `textContent` reads "Checked1.20.1-47.4.22".
+    // The ids come from `data-testid`, which the checkmark never touches.
     const preSelectedOptionTestId =
       "instance-creation-loader-version-option-1.20.1-47.4.22"
     const id = loaderVersionIdFromTestId(preSelectedOptionTestId)
@@ -106,13 +88,8 @@ describe("deriveLoaderVersionSeed", () => {
   })
 
   it("gives different (loader, version) pairs their own draw at one base seed", () => {
-    // Regression guard: before this existed, `pickSeededOption(offered,
-    // baseSeed)` always consumed `mulberry32(baseSeed)`'s very first float —
-    // every loader and every Minecraft version in a run landed on the same
-    // relative percentile of its own offered list. Not asserting two
-    // specific pairs differ (a coin flip on a 10-element list) but sampling
-    // many pairs at one fixed base seed and requiring the picks to spread,
-    // following the same style as `pickSeededOption`'s own spread test.
+    // Each pick must be drawn independently, not land on the same percentile
+    // of every list; sample many pairs at one base seed and require spread.
     const LOADERS: Loader[] = ["forge", "neoforge", "fabric", "quilt"]
     const VERSIONS = [
       "1.20.1",

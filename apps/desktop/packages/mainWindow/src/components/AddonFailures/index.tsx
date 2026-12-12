@@ -8,21 +8,18 @@ import { addonInstallFailure } from "@/components/ModDownloadButton/addonInstall
 import { acknowledgeCapturedFailure, retainedAddonFailures } from "./controller"
 import { serveAddonFailures, tellAddonFailure, wasTold } from "./notice"
 
-/** Kinds whose `mod_name` is the addon the player picked. A server install
- *  carries a fixed English label there instead. */
+/** Kinds whose `mod_name` is the addon picked; server installs put a fixed label there. */
 const NAMED_BY_ADDON = ["InstanceTaskInstallMod", "InstanceTaskStageDatapack"]
 
 /**
- * Tells every failed addon task that no page told, as a notice that stays
- * until the player closes it: the page that started it may be gone. Shows
- * nothing in the top bar.
+ * Shows a lasting notice for every failed addon task no page reported, since
+ * the page that started it may be gone.
  */
 export default function AddonFailures() {
   const ctx = rspc.useContext()
   const [t] = useTransContext()
-  // No polling: the core invalidates this list whenever a task starts,
-  // changes, fails or is dismissed, and the client re-reads it after a
-  // reconnect.
+  // No polling: the core invalidates this list on every task change, and the
+  // client re-reads it after a reconnect.
   const tasks = rspc.createQuery(() => ({
     queryKey: ["vtask.getTasks"]
   }))

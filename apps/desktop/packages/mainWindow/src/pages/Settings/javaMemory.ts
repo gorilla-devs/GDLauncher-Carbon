@@ -1,5 +1,5 @@
 /** The least the launcher-wide maximum memory can be, in MB: where its
- * slider starts. A lower value never started a game. */
+ * slider starts. A lower value does not start a game. */
 export const MIN_MEMORY_MB = 1024
 
 /**

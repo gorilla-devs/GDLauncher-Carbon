@@ -13,11 +13,8 @@ fn migrated_db() -> (tempfile::TempDir, Connection) {
     (dir, conn)
 }
 
-/// Every registered `QueryCheck` across every repo module. Every checker rule
-/// runs over this same aggregated set, so every repo is covered automatically.
-/// Delegates to `carbon_repos::repos::all_queries()` — the single shared
-/// source of truth also used by `src/bin/compat_probe.rs` — rather than
-/// hand-maintaining a second copy of the module list here (spec L9).
+/// Every registered `QueryCheck` across every repo module, from the same list
+/// `src/bin/compat_probe.rs` uses.
 fn all_registered_queries() -> Vec<QueryCheck> {
     carbon_repos::repos::all_queries()
 }
@@ -91,8 +88,8 @@ fn pool_routing_lint_passes_for_all_registered_queries() {
 }
 
 // ---------------------------------------------------------------------------
-// Planted-failure self-tests: every rule is fence-tested with a query that must
-// be flagged, so a broken checker can't silently pass everything.
+// Planted failures: each rule gets a query it must flag, so a broken checker
+// cannot pass everything.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -120,8 +117,7 @@ fn checker_catches_planted_structural_failures() {
             class: carbon_repos::registry::class_of("SELECT id FROM Java WHERE id = :id"),
             routes_write: false,
         },
-        // SQL param the registry does not declare (exact set equality flags a
-        // bound parameter with no matching declaration).
+        // SQL param the registry does not declare.
         QueryCheck {
             name: "undeclared_param",
             sql: "SELECT id FROM Java WHERE id = :id",
@@ -148,8 +144,7 @@ fn checker_catches_planted_structural_failures() {
 
 #[test]
 fn checker_does_not_flag_question_mark_in_string_literal() {
-    // A multi-param query with a literal '?' inside a string value must NOT be
-    // flagged for a positional placeholder: the scan skips string literals.
+    // A '?' inside a string literal is not a positional placeholder.
     let (_d, conn) = migrated_db();
     let ok = [QueryCheck {
         name: "literal_question_mark",
@@ -161,8 +156,7 @@ fn checker_does_not_flag_question_mark_in_string_literal() {
         ),
         routes_write: false,
     }];
-    // The '?'-in-literal rule must not fire; only the param-set mismatch for the
-    // deliberately-unused declared name should show up.
+    // Only the unused declared name may be flagged, not the '?'.
     let v = check_module(&conn, &ok);
     assert!(
         !v.iter().any(|m| m.contains("positional")),
@@ -172,8 +166,7 @@ fn checker_does_not_flag_question_mark_in_string_literal() {
 
 #[test]
 fn checker_does_not_flag_question_mark_in_a_line_comment() {
-    // A stale "-- why?" comment must not be read as a positional placeholder
-    // either — comments are stripped before the positional-'?' scan runs.
+    // Comments are stripped before the positional '?' scan.
     let (_d, conn) = migrated_db();
     let sql = "SELECT id FROM Java WHERE major = :major -- why?\n";
     let ok = [QueryCheck {
@@ -194,9 +187,8 @@ fn checker_does_not_flag_question_mark_in_a_line_comment() {
 #[test]
 fn checker_flags_a_positional_param_in_a_single_param_query() {
     // CENSUS-SELFTEST: checker.positional-param
-    // The generated wrappers bind by name only, so a positional placeholder is
-    // never bound and silently reads as NULL at runtime — independent of how
-    // many named params the query also declares.
+    // The generated wrappers bind by name only, so a positional placeholder
+    // is never bound and reads as NULL.
     let (_d, conn) = migrated_db();
     for (name, sql, params) in [
         (
@@ -250,8 +242,7 @@ fn checker_flags_real_positional_param_in_multiparam_query() {
 #[test]
 fn checker_flags_declared_column_missing_from_result_set() {
     // CENSUS-SELFTEST: checker.result-column-present
-    // A `columns` spec naming a column the query never selects must be flagged:
-    // the row decode would look up a name the result set does not carry.
+    // A `columns` entry the query never selects would fail the row decode.
     use carbon_repos::from_row::{ColumnSpec, TypeClass};
     const COLS: &[ColumnSpec] = &[ColumnSpec {
         name: "major",
@@ -279,10 +270,8 @@ fn checker_flags_declared_column_missing_from_result_set() {
 #[test]
 fn duplicate_result_column_rule_catches_an_unaliased_join_collision() {
     // CENSUS-SELFTEST: checker.duplicate-result-column
-    // An unaliased join exposing two same-named result columns (both sides
-    // happen to have an `id`) silently binds the left one under rusqlite's
-    // by-name row decoding — the right one is never reachable by name despite
-    // appearing in the result set.
+    // Two result columns named `id`: rusqlite's by-name decode always reads
+    // the left one, so the right one can never be read.
     use carbon_repos::from_row::{ColumnSpec, TypeClass};
     const COLS: &[ColumnSpec] = &[ColumnSpec {
         name: "id",
@@ -327,8 +316,7 @@ fn duplicate_result_column_rule_catches_an_unaliased_join_collision() {
         "distinctly-aliased columns must not be flagged as duplicates, got: {ok_violations:?}"
     );
 
-    // Case-insensitive: `Id` and `id` must also collide, matching rusqlite's
-    // own case-insensitive by-name column resolution.
+    // `Id` and `id` collide too: rusqlite resolves names case-insensitively.
     let case_sql = "SELECT Java.id AS Id, Instance.id AS id FROM Java, Instance";
     let case_variant = [QueryCheck {
         name: "case_insensitive_collision",
@@ -349,8 +337,7 @@ fn duplicate_result_column_rule_catches_an_unaliased_join_collision() {
 #[test]
 fn manifest_freshness_lint_catches_planted_failure() {
     // CENSUS-SELFTEST: checker.freshness
-    // An UPDATE on a freshness table that never sets lastUpdatedAt must be
-    // flagged by the authorizer-driven manifest lint.
+    // An UPDATE on a freshness table that never sets lastUpdatedAt.
     let (_d, conn) = migrated_db();
     let planted = [QueryCheck {
         name: "bad_freshness_update",
@@ -372,8 +359,8 @@ fn manifest_freshness_lint_catches_planted_failure() {
 
 #[test]
 fn manifest_freshness_lint_catches_upsert_missing_freshness() {
-    // The DO UPDATE SET branch of an upsert must also carry the freshness
-    // column — here it sets only `versionInfo`, so it must be flagged.
+    // The DO UPDATE SET branch of an upsert must set the freshness column
+    // too; this one sets only `versionInfo`.
     let (_d, conn) = migrated_db();
     let planted = [QueryCheck {
         name: "bad_freshness_upsert",
@@ -534,13 +521,9 @@ fn nullability_lint_does_not_flag_inner_joins_or_self_joins() {
         "an INNER JOIN must never be treated as widening"
     );
 
-    // A self-join is ambiguous — the same schema table is introduced twice
-    // (once on the preserved side, once on the optional side), and
-    // column_metadata reports only the bare schema name, with no way to tell
-    // which occurrence a given result column came from. Selecting the
-    // PRESERVED side's column proves the ambiguity guard actually suppresses
-    // the rule here: without it, this LEFT JOIN's mere presence would flag
-    // every column resolving to "OjTree", including this one, which is wrong.
+    // In a self-join `column_metadata` cannot tell which occurrence of the
+    // table a column came from, so the rule must stay quiet. This column comes
+    // from the preserved side and must not be flagged.
     let self_join_sql = "SELECT parent.label FROM OjTree AS parent \
                           LEFT JOIN OjTree AS child ON child.parent_id = parent.id";
     let self_join = [QueryCheck {
@@ -561,12 +544,8 @@ fn nullability_lint_does_not_flag_inner_joins_or_self_joins() {
 #[test]
 fn nullability_lint_treats_a_comma_and_left_joined_table_as_ambiguous() {
     // CENSUS-SELFTEST: checker.nullability-outer-join-widening
-    // `OjComma` is introduced twice: once by the old-style comma join in the
-    // FROM list, once by the LEFT JOIN — genuinely ambiguous the same way a
-    // self-join is, since `column_metadata` cannot tell which occurrence a
-    // result column resolves to. Only the LEFT JOIN's occurrence was ever
-    // counted before comma-introduced tables were tracked, so this table
-    // looked (wrongly) unambiguous and got flagged.
+    // `OjComma` appears twice, once in a comma join and once in the LEFT
+    // JOIN, which is as ambiguous as a self-join.
     let (_d, conn) = migrated_db();
     conn.execute_batch(
         "CREATE TABLE OjSide (id INTEGER PRIMARY KEY);
@@ -604,8 +583,7 @@ fn nullability_lint_treats_a_comma_and_left_joined_table_as_ambiguous() {
 #[test]
 fn query_plan_lint_catches_planted_full_scan() {
     // CENSUS-SELFTEST: checker.query-plan-full-scan
-    // ModMetadata is a guarded table with no index on `name`, so a WHERE on it
-    // full-scans and must be flagged.
+    // ModMetadata has no index on `name`, so this WHERE full-scans.
     let (_d, conn) = migrated_db();
     let planted = [QueryCheck {
         name: "scan_mod_metadata",
@@ -626,9 +604,8 @@ fn query_plan_lint_catches_planted_full_scan() {
 #[test]
 fn query_plan_lint_catches_a_full_scan_behind_a_table_alias() {
     // CENSUS-SELFTEST: checker.query-plan-full-scan
-    // The plan names the alias, not the table, so matching the plan's object
-    // against the guarded table name alone lets an aliased scan through — and
-    // aliasing is exactly what a join-shaped query does.
+    // The query plan names the alias, not the table, so an aliased scan must
+    // still be matched to its table.
     let (_d, conn) = migrated_db();
     for sql in [
         "SELECT m.id FROM ModMetadata m WHERE m.name = :name",
@@ -666,7 +643,7 @@ fn insert_datetime_lint_catches_planted_failures() {
             ),
             routes_write: true,
         },
-        // No column list at all — flagged outright regardless of the table.
+        // No column list at all: flagged whatever the table.
         QueryCheck {
             name: "bad_insert_no_column_list",
             sql: "INSERT INTO VersionInfoCache VALUES (:id, :v, :t)",
@@ -705,8 +682,7 @@ fn insert_datetime_lint_catches_planted_failures() {
         "a conforming INSERT must not be flagged"
     );
 
-    // A non-INSERT statement is ignored entirely, even one touching the same
-    // table and omitting the same column in its SET list.
+    // Statements other than INSERT are ignored.
     let non_insert = [QueryCheck {
         name: "an_update",
         sql: "UPDATE VersionInfoCache SET versionInfo = :v WHERE id = :id",
@@ -728,21 +704,15 @@ fn classification_lint_catches_planted_read_that_actually_writes() {
     // CENSUS-SELFTEST: checker.read-class-no-writes
     let (_d, conn) = migrated_db();
 
-    // A statement whose engine-reported actions include a DELETE, but forced
-    // to `class: Read` — as if a `WITH` CTE wrapper had fooled the leading-verb
-    // heuristic that ordinarily derives the class. This is exactly what the
-    // manifest lock exists to catch: the async wrapper would trust `class` and
-    // route this to the read-only pool.
+    // A DELETE marked `class: Read`, as a `WITH` prefix could make the
+    // leading-verb guess do. It would be routed to the read-only pool.
     let planted = [QueryCheck {
         name: "fake_read_that_deletes",
         sql: "DELETE FROM Java WHERE id = :id",
         params: &[":id"],
         columns: None,
         class: carbon_repos::registry::QueryClass::Read,
-        // Not itself a test of L5's routing rule: this literal simulates a
-        // WITH-CTE-fooled `class`, so `routes_write` agrees with it (as if it
-        // had gone through a read-routing arm) rather than planting a second,
-        // unrelated failure here.
+        // Agrees with `class`, so the routing rule does not fire as well.
         routes_write: false,
     }];
     let v = check_classification(&conn, &planted);
@@ -753,7 +723,7 @@ fn classification_lint_catches_planted_read_that_actually_writes() {
     );
     assert!(v[0].contains("fake_read_that_deletes"));
 
-    // A genuine read, correctly classified, must pass.
+    // A real read, classified as one, must pass.
     let real_read = [QueryCheck {
         name: "real_read",
         sql: "SELECT id FROM Java WHERE id = :id",
@@ -767,10 +737,8 @@ fn classification_lint_catches_planted_read_that_actually_writes() {
         "a real read must not be flagged"
     );
 
-    // A Write-classified statement is never checked by this rule, even one
-    // whose own write-set happens to be empty (e.g. `PRAGMA`-shaped statement
-    // classified conservatively as Write) — the conservative default can never
-    // be a violation.
+    // Write-classified statements are never flagged, even with no writes
+    // (such as a `PRAGMA`): Write is the safe default.
     let write_class_no_writes = [QueryCheck {
         name: "write_class_but_no_writes",
         sql: "PRAGMA table_info(Java)",
@@ -788,12 +756,9 @@ fn classification_lint_catches_planted_read_that_actually_writes() {
 #[test]
 fn pool_routing_lint_catches_a_write_declared_through_a_read_routing_arm() {
     // CENSUS-SELFTEST: checker.routing-matches-class
-    // A future `UPDATE … RETURNING x -> i64`-shaped query: SQLite genuinely
-    // returns rows for it (RETURNING makes any DML row-returning), so it fits
-    // the `i64` arm's `query_row` shape — but that arm hard-codes
-    // `routes_write: false`, routing it to the read-only pool where it would
-    // fail on every call (SQLITE_READONLY). `class` correctly derives `Write`
-    // from the leading verb; this is the one place both facts are compared.
+    // `UPDATE ... RETURNING x` returns a row, so it fits the `i64` arm, but
+    // that arm routes to the read-only pool, where it fails with
+    // SQLITE_READONLY.
     let planted = [QueryCheck {
         name: "bump_major_returning",
         sql: "UPDATE Java SET major = major + 1 WHERE id = :id RETURNING major",
@@ -817,8 +782,7 @@ fn pool_routing_lint_catches_a_write_declared_through_a_read_routing_arm() {
     );
     assert!(v[0].contains("bump_major_returning"));
 
-    // The inverse mismatch — a genuine read declared through the write arm —
-    // must also be caught: nothing about the rule is one-directional.
+    // A read routed to the write pool is flagged too.
     let over_routed = [QueryCheck {
         name: "over_routed_read",
         sql: "SELECT id FROM Java WHERE id = :id",
@@ -834,8 +798,7 @@ fn pool_routing_lint_catches_a_write_declared_through_a_read_routing_arm() {
         "must flag a Read-classified query whose routes_write is true, got: {v:?}"
     );
 
-    // A query whose class and routes_write agree — true for every real
-    // registered query today — must not be flagged either way.
+    // A query whose class and routes_write agree is not flagged.
     let agreeing = [
         QueryCheck {
             name: "agreeing_read",

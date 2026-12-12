@@ -21,10 +21,9 @@ pub struct LogEntry {
 }
 
 impl LogEntry {
-    /// The message with the event's exception under it, the way the game's
-    /// own log file prints the two: log4j carries the stack trace of a logged
-    /// exception in a `<log4j:Throwable>` element next to the message, and it
-    /// is the part of an error that says why it happened.
+    /// The message with the event's exception under it, as the game's own log
+    /// file prints them. log4j puts a logged exception's stack trace in a
+    /// `<log4j:Throwable>` element next to the message.
     pub fn message_with_throwable(&self) -> String {
         let throwable = self.throwable.as_deref().unwrap_or_default().trim_end();
         if throwable.is_empty() {
@@ -85,10 +84,9 @@ pub enum ParsedItem {
 
 pub struct LogParser {
     buffer: Vec<u8>,
-    /// How much of the front of `buffer` is already resolved. Moving this on
-    /// costs nothing, where removing the bytes would move the whole rest of
-    /// the buffer once per item: a log fed in one piece then takes time that
-    /// grows with the square of its size.
+    /// How much of the front of `buffer` is already resolved. Advancing this
+    /// instead of removing bytes keeps a log fed in one piece from costing time
+    /// that grows with the square of its size.
     consumed: usize,
 }
 
@@ -101,12 +99,10 @@ impl LogParser {
         }
     }
 
-    /// The bytes not yet resolved into a [`ParsedItem`].
     fn pending(&self) -> &[u8] {
         &self.buffer[self.consumed..]
     }
 
-    /// Marks the first `length` pending bytes as resolved.
     fn consume(&mut self, length: usize) {
         self.consumed += length;
         if self.consumed == self.buffer.len() {
@@ -115,19 +111,17 @@ impl LogParser {
         }
     }
 
-    /// Bytes currently buffered and not yet resolved into a [`ParsedItem`].
+    /// Bytes buffered and not yet resolved into a [`ParsedItem`].
     ///
-    /// Complete bad events and definitely invalid plaintext advance the buffer
-    /// before returning an error. Genuinely partial XML or UTF-8 is retained and
-    /// reported as `Partial`. This length lets callers verify recovery progress.
+    /// Complete bad events and invalid plain text leave the buffer before an error
+    /// is returned; partial XML or UTF-8 stays and is reported as `Partial`.
     pub fn buffered_len(&self) -> usize {
         self.pending().len()
     }
 
     /// Feeds new data into the parser.
     pub fn feed(&mut self, data: &[u8]) {
-        // The one place the resolved bytes are really removed: once per piece
-        // of data, however many items the piece before it held.
+        // Resolved bytes are removed only here, once per piece of data.
         if self.consumed > 0 {
             self.buffer.drain(..self.consumed);
             self.consumed = 0;
@@ -195,16 +189,12 @@ impl LogParser {
         Ok(entry)
     }
 
-    /// Parses a single `<log4j:Event>` element out of `data`, which the tag-balance
-    /// scan in `parse_next` has already confirmed spans exactly one complete
-    /// element (matched start/end tags, regardless of their names). Returns the
-    /// parsed entry, or the specific error that makes this event unparseable (bad
-    /// timestamp, empty logger, non-UTF8 message, missing `<log4j:Message>`).
+    /// Parses one `<log4j:Event>` element out of `data`, which the tag-balance
+    /// scan in `parse_next` has confirmed spans one complete element. Returns the
+    /// entry or the error that makes the event unparseable.
     ///
-    /// Callers must advance the real buffer past `data`'s length regardless of
-    /// the result: a bad event's bytes are a property of those bytes, not of how
-    /// much more data arrives later, so leaving them in the buffer would just
-    /// reproduce the same error on every future call.
+    /// Callers advance the buffer past `data` either way: the same bytes would
+    /// give the same error on every later call.
     fn parse_complete_event(data: &[u8]) -> Result<LogEntry, ParserError> {
         let mut reader = Reader::from_reader(data);
         reader.config_mut().check_end_names = false;
@@ -213,9 +203,8 @@ impl LogParser {
 
         let start = match reader.read_event_into(&mut buf) {
             Ok(Event::Start(start)) if start.name().as_ref() == b"log4j:Event" => start,
-            // `data` is exactly the span the caller's tag-balance scan already
-            // confirmed opens with a `<log4j:Event>` start tag; reading the
-            // identical bytes again with the same reader config cannot disagree.
+            // The caller's tag-balance scan already found a `<log4j:Event>`
+            // start tag at the front of `data`.
             _ => return Err(ParserError::UnexpectedEventEnd),
         };
 
@@ -245,9 +234,8 @@ impl LogParser {
                             return Err(ParserError::MissingAttribute("message".to_string()));
                         };
                         entry.message = message;
-                        // A trace that is not valid UTF-8 is kept with the
-                        // bad bytes replaced rather than costing the whole
-                        // event.
+                        // A trace that is not valid UTF-8 keeps its bad bytes
+                        // replaced rather than losing the whole event.
                         entry.throwable =
                             throwable.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
                         return Ok(entry);
@@ -281,8 +269,8 @@ impl LogParser {
 
     /// Attempts to parse the next item from the buffer.
     ///
-    /// Complete malformed events and definite invalid plaintext are consumed;
-    /// incomplete event syntax and trailing UTF-8 code points remain buffered.
+    /// Complete malformed events and invalid plain text are consumed; incomplete
+    /// event syntax and a split trailing UTF-8 code point stay buffered.
     pub fn parse_next(&mut self) -> Result<Option<ParsedItem>, ParserError> {
         if self.pending().is_empty() {
             return Ok(None);
@@ -294,15 +282,9 @@ impl LogParser {
             return Ok(None);
         }
 
-        // First try to find a complete log4j:Event, recording exactly how many
-        // bytes (from the start of the buffer) it spans so the buffer can always
-        // be advanced past it below, regardless of whether the detailed
-        // `parse_complete_event` pass further down succeeds. Without this, a
-        // complete-but-unparseable event (bad timestamp, empty logger, non-UTF8
-        // message, missing <log4j:Message>) would error out of `parse_next`
-        // before the buffer was ever drained, so the same bytes would be
-        // re-read and re-error on every future call: the live log freezes and
-        // the buffer grows without bound for the rest of the session.
+        // Find a complete log4j:Event first and record how many bytes it spans,
+        // so the buffer advances past it even when `parse_complete_event` fails.
+        // Otherwise a bad event would block the live log and grow the buffer.
         let complete_event_len: Option<usize> = {
             let mut reader = Reader::from_reader(self.pending());
             reader.config_mut().check_end_names = false;
@@ -344,10 +326,8 @@ impl LogParser {
         if let Some(event_len) = complete_event_len {
             let result = Self::parse_complete_event(&self.pending()[..event_len]);
 
-            // This event's bytes are fully consumed either way -- see the doc
-            // comment on `parse_complete_event` for why an error must still drain.
+            // The event's bytes are consumed even when it failed to parse.
             self.consume(event_len);
-            // Skip any pure whitespace after the event
             if self.pending().iter().all(|&c| c.is_ascii_whitespace()) {
                 self.consume(self.pending().len());
             }
@@ -383,8 +363,8 @@ impl LogParser {
         }
     }
 
-    // Preserve a possibly split trailing UTF-8 code point. Definite malformed
-    // plaintext is consumed up to (and never including) the next event boundary.
+    // Keeps a possibly split trailing UTF-8 code point. Malformed plain text is
+    // consumed up to, never including, the next event start.
     fn take_plaintext(
         &mut self,
         length: usize,
@@ -429,9 +409,10 @@ impl LogParser {
 
 /// Helper function to check if a buffer could be the start of a log4j event
 ///
+///
 /// True for the start tag in any letter case, and for a shorter buffer that
-/// is the beginning of one. Only the tag's own length is looked at: this runs
-/// at every `<` of plain text, with the whole rest of the log behind it.
+/// is the beginning of one. Only the tag's length is read, since this runs at
+/// every `<` of plain text.
 fn is_potential_log4j_start(buffer: &[u8]) -> bool {
     let target = b"<log4j:Event";
     if buffer.is_empty() || buffer[0] != b'<' {
@@ -628,9 +609,9 @@ mod read_position_tests {
     const SAMPLE: &[u8] = include_bytes!("../fixtures/log_example.log");
     const EVENT: &[u8] = br#"<log4j:Event logger="test" timestamp="1" level="INFO" thread="main"><log4j:Message><![CDATA[hello]]></log4j:Message></log4j:Event>"#;
 
-    /// Everything the parser resolves from `pieces`, driven the way the
-    /// launcher drives it. Adjoining plain text is joined and its whitespace
-    /// left out: where a read stops decides where plain text is cut.
+    /// Everything the parser resolves from `pieces`, driven as the launcher
+    /// drives it. Adjoining plain text is joined and its whitespace dropped,
+    /// since where a read stops decides where plain text is cut.
     fn resolved<'a>(pieces: impl IntoIterator<Item = &'a [u8]>) -> Vec<ParsedItem> {
         let mut parser = LogParser::new();
         let mut items: Vec<ParsedItem> = Vec::new();
@@ -707,8 +688,8 @@ mod read_position_tests {
         assert_eq!(parser.parse_next().unwrap(), None);
     }
 
-    /// A running game's output, every read of it ending inside an event: the
-    /// resolved bytes have to leave the buffer although it never empties.
+    /// Every read of a running game's output ends inside an event: resolved
+    /// bytes must still leave the buffer although it never empties.
     #[test]
     fn the_buffer_does_not_grow_while_every_read_ends_inside_an_event() {
         let (head, tail) = EVENT.split_at(20);
@@ -780,10 +761,8 @@ mod read_position_tests {
         (items, started.elapsed())
     }
 
-    /// A past session's log is fed in one piece. The time it takes must grow
-    /// with its size, not with the square of it: these two take a second or
-    /// two here, and did not finish in minutes when every event moved the
-    /// rest of the log and every `<` copied it.
+    /// A past session's log is fed in one piece. The time must grow with its
+    /// size, not with its square.
     #[test]
     fn a_log_fed_in_one_piece_is_resolved_in_time_in_proportion_to_its_size() {
         let generous = Duration::from_secs(30);

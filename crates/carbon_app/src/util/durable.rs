@@ -2,27 +2,15 @@
 //! can live on.
 //!
 //! - Apple platforms: std's `File::sync_all` is `fcntl(F_FULLFSYNC)` with no
-//!   fallback, and the macOS SMB and WebDAV clients refuse that command with
-//!   ENOTSUP, so every sync in a data folder on a network share failed
+//!   fallback, which the macOS SMB and WebDAV clients refuse with ENOTSUP
 //!   (golang/go#64215, JDK-8232861). [`sync_file`] falls back to a plain
-//!   `fsync` there, as SQLite, libuv and Go do.
-//! - Folder syncs make a new name in a folder durable, and some filesystems
-//!   do not do them: VirtualBox shared folders answer EINVAL, network and
-//!   FUSE mounts ENOTSUP, ENOTTY or ENOSYS. [`sync_dir`] takes such an answer
-//!   as done, as SQLite ignores folder sync errors; any other error still
-//!   fails. Windows cannot open a folder for a sync, so there it does
-//!   nothing, as before.
-//! - [`sync_file_plain`] and [`sync_dir_plain`] skip F_FULLFSYNC's flush of
-//!   the whole drive cache on Apple platforms and use a plain `fsync`. That
-//!   flush only guards against a power cut, so files that only have to
-//!   outlast the launcher, not the computer, need not pay for it. Windows
-//!   and Linux have no lighter flush in std that still reaches the drive, so
-//!   there they flush as [`sync_file`] does (FlushFileBuffers, `fsync`), at
-//!   the same cost as a plain `sync_all`.
-//! - [`sync_tokio_file`] and [`sync_dir_async`] do the same for async code,
-//!   on the blocking pool as tokio's own `sync_all` does.
-//! - [`write_file_atomic`] saves the data folder's own files (`instance.json`,
-//!   `server.json`) through [`sync_tokio_file`].
+//!   `fsync`, as SQLite, libuv and Go do.
+//! - Some filesystems refuse folder syncs (VirtualBox shared folders EINVAL,
+//!   network and FUSE mounts ENOTSUP, ENOTTY or ENOSYS). [`sync_dir`] takes
+//!   that as done, as SQLite does; other errors fail. Windows cannot open a
+//!   folder for a sync, so there it does nothing.
+//! - [`sync_file_plain`] and [`sync_dir_plain`] skip F_FULLFSYNC's drive cache
+//!   flush, for files that only have to outlast the launcher.
 
 use std::fs::File;
 use std::io;
@@ -69,10 +57,9 @@ pub async fn sync_tokio_file(file: &mut tokio::fs::File) -> io::Result<()> {
 }
 
 /// Saves `data` as `path` through a new file in `temp`, the data folder's
-/// temporary folder: the file is flushed with [`sync_tokio_file`], not
-/// tokio's `sync_all`, which a data folder on a macOS network share refuses,
-/// then renamed into place (or copied next to it and renamed, from another
-/// drive), so `path` never holds half a file.
+/// temporary folder, flushed with [`sync_tokio_file`] and renamed into place
+/// (copied next to it first when on another drive), so `path` never holds
+/// half a file.
 pub async fn write_file_atomic(
     temp: &carbon_rt_path::TempPath,
     path: impl AsRef<Path>,
@@ -284,12 +271,10 @@ pub(crate) mod test_hooks {
 
     static FILES: Mutex<Vec<(usize, Synced)>> = Mutex::new(Vec::new());
 
-    /// Until dropped, notes every file synced through this module, on any
-    /// thread, and stands in for a drive that refuses F_FULLFSYNC as the
-    /// macOS SMB client does: [`super::sync_file`] gets ENOTSUP for the full
-    /// flush on every platform and falls back to a plain `fsync`. Tests
-    /// running alongside get that plain `fsync` too, which syncs their files
-    /// all the same.
+    /// Until dropped, notes every file synced through this module on any
+    /// thread, and stands in for a drive that refuses F_FULLFSYNC as the macOS
+    /// SMB client does, so [`super::sync_file`] falls back to a plain `fsync`.
+    /// Tests running alongside get that plain `fsync` too.
     #[cfg(unix)]
     pub(crate) struct FileSyncs(usize);
 

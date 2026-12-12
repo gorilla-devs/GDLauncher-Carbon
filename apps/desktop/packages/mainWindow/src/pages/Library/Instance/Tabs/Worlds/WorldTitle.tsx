@@ -17,24 +17,22 @@ import IconAction from "./IconAction"
 export interface WorldTitleProps {
   world: FEWorld
   blocked: ChangesBlocked
-  /** Why the world cannot be renamed now, when `blocked` does not say it. */
+  /** Why it cannot be renamed now, when `blocked` does not say. */
   reason?: JSX.Element
-  /** Settles when the rename is done; throws when it was refused. */
+  /** Throws when the rename was refused. */
   onRename: (_name: string) => Promise<void>
 }
 
-/** The selected world's name, with the folder beneath it when the two
- *  differ, and its inline rename. */
+/** The world's name (with the folder beneath when they differ) and its inline rename. */
 const WorldTitle = (props: WorldTitleProps) => {
   const label = () => worldLabel(props.world)
-  // A name that cannot be read cannot be replaced either.
+  // An unreadable name cannot be replaced.
   const unreadable = () =>
     props.world.identity === null || props.world.title === null
   const renameDisabled = () =>
     !!props.blocked || unreadable() || props.reason !== undefined
 
-  // Kept per folder name: a rename still running belongs to its own world,
-  // not to another one the header shows meanwhile.
+  // Kept per folder, so a running rename stays with its own world.
   const folder = createMemo(() => props.world.name)
   const [editingFor, setEditingFor] = createSignal<string>()
   const [savingFor, setSavingFor] = createSignal<ReadonlySet<string>>(new Set())
@@ -77,13 +75,12 @@ const WorldTitle = (props: WorldTitleProps) => {
     if (!saving()) close()
   }
 
-  // The field closes when the world can no longer be renamed, unless a
-  // rename of it is running.
+  // Close the field when the world can no longer be renamed, unless saving.
   createEffect(() => {
     if (editing() && renameDisabled() && !saving()) close()
   })
 
-  // Another world shown in the header opens with its field closed.
+  // Another world opens with the field closed.
   createEffect(on(folder, close, { defer: true }))
 
   createEffect(() => {
@@ -135,14 +132,13 @@ const WorldTitle = (props: WorldTitleProps) => {
             disabled={saving()}
             onInput={(event) => setDraft(event.currentTarget.value)}
             on:keydown={(event) => {
-              // An Enter that confirms an input method's composition is
-              // part of the typing.
+              // An Enter that confirms an IME composition is part of typing.
               if (event.isComposing || event.keyCode === 229) return
               if (event.key === "Enter") {
                 event.preventDefault()
                 void save()
               } else if (event.key === "Escape") {
-                // Only the field closes, not what holds the page.
+                // Close only the field, not the page around it.
                 event.preventDefault()
                 event.stopPropagation()
                 cancel()

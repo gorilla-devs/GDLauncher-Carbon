@@ -36,8 +36,7 @@ const Versions = () => {
       infiniteQuery.targetError ||
       infiniteQuery.infiniteQuery.error
     )
-  // Why the instance or server could not be read: a translated reason of
-  // the launcher's own, or the core's sentence for any other failure.
+  // The launcher's translated reason, or the core's text for other failures.
   const targetErrorKey = () => {
     const error = infiniteQuery.targetError
     return error instanceof TranslatedError ? error.key : undefined
@@ -47,7 +46,7 @@ const Versions = () => {
     if (!error || error instanceof TranslatedError) return undefined
     return extractErrorDisplay(error).trim() || undefined
   }
-  // "Fabric 1.20.1": what the target's own filters keep the list to.
+  // "Fabric 1.20.1": the target's own filters.
   const describeFilters = (filters: {
     modLoaderType: string | null | undefined
     gameVersion: string | null | undefined
@@ -63,17 +62,15 @@ const Versions = () => {
       await Promise.all([
         Promise.resolve().then(() => mod?.refetch()),
         Promise.resolve().then(async () => {
-          // Manual refetch bypasses Query's enabled flag. targetReady is
-          // published only after the current scope/defaults are settled.
-          // Recovering the target enables its new query, which fetches once.
+          // A manual refetch ignores `enabled`, so only refetch once the target
+          // is ready; recovering the target fetches by itself.
           if (infiniteQuery.targetError) await infiniteQuery.retryTarget()
           else if (infiniteQuery.targetReady)
             await infiniteQuery.infiniteQuery.refetch()
         })
       ])
     } catch {
-      // Query state/shared notifications retain the failure. Event handlers
-      // must not leak an unhandled rejected retry promise.
+      // The query keeps the failure; do not leak a rejected promise.
     } finally {
       setRetrying(false)
     }
@@ -112,7 +109,7 @@ const Versions = () => {
     queryKey: ["instance.getWorlds", instanceId() ?? 0],
     enabled: world() !== undefined
   }))
-  // A world target marks the version that world holds, not the instance's.
+  // A world target marks the version that world holds.
   const installedCopies = () =>
     world() !== undefined
       ? worlds.data?.find((entry) => entry.name === world())?.datapacks
@@ -234,8 +231,7 @@ const Versions = () => {
                       }
                     >
                       {(filters) => (
-                        // The list is kept to what the instance or server
-                        // runs. Say so, and offer the rest, as Override does.
+                        // Filtered to what the target runs: say so and offer the rest.
                         <div
                           class="flex flex-col items-center gap-3"
                           data-testid="addon-versions-target-empty"
@@ -312,24 +308,12 @@ const Versions = () => {
                         installedMod()?.remoteId.toString() ===
                         version?.fileId.toString()
                     }}
-                    // Keyed by the platform's own file/version id, the same
-                    // stable identifier `ModDownloadButton`'s `fileId` prop
-                    // uses to pick this exact build (see
-                    // `RowContainer.tsx`'s `fileId` memo) — not the row's
-                    // display name, which is not guaranteed unique. A plain
-                    // `<div>`, so this always reaches the DOM (unlike a
-                    // `data-testid` passed as a prop to a `@gd/ui`
-                    // component — see `selectors.ts`'s hazard 1). This
-                    // virtualized list only mounts rows near the viewport,
-                    // so a test targeting a specific `fileId` must pick one
-                    // already rendered rather than assuming every id is
-                    // reachable without scrolling.
+                    // Keyed by the platform's file id, which is unique (the
+                    // name is not). Only rows near the viewport are mounted.
                     data-testid="addon-version-row"
                     data-file-id={version.fileId}
-                    // What this row is actually offering, so a test can assert
-                    // the list on screen is the one scoped to the instance
-                    // rather than inferring it from a network request that a
-                    // warm cache legitimately skips.
+                    // What the row offers, so tests can check the list is scoped
+                    // even when a warm cache skips the request.
                     data-date-published={version.datePublished}
                     data-game-versions={(version.gameVersions ?? []).join(",")}
                   >

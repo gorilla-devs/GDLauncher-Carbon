@@ -91,7 +91,7 @@ describe("buttons", () => {
     expect(t.style.background).toBe("")
     expect(t.style.backgroundColor).toBe("")
     expect(t.classList.contains("bg-black/90")).toBe(true)
-    // Disabled keeps the solid fill (the inline style used to hide stripes).
+    // Disabled keeps the solid fill, with no stripes.
     expect(t.classList.contains("disabled-stripes")).toBe(false)
   })
 })

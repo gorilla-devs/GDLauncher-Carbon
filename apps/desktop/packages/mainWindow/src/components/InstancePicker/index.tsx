@@ -15,7 +15,6 @@ import { VList } from "@/components/VirtuaWrapper"
 import { getInstanceImageUrl } from "@/utils/instances"
 import DefaultImg from "/assets/images/default-instance-img.png"
 
-/** An instance as a row of the picker. */
 export interface PickableInstance {
   id: number
   name: string
@@ -24,7 +23,6 @@ export interface PickableInstance {
   iconUrl: string | null
 }
 
-/** A library instance as a row of the picker. */
 export function pickable(instance: ListInstance): PickableInstance {
   const valid =
     instance.status.status === "valid" ? instance.status.value : null
@@ -39,7 +37,7 @@ export function pickable(instance: ListInstance): PickableInstance {
   }
 }
 
-/** The instances whose name, game version or loader holds what was typed. */
+/** Instances whose name, game version or loader contains the typed text. */
 export function matching<T extends Omit<PickableInstance, "id" | "iconUrl">>(
   instances: readonly T[],
   typed: string
@@ -59,18 +57,14 @@ export function moved(active: number, by: number, count: number): number {
   return Math.max(0, Math.min(count - 1, active + by))
 }
 
-/** The height of a row, and how many show before the list scrolls. */
+/** Row height, and rows shown before the list scrolls. */
 const ROW = 48
 const ROWS_SHOWN = 6
 
 /**
- * A button that opens a list of instances to pick one from, for any number
- * of them: a box on top narrows the list by name, game version or loader as
- * it is typed in, and the list draws only the rows in view, so thousands
- * scroll like ten. The arrow keys and Enter pick from the box.
- *
- * `trigger` is the button and `children` what it shows; `label` says above
- * the list what picking does, where the button alone does not.
+ * A button that opens a filterable list of instances (by name, game version
+ * or loader). The list is virtualized; arrow keys and Enter pick from the
+ * box. `label` explains what picking does when the button does not.
  */
 export default function InstancePicker(props: {
   instances: Accessor<readonly PickableInstance[]>
@@ -83,9 +77,8 @@ export default function InstancePicker(props: {
   const [t] = useTransContext()
   const [open, setOpen] = createSignal(false)
   const [typed, setTyped] = createSignal("")
-  // The lit row follows its instance, not its place, as the list changes
-  // under it. Until one is lit, the first row is; once the lit instance
-  // leaves the list, none is, and Enter picks nothing.
+  // The lit row follows its instance as the list changes. The first row is
+  // lit by default; once the lit instance is gone, none is and Enter does nothing.
   const [litId, setLitId] = createSignal<number | undefined>()
   const list = createUniqueId()
   let rows: VListHandle | undefined

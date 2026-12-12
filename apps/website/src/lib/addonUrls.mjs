@@ -1,6 +1,6 @@
-/** Recognize external HTTP(S) links, with deliberate bare DNS host support.
- * Relative site paths, credentials, unsupported schemes and malformed inputs
- * are withheld instead of being resolved against the launcher site. */
+/** Recognizes external HTTP(S) links, bare host names included. Relative
+ * site paths, credentials, other schemes and malformed input give null
+ * instead of being resolved against the launcher site. */
 export function normalizeExternalWikiUrl(value) {
   if (typeof value !== "string") return null
   const input = value.trim()

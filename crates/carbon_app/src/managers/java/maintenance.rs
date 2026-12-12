@@ -17,11 +17,10 @@ pub const JAVA_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 /// One maintenance pass. Two independent halves run together:
-/// - the updates: fetch every distribution's catalog (one that fails is
-///   skipped), wait until no
-///   game or server runs, then update every Java auto-update covers;
-/// - the housekeeping: delete the Javas whose removal was deferred, then
-///   refresh the advisories. This never waits behind a running game.
+/// - the updates: fetch every distribution's catalog (one that fails is skipped), wait until
+///   no game or server runs, then update every Java auto-update covers;
+/// - the housekeeping: delete the Javas whose removal was deferred, then refresh the
+///   advisories. This never waits behind a running game.
 pub async fn run_java_maintenance_pass(app: &App) -> anyhow::Result<()> {
     let java_manager = app.java_manager();
 
@@ -141,12 +140,9 @@ pub fn spawn_java_maintenance(app: App) {
     }));
 }
 
-/// Deletes the deferred Javas each time a game or server stops: a Java the
-/// user deleted goes once nothing running uses it, even while another game
-/// runs (see `process_pending_removals`). Again when the last game's
-/// liveness marker goes, which can be after its state turned inactive (the
-/// adopted games' poller drops its marker on its next tick): the replaced
-/// Javas wait for that.
+/// Deletes the deferred Javas each time a game or server stops, even while another game runs
+/// (see `process_pending_removals`), and again when the last game's liveness marker goes: the
+/// adopted games' poller drops it a tick after the state turns inactive.
 async fn delete_removals_on_exit(app: App) {
     let mut running = app.instance_manager().any_instance_running.subscribe();
     let java_manager = app.java_manager();

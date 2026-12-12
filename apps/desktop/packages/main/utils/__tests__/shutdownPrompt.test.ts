@@ -112,7 +112,7 @@ it("a prompt the App does not report on screen is asked with the native dialog i
     expect(prompts.open).toBe(true)
     // The App's prompt is closed, in case it shows up late.
     expect(w.sent.at(-1)).toEqual(["shutdown-prompt", { id: 1, view: null }])
-    // A late answer from the App no longer counts.
+    // A late answer from the App does not count.
     prompts.answer(w.webContents, 1, "keep")
     choose("force")
     expect(await asked).toBe("force")

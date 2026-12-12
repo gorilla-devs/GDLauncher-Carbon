@@ -2,9 +2,10 @@ import { FETaskOutcome, Progress } from "@gd/core_module/bindings"
 import { i18n, type NamespacedTranslationKey } from "@gd/i18n"
 import { refusalText } from "../../../utils/refusalText"
 
-/** Text for an outcome the launcher reports itself. Callers count a failure
- *  by its message, so it is never empty: without a loaded bundle the key
- *  itself stands in. */
+/**
+ * Never empty, since callers count failures by message: the key stands in
+ * when no bundle is loaded.
+ */
 export function addonOutcomeText(key: NamespacedTranslationKey): string {
   return i18n.t(key) || key
 }
@@ -26,8 +27,7 @@ export interface TaskPollResult {
   nextLastProgress: Progress | null
 }
 
-/** Only explicit success certifies an accepted attempt. Missing history and
- * acknowledged failure cannot become success for a late observer. */
+/** Only an explicit success counts; missing history or a failure never becomes one. */
 export function resolveTaskPoll(
   outcome: FETaskOutcome | null | undefined,
   lastProgress: Progress | null,
@@ -54,7 +54,7 @@ export function resolveTaskPoll(
     }
   const progress = outcome.value.progress
   if (progress.type === "Failed") {
-    // A failed task keeps the code and data of the refusal it failed with.
+    // Keeps the code and data of the refusal.
     const cause = progress.value.cause[0]
     return {
       action: {

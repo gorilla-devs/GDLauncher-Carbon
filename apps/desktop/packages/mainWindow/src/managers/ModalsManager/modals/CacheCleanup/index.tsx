@@ -18,10 +18,10 @@ import { formatBytes } from "@/utils/formatBytes"
 import { CancelLink, DialogFooter } from "../../DialogFooter"
 import { setCleanupRunning } from "./state"
 
-/** A press anywhere on the row toggles it; the keyboard toggles the
- *  `Checkbox` inside. `checked` is also rendered as `data-checked`, the
- *  scope's state as the e2e tests read it: the `Checkbox` forwards no
- *  props of its own, so a test id can't go on it. */
+/**
+ * The whole row toggles on press; the keyboard uses the `Checkbox`. `checked`
+ * is mirrored as `data-checked` for tests, since `Checkbox` forwards no props.
+ */
 const ClickableRow = (props: {
   onToggle: () => void
   testId: string
@@ -51,7 +51,7 @@ const ClickableRow = (props: {
   )
 }
 
-/** Why a cache cannot be cleaned up now: the running work that uses it. */
+/** The running work that keeps a cache from being cleaned. */
 const IN_USE = {
   game: "modals:_trn_cache_cleanup.in_use_game",
   install: "app:_trn_shutdown_prompt.blocker_install",
@@ -61,8 +61,7 @@ const IN_USE = {
 
 type Phase = "select" | "running" | "done" | "failed"
 
-/** The backend's own failure text is shown as-is; the dialog's fallbacks are
- *  translation keys, rendered in the user's language. */
+/** The backend's text is shown as-is; fallbacks are translation keys. */
 type FailureText =
   | { raw: string }
   | {
@@ -107,9 +106,8 @@ const CacheCleanup = (props: ModalProps) => {
     enabled: taskId() !== null
   }))
 
-  // A cache is not cleaned up under work that uses it. Read again every
-  // second while the choice is shown, so a cache is offered as soon as that
-  // work ends.
+  // Polled every second while the choice is shown, so a cache is offered as
+  // soon as the work using it ends.
   const inUse = rspc.createQuery(() => ({
     queryKey: ["settings.getCacheCleanupBlockers"],
     enabled: phase() === "select",
@@ -117,7 +115,7 @@ const CacheCleanup = (props: ModalProps) => {
   }))
   const gdlauncherUser = () => inUse.data?.gdlauncher ?? undefined
   const minecraftUser = () => inUse.data?.minecraft ?? undefined
-  // What a cleanup started now would take: the ticked caches nothing uses.
+  // What a cleanup now would take: ticked caches nothing uses.
   const selection = () => ({
     gdlauncher: gdlauncher() && !gdlauncherUser(),
     minecraft: minecraft() && !minecraftUser()
@@ -130,8 +128,7 @@ const CacheCleanup = (props: ModalProps) => {
       setPhase("running")
     },
     onError: async (err) => {
-      // The core refuses a cache that came into use since the last read:
-      // the choice then shows which, and why.
+      // The core refuses a cache that came into use since the last read; show which.
       const now = (await inUse.refetch()).data
       if (
         (gdlauncher() && now?.gdlauncher) ||

@@ -8,20 +8,9 @@ import {
 } from "../../scripts/vitestGuards.mjs"
 import dom from "./vitest.dom.config.mjs"
 
-// `pnpm test:unit` runs every unit test file exactly once, in one of two
-// projects. `vitest run --project <name>` runs a single one; do not pass
-// `--config vitest.dom.config.mjs` instead, since that skips the checks
-// below (stale package builds, machine paths, unrun configs).
-// - "node": logic tests for main, preload, mainWindow utilities and the e2e
-//   helpers. It takes every `*.test.ts(x)` the other project does not claim.
-// - "dom": tests that render Solid components in jsdom. A file joins it by
-//   its name: `*.dom.test.ts(x)`.
-// The dom project loads @gd/ui and @gd/i18n from their built `dist`.
-// `pnpm test:unit` at the repository root rebuilds both first; a run from
-// here stops with the rebuild command when either is older than its sources.
-// queryInvalidation.integration.ts is not a unit test: it consumes a fixture
-// written by a Rust test, so it runs through `pnpm test:account-contract`
-// from the repository root (see scripts/testAccountContract.mjs).
+// Two projects: "dom" runs `*.dom.test.ts(x)` in jsdom against the built
+// @gd/ui and @gd/i18n, "node" runs every other test. Pick one with
+// `--project <name>`; `--config vitest.dom.config.mjs` skips the checks below.
 const domProjects = [["vitest.dom.config.mjs", dom]]
 
 const root = fileURLToPath(new URL(".", import.meta.url))

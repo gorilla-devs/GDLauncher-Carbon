@@ -66,12 +66,11 @@ import {
 
 interface ModDownloadButtonProps {
   fileId?: number | string
-  /** Metadata of the file `fileId` pins when it came from an install link
-   *  rather than the user's own pick (search rows and the addon page header).
-   *  An instance or server install keeps the pin only where the file fits
-   *  that target, otherwise it installs the version resolved for it.
-   *  Versions-tab rows leave it unset: an explicit pick there always installs
-   *  as chosen. */
+  /**
+   * The file an install link pinned. An instance or server keeps the pin only
+   * where the file fits; otherwise it installs the version resolved for it.
+   * Unset for Versions-tab picks, which always install as chosen.
+   */
   linkedFile?: LinkedFile
   addon: FEUnifiedSearchResult | undefined
   onDropdownOpenChange?: (isOpen: boolean) => void
@@ -80,27 +79,21 @@ interface ModDownloadButtonProps {
   selectedServerAddons?: ServerAddon[]
   instanceLocked?: boolean
   selectedServerId?: number
-  /** A world of the selected instance (its folder name) that a project with
-   *  a data pack build installs into instead of the instance. Ignored for any
-   *  other addon. */
+  /** World folder a data pack build installs into instead of the instance. */
   selectedWorld?: string
-  /** `fileId` is a version picked from the Versions tab's list: it installs
-   *  into the selected instance at once, never asking which world. */
+  /** A Versions-tab pick: installs into the instance at once, never asks a world. */
   pickedVersion?: boolean
-  /** Whether the Modrinth version `fileId` names is a data pack build (a zip
-   *  tagged "datapack") rather than a mod jar, when the caller has that
-   *  version at hand. Left unset, the button reads the version where the
-   *  project ships both. */
+  /**
+   * Whether the Modrinth version `fileId` is a data pack build (a zip tagged
+   * "datapack"). Unset: read from the version when the project ships both.
+   */
   fileIsDatapackBuild?: boolean
   size?: "small" | "medium" | "large"
   iconOnly?: boolean
-  /** Opt-in anchor for the rendered install/download button, forwarded to
-   *  `InstallButton`. Left unset everywhere this component can render more
-   *  than one instance for different addons at once (search result lists,
-   *  version rows) — an anchor there would match every one of them. Set
-   *  only by the addon page's primary header button; the page's own sticky
-   *  icon-only duplicate of the same addon's button deliberately leaves it
-   *  unset too, for the same reason. */
+  /**
+   * Test id for the install button. Set only on the addon page's header
+   * button: lists render many buttons, where one id would match them all.
+   */
   testId?: string
 }
 
@@ -109,7 +102,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
   const [acceptedTask, setAcceptedTask] = createSignal<{
     taskId: number
     title: string
-    /** A data pack that lands in the instance, to be added to a world there. */
+    /** A data pack placed in the instance, to be added to a world there. */
     staged: boolean
     server: boolean
     copy: ReturnType<typeof worldVersionCopy>
@@ -121,10 +114,8 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
   const loading = () => pendingRequest() || acceptedTask() !== undefined
   let active = true
   let requestOwner: symbol | undefined
-  // The server install the newest click asked for. Clicking it again while
-  // it is sent or runs would only install the same addon once more after it
-  // (the core runs a server's installs one after another), so that click is
-  // ignored.
+  // The latest server install requested. Clicking it again while it runs is
+  // ignored: the core would only install the same addon again afterwards.
   let serverRequest: string | undefined
   onCleanup(() => {
     active = false
@@ -136,8 +127,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
   const ctx = rspc.useContext()
   const instanceTarget = (instanceId: number | undefined) =>
     instanceLinkTarget(globalStore?.instances?.data, instanceId)
-  // Only a link row needs the server's release and loader; the search and
-  // addon page already hold this query, so it is served from the cache.
+  // Only link rows need the server's release and loader (cached by the page).
   const serverDetails = rspc.createQuery(() => ({
     queryKey: ["server.getServerDetails", props.selectedServerId ?? 0],
     enabled: !!props.selectedServerId && !!props.linkedFile
@@ -154,8 +144,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
           props.selectedWorld,
           searchContext?.searchQuery().projectType
         )
-  // The file an install into the selected instance or server uses: the
-  // link's file only where it fits that target.
+  // The link's file only where it fits the selected target.
   const instanceFileId = createMemo(() =>
     effectiveFileId(
       props.fileId,
@@ -174,9 +163,8 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
   )
   const scopedFileId = () =>
     props.selectedServerId ? serverFileId() : instanceFileId()
-  // A Modrinth project that ships a data pack lists its mod jars beside its
-  // data pack builds: a version of it picked by hand is one or the other by
-  // itself. A link only names the version, so it is read here.
+  // A Modrinth project with a data pack ships both mod jars and data pack
+  // builds. A link only names the version, so read it.
   const readsVersion = () =>
     props.fileIsDatapackBuild === undefined &&
     props.fileId !== undefined &&
@@ -187,12 +175,11 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
   const linkedVersion = rspc.createQuery(() => ({
     queryKey: ["modplatforms.modrinth.getVersion", String(props.fileId ?? "")],
     enabled: readsVersion(),
-    // Unread, the version replaces no installed copy; nothing to tell.
+    // Unread, the version replaces nothing, so no toast.
     meta: LOCAL_ERROR_TOAST
   }))
-  // Until the link's version is read nobody knows which copy in the
-  // instance it replaces, so a click then would put a second copy beside it.
-  // A world or a server is not compared by kind and does not wait.
+  // Until the link's version is read it is unknown which installed copy it
+  // replaces, so a click would add a second copy. Worlds and servers do not wait.
   const versionUnread = () =>
     readsVersion() &&
     !props.selectedServerId &&
@@ -205,8 +192,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
       ? isDatapackBuild(linkedVersion.data)
       : undefined)
 
-  // A data pack for an instance with no world chosen asks where in it. A
-  // picked mod jar does not: no world can take it.
+  // A data pack for an instance with no world chosen asks where; a mod jar does not.
   const asksWhere = () =>
     !props.selectedServerId &&
     !!props.selectedInstanceId &&
@@ -214,10 +200,8 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
     worldName() === undefined &&
     !(instanceFileId() !== undefined && fileIsDatapackBuild() === false) &&
     asksWhichWorld(props.addon, searchContext?.searchQuery().projectType)
-  // Search rows share this query, and the identity it carries lets the core
-  // refuse an install into a world that changed since it was read. Read only
-  // to offer the worlds, a failure leaves the instance to install into, so
-  // it needs no toast.
+  // Its identity lets the core refuse an install into a world that changed.
+  // On failure the instance is still offered, so no toast.
   const worlds = rspc.createQuery(() => ({
     queryKey: ["instance.getWorlds", props.selectedInstanceId ?? 0],
     enabled: worldName() !== undefined || asksWhere(),
@@ -255,8 +239,8 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
     fileIsDatapackBuild
   })
 
-  // The game versions the link's file lists, for a target that gets its own
-  // version instead; undefined where the pin is kept. Same rule as the install.
+  // The link file's game versions for a target that gets another version
+  // instead; undefined where the pin is kept.
   const mismatchFor = (target: LinkTarget | undefined) =>
     props.linkedFile &&
     props.fileId !== undefined &&
@@ -282,8 +266,8 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
 
   useTaskProgress(instanceTasks, clearInstanceLoadingState)
 
-  // Reset progress with the accepted record, before its query can observe an
-  // immediate terminal outcome. Only explicit Succeeded certifies completion.
+  // Reset with the accepted task, before its query can report an outcome.
+  // Only Succeeded means it completed.
   const [lastProgress, setLastProgress] = createSignal<Progress | null>(null)
 
   // Handle task progress for single instance button
@@ -364,7 +348,6 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
 
   const holdsRequested = () =>
     isInstalledArtifact(installedMod(), scopedFileId())
-  // What the "where" step offers; undefined while the worlds are read.
   const places = createMemo(() =>
     asksWhere()
       ? readInstallPlaces(props.addon, worlds, holdsRequested())
@@ -374,13 +357,14 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
     installedInInstance(holdsRequested(), asksWhere(), places())
   )
 
-  /** Installs into the selected target: the server, the world of the search,
-   *  `into` when the "where" step picked a world, or else the instance. */
+  /**
+   * Installs into the server, the search's world, the world picked in the
+   * "where" step (`into`), or else the instance.
+   */
   const handleDownload = async (into?: ReadableWorld) => {
     if (!props.addon || versionUnread()) return
 
-    // Newer clicks own UI observation. Entered work may still finish after a
-    // replacement or disposal; its late response must not publish over them.
+    // The newest click controls the UI: late responses of older ones are dropped.
     const beginRequest = (server?: string) => {
       const owner = Symbol()
       requestOwner = owner
@@ -402,7 +386,6 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
       })
     }
 
-    // Server installs use the same retained task progression as instance installs.
     const serverId = props.selectedServerId
     if (serverId) {
       if (isInstalled()) return
@@ -445,7 +428,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
     const instanceId = props.selectedInstanceId
     if (!instanceId || isInstalled()) return
 
-    // World install path: never falls back to the instance.
+    // A world install never falls back to the instance.
     if (into || worldName() !== undefined) {
       const world = into ?? readableWorld(targetWorld())
       if (!world || loading()) return
@@ -468,7 +451,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
         const taskId = await installWorldDatapackMutation.mutateAsync(request)
         accept(current, taskId, presentation)
       } catch {
-        // Error surfaced via global MutationCache.onError
+        // the global MutationCache.onError shows the error
       } finally {
         if (current()) setPendingRequest(false)
       }
@@ -512,14 +495,13 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
         copy
       })
     } catch {
-      // Error surfaced via global MutationCache.onError
+      // the global MutationCache.onError shows the error
     } finally {
       if (current()) setPendingRequest(false)
     }
   }
 
-  // The "where" step under Download: "open" while its menu shows, "waiting"
-  // after a click made before the worlds were read.
+  // The "where" step: "waiting" after a click made before the worlds were read.
   const [where, setWhere] = createSignal<"closed" | "waiting" | "open">(
     "closed"
   )
@@ -529,18 +511,17 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
     if (inUse !== (next !== "closed"))
       props.onDropdownOpenChange?.(next !== "closed")
   }
-  // Only with something to choose is Download the trigger of a menu: a
-  // trigger acts on pointer down, where a plain button waits for the click.
+  // Download is a menu trigger only when there is a choice: triggers act on
+  // pointer down, plain buttons on click.
   const offersChoice = () => !versionUnread() && places()?.offers === "choice"
-  /** A click on the plain button. Before the worlds are read nobody knows
-   *  whether there is a choice, so the click waits for them. */
+  /** Before the worlds are read it is unknown whether there is a choice, so wait. */
   const handlePlainClick = () => {
     if (versionUnread()) return
     if (!asksWhere() || places()) return handleDownload()
     if (!props.instanceLocked && !loading() && !isInstalled())
       showWhere("waiting")
   }
-  // A waiting click or an open step belongs to the target it was made for.
+  // A waiting click or open step is dropped when the target changes.
   createEffect(
     on(
       () => [props.selectedInstanceId, props.selectedServerId, props.addon?.id],
@@ -551,9 +532,8 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
   onCleanup(() => {
     if (where() !== "closed") props.onDropdownOpenChange?.(false)
   })
-  // A click that waited gets its answer once the worlds are read: the step,
-  // or with no readable world the install into the instance. An open step
-  // only stays while it has something to choose.
+  // Once the worlds are read, a waiting click opens the step, or installs into
+  // the instance when no world is readable.
   createEffect(() => {
     const now = where()
     if (now === "closed") return
@@ -574,8 +554,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
       isInstalled={isInstalled}
       instanceLocked={() => props.instanceLocked ?? false}
       unavailable={worldUnavailable()}
-      // Installed once its worlds are known means no world is left to take
-      // the pack, so "add it to a world" would point nowhere.
+      // Installed with known worlds means no world is left to add it to.
       staged={
         instanceInstallFor(props.selectedInstanceId) === "datapack" &&
         worldName() === undefined &&
@@ -639,8 +618,7 @@ const ModDownloadButton = (props: ModDownloadButtonProps) => {
       </Match>
       <Match when={props.selectedInstanceId}>
         <Show when={offersChoice()} fallback={instanceButton(handlePlainClick)}>
-          {/* The menu's trigger takes the click, so the button itself does
-              nothing. */}
+          {/* The menu's trigger takes the click. */}
           <DropdownMenu
             open={where() === "open"}
             onOpenChange={(open) =>

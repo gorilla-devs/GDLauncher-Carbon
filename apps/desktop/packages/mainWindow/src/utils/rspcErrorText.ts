@@ -1,14 +1,7 @@
-// ---------------------------------------------------------------------------
-// rspc error parsing
-//
-// rspc wraps errors as {code, message} where message is a JSON string
-// containing {cause, backtrace}. `parseRspcErrorPayload` is the one place
-// that shape gets parsed; the global toast handler in rspcClient.ts and any
-// UI that needs the same clean text (via `extractErrorDisplay`) route
-// through it so they can never drift out of sync with each other. This
-// module imports nothing but the table of worded refusals, so plain helpers
-// can use it without loading the rspc client.
-// ---------------------------------------------------------------------------
+// rspc wraps errors as {code, message}, where message is a JSON string with
+// {cause, backtrace}. `parseRspcErrorPayload` is the one place that parses it,
+// for the global toast and any UI that shows the same text. This module only
+// imports the table of worded refusals, so plain helpers can use it.
 
 import { isRefusal } from "./refusalText"
 
@@ -58,14 +51,10 @@ export function parseRspcErrorPayload(
   return parsed
 }
 
-/** Extracts a short, human-readable message from an rspc error (or any
- *  thrown value): the first cause's `display` when the rspc {cause,
- *  backtrace} payload parses, else the parsed payload's own `message`, else
- *  its raw fallback `display` text, else the error's `message`, else its
- *  stringified form. Callers that render an error inline (rather than
- *  relying on the global toast in rspcClient.ts) should use this instead of
- *  `error.message` — the raw rspc error message can carry a full backend
- *  backtrace. */
+/** A short message for an rspc error or any thrown value: the first cause's
+ *  `display`, else the payload's `message` or raw `display`, else the
+ *  error's `message` or its string form. Use it to show an error inline:
+ *  `error.message` can carry a full backend backtrace. */
 export function extractErrorDisplay(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   const parsed = parseRspcErrorPayload(message)
@@ -113,9 +102,8 @@ export function hasOwnPresenter(
 
 /** Whether the global handler in rspcClient.ts presents this coded cause
  *  itself: through its own presenter, or as a refusal it words from the
- *  table in refusalText.ts. That handler presents a coded cause in no other
- *  case, so a mutation's own failure toast, which stays quiet for exactly
- *  these, never repeats it or leaves it unshown. */
+ *  table in refusalText.ts. A mutation's own failure toast stays quiet for
+ *  these and only these. */
 export function presentedGlobally(
   cause: RspcErrorCause | undefined
 ): cause is RspcErrorCause & { code: string } {

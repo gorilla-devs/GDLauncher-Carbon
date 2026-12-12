@@ -246,8 +246,8 @@ test("direct reactive Installing details show owned progress; failure alone neve
   )
 })
 test("a failed server install is labelled as an installation failure, not a Repair", () => {
-  // Creating a server, creating one from a modpack and Repair all record
-  // their failed install task the same way, so the label must fit all three.
+  // Creating a server, from a modpack, and Repair record failures the same way,
+  // so the label must fit all three.
   dispose = render(() => <Server />, root)
   setTask(91, failed)
   setRoute("serverDetails", "data", "state", {
@@ -335,7 +335,7 @@ test.each([
           ? "_trn_server_action_force_stop"
           : "_trn_server_action_stop"
     )
-    // Windows offers only Force stop, so its notice also names the in-game
+    // Windows offers only Force stop, so the notice also names the in-game
     // /stop, which saves first.
     const notice = root.querySelector(
       '[data-testid="server-recovered-notice"]'

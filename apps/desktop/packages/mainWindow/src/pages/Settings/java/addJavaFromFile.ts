@@ -7,7 +7,7 @@ type AddJavaFromFileKey = "java:_trn_add_from_file" | "java:_trn_not_a_java"
 
 /** Asks for a Java in a file dialog and adds it to the list as user-added.
  *  Resolves to the added Java, or `null` when the user cancels or the file
- *  isn't a Java we can run, which an error toast says. */
+ *  is not a Java the launcher can run, which an error toast says. */
 export async function addJavaFromFile(
   t: (key: AddJavaFromFileKey) => string
 ): Promise<FEJavaEntry | null> {

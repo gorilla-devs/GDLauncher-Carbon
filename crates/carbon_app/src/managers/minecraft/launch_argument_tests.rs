@@ -1,7 +1,6 @@
-//! The launch arguments Java receives. Filling in a version file's placeholders used to
-//! un-escape the filled-in result, which broke every path that starts with two
-//! backslashes; these tests pin that values now arrive untouched and that nothing else
-//! about the arguments changed for installs that worked before.
+//! The launch arguments Java receives: filled-in values arrive untouched, so a path that
+//! starts with two backslashes keeps them, and every other argument is what an
+//! un-escaping substitution gives.
 
 use super::*;
 use rand::{Rng, SeedableRng, rngs::StdRng};
@@ -12,8 +11,8 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 /// the words of `minecraftArguments`, deduplicated.
 const SERVED_TEMPLATES: &str = include_str!("../../../fixtures/launch_argument_templates.txt");
 
-/// The substitution exactly as it was before the change, kept to compare against.
-fn substitute_as_before(
+/// A substitution that un-escapes the filled-in result, to compare against.
+fn substitute_unescaped(
     regex: &Regex,
     replacer_args: &ReplacerArgs,
     ignore_list_jar: &str,
@@ -107,7 +106,7 @@ fn install(root: &str, sep: char, classpath_separator: char, player: &str) -> Re
     }
 }
 
-/// Data folders of installs that launch today, on each system.
+/// Data folders of ordinary installs, on each system.
 fn working_installs() -> Vec<(&'static str, ReplacerArgs)> {
     vec![
         (
@@ -212,8 +211,8 @@ fn the_fixture_holds_every_served_template() {
     }
 }
 
-/// The un-escape only ever had the filled-in values to act on: no version file the
-/// server has ever served contains a backslash or a quote.
+/// No served template contains a backslash or a quote, so un-escaping only ever touched the
+/// filled-in values.
 #[test]
 fn no_served_template_has_anything_to_unescape() {
     for template in templates() {
@@ -233,7 +232,7 @@ fn every_served_template_gives_working_installs_the_arguments_they_had() {
             for jar in ["1.21.1", "1.7.10-Forge10.13.4.1614-1.7.10", "24w14potato"] {
                 assert_eq!(
                     substitute_launch_argument(&regex, &values, jar, template),
-                    substitute_as_before(&regex, &values, jar, template),
+                    substitute_unescaped(&regex, &values, jar, template),
                     "{name}: {template}"
                 );
                 compared += 1;
@@ -288,7 +287,7 @@ fn made_up_templates_with_escapes_give_working_installs_the_arguments_they_had()
         let (name, values) = &installs[round % installs.len()];
         assert_eq!(
             substitute_launch_argument(&regex, values, "1.21.1", &template),
-            substitute_as_before(&regex, values, "1.21.1", &template),
+            substitute_unescaped(&regex, values, "1.21.1", &template),
             "{name}: {template:?}"
         );
     }
@@ -346,7 +345,7 @@ fn every_form_of_argument_is_filled_in() {
     );
 }
 
-/// The data folders no game could start from.
+/// Data folders on a network share.
 fn share_installs() -> Vec<(&'static str, ReplacerArgs)> {
     vec![
         (
@@ -423,7 +422,8 @@ fn a_value_reaches_java_exactly_as_it_is() {
     }
 }
 
-/// What the change is for, and the only installs whose arguments differ from before.
+/// A share path keeps its leading backslashes: the only installs whose arguments differ from
+/// the older substitution.
 #[test]
 fn a_share_path_keeps_its_leading_backslashes() {
     let regex = launch_argument_regex();
@@ -434,7 +434,7 @@ fn a_share_path_keeps_its_leading_backslashes() {
             "-Djava.library.path=${natives_directory}",
         ] {
             let now = substitute_launch_argument(&regex, &values, "1.21.1", template);
-            let before = substitute_as_before(&regex, &values, "1.21.1", template);
+            let before = substitute_unescaped(&regex, &values, "1.21.1", template);
             assert!(now.contains(r"\\"), "{name}: {now}");
             assert!(!before.contains(r"\\"), "{name}: {before}");
         }

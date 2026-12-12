@@ -64,17 +64,11 @@ export class RuntimeTargetError extends Error {
 const uncShare = /^[\\/]{2}[^\\/?.][^\\/]*[\\/][^\\/]+/
 
 /**
- * Authoritative guard for a runtime-path relocation target. `changeRuntimePath`
- * is reachable from the renderer and writes GDL's tree into the target before
- * deleting the old runtime, so a bad target is destructive. The renderer-side
- * `validateRuntimePath` is only advisory; this is the real check. Relocation is
- * intentionally "anywhere the user wants" (e.g. another drive), so this is a
- * denylist of dangerous locations plus structural guards, not an allowlist.
- *
- * `currentRuntimePath` is the runtime path currently in use (or `null` before
- * one is set). `platform` defaults to `process.platform`; the only reason to
- * override it is so tests can exercise the win32-only branch below from any
- * host OS.
+ * The main process check for a data folder move target. `changeRuntimePath`
+ * copies into the target and then deletes the old folder, so a bad target loses
+ * data; the renderer's `validateRuntimePath` only advises. A move may go
+ * anywhere, so this refuses dangerous places instead of allowing a list.
+ * `platform` is a parameter so tests can run the win32 branch on any host.
  */
 export function assertSafeRuntimeTarget(
   target: string,
@@ -85,17 +79,11 @@ export function assertSafeRuntimeTarget(
   const api = platform === "win32" ? path.win32 : path.posix
   const inside = (child: string, parent: string) =>
     isPathInside(child, parent, api)
-  // Verbatim (\\?\...), device (\\.\...) and UNC (\\server\share...) forms
-  // all start with two path separators. They defeat the containment checks
-  // below because path.relative across different path roots (e.g. a UNC
-  // root vs. a drive-letter root) returns an absolute path rather than a
-  // `..`-prefixed relative one, so every denylist comparison silently
-  // reports "not contained". None of these forms is a supported runtime
-  // location, so the whole class is refused up front instead of relying on
-  // the textual comparisons further down to catch it. The resolved form of a
-  // folder on a mapped drive is a share path, and only that is compared: it
-  // never sits inside a local system folder, and two share paths compare
-  // like any other two paths.
+  // Verbatim (\\?\), device (\\.\) and UNC paths start with two separators.
+  // path.relative across different roots returns an absolute path, so the
+  // containment checks below would miss them: refuse them all. Only the
+  // resolved form of a mapped drive (a share path) passes, and it compares
+  // like any other path.
   if (
     platform === "win32" &&
     /^[\\/]{2}/.test(target) &&

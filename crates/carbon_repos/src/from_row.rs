@@ -1,8 +1,7 @@
 //! Name-based row mapping for repository row structs.
 //!
 //! `#[derive(FromRow)]` (in `carbon_macro`) generates a `from_row` that reads
-//! each column by name (never by positional index) and a `COLUMNS` constant
-//! describing the expected schema, which the schema checker consumes.
+//! each column by name and a `COLUMNS` constant the schema checker reads.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeClass {
@@ -19,11 +18,9 @@ pub struct ColumnSpec {
     pub name: &'static str,
     pub ty: TypeClass,
     pub nullable: bool,
-    /// True when nullability was declared explicitly via `#[nullable(...)]`
-    /// rather than inferred from the field being `Option<T>`. The origin-based
-    /// nullability lint trusts an explicit declaration and skips source-column
-    /// inference — this is how SQL expression / aggregate columns (whose origin
-    /// table+column can't be resolved) opt out of the "must be Option" rule.
+    /// True when nullability was declared with `#[nullable(...)]` instead of
+    /// coming from `Option<T>`. The nullability lint trusts it and skips the source
+    /// column; this is how expression and aggregate columns opt out.
     pub explicit_nullable: bool,
 }
 

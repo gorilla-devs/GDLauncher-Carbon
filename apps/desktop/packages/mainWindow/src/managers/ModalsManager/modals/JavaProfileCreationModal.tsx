@@ -11,7 +11,7 @@ import { CancelLink, DialogFooter } from "../DialogFooter"
 import { TextLink } from "@/components/TextLink"
 
 export interface JavaProfileCreationData {
-  /** Runs once the dialog has closed, so the opener can put focus back. */
+  /** Runs once the dialog closed, so the opener can restore focus. */
   onClosed?: () => void
 }
 
@@ -47,7 +47,7 @@ const JavaProfileCreationModal = (props: ModalProps) => {
         javaId: id
       })
     } catch {
-      // The error toast says why; the dialog stays open to fix it.
+      // The error toast says why; the dialog stays open.
       return
     }
     toast.success(t("java:_trn_profile_created"))
@@ -72,7 +72,7 @@ const JavaProfileCreationModal = (props: ModalProps) => {
               autofocus
               disabled={createProfileMutation.isPending}
               placeholder={t("placeholders:_trn_type_profile_name")}
-              // The same fill as the Java select under it.
+              // Same fill as the Java select below.
               inputColor="bg-darkSlate-800"
               value={profileName()}
               onInput={(e) => setProfileName(e.currentTarget.value)}

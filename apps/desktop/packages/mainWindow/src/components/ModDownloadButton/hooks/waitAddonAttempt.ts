@@ -2,8 +2,7 @@ import type { FETask, FETaskOutcome } from "@gd/core_module/bindings"
 import { addonOutcomeText } from "./resolveTaskPoll"
 import { refusalText } from "../../../utils/refusalText"
 
-/** Poll only the task ID returned by this accepted attempt. Read failures retry;
- * dismissal is deliberately left to the user. */
+/** Polls only this attempt's task id. Failed reads retry; dismissal is left to the user. */
 export async function waitAddonAttempt(
   taskId: number,
   read: (taskId: number) => Promise<FETaskOutcome | null>,
@@ -47,7 +46,7 @@ export async function waitAddonAttempt(
         }
       }
     } catch {
-      /* A failed read never certifies success. */
+      /* A failed read is never success. */
     }
     if (current()) await wait()
   }

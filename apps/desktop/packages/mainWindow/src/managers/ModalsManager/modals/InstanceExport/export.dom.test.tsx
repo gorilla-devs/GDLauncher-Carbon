@@ -9,7 +9,7 @@ const c = vi.hoisted(() => ({
   query: undefined as any,
   mutate: vi.fn(),
   keys: [] as any[],
-  /** "pending": the export has not answered yet; "refused": it failed to start. */
+  /** "pending": no answer yet; "refused": the export failed to start. */
   answer: "accepted" as "accepted" | "pending" | "refused"
 }))
 vi.mock("@gd/ui", async () => import("@/test/uiForms.fixture"))

@@ -231,8 +231,8 @@ test.describe("Themes", () => {
       // Focus inside the protected ad view. That view has no
       // before-input-event handler, so a reset while it is focused can only
       // come from the menu accelerator. At 1920x1080 the ad must be shown, so
-      // a missing or unfocusable ad view is a failure; only a genuinely
-      // hidden ad (small screen) skips this sub-check.
+      // a missing or unfocusable ad view is a failure; only a hidden ad (small
+      // screen) skips this sub-check.
       await hideSettings()
       const adShown = await page.evaluate(
         async () =>
@@ -280,10 +280,7 @@ test.describe("Themes", () => {
     }
   })
 
-  // Every hook in GDL_HOOKS is either asserted on its page by one of the
-  // "exposes the hooks" tests below (the lists in PAGE_HOOKS) or placed here
-  // with the reason. The last of those tests checks that from the lists, so a
-  // hook added later fails until it is placed.
+  // Every hook in GDL_HOOKS is asserted in PAGE_HOOKS or listed here with why:
   //   state:   needs UI state these tests can't create: a running game or
   //            server, a modpack, an installed add-on, an update ...
   //   runtime: only exists while a theme or the season draws it
@@ -942,8 +939,8 @@ test.describe("Themes", () => {
         timeout: 30000
       })
       await expectHooks(steps.logLines)
-      // The number's words and the time's are apart (they used to run
-      // together): the gap is the number's own padding, so measure the text.
+      // The number's words and the time's are apart: the gap is the number's
+      // own padding, so measure the text.
       const gap = await page
         .locator(byHook("logs.line.number"))
         .first()
@@ -1321,9 +1318,9 @@ test.describe("Themes", () => {
     )
   const lightness = ([r, g, b]: number[]) => (r + g + b) / 765
 
-  // What used to be white, or fixed, reads on a light palette and stays as it
-  // was on the default one. Windows 95 is the light built-in.
-  test("the parts that used to vanish on a light palette read under Windows 95 and a plain light palette, and stay as they were in the default theme", async ({
+  // Parts drawn white or in a fixed colour read on a light palette and stay
+  // as they are on the default one. Windows 95 is the light built-in.
+  test("white and fixed-colour parts read under Windows 95 and a plain light palette, and stay as they were in the default theme", async ({
     authenticatedApp
   }) => {
     const { page, harness } = authenticatedApp

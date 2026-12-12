@@ -138,7 +138,7 @@ function owner(direct = false, typeB = "shader") {
       }
     }))
     actualProject = query
-    // Preserve the AddonViewPage non-keyed latest Show/boolean Match owner.
+    // Like AddonViewPage's non-keyed Show/Match around the button.
     return (
       <Show when={true}>
         <Switch>

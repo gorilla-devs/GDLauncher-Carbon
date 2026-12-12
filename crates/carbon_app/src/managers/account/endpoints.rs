@@ -1,22 +1,9 @@
-//! Base URLs for the Microsoft, Xbox, and Minecraft services that account
-//! enrollment talks to, and the key its entitlement response is verified
-//! against.
-//!
-//! Every value defaults to the real host. Under the `e2e` feature only,
-//! `--e2e_auth_base <url>` redirects all four services at a local mock and
-//! `--e2e_entitlement_key <path>` supplies the public key that replaces
-//! Mojang's, so the Playwright suite can drive a complete enrollment with no
-//! network.
-//!
-//! The feature is absent from every published build. The device-code flow
-//! shows the user a `verification_uri` that the identity provider chooses, so
-//! a redirectable provider in a shipped binary is a working phishing page.
-//! Gating on `not(feature = "production")` would not be enough: snapshot
-//! builds reach real users and are compiled without that feature.
+//! Base URLs for the services account enrollment talks to, and the key its
+//! entitlement response is checked against. Only under the `e2e` feature can
+//! `--e2e_auth_base` and `--e2e_entitlement_key` point them at a local mock.
+//! That feature never ships: the device-code flow shows a `verification_uri`
+//! the provider chooses, so a redirectable provider would be a phishing page.
 
-// Belt-and-braces alongside the "never built into a shipped artifact"
-// contract above: this makes the dangerous combination fail to compile
-// rather than rely solely on build scripts never requesting it.
 #[cfg(all(feature = "e2e", feature = "production"))]
 compile_error!("the e2e overrides must never be compiled into a production build");
 
@@ -48,9 +35,6 @@ impl Default for Endpoints {
 
 impl Endpoints {
     /// All four services pointed at a single mock, separated by path prefix.
-    ///
-    /// One base means one flag, one port, and routes that name the service
-    /// they stand in for.
     pub fn rooted_at(base: &str) -> Self {
         let base = base.trim_end_matches('/');
 
@@ -94,9 +78,6 @@ pub(crate) fn arg_value<I: Iterator<Item = String>>(mut args: I, name: &str) -> 
 }
 
 /// The endpoints the e2e arguments ask for, or `None` when no override is present.
-///
-/// Pure, so the argument contract can be asserted without touching the
-/// process-wide `ENDPOINTS`.
 #[cfg(feature = "e2e")]
 pub(crate) fn endpoints_from_args<I: Iterator<Item = String>>(args: I) -> Option<Endpoints> {
     arg_value(args, "--e2e_auth_base").map(|base| Endpoints::rooted_at(&base))
@@ -125,9 +106,7 @@ pub fn init_from_args() {
             let pem = std::fs::read(&path)
                 .unwrap_or_else(|e| panic!("cannot read the e2e entitlement key at {path}: {e}"));
 
-            // Parsed once here and the result discarded: a key that reads
-            // fine but isn't a valid RSA public key PEM must fail at startup,
-            // not resurface as an opaque signature failure mid-enrollment.
+            // Parsed once and discarded, so an invalid PEM fails at startup too.
             jsonwebtoken::DecodingKey::from_rsa_pem(&pem).unwrap_or_else(|e| {
                 panic!("the e2e entitlement key at {path} is not a valid RSA public key PEM: {e}")
             });
@@ -219,8 +198,6 @@ mod test {
 
     #[test]
     fn rooted_at_tolerates_a_trailing_slash() {
-        // A URL pasted from a browser or built by string concat often carries
-        // one; doubling it would 404 against the mock's exact-match routes.
         let e = Endpoints::rooted_at("http://127.0.0.1:9999/");
 
         assert_eq!(e.ms_login, "http://127.0.0.1:9999/ms");
@@ -247,7 +224,6 @@ mod test {
 
     #[test]
     fn arg_value_is_none_when_the_flag_is_last() {
-        // Guards against consuming the next flag as if it were a value.
         let args = ["prog", "--e2e_auth_base"].into_iter().map(String::from);
 
         assert_eq!(arg_value(args, "--e2e_auth_base"), None);
@@ -277,10 +253,7 @@ mod test {
     #[test]
     #[cfg(feature = "e2e")]
     fn endpoints_from_args_names_the_flag_e2e_auth_base() {
-        // `--e2e_auth_base` is a cross-language contract: the Electron side
-        // forwards this exact literal on the command line. A typo on either
-        // side must fail loudly here, not in a Playwright run that silently
-        // talks to real Microsoft and Xbox endpoints.
+        // Electron passes this literal flag name on the command line.
         let args = ["prog", "--e2e_auth_base", "http://host"]
             .into_iter()
             .map(String::from);
@@ -299,8 +272,6 @@ mod test {
 
     #[test]
     fn urls_default_to_the_documented_endpoints() {
-        // These must match the literals `api.rs` and `enroll.rs` use verbatim. If one
-        // drifts, enrollment silently talks to the wrong host in production.
         assert_eq!(
             device_code_url(),
             "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
@@ -342,8 +313,6 @@ mod test {
     #[cfg(feature = "e2e")]
     #[test]
     fn entitlement_key_is_unset_without_the_flag() {
-        // `cargo test` argv never carries --e2e_entitlement_key, so the
-        // override must stay dormant and Mojang's bundled key must win.
         assert!(e2e_entitlement_key().is_none());
     }
 }

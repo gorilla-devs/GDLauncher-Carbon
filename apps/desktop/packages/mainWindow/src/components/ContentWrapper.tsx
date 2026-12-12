@@ -9,7 +9,7 @@ const ContentWrapper = (props: Props) => {
     <div
       data-gdl="panel-frame"
       style={{
-        // Documented for themes: the panel box inside this frame, and its radius.
+        // For themes: the panel box inside this frame, and its radius.
         "--gdl-panel-inset": "1rem 1rem 0 1rem",
         "--gdl-panel-radius":
           "calc(1rem * var(--radius-scale, 1)) calc(1rem * var(--radius-scale, 1)) 0 0"

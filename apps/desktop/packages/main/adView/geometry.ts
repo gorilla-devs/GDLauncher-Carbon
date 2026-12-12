@@ -25,7 +25,7 @@ export interface Rect {
 }
 
 export const NAVBAR_HEIGHT = 60
-// px between banner, main slot and link (today's `gap-2`)
+// px between banner, main slot and link (`gap-2`)
 export const SLOT_GAP = 8
 // px reserved for the link pill
 export const LINK_BLOCK = 34

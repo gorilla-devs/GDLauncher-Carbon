@@ -8,7 +8,7 @@ import ConfirmActions, {
 
 export interface DeleteJavaProfileConfirmData extends ConfirmCallbacks {
   name: string
-  /** How many instances name the profile; `null` when that's unknown. */
+  /** Instances using the profile; `null` when unknown. */
   users: number | null
 }
 

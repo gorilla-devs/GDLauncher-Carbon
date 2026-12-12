@@ -124,16 +124,10 @@ pub struct Hashes {
 
 /// Folds a hex digest to lowercase as it is read.
 ///
-/// Modrinth's API is not guaranteed to return these in any particular case,
-/// but callers both compare them against locally-computed digests (always
-/// lowercase — `hex::encode`) and key maps by them, so a digest that arrives
-/// differently-cased than a local one would fail an `==` comparison, or miss
-/// a map entry keyed by the other casing, despite being the same hash.
-/// Folding once here leaves every downstream use working on one casing —
-/// the same fold `gdlpack`'s `FileHashes` applies for the same reason.
-///
-/// ASCII-only on purpose: a hex digest is ASCII, and full Unicode folding
-/// would let a locale-specific rule alter a character it should leave alone.
+/// Modrinth does not promise a case, and callers compare these against local
+/// digests (lowercase, from `hex::encode`) and key maps by them. Same fold as
+/// `gdlpack`'s `FileHashes`. ASCII only: a digest is ASCII, and Unicode folding
+/// could change other characters.
 fn deserialize_lowercase_hex<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -154,9 +148,8 @@ pub struct LatestVersionsBody {
     pub algorithm: HashAlgorithm,
     pub loaders: Vec<String>,
     pub game_versions: Vec<String>,
-    /// Restricts the answer to these release channels. Absent from Modrinth's
-    /// published schema for this route but honoured by it, and omitted from the
-    /// request entirely when unset.
+    /// Restricts the answer to these release channels. Modrinth accepts it on
+    /// this route although its published schema leaves it out; omitted when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_types: Option<Vec<VersionType>>,
 }
@@ -255,10 +248,8 @@ impl From<ModChannel> for VersionType {
 mod tests {
     use super::*;
 
-    /// Modrinth's own API is not guaranteed to echo hex digests in any
-    /// particular case; callers compare `sha512`/`sha1` against
-    /// locally-computed (always-lowercase, `hex::encode`) digests, so both
-    /// must land lowercase regardless of how the API spelled them.
+    /// Modrinth does not promise a case for hex digests, and callers compare
+    /// `sha512`/`sha1` against lowercase local digests.
     #[test]
     fn mixed_case_hashes_are_read_as_lowercase() {
         let json = r#"{
@@ -274,8 +265,8 @@ mod tests {
 
         assert_eq!(file.hashes.sha512, "ab12cd34");
         assert_eq!(file.hashes.sha1, "ef34ab");
-        // The flattened catch-all is untouched: only the two named,
-        // compared-against fields are folded.
+        // The flattened catch-all is untouched: only the two named fields are
+        // folded.
         assert_eq!(
             file.hashes.others.get("crc32").map(String::as_str),
             Some("DEADBEEF")

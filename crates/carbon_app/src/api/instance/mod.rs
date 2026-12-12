@@ -1521,9 +1521,8 @@ struct ChangeModpack {
 #[derive(Type, Debug, Deserialize)]
 struct RepairModpack {
     instance: FEInstanceId,
-    /// User-ticked untracked paths from the repair preview
-    /// (`RepairModpack/index.tsx`'s `ticked()` set) — packinfo-style keys,
-    /// empty when the user ticked nothing.
+    /// Untracked paths the user ticked in the repair preview (packinfo-style
+    /// keys); empty when none.
     #[serde(default)]
     cleanup_paths: Vec<String>,
     #[serde(default)]
@@ -1542,14 +1541,10 @@ struct RepairPreviewArgs {
 }
 
 /// Result of [`GET_REPAIR_PREVIEW`](keys::instance::GET_REPAIR_PREVIEW): what
-/// [`manager::modpack::ManagerRef::repair_preview`] would do, computed
-/// read-only against the recorded `packinfo.json` — never the network. See
-/// that function's own docs for the preview/execution asymmetry this
-/// implies. `with_re_enable`/`without_re_enable` carry both
-/// `re_enable_disabled` outcomes over the one disk scan the query performs —
-/// `RepairModpack/index.tsx` picks between them client-side as its checkbox
-/// is toggled, so a query keyed only on `instance` never needs to re-fetch
-/// for that.
+/// [`manager::modpack::ManagerRef::repair_preview`] would do, read from the
+/// recorded `packinfo.json` without the network. It carries both
+/// `re_enable_disabled` outcomes from one disk scan, so toggling the dialog's
+/// checkbox never refetches.
 #[derive(Type, Debug, Serialize)]
 pub struct FERepairPreview {
     pub has_packinfo: bool,
@@ -1579,8 +1574,8 @@ impl From<manager::modpack::RepairPreview> for FERepairPreview {
     }
 }
 
-/// One `re_enable_disabled` setting's worth of [`FERepairPreview`] — see
-/// [`manager::modpack::RepairPlanVariant`].
+/// One `re_enable_disabled` setting's [`FERepairPreview`] (see
+/// [`manager::modpack::RepairPlanVariant`]).
 #[derive(Type, Debug, Serialize)]
 pub struct FERepairPlanVariant {
     /// Full expandable list, path-sorted.
@@ -1638,9 +1633,8 @@ impl From<manager::modpack::apply_plan::PlanAction> for FERepairAction {
     }
 }
 
-/// Mirrors `apply_plan::PlanReason` but without its per-variant hash payload
-/// — the preview surfaces only which bucket a path fell into, not the raw
-/// md5 diff.
+/// `apply_plan::PlanReason` without its hash payload: the preview shows which
+/// bucket a path fell into, not the md5 diff.
 #[derive(Type, Debug, Serialize)]
 pub enum FERepairReason {
     PackUpdate,
@@ -1656,9 +1650,8 @@ pub enum FERepairReason {
     RepairRestored,
     ReEnabled,
     CaseAliasedByTarget,
-    /// VersionChange-only — repair (the only mode this FE type is ever
-    /// actually populated from) never produces it, but `PlanReason` is one
-    /// enum shared by both modes, so this arm still has to exist.
+    /// Only a version change produces it, never a repair; it exists because
+    /// `PlanReason` is shared by both.
     DisabledReplaceResumed,
 }
 
@@ -1712,14 +1705,13 @@ impl From<manager::modpack::RepairCounts> for FERepairCounts {
 #[derive(Type, Debug, Serialize)]
 pub struct FEUntrackedFile {
     pub path: String,
-    /// `u64` doesn't map cleanly through specta — same `f64` pattern
-    /// `Mod::file_size` uses above.
+    /// `f64`, as specta does not map `u64` (like `Mod::file_size` above).
     pub size: f64,
     pub label: FEUntrackedLabel,
-    /// Whether ticking this path for cleanup would actually remove it —
-    /// see `manager::modpack::UntrackedFile::deletable`. Always `true` for
-    /// `Unknown`; for `DisabledPackFile` this depends on whether the
-    /// tracked path's enabled copy still coexists on disk.
+    /// Whether ticking this path for cleanup removes it (see
+    /// `manager::modpack::UntrackedFile::deletable`). Always `true` for
+    /// `Unknown`; for `DisabledPackFile` it depends on whether the enabled
+    /// copy is still on disk.
     pub deletable: bool,
     pub origin: Option<FEOriginVerdict>,
     pub selection: Option<manager::modpack::CleanupSelection>,
@@ -1753,9 +1745,9 @@ impl From<manager::modpack::UntrackedLabel> for FEUntrackedLabel {
     }
 }
 
-/// Populated once `instance.checkPackOrigin` has completed a run for the
-/// instance — `None` on an untracked file until then, or if that run never
-/// assigned this exact path a verdict. See `manager::modpack::origin_verdict_for`.
+/// Set once `instance.checkPackOrigin` has run for the instance; `None` until
+/// then, or when that run gave this path no verdict. See
+/// `manager::modpack::origin_verdict_for`.
 #[derive(Type, Debug, Serialize)]
 pub enum FEOriginVerdict {
     ShippedIn {
@@ -2415,7 +2407,7 @@ enum LaunchState {
     Preparing(FETaskId),
     Running {
         start_time: DateTime<Utc>,
-        /// `null` for an adopted session — see `adopted`.
+        /// `null` for an adopted session (see `adopted`).
         log_id: Option<i32>,
         /// Launched by a previous launcher session: this core does not own the
         /// process, so there is no live log to open and no exit code to

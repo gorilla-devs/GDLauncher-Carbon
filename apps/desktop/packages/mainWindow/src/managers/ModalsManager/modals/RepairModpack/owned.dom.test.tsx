@@ -34,8 +34,7 @@ const c = vi.hoisted(() => ({
   options: {} as Record<string, any>
 }))
 vi.mock("@gd/ui", async () => import("@/test/uiFormsRealButton.fixture"))
-// Escapes interpolated values the way i18next does by default, unless the
-// call opts out.
+// Escapes values like i18next does by default, unless the call opts out.
 const escapeLikeI18next = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/'/g, "&#39;").replace(/\//g, "&#x2F;")
 vi.mock("@gd/i18n", () => ({
@@ -774,8 +773,7 @@ it("names the version Repair installs, never by its raw id", () => {
   expect(offline.textContent).toContain("_trn_repair_pending_discard_unnamed")
   expect(offline.textContent).not.toContain("(v1)")
   unmount()
-  // An interrupted update installs the version it was applying, by its
-  // platform name, and not "again".
+  // An interrupted update installs the version it was applying, by name.
   c.mrVersion = (id: string) =>
     id === "v2" ? { id: "v2", version_number: "2.0.0" } : undefined
   setPending(pendingStatus({ repair_version: "v2", preview_withheld: true }))
@@ -888,7 +886,7 @@ it("while an install or update is still running, says so and offers nothing to c
   expect(root.querySelector('[data-testid="repair-reenable-checkbox"]')).toBe(
     null
   )
-  // Nothing below to tick, so nothing points at an option or files below.
+  // Nothing below to tick, so the text does not point at options or files.
   expect(text).toContain("_trn_repair_replaced_instance_withheld")
   expect(text).toContain("_trn_repair_kept_instance_busy")
   expect(text).not.toMatch(/_trn_repair_replaced_instance(?!_withheld)/)
@@ -947,8 +945,8 @@ it("without a preview, never points at options or files below", () => {
   expect(visible).toContain("_trn_repair_kept_instance")
 })
 
-// What a refused mutation throws: the rspc body, whose message is the core's
-// error with its debug text and backtrace.
+// A refused mutation's error: the rspc body with the core's message, debug
+// text and backtrace.
 const refusal = (display: string) =>
   new Error(
     JSON.stringify({

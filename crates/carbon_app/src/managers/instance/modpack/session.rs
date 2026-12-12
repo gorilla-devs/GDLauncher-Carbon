@@ -1,5 +1,5 @@
-//! The sole durable setup authority. Admission is serialized by the existing
-//! instance gate; this record does not replace that gate or RuntimeLifecycle.
+//! The setup record (`.setup`'s session file), the one durable record of a
+//! pending setup. The instance gate still serializes setups.
 use super::{RepairMarkerFile, packinfo};
 use crate::domain::instance::{InstanceId, info};
 use crate::managers::instance::schema;
@@ -18,12 +18,11 @@ const VERIFY_CONCURRENCY: usize = 8;
 /// What [`Session::verify_sources`] found, for the apply that runs next.
 #[derive(Debug, Default)]
 pub struct SourceCheck {
-    /// Live files (bare or `.disabled` twin) that an interrupted earlier
-    /// attempt already published from their staged source: as a second name
-    /// of it, or, on a volume without hard links, as the staged file itself,
-    /// moved there. That attempt may have stopped before it synced their
+    /// Live files (bare or `.disabled` twin) an interrupted attempt already
+    /// wrote from their staged source, as a hard link or (without hard links)
+    /// by moving the staged file. That attempt may not have synced their
     /// folders, and committing deletes the staged names, so the apply syncs
-    /// those folders too.
+    /// them too.
     pub published: Vec<PathBuf>,
     /// Keys whose staged source no longer holds the target bytes. Only a
     /// resumed apply reports these; the apply never publishes from them.
@@ -67,8 +66,8 @@ pub struct Target {
     pub packinfo: String,
     pub digest: String,
     pub options_digest: String,
-    /// Exact original staged spelling for each staged member. Download skips
-    /// are recorded separately: a vanished original is never a skip or Delete.
+    /// The staged spelling of each staged file. Download skips are listed
+    /// apart: a staged file that vanished is never a skip or a Delete.
     pub sources: BTreeMap<String, String>,
     pub skipped: Vec<String>,
 }
@@ -95,7 +94,8 @@ pub struct AcceptedPreparation {
 pub struct Session {
     pub schema_version: u32,
     pub operation: String,
-    /// None is private pre-ID provenance, never admitted live authority.
+    /// `None` for a record written before the instance had an id; it never
+    /// makes the record any instance's own.
     pub instance_id: Option<i32>,
     pub producer: Producer,
     pub kind: Kind,
@@ -112,19 +112,16 @@ pub struct Session {
     pub adopted_from: Option<Owner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted_preparation: Option<AcceptedPreparation>,
-    /// Set on a Repair that replaced a setup which may have changed installed
-    /// content (see [`Session::interrupted`]): the replaced setup's retired
-    /// label. The live files may be part-way to this repair's target, so the
-    /// repair is never cancelled back to the configuration it started from,
-    /// its target is never previewed against the installed record, and a
-    /// Repair that replaces it in turn installs the same target.
+    /// On a Repair that replaced a setup which may have changed installed
+    /// content (see [`Session::interrupted`]): that setup's retired label. The
+    /// live files may be part-way to this repair's target, so it is never
+    /// cancelled back or previewed against the installed record, and a Repair
+    /// that replaces it installs the same target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces_interrupted: Option<String>,
     /// What the user should hear once this setup succeeds (see
-    /// [`Request::warnings`]). Kept here because the task that finishes a
-    /// setup need not be the one that requested it: a failed or interrupted
-    /// attempt is finished by Play or Resume, and a failed task's warnings are
-    /// not reported.
+    /// [`Request::warnings`]). Stored because Play or Resume may finish a setup
+    /// another task requested.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<crate::domain::vtask::TaskWarning>,
 }
@@ -155,9 +152,8 @@ pub fn plain_directory(path: &Path) -> anyhow::Result<()> {
 }
 
 /// The instance folder itself may be a link or junction (a pack moved to
-/// another drive and linked back), which 2.0.40 updated and repaired through,
-/// so it is followed. The folders the setup makes inside it stay plain (see
-/// [`plain_directory`]).
+/// another drive and linked back), so it is followed. The folders the setup
+/// makes inside it stay plain (see [`plain_directory`]).
 pub fn instance_directory(path: &Path) -> anyhow::Result<()> {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_dir() => Ok(()),
@@ -169,8 +165,7 @@ pub fn instance_directory(path: &Path) -> anyhow::Result<()> {
 
 pub async fn sync_dir(path: &Path) -> anyhow::Result<()> {
     // A volume that does not sync folders (a VirtualBox shared folder, some
-    // network mounts) leaves the entries to the system: 2.0.40 changed a game
-    // version in Settings there without a folder sync.
+    // network mounts) leaves the entries to the system.
     crate::util::durable::sync_dir_async(path).await?;
     Ok(())
 }
@@ -268,8 +263,9 @@ impl Session {
         Ok(())
     }
 
-    /// A retained task and its exact current-core Session certify recovery
-    /// authority, never successful preparation. The resumed task must succeed.
+    /// Checks that the retained task and this exact Session allow recovering
+    /// the shader step. It does not make the preparation succeed; the resumed
+    /// task must.
     pub fn validate_shader_recovery(
         &self,
         current: &info::Instance,
@@ -403,8 +399,8 @@ impl Session {
         session.check_owner(owner)?;
         Ok(session)
     }
-    /// Private recovery keeps the exact authority captured before settings
-    /// awaits. A new valid Session for the same instance is still foreign work.
+    /// Recovery keeps the exact record read before the settings awaits. A new
+    /// record for the same instance belongs to other work.
     pub async fn require_preparation(root: &Path, expected: &Self) -> anyhow::Result<Self> {
         let session = Self::require(root, &expected.owner()?).await?;
         if serde_json::to_vec(&session)? != serde_json::to_vec(expected)? {
@@ -453,9 +449,9 @@ impl Session {
             if !target.files.contains_key(&key) {
                 bail!("original staged source {spelling} is not part of the complete target");
             }
-            // Preparation keeps only the bare spelling of a file a pack ships
-            // both ways (see `drop_shadowed_disabled_twins`), so a second one
-            // here appeared after the scan.
+            // Preparation keeps only the bare spelling of a file a pack ships both
+            // ways (see `drop_shadowed_disabled_twins`), so a second one here appeared
+            // after the scan.
             if let Some(other) = sources.insert(key, spelling.clone()) {
                 bail!(
                     "The modpack files {} and {} were both prepared for the same file, so the modpack can't be installed as prepared. Press Play to prepare it again.",
@@ -478,32 +474,16 @@ impl Session {
             skipped,
         });
         self.phase = Phase::Resolved;
-        // `target` is the scan of these very files, hashed moments ago. The
-        // sources are hashed again once, right before the apply publishes
-        // them (`verify_sources`).
+        // `target` is the scan of these files, hashed moments ago. The apply
+        // hashes them again before writing (`verify_sources`).
         let _ = root;
         Ok(())
     }
 
-    /// Hashes every original staged source against the complete target. The
-    /// apply runs this once, under the instance gate, before it publishes
-    /// anything.
-    ///
-    /// The apply publishes a staged file as a hard link, so after an
-    /// interrupted apply some sources already are their live file (or its
-    /// `.disabled` twin) in `live`. Those hold the live file's bytes now,
-    /// including any edit made in place since, and the resumed planner judges
-    /// the live file itself, so they are not held to the target hash here.
-    /// For the same reason a resumed apply reports a source that no longer
-    /// matches instead of failing: it may have been edited in place through
-    /// its live name, which was then deleted or replaced.
-    ///
-    /// On a volume without hard links the apply moves the staged file into
-    /// place instead, as 2.0.40 did, so a resumed apply also meets sources
-    /// that are gone from staging while their live file (or twin) is there.
-    /// Those count as published the same way: the planner judges the live
-    /// file and never needs their staged copy, which it no longer finds.
-    /// Every other source must still exist.
+    /// Hashes every staged source against the target, under the instance gate,
+    /// before the apply writes anything. Sources an interrupted apply already
+    /// published count as published; a changed source is reported, not fatal,
+    /// on a resumed apply. Every other source must still exist.
     pub async fn verify_sources(&self, staged: &Path, live: &Path) -> anyhow::Result<SourceCheck> {
         let bound = self
             .target
@@ -513,8 +493,7 @@ impl Session {
         // Play fails the same way every time, so name the way out.
         let way_out = self.staged_way_out();
         let mut check = SourceCheck::default();
-        // Only an apply that has started (Applying is saved before the first
-        // publication) can have published a source.
+        // Only an apply that saved Applying can have written a source.
         let resumed = self.phase == Phase::Applying;
         let published = if resumed {
             let sources: Vec<_> = bound
@@ -560,10 +539,9 @@ impl Session {
         } else {
             BTreeMap::new()
         };
-        // Hashed a few at a time, like the scans, then judged in key order so
-        // the same damage always reports the same file first. The inputs are
-        // owned: borrowing futures here would keep the launch task from
-        // being Send.
+        // Hashed a few at a time, then judged in key order so the same damage
+        // always reports the same file first. Owned inputs keep the launch task
+        // Send.
         let pending: Vec<(String, String, PathBuf)> = bound
             .sources
             .iter()
@@ -605,10 +583,9 @@ impl Session {
         Ok(check)
     }
     /// The way out of a staged file that went missing or changed: Repair
-    /// downloads a pack linked to a platform again. A pack imported from a
-    /// file that no platform publishes can't be repaired (Repair needs the
-    /// instance linked to a modpack, which the installed configuration stays
-    /// until the setup commits), so it is imported again instead.
+    /// downloads a platform pack again. A pack imported from a file is not
+    /// linked to a modpack until the setup commits, so it can't be repaired and
+    /// is imported again instead.
     pub(crate) fn staged_way_out(&self) -> &'static str {
         if schema::parse_instance_config(&self.installed_config)
             .is_ok_and(|config| config.modpack.is_some())
@@ -618,18 +595,13 @@ impl Session {
             "This instance isn't linked to a modpack that Repair can download again, so import the modpack file again as a new instance, and delete this one once the new one works."
         }
     }
-    /// Returns a Resolved pack setup to Reserved, so the next Play prepares
-    /// it again: its bound target was judged against files that changed
-    /// since (a file the preparation skipped because it was already in place
-    /// went missing or changed before the apply). The apply never started
-    /// (it saves Applying before it publishes anything), so nothing installed
-    /// changed and nothing staged was published.
+    /// Returns a Resolved pack setup to Reserved, so the next Play prepares it
+    /// again: a file the preparation skipped went missing or changed before the
+    /// apply. The apply never started, so nothing installed changed.
     ///
-    /// The root `tmp-packinfo.json`, which records the released target, is
-    /// kept beside the setup as `prior-record-*`, as a replaced preparation
-    /// record is. The staged files become an earlier attempt's downloads,
-    /// which the next preparation reuses once their hashes match. Callers
-    /// hold the instance gate.
+    /// The root `tmp-packinfo.json` is kept beside the setup as
+    /// `prior-record-*`, and the staged files are reused once their hashes
+    /// match. Callers hold the instance gate.
     pub async fn release_target(&mut self, root: &Path, owner: &Owner) -> anyhow::Result<()> {
         if self.kind != Kind::Pack || self.phase != Phase::Resolved {
             bail!("only a pack setup that hasn't started applying can be prepared again");
@@ -649,8 +621,8 @@ impl Session {
         self.target = None;
         self.phase = Phase::Reserved;
         self.save(root, owner).await?;
-        // After the save: a staging beside a Resolved record is what the
-        // apply reads. Beside a Reserved one it is only linked from.
+        // After the save: the apply reads a staging beside a Resolved record.
+        // Beside a Reserved one it is only linked from.
         let staging = setup.join("staging");
         if entry_metadata(&staging)?.is_some_and(|metadata| is_plain_dir(&metadata)) {
             let earlier = setup.join(format!("preparing-{}", uuid::Uuid::new_v4()));
@@ -683,24 +655,11 @@ impl Session {
         Ok(session)
     }
 
-    /// Adopts a `.setup` without a record whose pack install, update or
-    /// repair 2.0.40 (or an earlier build) finished applying before its game
-    /// version install failed (see [`legacy_pack_applied`]). It becomes a
-    /// committed pack setup whose target is the `packinfo.json` that apply
-    /// promoted, so Play goes straight to the game version install, as
-    /// 2.0.40 did, instead of rebuilding the pack from its archive (which
-    /// needs the platform's API and every file it lists to still resolve)
-    /// and applying it again. Like any fully installed pack (see
-    /// [`pack_installed`](Self::pack_installed)), a version or loader change
-    /// may still replace it.
-    ///
-    /// 2.0.40 wrote the requested pack and its game version to the
-    /// configuration before applying, so the configuration is both the
-    /// installed and the pending one (one the user unpaired since names no
-    /// pack). When it names another pack, has no game version or a record
-    /// can't be read, nothing is written and `None` is returned: Play
-    /// rebuilds such a setup from its archive. Callers hold the instance gate
-    /// (or the instance's own preparation).
+    /// Adopts a `.setup` without a record whose pack step 2.0.40 (or earlier)
+    /// finished before its game version install failed, as a committed setup
+    /// targeting the promoted `packinfo.json`. Returns `None` (Play rebuilds it
+    /// from its archive) when the configuration names another pack, has no game
+    /// version or a record can't be read. Callers hold the instance gate.
     pub async fn adopt_legacy_applied_pack(
         root: &Path,
         instance: InstanceId,
@@ -769,12 +728,11 @@ impl Session {
         Ok(Some(session))
     }
 
-    /// Publishes a session for a `.setup` that 2.0.40 (or an earlier 2.0.x
-    /// build) left without a record, when [`classify_legacy`] proves it never
-    /// reached pack apply. The current configuration is still the installed
-    /// state for those shapes, so it becomes `installed_config`. The record is
-    /// created no-clobber; callers hold the instance gate (or the instance's
-    /// own preparation).
+    /// Writes a record for a `.setup` that 2.0.40 (or earlier) left without one,
+    /// when [`classify_legacy`] proves it never reached pack apply. The current
+    /// configuration is still the installed one, so it becomes
+    /// `installed_config`. Never overwrites a record; callers hold the instance
+    /// gate (or the instance's own preparation).
     pub async fn adopt_legacy(
         root: &Path,
         instance: InstanceId,
@@ -786,8 +744,7 @@ impl Session {
         let over_installed = request.over_installed_pack(config);
         let mut session = match request {
             LegacyRequest::VersionOnly => {
-                // The same record the current create_instance writes for a
-                // non-pack instance.
+                // The record `create_instance` writes for a non-pack instance.
                 Self::new(config, Producer::Create, Kind::VersionOnly, None)?
             }
             LegacyRequest::Pack {
@@ -795,11 +752,9 @@ impl Session {
                 options,
                 ..
             } => {
-                // Only a never-finished first install has no installed version
-                // to cancel back to. A 2.0.40 Repair of a first install that
-                // never finished is still that first install: it keeps its
-                // repair options, so Play runs it as the repair it was, but it
-                // is never cancellable.
+                // Only an unfinished first install has no installed version to cancel
+                // back to. A 2.0.40 Repair of an unfinished first install keeps its repair
+                // options, so Play runs it as a repair, but it is never cancellable.
                 let producer = match (over_installed, options.is_some()) {
                     (false, _) => Producer::Create,
                     (true, true) => Producer::Repair,
@@ -836,31 +791,20 @@ impl Session {
         self.instance_id == Some(instance.0) && self.copied_to.is_none()
     }
 
-    /// Whether this record is provenance rather than ownership for
-    /// `instance`, the instance registered for the folder it is in: any
-    /// record that is not its own (see [`owned_by`](Self::owned_by)). It was
-    /// produced before the instance had an id, copied by a duplicate
-    /// (`copied_to`), or kept from an earlier registration of the folder: the
-    /// instance scan gives a folder a new id after a database reset or
-    /// restore (including the one going back to 2.0.40 needs), or once the
-    /// folder was copied, moved or renamed outside the launcher. An instance
-    /// only ever works in its own folder, so no other instance acts on a
-    /// record found in this one. Like a duplicate's, such a record is
-    /// continued as `instance`'s own only when it qualifies (see
-    /// [`copy_qualification`](Self::copy_qualification)), or rebuilt from its
-    /// original archive; `copied_to` only tells the messages it was a copy.
+    /// Whether this record in `instance`'s folder is not its own: written
+    /// before the instance had an id, copied by a duplicate, or kept from an
+    /// earlier registration of the folder. It is continued only when it
+    /// qualifies ([`copy_qualification`](Self::copy_qualification)).
     pub fn binds_to(&self, instance: InstanceId) -> bool {
         !self.owned_by(instance)
     }
 
     /// Whether `instance` continues such a record under its own identity.
-    /// `None`: the record is not one it qualifies (its own, or a pack setup
-    /// past its download, which reconstruction handles). `Some(false)`:
-    /// it would qualify but shows apply evidence. Non-pack records never run
-    /// pack apply. A pack request qualifies only before its archive arrived,
-    /// and only when its repair options hold nothing bound to the source
-    /// instance's storage: legacy cleanup paths are preserved, never executed,
-    /// and the copy rescans its own files.
+    /// `None`: not a record it can take (its own, or a pack setup past its
+    /// download, which is rebuilt). `Some(false)`: it could, but the record
+    /// shows signs of an apply. A pack request qualifies only before its
+    /// archive arrived and when its repair options hold nothing tied to the
+    /// source instance's files; old cleanup paths are kept but never run.
     pub async fn copy_qualification(
         &self,
         root: &Path,
@@ -891,9 +835,9 @@ impl Session {
         Ok(Some(!ambiguous))
     }
 
-    /// Republishes a record that [`copy_qualification`](Self::copy_qualification)
-    /// accepted as `instance`'s own: a new operation when it had an owner,
-    /// which stays as `adopted_from`. Callers hold the instance gate (or the
+    /// Saves again a record [`copy_qualification`](Self::copy_qualification)
+    /// accepted as `instance`'s own, with a new operation when it had an owner
+    /// (kept as `adopted_from`). Callers hold the instance gate (or the
     /// instance's own preparation).
     pub async fn qualify_copy(&self, root: &Path, instance: InstanceId) -> anyhow::Result<Self> {
         let mut qualified = self.clone();
@@ -908,14 +852,11 @@ impl Session {
     }
 
     /// A setup that never stages or applies pack content: a version-only
-    /// install (a new instance, a version or loader change, or a 2.0.40
-    /// leftover) or a completed import (including a 2.0.40 modpack-complete
-    /// leftover) whose files are in place and only waits for its game
-    /// version. Preparation marks such a setup Committed before its Java,
-    /// Minecraft and loader steps, and it stays until they succeed, so a
-    /// failed or cancelled install is content-free in either phase. Change
-    /// and Repair only ever produce pack setups, so a record claiming
-    /// otherwise is not trusted.
+    /// install (a new instance, a version or loader change, or one left by
+    /// 2.0.40) or a completed import whose files are in place. Preparation
+    /// marks it Committed before the Java, Minecraft and loader steps, so a
+    /// failed install is content-free in either phase. Change and Repair only
+    /// make pack setups, so a record claiming otherwise is not trusted.
     pub fn is_content_free(&self) -> bool {
         matches!(
             self.producer,
@@ -928,12 +869,9 @@ impl Session {
             && self.pending_config.is_none()
     }
 
-    /// A pack setup whose pack is fully installed: its files were applied,
-    /// the instance's `packinfo.json` is still exactly the target it promoted
-    /// and its configuration was published. Like a completed import, only the
-    /// game version install remains; Play would only re-check that record
-    /// (as `finish_session_commit` does) before installing the game version.
-    /// Its archive and apply markers are the finished install's leftovers.
+    /// A pack setup whose pack is fully installed: its files were applied, the
+    /// instance's `packinfo.json` is still the target it promoted and its
+    /// configuration was saved. Only the game version install remains.
     pub async fn pack_installed(&self, root: &Path) -> anyhow::Result<bool> {
         let Some(target) = self.target.as_ref() else {
             return Ok(false);
@@ -989,13 +927,9 @@ impl Session {
     }
 
     /// Whether this is a content-free record that `instance` continues as its
-    /// own (one a duplicate copied, one written before the instance had an
-    /// id, or one kept from an earlier registration of its folder; see
-    /// [`binds_to`](Self::binds_to)) and that is
-    /// supersedable once it does. Play makes such a record the instance's own
-    /// before running it; a version or loader change may do the same under
-    /// the instance gate instead of making the copy repeat a failed install
-    /// first.
+    /// own (see [`binds_to`](Self::binds_to)) and that is supersedable once it
+    /// does. A version or loader change may take it over under the instance
+    /// gate instead of repeating a failed install first.
     pub async fn supersedable_once_continued(
         &self,
         root: &Path,
@@ -1007,14 +941,10 @@ impl Session {
     }
 
     /// Whether this is a fully installed pack (see
-    /// [`pack_installed`](Self::pack_installed), checked against `instance`'s
-    /// own `packinfo.json`) whose record is not its own (see
-    /// [`binds_to`](Self::binds_to)): a duplicate copied it, it was written
-    /// before the instance had an id, or the folder kept it from an earlier
-    /// registration. Like the original's, only its
-    /// game version install remains, so a version or loader change may retire
-    /// it as is. Play would instead rebuild the pack from the copied archive
-    /// and apply it again before installing the game version.
+    /// [`pack_installed`](Self::pack_installed), against `instance`'s own
+    /// `packinfo.json`) whose record is not its own (see
+    /// [`binds_to`](Self::binds_to)). Only its game version install remains, so
+    /// a version or loader change may retire it as is.
     pub async fn copied_pack_installed(
         &self,
         root: &Path,
@@ -1057,11 +987,10 @@ impl Session {
             (Producer::Create | Producer::Import, Kind::Pack) => {
                 return Some(FIRST_INSTALL.into());
             }
-            // Also an unfinished version change: 2.0.40 did not record which
-            // install an empty `.setup` belonged to. Only the game version is
-            // pending, so there is nothing to cancel back to; choosing another
-            // version replaces it instead (see `supersedable`). That is not
-            // advertised for a modpack, whose files target its own version.
+            // Also an unfinished version change: 2.0.40 did not record which install
+            // an empty `.setup` belonged to. Only the game version is pending, so
+            // there is nothing to cancel back to; choosing another version replaces
+            // it (see `supersedable`). Not offered for a modpack.
             (
                 Producer::Create | Producer::Import | Producer::Reconstructed | Producer::Settings,
                 Kind::VersionOnly | Kind::ImportedComplete,
@@ -1116,11 +1045,9 @@ impl Session {
     }
 
     /// Whether this setup may have changed installed content without
-    /// finishing, so the root `packinfo.json` (the installed record) may not
-    /// describe what is on disk: it [changed files](Self::changed_files)
-    /// itself, or it is a Repair that replaced such a setup and has not
-    /// finished. A committed setup's pack (if any) is fully installed and
-    /// recorded.
+    /// finishing, so the root `packinfo.json` may not describe the disk: it
+    /// [changed files](Self::changed_files) itself, or it is an unfinished
+    /// Repair that replaced such a setup.
     pub fn interrupted(&self, root: &Path) -> bool {
         self.phase != Phase::Committed
             && (self.replaces_interrupted.is_some() || self.changed_files(root))
@@ -1128,12 +1055,9 @@ impl Session {
 
     /// Whether this setup itself may have changed installed content without
     /// finishing: its apply started and never committed, an apply marker is
-    /// beside it, or it reconstructs a 2.0.40 pack install that may have (see
-    /// [`reconstructed_untouched`](Self::reconstructed_untouched)). A Repair
-    /// that replaced such a setup but never reached apply itself changed
-    /// nothing: its downloads are fresh and nothing reads them again.
-    ///
-    /// A marker that can't be checked counts as present.
+    /// beside it, or it rebuilds a 2.0.40 pack install that may have (see
+    /// [`reconstructed_untouched`](Self::reconstructed_untouched)). A marker
+    /// that can't be checked counts as present.
     pub fn changed_files(&self, root: &Path) -> bool {
         if self.phase == Phase::Committed {
             return false;
@@ -1142,22 +1066,20 @@ impl Session {
             |name: &str| !matches!(entry_metadata(&root.join(".setup").join(name)), Ok(None));
         let reconstructed = self.kind == Kind::Pack && self.producer == Producer::Reconstructed;
         matches!(self.phase, Phase::Applying | Phase::Applied)
-            // This build marks an apply only once it saved Applying, so beside
-            // a reconstructed setup that hasn't, the marker is 2.0.40's, which
-            // stayed in place once its pack step finished.
+            // This launcher marks an apply only after saving Applying, so beside a
+            // reconstructed setup that hasn't, the marker is 2.0.40's, left once its
+            // pack step finished.
             || marked("apply-started") && !(reconstructed && legacy_pack_step_finished(root))
             || marked("representation-transitions")
             || reconstructed && !self.reconstructed_untouched(root)
     }
 
-    /// For a pack setup this build reconstructed from one 2.0.40 left:
-    /// whether that setup provably left the installed files and their record
-    /// as they were before this build's own apply. Either its pack step had
-    /// finished (see [`legacy_pack_step_finished`]), or it never applied
-    /// anything and its request didn't leave the configuration naming a pack
-    /// the installed record doesn't describe (see
-    /// [`staged_request_untouched`]). Builds before 2.0.40 marked a staged
-    /// apply with `staging.json`.
+    /// For a pack setup rebuilt from one 2.0.40 left: whether that setup left
+    /// the installed files and their record as they were. Either its pack step
+    /// finished (see [`legacy_pack_step_finished`]), or it applied nothing and
+    /// its request didn't leave the configuration naming a pack the record
+    /// doesn't describe (see [`staged_request_untouched`]). Versions before
+    /// 2.0.40 marked a staged apply with `staging.json`.
     fn reconstructed_untouched(&self, root: &Path) -> bool {
         if legacy_pack_step_finished(root) {
             return true;
@@ -1178,10 +1100,9 @@ impl Session {
         staged_request_untouched(root, &installed, &requested.into())
     }
 
-    /// The pack a Repair that replaces this setup installs when it is not the
+    /// The pack a Repair that replaces this setup installs, when it is not the
     /// configured one: once this setup's apply started, the pack it applies
-    /// (from its pending configuration), as 2.0.40's Repair did after writing
-    /// that pack to the configuration; for a Repair that replaced an
+    /// (from its pending configuration); for a Repair that replaced an
     /// interrupted setup, the pack that repair installs.
     pub fn repair_target(&self) -> anyhow::Result<Option<info::Modpack>> {
         if matches!(
@@ -1205,28 +1126,24 @@ impl Session {
     }
 }
 
-/// Whether 2.0.40 (or an earlier build) had finished a `.setup`'s pack step:
-/// it wrote `modpack-complete` once the files were in place and their record
-/// promoted, and left its `apply-started` beside it. This build never writes
-/// that marker before its own setup committed. Builds before 2.0.40 marked a
-/// staged apply with `staging.json`, which never counts as finished.
+/// Whether 2.0.40 (or earlier) finished a `.setup`'s pack step: it wrote
+/// `modpack-complete` once the files were in place and their record
+/// promoted, next to its `apply-started`. This launcher never writes that
+/// marker before committing. `staging.json` (from versions before 2.0.40)
+/// never counts as finished.
 fn legacy_pack_step_finished(root: &Path) -> bool {
     let setup = root.join(".setup");
     matches!(entry_metadata(&setup.join("staging.json")), Ok(None))
         && matches!(entry_metadata(&setup.join("modpack-complete")), Ok(Some(_)))
 }
 
-/// Whether a 2.0.40 `.setup` that staged a `requested` pack, and wrote none
-/// of the apply records that follow staging (see
-/// [`unrecorded_interrupted`]), left an instance configured as `config` with
-/// a configuration its installed record describes. 2.0.40 applied nothing
-/// before those records, but once every file was downloaded it switched the
-/// configuration to the requested pack: for an update, that names a pack
-/// the installed files and record don't match. It never switched when the
-/// configuration still names another pack. The switch changed nothing for a
-/// Repair (the `repair` marker), which 2.0.40 ran on the configured pack, or
-/// for a first install it hadn't reached: it gave a new install its game
-/// version at the switch, and no record of installed files exists.
+/// Whether a 2.0.40 `.setup` that staged a `requested` pack and wrote none
+/// of the apply records (see [`unrecorded_interrupted`]) left `config` with
+/// a configuration its installed record describes. Once every file was
+/// downloaded, 2.0.40 switched the configuration to the requested pack (so
+/// an update names a pack the files don't match), but not when it named
+/// another pack. The switch changed nothing for a Repair (the `repair`
+/// marker) or an unreached first install.
 fn staged_request_untouched(
     root: &Path,
     config: &info::Instance,
@@ -1244,25 +1161,11 @@ fn staged_request_untouched(
         && matches!(entry_metadata(&root.join("packinfo.json")), Ok(None))
 }
 
-/// [`Session::changed_files`] for a `.setup` without a readable record (one
-/// 2.0.40 left, or one whose record is damaged), for an instance configured
-/// as `config`.
-///
-/// 2.0.40 downloaded a pack into `.setup/staging` and extracted its
-/// overrides there (`modpack-skip-overrides`), touching nothing live. Once
-/// every file was downloaded it switched the configuration to the requested
-/// pack, then wrote `staging-packinfo.json` and the root `tmp-packinfo.json`
-/// (builds before it wrote `staging.json`), then `apply-started` right
-/// before applying, and `modpack-complete` once the files were in place and
-/// their record promoted. This build records its target in the root
-/// `tmp-packinfo.json` before applying. So it may have changed installed
-/// content when any of those apply records is left without
-/// `modpack-complete`, or when something was staged and the configuration
-/// may already name the requested pack where the installed record describes
-/// another (see [`staged_request_untouched`]).
-///
-/// Anything that can't be checked (say, a `.setup` that is not a folder, or
-/// a request that can't be read) counts as a marker.
+/// [`Session::changed_files`] for a `.setup` without a readable record (left
+/// by 2.0.40, or damaged). 2.0.40 staged in `.setup/staging`, switched the
+/// configuration, wrote `staging-packinfo.json` and the root
+/// `tmp-packinfo.json` (`staging.json` before 2.0.40), then `apply-started`
+/// and finally `modpack-complete`. Anything that can't be checked counts.
 pub fn unrecorded_interrupted(root: &Path, config: &info::Instance) -> bool {
     let marked = |path: &Path| !matches!(entry_metadata(path), Ok(None));
     let setup = root.join(".setup");
@@ -1287,7 +1190,7 @@ pub fn unrecorded_interrupted(root: &Path, config: &info::Instance) -> bool {
     {
         return true;
     }
-    // 2.0.40 made an empty staging folder for version-only prepares too.
+    // 2.0.40 made an empty staging folder for version-only setups too.
     let staging = setup.join("staging");
     let staged = marked(&setup.join("modpack-skip-overrides"))
         || match entry_metadata(&staging) {
@@ -1314,17 +1217,15 @@ pub fn unrecorded_interrupted(root: &Path, config: &info::Instance) -> bool {
 /// Prefix of the folder a replacing request writes its setup into before it
 /// takes `.setup`'s place (see [`begin_replacement`]).
 const REPLACEMENT_PREFIX: &str = ".setup-next-";
-/// Where a replacement keeps a root `tmp-packinfo.json` that no pending setup
-/// claimed: evidence, never mistaken for the replacement's own target.
+/// Where a replacement keeps a root `tmp-packinfo.json` no pending setup
+/// claimed, so it is never taken for the replacement's own target.
 const STALE_TARGET: &str = "previous-tmp-packinfo.json";
 
 /// Starts a replacement setup in a new folder beside `.setup`. The pending
-/// setup (if any) is retired only once the replacement is fully written
-/// there, its record last, and the two renames that swap them are adjacent
-/// (see [`publish_replacement`]). A failure while writing it changes
-/// nothing, and a crash between the renames leaves no `.setup` beside a
-/// complete replacement, which [`settle_replacement`] publishes before
-/// anything reads the setup again.
+/// setup is retired only once the replacement is fully written (its record
+/// last), and the two renames that swap them run back to back (see
+/// [`publish_replacement`]). A crash between them leaves a complete
+/// replacement and no `.setup`, which [`settle_replacement`] finishes.
 pub async fn begin_replacement(root: &Path) -> anyhow::Result<std::path::PathBuf> {
     let next = root.join(format!("{REPLACEMENT_PREFIX}{}", uuid::Uuid::new_v4()));
     tokio::fs::create_dir(&next).await?;
@@ -1377,12 +1278,10 @@ pub async fn discard_replacement(root: &Path, next: &Path) {
     }
 }
 
-/// Finishes or undoes a replacement that a crash interrupted (see
-/// [`begin_replacement`]): with no `.setup`, a complete replacement (one with
-/// its record) takes its place, as the pending setup it replaces was already
-/// retired, or there was none. Any other replacement never took effect and
-/// goes. Callers hold the instance gate, under which replacements are
-/// written, so none is being written.
+/// Finishes or undoes a replacement a crash interrupted (see
+/// [`begin_replacement`]): with no `.setup`, a complete replacement (with
+/// its record) takes its place; any other replacement is removed. Callers
+/// hold the instance gate, so none is being written.
 pub async fn settle_replacement(root: &Path) -> anyhow::Result<()> {
     let mut replacements = Vec::new();
     let mut entries = tokio::fs::read_dir(root).await?;
@@ -1417,11 +1316,9 @@ pub struct Retired {
     moved_target: Option<String>,
 }
 
-/// Retires the pending setup for a replacing request (see [`retire`]), with
-/// the root `tmp-packinfo.json` it left: that record is the retired setup's
-/// target, never the replacing one's. The root `packinfo.json` stays: it
-/// still records what the installed pack owns, which the replacement plans
-/// against.
+/// Retires the pending setup for a replacing request (see [`retire`]),
+/// together with the root `tmp-packinfo.json`, which is the retired setup's
+/// target. The root `packinfo.json` stays: the replacement plans against it.
 pub async fn retire_replaced(root: &Path, label: &str) -> anyhow::Result<Retired> {
     let temporary = root.join("tmp-packinfo.json");
     let mut moved_target = None;
@@ -1470,12 +1367,11 @@ impl Retired {
     }
 }
 
-/// Removes the bulky payload of a retired setup that nothing reads again: the
-/// downloaded pack archive and the pack files staged or being prepared from
-/// it, which are launcher downloads, never user files. Its records and markers
-/// stay as evidence until a later setup finishes (see [`prune_retired`]).
-/// Call only for a setup that never changed installed content, or once a
-/// later setup finished.
+/// Removes the bulky part of a retired setup: the pack archive and the
+/// files staged from it, which are launcher downloads. Its records and
+/// markers stay until a later setup finishes (see [`prune_retired`]). Only
+/// for a setup that never changed installed content, or once a later one
+/// finished.
 pub async fn trim_retired(retained: &Path) -> anyhow::Result<()> {
     let directory = retained.to_owned();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
@@ -1521,13 +1417,10 @@ pub fn setup_leftover(name: &std::ffi::OsStr) -> bool {
     name == ".repair-recovery" || name.starts_with(RETIRED_PREFIX)
 }
 
-/// Removes every setup retired in `root` once a later setup finished:
-/// whatever they held is settled, so nothing reads their records again, as
-/// 2.0.40 removed a setup once its install finished. The recovery copies
-/// they made and nothing needs go first (see `prune_settled_recovery`): their
-/// records name them. One that can't be removed is trimmed instead (see
-/// [`trim_retired`]), so it never holds a pack's worth of downloads for longer
-/// than the next successful install. Best effort per directory.
+/// Removes every setup retired in `root` once a later setup finished. The
+/// recovery copies their records name go first (see
+/// `prune_settled_recovery`). One that can't be removed is trimmed instead
+/// (see [`trim_retired`]). Best effort per folder.
 pub async fn prune_retired(root: &Path) -> anyhow::Result<()> {
     let mut entries = tokio::fs::read_dir(root).await?;
     while let Some(entry) = entries.next_entry().await? {
@@ -1550,10 +1443,9 @@ pub async fn prune_retired(root: &Path) -> anyhow::Result<()> {
 }
 
 /// Removes `owner`'s setup once it committed and its game install
-/// succeeded, with the recovery copies its apply made and nothing needs (see
-/// `prune_settled_recovery`; its records name them, so they go first), then
-/// every setup it replaced (see [`prune_retired`]): whatever they held is
-/// settled. Callers hold the instance gate.
+/// succeeded: first the recovery copies its records name (see
+/// `prune_settled_recovery`), then the setup, then every setup it replaced
+/// (see [`prune_retired`]). Callers hold the instance gate.
 pub async fn dispose(root: &Path, owner: &Owner) -> anyhow::Result<()> {
     let session = Session::require(root, owner).await?;
     if session.phase != Phase::Committed {
@@ -1579,10 +1471,8 @@ pub async fn retire(root: &Path, label: &str) -> anyhow::Result<std::path::PathB
 }
 
 /// Removes the pack archive from a retired setup whose pack was fully
-/// installed (see [`Session::pack_installed`]). Nothing reads it again: the
-/// pack's files are in place and the root `packinfo.json` records them, and a
-/// successful game install would have removed it with the rest of `.setup`.
-/// Everything else in `retained` stays.
+/// installed (see [`Session::pack_installed`]): the files are in place and
+/// recorded, so nothing reads it again. Everything else stays.
 pub async fn drop_installed_pack_archive(retained: &Path) -> anyhow::Result<()> {
     for name in ["curseforge", "modrinth", "gdlpack"] {
         let archive = retained.join(name);
@@ -1597,8 +1487,8 @@ pub async fn drop_installed_pack_archive(retained: &Path) -> anyhow::Result<()> 
 /// never reached pack apply. See [`classify_legacy`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LegacyRequest {
-    /// An empty `.setup`: a create or a version/loader change whose prepare
-    /// never finished. 2.0.40 ran it as a plain version install.
+    /// An empty `.setup`: a create or a version or loader change whose prepare
+    /// never finished, run as a plain version install.
     VersionOnly,
     /// A `.setup` holding `change-pack-version.json` (plus `repair` after a
     /// Repair): a pack install, update or repair that stopped before its pack
@@ -1610,17 +1500,15 @@ pub enum LegacyRequest {
         installed_record: bool,
     },
     /// A clean `modpack-complete` marker (plus the import's
-    /// `change-pack-version.json`): a 2.0.40 import that was never launched,
-    /// or a version-only install that failed after its pack step, at the
-    /// Java, Minecraft or loader install.
+    /// `change-pack-version.json`): a 2.0.40 import never launched, or a
+    /// version-only install that failed after its pack step.
     Complete { requested_pack: Option<String> },
 }
 
 impl LegacyRequest {
-    /// Whether this is a pack request over an installed pack, which
-    /// cancelling goes back to. 2.0.40 writes a pack's game version once its
-    /// archive is processed (importers know it up front), so a version, like
-    /// a packinfo.json, proves an installed pack.
+    /// Whether this is a pack request over an installed pack, which cancelling
+    /// goes back to. 2.0.40 wrote a pack's game version once its archive was
+    /// processed, so a version proves an installed pack, as a packinfo.json does.
     pub fn over_installed_pack(&self, config: &info::Instance) -> bool {
         matches!(self, Self::Pack { installed_record, .. }
             if *installed_record || config.game_configuration.version.is_some())
@@ -1653,22 +1541,10 @@ pub fn legacy_resumed_by_play(root: &Path) -> std::io::Result<bool> {
     Ok(has_original_archive(&root.join(".setup")) || complete_without_staging(root)?)
 }
 
-/// Whether a `.setup` without a session record is a pack install, update or
-/// repair that 2.0.40 (or an earlier build) finished applying, so only its
-/// game version install remains: a modpack-complete marker beside exactly one
-/// original archive, with no staging and no root `tmp-packinfo.json`, and the
-/// root `packinfo.json` that apply promoted. Every build writes that marker
-/// for a pack only once its files are in place (with staged applies, once
-/// staging is gone and `tmp-packinfo.json` is promoted), and 2.0.40 skipped
-/// the pack step beside it.
-///
-/// Play adopts such a setup as the committed install it is (see
-/// [`Session::adopt_legacy_applied_pack`]) and only installs the game
-/// version, as 2.0.40 did; a version or loader change retires it instead, as
-/// 2.0.40 installed the new choice straight away. Besides what 2.0.40's apply
-/// leaves, only `preparing-*` folders are allowed: earlier builds of this
-/// launcher rebuilt such a setup at Play, and a rebuild writes nothing else,
-/// and touches nothing outside them, before it records a session. Read-only.
+/// Whether a `.setup` without a record is a pack operation 2.0.40 (or
+/// earlier) finished applying: a modpack-complete marker beside one original
+/// archive, no staging, no root `tmp-packinfo.json` and a promoted
+/// `packinfo.json`. Only `preparing-*` folders may be there besides.
 pub async fn legacy_pack_applied(root: &Path) -> anyhow::Result<bool> {
     let root = root.to_owned();
     tokio::task::spawn_blocking(move || legacy_pack_applied_blocking(&root)).await?
@@ -1733,10 +1609,9 @@ fn legacy_pack_applied_blocking(root: &Path) -> anyhow::Result<bool> {
     Ok(complete && archives == 1)
 }
 
-/// Entries of a sessionless `.setup` that show a pack archive arrived or that
-/// apply may have started, so the setup is not provably untouched. Compared
-/// case-insensitively. Original archives keep their own reconstruction path.
-/// A plain modpack-complete marker is accepted on its own, see
+/// Entries of a sessionless `.setup` that show a pack archive arrived or an
+/// apply may have started. Compared case-insensitively. Original archives
+/// are rebuilt separately; a plain modpack-complete marker alone is
 /// [`LegacyRequest::Complete`].
 const LEGACY_APPLY_EVIDENCE: [&str; 11] = [
     "curseforge",
@@ -1769,8 +1644,8 @@ fn is_plain_dir(metadata: &std::fs::Metadata) -> bool {
     metadata.is_dir() && !metadata.file_type().is_symlink()
 }
 
-/// True when `dir` holds nothing but (nested) plain directories. 2.0.40 made
-/// an empty `staging/instance` for version-only prepares before removing it.
+/// True when `dir` holds only (nested) empty folders. 2.0.40 made an empty
+/// `staging/instance` for version-only setups.
 fn holds_no_files(dir: &Path) -> std::io::Result<bool> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
@@ -1784,23 +1659,10 @@ fn holds_no_files(dir: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// Classifies a `.setup` that has no session record, without writing. Only a
-/// plain `.setup` with no apply evidence qualifies: no original archive, no
-/// staging holding files, no staging/apply/transition markers, no
-/// `preparing-*` or `prior-*` work of the current build, and no root
-/// `tmp-packinfo.json`. 2.0.40 downloads a pack archive to a temporary file,
-/// moves it into `.setup` only once complete and never deletes it before
-/// `.setup` itself; it extracts, touches live files and rewrites
-/// instance.json only after that. So a setup without any of these has not
-/// touched the instance, and its current configuration is still the
-/// installed one. Other entries (for example file-manager metadata) are not
-/// evidence of anything.
-///
-/// A plain `modpack-complete` marker with none of that evidence, no staging
-/// and no `repair` is the other shape 2.0.40 leaves: its pack step had
-/// finished (or an importer copied the files in), so only the game version
-/// install remains. 2.0.40 writes that marker for version-only prepares only
-/// after removing staging, and keeps a pack's archive beside it after apply.
+/// Classifies a `.setup` without a record, read-only. It qualifies only with
+/// no sign of an apply (no archive, staged files, apply markers, `preparing-*`
+/// or `prior-*` folders or root `tmp-packinfo.json`), or as a plain
+/// `modpack-complete` marker 2.0.40 left with no staging and no `repair`.
 pub async fn classify_legacy(root: &Path) -> anyhow::Result<Option<LegacyRequest>> {
     let root = root.to_owned();
     tokio::task::spawn_blocking(move || classify_setup_blocking(&root, false)).await?
@@ -1883,8 +1745,8 @@ fn classify_setup_blocking(
         }
     }
     if complete {
-        // 2.0.40 removes staging before writing the marker, and a repair
-        // always downloads an archive first.
+        // 2.0.40 removed staging before writing the marker, and a repair always
+        // downloads an archive first.
         if staging || repair.is_some() {
             return Ok(None);
         }
@@ -1894,7 +1756,7 @@ fn classify_setup_blocking(
     }
     Ok(match (requested_pack, repair) {
         (None, None) => Some(LegacyRequest::VersionOnly),
-        // 2.0.40 writes `repair` and `change-pack-version.json` together.
+        // 2.0.40 wrote `repair` and `change-pack-version.json` together.
         (None, Some(_)) => None,
         (Some(requested), repair) => {
             let options = repair
@@ -1912,14 +1774,11 @@ fn classify_setup_blocking(
     })
 }
 
-/// What a stat of the record shows. Every writer replaces the record with a
-/// new file (`atomic_json`). On Unix that new file's identity (device and
-/// inode) always differs, so any rewrite changes the stamp. Elsewhere only
-/// length and times are compared, which is best effort: a rewrite of the same
-/// length within one timestamp tick (and NTFS hands the replaced file's
-/// creation time to the new one) looks unchanged. The instance gate, which
-/// every core writer takes, is the real protection; the stamp only catches
-/// changes made from outside the app.
+/// What a stat of the record shows. Writers replace the record with a new
+/// file (`atomic_json`), so on Unix the device and inode change. Elsewhere
+/// only length and times are compared, which can miss a same-length rewrite
+/// within one tick. The instance gate protects core writers; the stamp only
+/// catches changes from outside the app.
 #[derive(PartialEq, Eq)]
 struct RecordStamp {
     len: u64,
@@ -1945,12 +1804,10 @@ async fn record_stamp(root: &Path) -> Option<RecordStamp> {
     })
 }
 
-/// Checks a setup's ownership in full once, then again only when the record
-/// changes on disk. Loading a session parses and re-hashes the whole target,
-/// so loading it before every file of an n-file apply cost O(n²). The caller
-/// holds the instance gate, which every core writer of the record also takes;
-/// the stat below only has to catch a change made from outside the app, and
-/// such a change still gets the full check before the next mutation.
+/// Checks the setup's owner in full once, then again only when the record
+/// changes on disk: loading it before every file of an apply would cost
+/// O(n²). The caller holds the instance gate; the stat only catches changes
+/// made outside the app, which get the full check before the next write.
 pub struct OwnershipWatch<'a> {
     root: &'a Path,
     owner: &'a Owner,
@@ -1976,8 +1833,7 @@ impl<'a> OwnershipWatch<'a> {
     }
 
     async fn revalidate(&mut self) -> anyhow::Result<()> {
-        // Stamp before loading: a rewrite racing the load lands after this
-        // stamp and is caught by the next check.
+        // Stamp before loading, so a rewrite racing the load is caught next time.
         let stamp = record_stamp(self.root).await;
         Session::require(self.root, self.owner).await?;
         self.stamp = stamp;
@@ -2018,8 +1874,8 @@ fn version_key(version: &Option<info::GameVersion>) -> String {
     }
 }
 
-/// Produced only while the stable instance gate is held. The reserved worker
-/// receives the same RuntimeActivity that admitted this producer.
+/// Made only under the instance gate. The reserved worker gets the same
+/// RuntimeActivity this producer was started with.
 pub struct Request {
     pub producer: Producer,
     pub kind: Kind,
@@ -2028,10 +1884,10 @@ pub struct Request {
     pub reset: bool,
     /// The pending setup a Repair replaces, identified under the same gate.
     pub replaces: Option<Replaced>,
-    /// What the producer already knows the user should hear once the setup
-    /// succeeds, such as files a version change keeps because it could not
-    /// check them (see `imported_baseline::Baseline::warning`). Recorded with
-    /// the setup, so whichever task finishes it reports them, once.
+    /// What the user should hear once the setup succeeds, such as files a
+    /// version change keeps because it could not check them (see
+    /// `imported_baseline::Baseline::warning`). Stored with the setup, so
+    /// whichever task finishes it reports them once.
     pub warnings: Vec<crate::domain::vtask::TaskWarning>,
 }
 
@@ -2044,16 +1900,12 @@ pub struct Replaced {
     /// have (see [`Session::interrupted`]), so the repair continues it (see
     /// [`Session::replaces_interrupted`]).
     pub interrupted: bool,
-    /// Its retired payload (its archive and the downloads staged or being
-    /// prepared from it) stays until a later setup finishes, when the whole
-    /// retired setup goes (see [`prune_retired`]): it may have changed
-    /// installed content itself (see [`Session::changed_files`]), and it is
-    /// not a Repair. Otherwise only its records stay until then: its
-    /// downloads never touched the instance, or they are a Repair's fresh
-    /// downloads. Nothing reads either again (the replacing Repair downloads
-    /// its own), and what a Repair's apply displaced is kept in
-    /// `.repair-recovery`, never in its setup. So only the first interrupted
-    /// setup a chain of failed repairs replaced keeps a payload.
+    /// Its retired payload (the archive and the downloads staged from it)
+    /// stays until a later setup finishes when it may have changed installed
+    /// content itself (see [`Session::changed_files`]) and is not a Repair.
+    /// Otherwise only its records stay. Nothing reads the payload again, and a
+    /// Repair keeps what it displaced in `.repair-recovery`, so only the first
+    /// interrupted setup in a chain of failed repairs keeps a payload.
     pub keep_payload: bool,
 }
 
@@ -2375,8 +2227,8 @@ mod shader_recovery_tests {
         Session::require_preparation(root.path(), &captured)
             .await
             .unwrap();
-        // A completely valid same-instance replacement passes its own initial
-        // admission proof, but cannot be adopted by this captured continuation.
+        // A valid replacement for the same instance passes its own first check,
+        // but this captured continuation cannot take it over.
         let (replacement, _) = bound();
         validate(&replacement, &config).unwrap();
         atomic_json(
@@ -2442,8 +2294,8 @@ mod shader_recovery_tests {
 }
 
 /// macOS data folders on exFAT, FAT, NTFS or network shares have no
-/// no-replace rename: setup admission still publishes there, and still never
-/// replaces another setup's record.
+/// no-replace rename: setups still write their record there, and never
+/// replace another setup's record.
 #[cfg(all(test, unix))]
 mod no_replace_volume_tests {
     use super::*;
@@ -2511,7 +2363,7 @@ mod linked_root_tests {
             std::fs::read(moved.join("tmp-packinfo.json")).unwrap(),
             b"target"
         );
-        // The setup's own folder inside it is a plain folder, as before.
+        // The setup's own folder inside it is a plain folder.
         atomic_bytes(&root.join(".setup").join(RECORD), b"record".to_vec(), true)
             .await
             .unwrap();
@@ -2605,7 +2457,7 @@ mod legacy_setup_tests {
     }
 
     #[tokio::test]
-    async fn legacy_untouched_shapes_adopt_with_their_2_0_40_meaning() {
+    async fn untouched_setups_left_by_2_0_40_adopt_as_their_request() {
         let repair = RepairMarkerFile {
             re_enable_disabled: true,
             cleanup_paths: vec!["/mods/old.jar".into()],
@@ -2746,8 +2598,8 @@ mod legacy_setup_tests {
                 "{name}"
             );
             assert_eq!(adopted.requested_pack.as_deref(), requested, "{name}");
-            // Repair options are kept whatever the producer, so Play runs the
-            // repair 2.0.40 started.
+            // Repair options are kept whatever the producer, so Play runs the repair
+            // 2.0.40 started.
             if repaired {
                 assert_eq!(adopted.original_options.as_ref(), Some(&repair), "{name}");
             } else {
@@ -2999,8 +2851,8 @@ mod legacy_setup_tests {
         let mut committed = adopted.clone();
         committed.phase = Phase::Committed;
         assert!(committed.is_content_free());
-        // 2.0.40 did not record whether an empty setup was a first install or
-        // a version change, so the reason claims neither.
+        // 2.0.40 did not record whether an empty setup was a first install or a
+        // version change, so the reason claims neither.
         let reason = adopted.cancel_reason(&config).unwrap();
         assert!(reason.contains("Press Play"), "{reason}");
         assert!(!reason.contains("first install"), "{reason}");
@@ -3092,9 +2944,8 @@ mod legacy_setup_tests {
             .unwrap()
             .unwrap();
         assert_eq!(source.producer, Producer::Repair);
-        // The source owns it. The instance the folder is registered to after
-        // a database reset (or a copy made outside the launcher) qualifies it,
-        // like a duplicate does.
+        // The source owns it. The instance the folder is registered to after a
+        // database reset (or an outside copy) qualifies it, as a duplicate does.
         assert_eq!(
             source
                 .copy_qualification(root.path(), InstanceId(7))
@@ -3306,10 +3157,9 @@ mod legacy_setup_tests {
             );
             std::fs::remove_file(root.path().join(".setup").join(evidence)).unwrap();
         }
-        // Still never cancellable on its own: there is no earlier version to
-        // go back to, and the reason says how to finish it. Choosing another
-        // version is offered only without a modpack, whose files target the
-        // pack's own version.
+        // Still never cancellable: there is no earlier version, and the reason
+        // says how to finish it. Choosing another version is offered only
+        // without a modpack.
         let mut modpack = config.clone();
         modpack.modpack = Some(info::ModpackInfo {
             modpack: info::Modpack::Modrinth(info::ModrinthModpack {
@@ -3335,13 +3185,10 @@ mod legacy_setup_tests {
         }
     }
 
-    /// Only a record bound to the instance, and not marked as a duplicate's
-    /// copy, is the instance's own. Any other record in the instance's folder
-    /// is provenance it may continue: one written before it had an id, one a
-    /// duplicate copied, or one the folder kept from an earlier registration,
-    /// which a database reset or an outside copy, move or rename leaves
-    /// naming an id the folder no longer has. Such a record used to be
-    /// refused as another instance's, for Play, Edit and addon changes alike.
+    /// Only a record bound to the instance and not marked as a duplicate's
+    /// copy is the instance's own. Any other record in its folder (written
+    /// before it had an id, copied by a duplicate, or kept from an earlier
+    /// registration of the folder) is one it may continue.
     #[tokio::test]
     async fn a_record_from_an_earlier_registration_is_provenance() {
         let config = config();
@@ -3406,8 +3253,7 @@ mod legacy_setup_tests {
         copied.copied_to = Some(8);
         let mut unbound = original.clone();
         unbound.instance_id = None;
-        // The folder kept it from an earlier registration: another id took
-        // over the original's folder or the copy's (a database reset or
+        // The folder kept it from an earlier registration (a database reset or
         // restore, or the folder copied or moved outside the launcher).
         for (name, session, instance) in [
             ("copied", &copied, 8),
@@ -3459,10 +3305,9 @@ mod legacy_setup_tests {
         }
     }
 
-    /// A pack setup whose files and configuration were published only waits
-    /// for its game version install, like a completed import: a new version
-    /// may replace it, whatever finished-install leftovers sit beside it, but
-    /// only while the instance's packinfo.json is still exactly the target it
+    /// A pack setup whose files and configuration were saved only waits for
+    /// its game version install: a new version may replace it, whatever
+    /// leftovers sit beside it, while packinfo.json is still the target it
     /// promoted.
     #[tokio::test]
     async fn pack_installed_needs_the_promoted_target_in_place() {
@@ -3525,10 +3370,9 @@ mod legacy_setup_tests {
                 "{producer:?}"
             );
         }
-        // Not this instance's own: a copy, a record from before the instance
-        // had an id, or one the folder kept from an earlier registration
-        // (another id, or a copy's, after a database reset). Each is still a
-        // pack installed for the instance the folder is registered to now.
+        // Not this instance's own (a copy, a record from before the id, or one
+        // from an earlier registration), but still a pack installed for the
+        // instance the folder is registered to now.
         let mut copied = pack.clone();
         copied.copied_to = Some(8);
         let mut unbound = pack.clone();
@@ -3636,11 +3480,10 @@ mod legacy_setup_tests {
     }
 
     /// What 2.0.40 leaves once a pack install, update or repair applied its
-    /// files and its game version install then failed: a modpack-complete
-    /// marker beside one archive, the request and apply leftovers, and the
-    /// promoted packinfo.json. Anything that shows the apply did not finish,
-    /// or that this build went further than a rebuild's `preparing-*` folder,
-    /// is not that shape.
+    /// files and the game version install failed: a modpack-complete marker
+    /// beside one archive, the request and apply leftovers, and the promoted
+    /// packinfo.json. Anything showing an unfinished apply, or more than a
+    /// rebuild's `preparing-*` folder, is not that shape.
     #[tokio::test]
     async fn legacy_pack_applied_needs_a_finished_apply_beside_one_archive() {
         let applied = || {
@@ -3669,9 +3512,9 @@ mod legacy_setup_tests {
         let before = tree(root.path());
         assert!(legacy_pack_applied(root.path()).await.unwrap());
         assert_eq!(tree(root.path()), before);
-        // A repair applies the same way; older builds wrote the marker as a
-        // folder; a rebuild by this build that stopped before its record
-        // touched nothing outside its own folder.
+        // A repair applies the same way; older versions wrote the marker as a
+        // folder; a rebuild that stopped before its record touched nothing
+        // outside its own folder.
         let accepted: [(&str, fn(&Path)); 4] = [
             ("repair", |setup| {
                 std::fs::write(setup.join("repair"), b"{}").unwrap()
@@ -3755,11 +3598,10 @@ mod legacy_setup_tests {
         );
     }
 
-    /// Play adopts a pack 2.0.40 finished applying as a committed install
-    /// whose target is the record that apply promoted, so only the game
-    /// version install remains, as in 2.0.40. Only when the configuration
-    /// names the requested pack and has a game version, as 2.0.40 left it;
-    /// otherwise nothing is written and Play rebuilds it from its archive.
+    /// Play adopts a pack 2.0.40 finished applying as a committed install whose
+    /// target is the promoted record, so only the game version install remains.
+    /// Only when the configuration names the requested pack and has a game
+    /// version; otherwise nothing is written and Play rebuilds it.
     #[tokio::test]
     async fn an_applied_legacy_pack_is_adopted_as_its_installed_record() {
         let installed = packinfo::PackInfo {
@@ -3889,7 +3731,7 @@ mod legacy_setup_tests {
             );
             assert_eq!(tree(root.path()), before, "{name}");
         }
-        // Without a recorded request (an older build's), or once the user
+        // Without a recorded request (from an older version), or once the user
         // unpaired the pack, nothing names another pack.
         let root = applied(None);
         std::fs::remove_file(root.path().join(".setup/change-pack-version.json")).unwrap();
@@ -4558,10 +4400,9 @@ mod legacy_setup_tests {
         }
     }
 
-    /// On a volume without hard links the apply moves staged files into
-    /// place, as 2.0.40 did. A resumed apply counts one that is gone from
-    /// staging while its live file (or twin) is there as published, and
-    /// leaves that file to the planner. A missing source with nothing in its
+    /// On a volume without hard links the apply moves staged files into place.
+    /// A resumed apply counts a source gone from staging, with its live file
+    /// (or twin) there, as published. A missing source with nothing in its
     /// place, or one missing before the apply started, is still refused.
     #[tokio::test]
     async fn a_resumed_apply_counts_a_source_moved_into_place_as_published() {
@@ -4664,9 +4505,8 @@ mod legacy_setup_tests {
         .unwrap();
         assert!(session.interrupted(root.path()));
         assert_eq!(session.repair_target().unwrap(), None);
-        // Unless 2.0.40 had finished its pack step, beside the apply records
-        // it left with it: this build marks an apply only once it saved
-        // Applying, so before that the marker is 2.0.40's.
+        // Unless 2.0.40 had finished its pack step: this launcher marks an apply
+        // only after saving Applying, so before that the marker is 2.0.40's.
         let setup = root.path().join(".setup");
         let applied = ["modpack-complete", "apply-started", "staging-packinfo.json"];
         for marker in applied {
@@ -4690,8 +4530,8 @@ mod legacy_setup_tests {
         for marker in &applied[1..] {
             std::fs::remove_file(setup.join(marker)).unwrap();
         }
-        // ...or never switched the configuration, which it did before
-        // applying anything (older builds marked it with staging.json)...
+        // ...or never switched the configuration, which it did before applying
+        // anything (older versions marked it with staging.json)...
         let switched = session.installed_config.clone();
         session.installed_config = schema::make_instance_config(config()).unwrap();
         assert!(!session.interrupted(root.path()));
@@ -4969,10 +4809,8 @@ mod legacy_setup_tests {
 }
 
 /// A data folder on a VirtualBox shared folder answers every folder sync
-/// with EINVAL, and one on a macOS network share refuses std's F_FULLFSYNC.
-/// 2.0.40 changed an instance's game version in Settings there without a
-/// folder sync, so its setup record is still written and synced there. A
-/// real error still fails.
+/// with EINVAL, and a macOS network share refuses F_FULLFSYNC. The setup
+/// record is still written there; a real error still fails.
 #[cfg(all(test, unix))]
 mod sync_refusing_volume_tests {
     use super::*;

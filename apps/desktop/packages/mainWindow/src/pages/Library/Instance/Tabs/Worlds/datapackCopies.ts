@@ -1,6 +1,6 @@
 import type { FEWorld, Mod } from "@gd/core_module/bindings"
 
-/** What identifies a data pack's project: a world pack or an addon row. */
+/** Identifies a data pack's project: a world pack or an addon row. */
 export interface DatapackProject {
   curseforge: { project_id: number } | null
   modrinth: { project_id: string } | null
@@ -16,10 +16,9 @@ export const sameDatapackProject = (a: DatapackProject, b: DatapackProject) =>
     a.curseforge.project_id === b.curseforge.project_id)
 
 /**
- * The copies of `pack`'s project in the instance that have an update: data
- * packs in every world and the instance's own data packs, matched by Modrinth
- * or CurseForge project, as the core's "update everywhere" matches them. The
- * pack itself is counted when it has an update. Folders are never updated.
+ * Copies of `pack`'s project with an update, in every world and the instance's
+ * own data packs, matched by project like the core's "update everywhere".
+ * Includes the pack itself; folders are never updated.
  */
 export function datapackCopies(
   worlds: readonly FEWorld[],

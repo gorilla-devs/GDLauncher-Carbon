@@ -49,9 +49,8 @@ export const useInstanceSearch = (options?: UseInstanceSearchOptions) => {
       })
       .filter((instance) => {
         const addon = options?.addon?.()
-        // For mods, only show instances with modloaders. A data pack Modrinth
-        // types as a mod goes into a world or the instance's data packs,
-        // which any instance has: the pick then asks where.
+        // Mods need instances with a loader. A data pack Modrinth types as a mod
+        // fits any instance (a world or its data packs), and the pick asks where.
         if (
           addon?.type === "mod" &&
           !asksWhichWorld(addon, searchContext?.searchQuery().projectType)

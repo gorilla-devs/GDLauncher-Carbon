@@ -101,8 +101,8 @@ vi.mock("./modals/InsufficientMemory", () => ({
   )
 }))
 let dispose: (() => void) | undefined
-// Load the lazily imported modal once, under the hook timeout, so the first
-// test's `vi.waitFor` does not race its cold transform under parallel load.
+// Load the lazy modal once under the hook timeout, so the first `vi.waitFor`
+// does not race a cold transform.
 beforeAll(async () => {
   await import("./modals/ModsUpdater")
 })
@@ -197,8 +197,7 @@ it("callback that disposes updater and opens replacement cannot grant old close 
   expect(complete).toHaveBeenCalledTimes(1)
   expect(c.manager.hasOpenModals()).toBe(true)
   expect(c.params.get("m[1]")).toBe("insufficientMemory")
-  // The replacement entry is already admitted; its lazy component may still
-  // be loading after the callback's promise settles.
+  // The replacement entry is in the stack; its lazy component may still load.
   await vi.waitFor(() =>
     expect(document.querySelector('[data-testid="protected"]')).not.toBeNull()
   )

@@ -86,7 +86,7 @@ impl DeviceCode {
 
     #[tracing::instrument(skip(self))]
     pub async fn poll_ms_auth(&self) -> anyhow::Result<Result<MsAuth, DeviceCodeExpiredError>> {
-        // Polling owns retries; this bare client never retries token POSTs.
+        // The poll loop retries; this bare client never retries token POSTs.
         let client = reqwest::Client::new();
         let client = &client;
         self.poll_with(Instant::now, tokio::time::sleep, |remaining| async move {
@@ -1412,15 +1412,8 @@ mod test {
 
     #[test]
     fn mojang_key_verifies_a_token_signed_by_mojang_only() {
-        // A JWT signed with any other key must be rejected. Without this, an
-        // entitlement-key override that leaked into a shipped build would let
-        // an attacker-signed entitlement pass as genuine.
-        //
-        // The claims carry a live `exp`: `Validation::new` requires it by
-        // default, and without it `decode` would fail on the missing claim
-        // before it ever checked the signature, making this pass for the
-        // wrong reason even against a matching key. Pinning the error to
-        // `InvalidSignature` closes that gap.
+        // The claims carry a live `exp`, which `Validation::new` requires, so
+        // the decode fails on the signature and not on a missing claim.
         use jsonwebtoken::{EncodingKey, Header, encode};
 
         let rsa = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048)

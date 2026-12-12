@@ -121,9 +121,9 @@ function same(left: Identity | null, right: Identity | null) {
         left.sha256 === right.sha256
 }
 
-/** The registered IPC entry copies a complete stopped-owned-core file set first.
- * Failed/partial removal keeps the complete bundle; no automatic rollback can
- * overwrite a new occupant. External writers and power loss are not certified. */
+/** Copies the stopped core's database files to a recovery bundle, then removes
+ * them and restarts. A failed or partial removal keeps the bundle and never
+ * rolls back over files written since. */
 export async function resetDatabaseAndRestart(
   givenRoot: string,
   io: {
@@ -138,7 +138,7 @@ export async function resetDatabaseAndRestart(
     removalStarted = false,
     removed = 0
   try {
-    // Exit acceptance/timeouts/external cores must reject here before filesystem access.
+    // The core must have stopped before any file is touched.
     await io.stopCore()
     const root = await resolveRuntimeRoot(givenRoot, files)
     await assertDatabaseRestoreReady(root, files)
@@ -192,7 +192,7 @@ export async function resetDatabaseAndRestart(
     }
     await syncDirectory(files, bundle)
     await syncDirectory(files, root)
-    // Check the entire namespace before any removal, including captured absences.
+    // Check every name, absent ones included, before removing any.
     for (const [name, identity] of captured) {
       if (!same(await readIdentity(files, path.join(root, name)), identity))
         throw new Error("Database namespace changed; current files retained")

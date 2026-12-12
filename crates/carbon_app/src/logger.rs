@@ -22,17 +22,9 @@ struct SizeCappedWriter<W: std::io::Write> {
 }
 
 impl<W: std::io::Write> SizeCappedWriter<W> {
-    /// `already_written` seeds the cap counter from bytes the file already
-    /// holds before this writer instance's first call. This matters because
-    /// [`rearm_file_logger_after_panic`] reopens (appends to, never
-    /// truncates — see `build_file_writer`) the very same on-disk file
-    /// across a panic: starting a fresh writer generation's counter at `0`
-    /// against a file that already holds content would let
-    /// [`MAX_LOG_FILE_SIZE`] be exceeded by however much the file held
-    /// going in. The cap bounds one log *file*, across every writer
-    /// generation that ever reopens it — not one writer *instance*. A
-    /// brand-new file passes `0` (its own size before any writer touches
-    /// it).
+    /// `already_written` is what the file holds already: after a panic the
+    /// same file is reopened for appending, and the cap bounds the file, not
+    /// one writer.
     #[cfg_attr(debug_assertions, allow(dead_code))]
     fn new(inner: W, already_written: u64) -> Self {
         Self {
@@ -109,7 +101,7 @@ pub fn cleanup_old_logs(logs_path: &Path, keep_count: usize) {
         eprintln!("{error}");
     }
 }
-/// Reporting form for selected cache cleanup; startup retains best effort.
+/// Like [`cleanup_old_logs`], but returns the errors, for the cache cleanup dialog.
 pub fn cleanup_old_logs_report(logs_path: &Path, keep_count: usize) -> Vec<String> {
     let mut errors = Vec::new();
     let entries = match std::fs::read_dir(logs_path) {
@@ -134,7 +126,8 @@ pub fn cleanup_old_logs_report(logs_path: &Path, keep_count: usize) -> Vec<Strin
             }
         }
     }
-    // Unknown modification times cannot authorize retirement of recent logs.
+    // Without every modification time the newest logs can't be told apart,
+    // so none are removed.
     if !errors.is_empty() {
         return errors;
     }
@@ -205,73 +198,25 @@ mod log_cleanup_tests {
     }
 }
 
-/// Owns the release build's live file-log writer and its `WorkerGuard`
-/// together, as one unit, for the rest of the process's life. The two are
-/// always updated in the same instant (see
-/// [`rearm_file_logger_after_panic`]'s single critical section) so nothing
-/// can ever observe a writer with no guard behind it (meaning nothing owns
-/// its worker thread for a final blocking flush) or a guard with no writer
-/// in front of it (meaning [`SlotWriter`] can't reach the file it's
-/// supposed to be serving).
-///
-/// `WorkerGuard::drop` is what actually blocks until the non-blocking
-/// writer's worker thread has flushed pending lines to disk; a guard that
-/// only lived in a local at the `main()` call site would never run that
-/// `Drop` on a `std::process::exit` call elsewhere in the process, since
-/// `exit` terminates immediately without unwinding. Keeping the only
-/// owning reference in a process-lifetime static instead lets
-/// [`flush_and_exit`] take it and drop it on demand from anywhere in the
-/// crate.
-///
-/// Stays `None` in debug builds, where `setup_logger` never installs a
-/// file writer, and is briefly `None` in a release build between the
-/// flush and rebuild halves of [`rearm_file_logger_after_panic`] — during
-/// that window [`SlotWriter::make_writer`] returns a no-op sink instead of
-/// blocking or reaching a half-built writer.
+/// The release build's file writer and its `WorkerGuard`, always set and
+/// taken together. Dropping the guard blocks until pending lines are on disk,
+/// and `std::process::exit` runs no destructors, so the guard lives here where
+/// [`flush_and_exit`] can take it. `None` in debug builds, and briefly while
+/// [`rearm_file_logger_after_panic`] rebuilds the writer (events then go to a
+/// no-op sink).
 static LOG_STATE: Mutex<Option<(NonBlocking, WorkerGuard)>> = Mutex::new(None);
 
-/// The `MakeWriter` installed on the release build's file-log `fmt::Layer`.
-/// The layer itself is registered exactly once, in `setup_logger`, and is
-/// never rebuilt or reloaded; what changes across a panic is only which
-/// `NonBlocking` writer this returns, read fresh out of [`LOG_STATE`] on
-/// every event.
-///
-/// This exists instead of wrapping the whole `fmt::Layer` in a
-/// `tracing_subscriber::reload::Layer` (the more obvious way to make a
-/// layer's writer swappable) because `reload::Layer::on_event` holds its
-/// own internal lock — a *read* lock, taken to reach the wrapped layer —
-/// for the entire duration of the wrapped layer's `on_event` call, which
-/// includes formatting the event, i.e. running every logged field's
-/// `Display`/`Debug` impl. A panic raised by one of those impls reaches
-/// this crate's panic hook with that read lock still held on this very
-/// thread (a panic hook runs before any unwinding starts, so nothing on
-/// the stack above the panic site has had a chance to drop yet); the hook
-/// rebuilding and reloading the layer would then need
-/// `reload::Handle::reload`'s *write* lock on that same `RwLock`, from the
-/// thread that already holds a read lock on it — a real, reproducible
-/// self-deadlock, and (since `std`'s `RwLock` queues new readers behind an
-/// already-waiting writer) one that also blocks every other thread trying
-/// to log at the same time, not just this one.
-///
-/// Keeping the swappable state behind our own lock, entirely outside
-/// `on_event`'s call graph, avoids the hazard by construction:
-/// `fmt::Layer::on_event` (`tracing_subscriber::fmt::fmt_layer`) calls
-/// `make_writer` only *after* it has already formatted the event into a
-/// private buffer, so `make_writer` below never runs while any
-/// user-controlled formatting code is on the stack — there is nothing here
-/// for a formatting panic to hold a lock across.
+/// The file layer's `MakeWriter`, reading the current writer from
+/// [`LOG_STATE`] on every event. Not a `reload::Layer`, which holds a lock
+/// while formatting, so a panicking `Display` would deadlock the panic hook.
 struct SlotWriter;
 
 impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SlotWriter {
     type Writer = SlotOrSink;
 
     fn make_writer(&'a self) -> Self::Writer {
-        // The critical section here is exactly "clone an
-        // `Option<NonBlocking>`" — no user code, nothing that can itself
-        // panic — so there is nothing for a reentrant or concurrent caller
-        // to deadlock against. `try_lock` still guards it because a
-        // logging call (including one made from inside a panic hook mid
-        // rebuild) must never block waiting for a lock, full stop.
+        // Only clones an `Option<NonBlocking>`, but a logging call (even one
+        // from a panic hook mid-rebuild) must never wait for a lock.
         match LOG_STATE.try_lock() {
             Ok(state) => match &*state {
                 Some((writer, _)) => SlotOrSink::Slot(writer.clone()),
@@ -282,12 +227,8 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SlotWriter {
     }
 }
 
-/// Either the release build's real file writer or a no-op sink, returned by
-/// [`SlotWriter::make_writer`] depending on whether [`LOG_STATE`] currently
-/// holds a writer and whether its lock was free. A logging call that lands
-/// on the sink branch (writer slot empty, or its lock contended by a panic
-/// hook mid-rebuild) drops that one event's output — never blocks, never
-/// panics, and never queues up to retry once the writer comes back.
+/// The file writer, or a no-op sink when [`LOG_STATE`] is empty or its lock
+/// is busy. The sink drops that one event's output; it never blocks or retries.
 enum SlotOrSink {
     Slot(NonBlocking),
     Sink(std::io::Sink),
@@ -309,42 +250,16 @@ impl std::io::Write for SlotOrSink {
     }
 }
 
-/// The `(directory, file_name)` pair the release build's file layer targets.
-/// Recorded once by `setup_logger` so [`rearm_file_logger_after_panic`] can
-/// rebuild an appender pointing at the exact same file it just flushed:
-/// `tracing_appender`'s rolling appenders open with
-/// `OpenOptions::append(true)` (never truncate), so reopening this pair
-/// continues the same log file rather than starting a new one — the panic
-/// and everything logged before it stay in one file alongside whatever is
-/// logged after. Unlike [`LOG_STATE`], this never changes after
-/// `setup_logger` sets it: every rebuild targets the same pair.
+/// The file the release build logs to, set once by `setup_logger`. Rolling
+/// appenders open in append mode, so a rebuild after a panic continues the
+/// same file.
 static LOG_FILE_LOCATION: OnceLock<(PathBuf, String)> = OnceLock::new();
 
-/// Builds the release build's file-log writer plus its `WorkerGuard`,
-/// always targeting the exact `(logs_path, file_name)` pair passed in. Used
-/// both by `setup_logger` on startup and by
-/// [`rearm_file_logger_after_panic`] to rebuild a fresh writer after
-/// flushing.
-///
-/// Goes through `RollingFileAppender::builder()` rather than the
-/// `tracing_appender::rolling::never` convenience function specifically so
-/// a filesystem error surfaces as a `Result` instead of a panic —
-/// `rolling::never` calls `RollingFileAppender::new`, which `.expect()`s
-/// internally on the same error this function instead propagates. Called
-/// from a panic hook, that internal `.expect()` would turn a filesystem
-/// error (an unwritable log directory, say) into a second panic — fatal on
-/// its own, since panicking from inside a panic hook aborts the process —
-/// raised from inside the panic hook itself, which is exactly what
-/// [`rearm_file_logger_after_panic`] must never do.
-///
-/// Seeds [`SizeCappedWriter`]'s byte counter from the target file's actual
-/// on-disk size (`0` if it doesn't exist yet) rather than always starting
-/// at `0`, so [`MAX_LOG_FILE_SIZE`] bounds one log file across every
-/// generation of writer that ever reopens it, not just whatever one writer
-/// instance wrote since the last panic. `RollingFileAppender::builder`'s
-/// `build` opens (and creates, if needed) the file eagerly, so by the time
-/// this reads the file's metadata the size it observes already reflects
-/// this call, not a stale pre-open state.
+/// Builds the file writer and its `WorkerGuard` for `(logs_path, file_name)`.
+/// Uses the appender builder, not `rolling::never`, which panics on a
+/// filesystem error: inside the panic hook that would abort the process. The
+/// size cap starts from the file's size on disk (the builder has opened it by
+/// then), so it bounds the file across rebuilds.
 fn build_file_writer(
     logs_path: &Path,
     file_name: &str,
@@ -364,23 +279,13 @@ fn build_file_writer(
     )))
 }
 
-/// Flushes the release-build file log (if any) and exits the process.
-///
-/// A bare `std::process::exit` skips every destructor, including the
-/// `WorkerGuard` that would otherwise block until `tracing-appender`'s
-/// background worker thread drains its channel and writes pending lines to
-/// disk. On an idle machine that worker thread usually gets scheduled in time
-/// anyway, but under CPU contention it does not: a `tracing::error!` call
-/// made immediately before a fatal exit can be silently lost, taking with it
-/// the one line that names why the process is exiting. Every call site that
-/// needs to terminate right after logging a fatal error should exit through
-/// here instead of calling `std::process::exit` directly.
+/// Flushes the release build's file log and exits. A bare
+/// `std::process::exit` skips the `WorkerGuard`'s drop, and under CPU load the
+/// line naming why the process exits can be lost. Exit through here after
+/// logging a fatal error.
 pub fn flush_and_exit(code: i32) -> ! {
-    // A poisoned mutex (the only lockers are this function and
-    // `rearm_file_logger_after_panic`/`SlotWriter::make_writer`, none of
-    // which panics while holding it, so this is not expected to actually
-    // be poisoned) still yields its inner value rather than turning an
-    // already-fatal exit into a second panic.
+    // Nothing panics while holding this lock, but a poisoned one still gives
+    // its value instead of a second panic.
     let state = LOG_STATE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -393,42 +298,10 @@ pub fn flush_and_exit(code: i32) -> ! {
     std::process::exit(code);
 }
 
-/// Installs a panic hook that flushes the release-build file log (see
-/// [`LOG_STATE`]) and re-arms it for further writes (see
-/// [`rearm_file_logger_after_panic`]) before delegating to whatever hook was
-/// previously installed (the default one prints the panic message and
-/// location to stderr).
-///
-/// Panics unwind rather than abort — no profile in the workspace root
-/// `Cargo.toml` sets `panic = "abort"` — and unwinding never runs `Drop` on
-/// a `'static`, so without the flush half of this hook a `tracing::error!`
-/// line written immediately before a `panic!` (the migration-failure branch
-/// in `managers/mod.rs`, or `axum::serve(...).unwrap()`'s implicit one) is
-/// only as likely to reach disk as the non-blocking writer's worker thread
-/// is to win an unscheduled race against the unwind — exactly the
-/// CPU-contention loss [`flush_and_exit`] exists to prevent on the
-/// deliberate-exit paths. A panic hook runs synchronously at the `panic!`
-/// call site, before the stack starts unwinding, so the flush here is
-/// unconditional rather than a race: by the time this function returns, any
-/// pending log line is already on disk.
-///
-/// A panic hook fires for every panic raised in the process, including ones
-/// the process goes on to survive — a `catch_unwind` boundary anywhere, or a
-/// `tokio::spawn`ed task's panic, which the runtime turns into a `JoinError`
-/// for its caller rather than propagating it to `main`. Without the re-arm
-/// half of this hook, the flush above would permanently retire the
-/// non-blocking writer's worker thread on the *first* such survived panic,
-/// silently dropping every `tracing::` call made for the rest of the
-/// process's life (see `rearm_file_logger_after_panic`'s doc comment) —
-/// including, should the process later crash for real, the log line that
-/// would have named why.
-///
-/// A no-op in debug builds and in any release build reached before
-/// `setup_logger` has run: `setup_logger` is the only place that ever
-/// populates [`LOG_STATE`] or [`LOG_FILE_LOCATION`], and only from its
-/// `#[cfg(not(debug_assertions))]` branch, so
-/// `rearm_file_logger_after_panic` finds nothing to flush or re-arm in
-/// either case and this falls straight through to the previous hook.
+/// Installs a panic hook that flushes the release build's file log and
+/// re-arms it ([`rearm_file_logger_after_panic`]), then runs the previous hook.
+/// Unwinding never drops a `'static`, so without it the last lines before a
+/// panic may never reach disk.
 pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -437,75 +310,13 @@ pub fn install_panic_hook() {
     }));
 }
 
-/// Flushes the release build's file log by taking and dropping the current
-/// `(NonBlocking, WorkerGuard)` pair (see [`LOG_STATE`]), then rebuilds a
-/// fresh pair and stores it back, so file logging stays live for the rest
-/// of the process's life no matter how many panics it survives. Called
-/// from the panic hook installed by [`install_panic_hook`], before that
-/// hook delegates to whichever hook ran before it.
-///
-/// A no-op in debug builds and before `setup_logger` has run: neither ever
-/// populates [`LOG_STATE`], so the very first `try_lock` below finds it
-/// holding `None` and the function returns right after the (no-op) flush
-/// step, since [`LOG_FILE_LOCATION`] is unset either way.
-///
-/// ## Locking and reentrancy
-///
-/// [`LOG_STATE`]'s lock is taken twice here, each time with `try_lock`,
-/// and released before the next line of code that could itself panic
-/// runs — never held across `build_file_writer` (filesystem I/O) in
-/// between. A panic hook must never block indefinitely, and
-/// `std::sync::Mutex` is not reentrant, so the two things this guards
-/// against are:
-///
-/// - A panic raised by the rebuild itself (in practice the standard
-///   library aborts the process outright on a panic raised from inside a
-///   panic hook rather than re-running the hook, so this is a defense
-///   against that changing, not an observed case). Because the lock is
-///   *not* held while the rebuild runs, a reentrant call on this same
-///   thread finds the lock free at every point it might try to take it —
-///   there is no window in which this thread could contend with itself,
-///   deadlock is structurally impossible rather than merely handled.
-/// - A genuinely concurrent panic on a *different* thread (or any other
-///   logging call — see [`SlotWriter::make_writer`], which races this
-///   exact lock on every event) landing inside one of this function's two
-///   short critical sections at the same instant. That caller's
-///   `try_lock` observes `WouldBlock`, and either skips its own
-///   flush/re-arm (this function) or falls back to a no-op sink for that
-///   one event (`SlotWriter`) — a missed flush or a dropped line, never a
-///   hang.
-///
-/// The two critical sections are independent — the first takes and drops
-/// the current pair (the flush); the second, after the rebuild has already
-/// succeeded, stores the new one — and each mutates `LOG_STATE` as a
-/// single unit (writer and guard stored together, not through two separate
-/// locks). That single-section property is what makes the store race-free:
-/// a `try_lock` loss there can only mean "the new pair isn't installed at
-/// all", never "the writer is live but nothing owns its guard" or "the
-/// guard is stored but `SlotWriter` still can't see a writer" — the two
-/// halves can't observably drift apart, so there is nothing to leak or
-/// roll back if that second `try_lock` loses its race: the freshly built
-/// pair is simply dropped, harmless because neither half was ever
-/// published through `LOG_STATE` for `SlotWriter` to have handed out to an
-/// in-flight event.
+/// Flushes the file log by dropping the writer and guard, then stores a new
+/// pair, so file logging survives any number of panics. Uses `try_lock` only:
+/// a panic hook must never block, so a busy lock skips the flush.
 fn rearm_file_logger_after_panic() {
-    // Phase 1 — flush: take and drop the current pair, if there is one.
-    // `WorkerGuard::drop` (run via the explicit `drop` calls below) is what
-    // blocks until the worker thread confirms its channel is drained, so
-    // whatever was logged right before this panic is on disk by the time
-    // this match returns. The lock is released immediately after.
-    //
-    // `had_writer` records whether `LOG_STATE` actually held a pair to
-    // flush, as opposed to already being `None` — which is the normal case
-    // in a debug build (`setup_logger` never installs a file writer there;
-    // debug logging goes straight to a stdout layer this whole module
-    // never touches) and in a release build reached before `setup_logger`
-    // has run. This hook fires on *every* panic the process survives, so a
-    // debug build under `pnpm watch:core` hits the "nothing to flush"
-    // branch on every caught/`tokio::spawn` panic — that must stay silent,
-    // not print a "logging is now dead" line that's false in debug (the
-    // stdout layer is untouched by any of this) and misleading in release
-    // (nothing was ever armed, so there is nothing to declare dead).
+    // Flush: dropping the `WorkerGuard` blocks until the worker has written
+    // everything. `had_writer` is false in debug builds and before
+    // `setup_logger`, where a panic must print nothing here.
     let had_writer = match LOG_STATE.try_lock() {
         Ok(mut state) => {
             let taken = state.take();
@@ -530,33 +341,23 @@ fn rearm_file_logger_after_panic() {
 
     let Some((logs_path, file_name)) = LOG_FILE_LOCATION.get() else {
         if had_writer {
-            // Genuine anomaly, not the common "never armed" case: there was
-            // a live writer in `LOG_STATE` to flush, but no recorded file
-            // location to rebuild against. `setup_logger` always sets
-            // `LOG_STATE` and then `LOG_FILE_LOCATION` together in its
-            // `#[cfg(not(debug_assertions))]` branch, so this should be
-            // unreachable in practice — worth surfacing if it ever isn't.
+            // A writer without a recorded file location: `setup_logger` sets
+            // both together, so this should not happen.
             eprintln!(
                 "carbon_app: panic hook flushed the log file but has no recorded log file \
                  location to re-arm; logging is now dead for the rest of this process"
             );
         }
-        // Otherwise: nothing was ever armed (see `had_writer`'s doc above).
-        // Silently do nothing — there is nothing to flush or re-arm, and
-        // saying otherwise on every debug-build panic would be both false
-        // and constant noise under `pnpm watch:core`.
+        // Nothing was ever set up, so there is nothing to flush or re-arm.
         return;
     };
 
-    // Phase 2 — rebuild: no lock held anywhere in this section.
+    // Rebuild, with no lock held.
     let new_pair = match build_file_writer(logs_path, file_name) {
         Ok(pair) => pair,
-        // Degraded-but-safe: the flush above already happened, so the log
-        // line that mattered for this panic is not lost. Re-arming failed
-        // (e.g. the log directory became unwritable), so every log line
-        // from here on is silently dropped — but returning normally here,
-        // rather than propagating this error as a second panic, is what
-        // keeps a panic hook from ever aborting the process on its own.
+        // The flush already happened, so this panic's line is on disk.
+        // Returning instead of panicking keeps the hook from aborting the
+        // process; later lines are dropped.
         Err(e) => {
             eprintln!(
                 "carbon_app: panic hook flushed the log file but failed to recreate the file \
@@ -566,7 +367,7 @@ fn rearm_file_logger_after_panic() {
         }
     };
 
-    // Phase 3 — store: hand the new pair to `LOG_STATE` as a single unit.
+    // Store the new pair as one unit.
     match LOG_STATE.try_lock() {
         Ok(mut state) => *state = Some(new_pair),
         Err(TryLockError::Poisoned(poisoned)) => *poisoned.into_inner() = Some(new_pair),
@@ -576,18 +377,14 @@ fn rearm_file_logger_after_panic() {
                  held by a concurrent or reentrant panic); logging stays dead until a later \
                  panic's hook re-arms it"
             );
-            // `new_pair` drops here — see this function's doc comment for
-            // why that's harmless rather than a repeat of the original bug.
+            // `new_pair` drops here, before any event has seen it.
         }
     }
 }
 
-/// Installs the tracing subscriber. In release builds this also owns the
-/// file writer's `WorkerGuard` for the rest of the process's life (see
-/// [`LOG_STATE`]) rather than returning it to the caller, so [`flush_and_exit`]
-/// and [`install_panic_hook`] can reach it from any call site without
-/// threading it through every function between `main()` and a fatal exit
-/// deep in `managers::app`.
+/// Installs the tracing subscriber. In release builds the file writer's
+/// `WorkerGuard` is kept in [`LOG_STATE`], so [`flush_and_exit`] and
+/// [`install_panic_hook`] can reach it from anywhere.
 pub async fn setup_logger(runtime_path: &Path) {
     let logs_path = runtime_path.join("__gdl_logs__");
 
@@ -661,9 +458,8 @@ pub async fn setup_logger(runtime_path: &Path) {
             .with(filter)
             .init();
 
-        // Populate `LOG_STATE` before the first log call below: `SlotWriter`
-        // reads through it for every event, so a log line emitted while it's
-        // still `None` would silently land on the no-op sink instead of disk.
+        // Fill `LOG_STATE` before the first log call below: until then
+        // `SlotWriter` sends every line to the no-op sink.
         *LOG_STATE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((writer, guard));
@@ -701,9 +497,7 @@ mod test {
 
     #[test]
     fn size_capped_writer_new_seeds_from_already_written() {
-        // Simulates `build_file_writer` reopening a file that already holds
-        // content from a prior writer generation: the cap must account for
-        // those pre-existing bytes, not just what this instance writes.
+        // A reopened file already holds content: the cap counts those bytes too.
         let mut writer = super::SizeCappedWriter::new(Vec::new(), super::MAX_LOG_FILE_SIZE - 5);
 
         writer.write_all(b"1234").unwrap();
@@ -727,17 +521,9 @@ mod test {
 
     const PANIC_HOOK_PROBE_MARKER: &str = "PANIC_HOOK_PROBE_MARKER_9d3fa1c4";
 
-    /// Resolves the compiled path of the `panic_hook_probe` binary
-    /// (`src/bin/panic_hook_probe.rs`) sibling to this test binary.
-    ///
-    /// `CARGO_BIN_EXE_<name>` is Cargo's own documented way to hand a test
-    /// the exact path of another target in the same package, but it is only
-    /// populated for integration-test/bench targets — not for a unit test
-    /// running inside a `bin` target's own harness, which is what this is.
-    /// Falling back to deriving the path from `current_exe()` (this test
-    /// binary lives at `target/<profile>/deps/carbon_app-<hash>`; the
-    /// unhashed sibling binaries Cargo also places at `target/<profile>/`)
-    /// covers exactly that gap.
+    /// The `panic_hook_probe` binary next to this test binary.
+    /// `CARGO_BIN_EXE_<name>` is set only for integration tests, so a unit
+    /// test in a `bin` target falls back to the directory of `current_exe()`.
     fn panic_hook_probe_path() -> std::path::PathBuf {
         if let Ok(path) = std::env::var("CARGO_BIN_EXE_panic_hook_probe") {
             return std::path::PathBuf::from(path);
@@ -755,30 +541,10 @@ mod test {
         profile_dir.join(name)
     }
 
-    /// Confirms `install_panic_hook` actually flushes a log line written
-    /// immediately before a panic to disk, rather than losing it the way an
-    /// unwind into a `'static` guard (never dropped) would on its own.
-    ///
-    /// Only meaningful in a release-shaped build: `setup_logger` only
-    /// installs the file writer and populates `LOG_STATE` under
-    /// `#[cfg(not(debug_assertions))]`; in a debug build tracing goes
-    /// straight to a stdout layer with no guard to lose, so there would be
-    /// nothing for this test to observe. Run with `cargo test --release` (or
-    /// any profile with `debug-assertions = false`) to exercise it; under a
-    /// plain debug `cargo test` this file is simply never written and the
-    /// test is compiled out.
-    ///
-    /// Shells out to `panic_hook_probe` rather than panicking inline: a
-    /// panic inside this test function fires on a libtest-spawned worker
-    /// thread, never this process's own main thread, and the test harness's
-    /// own bookkeeping between that panic and the eventual `process::exit`
-    /// gives the async log writer ample time to flush on its own — hook or
-    /// no hook. A test built that way cannot tell `install_panic_hook` apart
-    /// from its absence (confirmed live: disabling the hook and panicking
-    /// in-process here still passed 35/35, `taskset`-pinned included). Only
-    /// a panic on a genuine main thread, with nothing else running,
-    /// reproduces the race this hook exists to close — see
-    /// `panic_hook_probe`'s own doc comment.
+    /// A line logged right before a panic reaches disk. Release builds only,
+    /// as debug builds log to stdout (`cargo test --release` runs it). It runs
+    /// `panic_hook_probe`: a panic inside a test runs on a libtest worker
+    /// thread, where the line reaches disk with or without the hook.
     #[cfg(not(debug_assertions))]
     #[test]
     fn panic_hook_flushes_pending_log_line_before_unwind() {
@@ -817,27 +583,10 @@ mod test {
 
     const POST_PANIC_MARKER: &str = "PANIC_HOOK_PROBE_POST_PANIC_MARKER_7f0eaa2c";
 
-    /// Confirms `install_panic_hook` re-arms file logging after a panic the
-    /// process survives, rather than leaving every later `tracing::` call
-    /// silently dropped for the rest of the process's life.
-    ///
-    /// A panic hook fires for *every* panic, not just ones that reach the
-    /// top of `main` uncaught — a `catch_unwind` boundary (or, in the real
-    /// launcher, a `tokio::spawn`ed task's panic surfacing to its caller as
-    /// a `JoinError` rather than propagating to `main`) still triggers it.
-    /// Taking and dropping the `WorkerGuard` on that first, survived panic
-    /// without ever replacing it permanently retires the non-blocking
-    /// writer's worker thread: `NonBlocking::write` treats a disconnected
-    /// channel as lossy by design (dropped writes are not reported as
-    /// errors), so every `tracing::` call made afterward is silently
-    /// swallowed. That includes the one line that would matter most — the
-    /// next, *fatal* panic's own log line — so the launcher's on-disk crash
-    /// log would end at the first benign panic instead of at the actual
-    /// crash.
-    ///
-    /// See `panic_hook_flushes_pending_log_line_before_unwind` above for why
-    /// this shells out to `panic_hook_probe` instead of panicking in-process,
-    /// and why it only runs in a release-shaped build.
+    /// File logging still works after a panic the process survives. Without
+    /// the re-arm, the first survived panic would drop every later line,
+    /// including a later fatal panic's. Release builds only, like the test
+    /// above.
     #[cfg(not(debug_assertions))]
     #[test]
     fn panic_hook_rearms_file_logger_after_a_survived_panic() {
@@ -882,28 +631,10 @@ mod test {
         );
     }
 
-    /// Confirms `install_panic_hook` survives a panic raised *during event
-    /// formatting* — a field's `Display` impl panicking inside
-    /// `fmt::Layer::on_event`'s call to `format_event` — without hanging.
-    ///
-    /// This is the exact shape that deadlocked an earlier version of
-    /// `logger.rs` built on `tracing_subscriber::reload::Layer`: that
-    /// layer's `on_event` held its own internal read lock across the whole
-    /// wrapped layer's `on_event` call (formatting included), so a panic
-    /// there reached the panic hook with that lock still held on this
-    /// thread, and the hook's `reload::Handle::reload` call then needed a
-    /// *write* lock on that same lock — a real, reproducible self-deadlock
-    /// (and, since `std::sync::RwLock` queues a waiting writer ahead of new
-    /// readers, one that blocks every other logging thread too, not just
-    /// this one). See `SlotWriter`'s doc comment for why the current
-    /// design — a permanent layer whose writer is read from a plain
-    /// `Mutex` only *after* `format_event` returns — can't hit it: nothing
-    /// here ever holds a lock across user-controlled formatting code.
-    ///
-    /// Spawns the probe with a generous but bounded timeout rather than a
-    /// bare `.status()` wait: if this ever regresses back to the deadlock,
-    /// the process hangs forever, and a test that just blocks on it would
-    /// hang the whole suite (and CI) instead of failing.
+    /// A panic while an event is formatted does not hang the panic hook (see
+    /// `SlotWriter` for the deadlock a `reload::Layer` has). The probe runs
+    /// with a bounded timeout, so a hang fails this test instead of hanging
+    /// the suite.
     #[cfg(not(debug_assertions))]
     #[test]
     fn panic_hook_survives_a_panic_during_event_formatting() {

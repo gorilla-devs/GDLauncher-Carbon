@@ -1,12 +1,10 @@
-//! Verified installed inventory for linked copies that predate packinfo.
-//! Resolving never writes live payload or setup. The caller retains the existing
-//! instance gate and runtime activity through the final no-clobber publication.
+//! Records what the installed version put in place, for linked packs that
+//! have no `packinfo.json` (imports, and copies made by 2.0.40). Never writes
+//! game files or setup; the caller holds the instance gate throughout.
 //!
-//! Best effort: ownership is only claimed for a file proven to hold the bytes
-//! the installed version declares for it. A declared file that can't be
-//! checked stays unrecorded, so a version change keeps it, as 2.0.40 kept
-//! every file; when the installed version can't be read at all, nothing is
-//! recorded (see [`Baseline`]).
+//! Only a file proven to hold the declared bytes is recorded. A declared file
+//! that can't be checked stays unrecorded, so a version change keeps it (see
+//! [`Baseline`]).
 use super::packinfo;
 use crate::domain::{
     instance::info::Modpack,
@@ -57,8 +55,7 @@ pub(super) enum Baseline {
     Partial,
     /// The installed version could not be read for a reason retrying won't
     /// fix (`gone`: the platform no longer serves it), or its record could not
-    /// be written. Nothing is recorded, so the change plans without a record
-    /// and keeps every file in place, as 2.0.40 did.
+    /// be written. Nothing is recorded, so the change keeps every file in place.
     Unavailable { gone: bool },
 }
 
@@ -161,7 +158,7 @@ fn service_name(platform: Option<DependencyPlatform>) -> &'static str {
 }
 
 /// Records what the installed version put in place before a version change
-/// of a linked pack without `packinfo.json` (an import, or a 2.0.40 copy).
+/// of a linked pack without `packinfo.json` (an import, or a copy made by 2.0.40).
 /// Refuses only when `platform` can't be reached, which retrying fixes. Stops
 /// as soon as `cancel` fires, with [`ChangeVersionRefusal::Cancelled`] and
 /// nothing recorded.
@@ -295,8 +292,8 @@ fn record_baseline(
     }
     let info = packinfo::PackInfo { files };
     let text = packinfo::make_packinfo(info)?;
-    // Records how much of the declared inventory was checked; historical
-    // records need no marker.
+    // Marks how much of the declared inventory was checked; older records
+    // have no marker.
     let mut value: serde_json::Value = serde_json::from_str(&text)?;
     value["verified_import_inventory"] = serde_json::json!({
         "schema": 1,
@@ -343,12 +340,10 @@ struct OwnedFile {
     only_disabled: bool,
 }
 
-/// Keys `files` the way [`packinfo::scan_dir`] keys an installed pack: one
-/// trailing `.disabled` is stripped, so a file the pack ships disabled is
-/// owned under its enabled name (see [`installed_hashes`] for the spellings
-/// on disk that represent it). A pack that ships a file both enabled and
-/// disabled installs the enabled one (see
-/// `run::modpack::drop_shadowed_disabled_twins`), so that one's digest wins.
+/// Keys `files` the way [`packinfo::scan_dir`] does: one trailing `.disabled`
+/// is stripped, so a file the pack ships disabled is keyed under its enabled
+/// name. A pack that ships a file both ways installs the enabled one (see
+/// `run::modpack::drop_shadowed_disabled_twins`), so that digest wins.
 fn owned_keys(files: Inventory) -> HashMap<String, OwnedFile> {
     let mut owned = HashMap::with_capacity(files.len());
     for (key, checksum) in files {
@@ -374,10 +369,9 @@ fn owned_keys(files: Inventory) -> HashMap<String, OwnedFile> {
 }
 
 /// The hashes to record for `key`, when its one file on disk holds the bytes
-/// `declared` says. A file the pack ships only disabled that sits enabled on
-/// disk was enabled by the user, so the pack no longer speaks for it: it stays
-/// unrecorded and an update keeps it, enabled, as 2.0.40 did. A file the pack
-/// ships enabled may sit under either spelling.
+/// `declared` says. A file the pack ships only disabled that sits enabled was
+/// enabled by the player: it stays unrecorded and an update keeps it enabled.
+/// A file the pack ships enabled may sit under either spelling.
 fn installed_hashes(
     root: &Path,
     key: &str,
@@ -391,7 +385,7 @@ fn installed_hashes(
     let bare = path.try_exists()?;
     let twin = disabled.try_exists()?;
     let selected = match (bare, twin) {
-        // No unique physical representation.
+        // Both spellings, or neither: no single file to check.
         (true, true) | (false, false) => return Ok(None),
         (true, false) if declared.only_disabled => return Ok(None),
         (true, false) => path,
@@ -427,11 +421,10 @@ fn cancelled(error: &anyhow::Error) -> bool {
     })
 }
 
-/// Whether `error` is a connection or server problem that retrying can fix,
-/// as opposed to an answer that the version or a file is gone or unusable, or
-/// a request that could never work (a malformed address, a body that arrived
-/// whole and is not what was asked for). Those are permanent, so refusing
-/// would never clear.
+/// Whether `error` is a connection or server problem that retrying can fix.
+/// An answer that the version or a file is gone, or a request that could
+/// never work (a bad address, a whole body that isn't what was asked for),
+/// is permanent, and refusing on it would never clear.
 fn unreachable(error: &anyhow::Error) -> bool {
     error.chain().any(cause_unreachable)
 }
@@ -445,9 +438,8 @@ fn cause_unreachable(cause: &(dyn std::error::Error + 'static)) -> bool {
             | RequestErrorDetails::ConnectionFailed
             | RequestErrorDetails::Unknown(_) => true,
             RequestErrorDetails::UnexpectedStatus { status, .. } => retryable(status.as_u16()),
-            // The platform clients read a body as text and parse it apart, so
-            // this is the read failing: a connection lost mid-body, which
-            // reqwest reports as a decode error (see `reqwest_unreachable`).
+            // The platform clients read the body as text and parse it apart, so this
+            // is a connection lost mid-body, which reqwest reports as a decode error.
             RequestErrorDetails::MalformedResponse {
                 details: MalformedResponseDetails::UnknownDecodeError,
             } => true,
@@ -511,8 +503,8 @@ fn reqwest_unreachable(error: &reqwest::Error) -> bool {
 }
 
 /// What [`ensure`] uses for one instance root instead of [`resolve`]'s
-/// provider lookup, while the guard lives. Keyed by root like
-/// `curseforge::preparation_fixture`, so parallel tests don't share it.
+/// provider lookup, while the guard lives. Keyed by root so parallel tests
+/// don't share it.
 #[cfg(test)]
 pub(crate) mod inventory_fixture {
     use super::{Inventory, Resolved};
@@ -747,7 +739,7 @@ fn add_cf_manifest_files(
     mc: &daedalus::minecraft::VersionManifest,
 ) {
     use carbon_platforms::curseforge as cf;
-    // Use the same class/path mapping as the normal installed producer.
+    // The same class and path mapping as a normal install.
     let virtual_root = carbon_rt_path::InstancePath::new(std::path::PathBuf::from("inventory"));
     for declared in &manifest.files {
         let entry = (|| {
@@ -919,9 +911,8 @@ mod baseline_tests {
         );
         assert!(!t.path().join(".setup").exists());
     }
-    /// An installed version that can't be read (here an archive format the
-    /// launcher doesn't know) records nothing, so the change keeps every
-    /// file in place, as 2.0.40 did, and says so instead of refusing.
+    /// An installed version that can't be read (here an unknown archive format)
+    /// records nothing, so the change keeps every file and says so.
     #[tokio::test]
     async fn unreadable_inventory_records_nothing_and_lets_the_change_keep_files() {
         let t = tempfile::tempdir().unwrap();
@@ -1057,10 +1048,9 @@ mod baseline_tests {
         }
     }
 
-    /// A request that can never work and a body that isn't what was asked
-    /// for are permanent, so they must not refuse with "try again": the real
-    /// errors the download and the fetches give for them, next to a real
-    /// connection failure, which does.
+    /// A request that can never work and a body that isn't what was asked for
+    /// are permanent, so they don't refuse with "try again"; a real connection
+    /// failure does.
     #[tokio::test]
     async fn permanent_request_failures_are_not_unreachable() {
         let t = tempfile::tempdir().unwrap();
@@ -1565,12 +1555,10 @@ mod controls {
         plan
     }
 
-    /// The launcher's Modrinth installer never puts a file whose index entry
-    /// says `env.client = "optional"` in place, so one on disk was the
-    /// player's (or the source launcher's) choice. The baseline doesn't own
-    /// it, and the first update, or a Repair against the baseline after that
-    /// update failed, keeps it enabled, as 2.0.40 did, instead of deleting it
-    /// as a file the pack dropped.
+    /// The Modrinth installer never puts a file with `env.client = "optional"` in
+    /// place, so one on disk was the player's choice. The baseline doesn't record
+    /// it, and the first update (or a Repair after that update failed) keeps it
+    /// enabled.
     #[tokio::test]
     async fn enabled_optional_pack_files_survive_the_first_update_and_a_repair() {
         let entry = |path: &str, env: Option<serde_json::Value>, bytes: &[u8]| {
@@ -1673,11 +1661,9 @@ mod controls {
         }
     }
 
-    /// A pack override shipped disabled (`mods/optional.jar.disabled` in the
-    /// installed archive) is owned under its enabled name, the way
-    /// `packinfo::scan_dir` keys it, so the first update keeps the file
-    /// whether or not the new version changes it, instead of deleting it as a
-    /// file the pack dropped.
+    /// A pack override shipped disabled (`mods/optional.jar.disabled`) is keyed
+    /// under its enabled name, as `packinfo::scan_dir` keys it, so the first
+    /// update keeps the file whether or not the new version changes it.
     #[tokio::test]
     async fn disabled_override_survives_the_first_update() {
         for target_bytes in [b"optional".as_slice(), b"optional v2"] {
@@ -1731,10 +1717,9 @@ mod controls {
         }
     }
 
-    /// A pack ships `optional.jar.disabled` and the user enabled it, so the
-    /// bare file on disk holds the pack's bytes. The state is the user's: the
-    /// first update leaves the mod enabled and in place, whether the new
-    /// version changes the file or drops it, as 2.0.40 did.
+    /// A pack ships `optional.jar.disabled` and the player enabled it. The first
+    /// update leaves the mod enabled and in place, whether the new version
+    /// changes the file or drops it.
     #[tokio::test]
     async fn optional_file_the_user_enabled_stays_enabled_on_the_first_update() {
         for target_ships in [None, Some(b"optional".as_slice()), Some(b"optional v2")] {
@@ -1959,16 +1944,14 @@ async fn mr_archive(path: &Path, index_budget: u64, total_budget: u64) -> anyhow
             .collect::<Inventory>(),
     );
     for file in index.files {
-        // The pack owns only what the launcher's installer puts on the
-        // client. An optional file was the player's (or the source
-        // launcher's) choice, so it stays unowned and a version change or
-        // Repair keeps it, as 2.0.40 did.
+        // An optional file was the player's choice, not something the installer
+        // put in place, so it stays unrecorded and a change or Repair keeps it.
         if !crate::managers::minecraft::modrinth::installs_on_client(&file) {
             continue;
         }
         let key = format!("/{}", file.path);
-        // Pack downloads overwrite extracted overrides in the normal producer,
-        // so an override of the same path never says what was installed there.
+        // Pack downloads overwrite extracted overrides at install, so an
+        // override of the same path says nothing about what is installed there.
         match crate::managers::minecraft::modrinth::required_checksum(&file) {
             Ok(checksum) => {
                 resolved.files.insert(key, checksum);
@@ -2059,9 +2042,8 @@ mod inventory_limit_tests {
         );
     }
     /// Index files the client may skip are not part of what the launcher
-    /// installs, so they are neither declared nor counted as unchecked, even
-    /// without a usable digest: a version change has no reason to warn that
-    /// it kept them.
+    /// installs, so they are neither recorded nor counted as unchecked, even
+    /// without a usable digest.
     #[tokio::test]
     async fn optional_index_files_are_neither_owned_nor_counted_unchecked() {
         let t = tempfile::tempdir().unwrap();

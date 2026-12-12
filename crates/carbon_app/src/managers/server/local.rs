@@ -13,14 +13,9 @@ use tracing::{error, info, warn};
 
 pub struct LocalServerProvider;
 
-/// Converts a server's configured heap setting (MB) into a value safe to hand
-/// the JVM. A zero/negative setting is a corrupt config — failing loudly here
-/// beats silently booting the JVM with a nonsensical heap, which would
-/// otherwise crash the server on every boot (and feed the auto-restart loop).
-/// There is no upper clamp: the JVM validates its own `-Xmx`/`-Xms` bounds
-/// and rejects an unreasonable value with a clear error, so a deliberately
-/// large heap (e.g. 100 GB on a big host) reaches it unclamped instead of
-/// being silently rewritten down to ~464 MB by a raw `as u16` cast.
+/// Converts the configured heap (MB) into a value for the JVM. Zero or negative
+/// is a corrupt config and fails here instead of crashing the server on every
+/// boot. There is no upper limit: the JVM checks its own `-Xmx` bounds.
 fn heap_mb(v: i32) -> Result<u32> {
     if v <= 0 {
         anyhow::bail!("Server heap size must be positive, got {v} MB");
@@ -34,10 +29,9 @@ fn heap_mb(v: i32) -> Result<u32> {
 /// the time `provider::drain` gives a forced exit, so Kill still confirms.
 const POST_EXIT_OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-// The exit of a killed server is confirmed only once its output closed or
-// this grace ran out. With a grace as long as drain's forced-exit wait, a
-// Kill of a server whose helper process holds the pipes would report its
-// exit unconfirmed and leave the server Stopping, and no test would notice.
+// A killed server's exit is confirmed only once its output closed or this
+// grace ran out, so the grace must stay below drain's forced-exit wait or a
+// Kill with a helper holding the pipes would leave the server Stopping.
 const _: () =
     assert!(POST_EXIT_OUTPUT_GRACE.as_millis() < super::provider::FORCED_EXIT_CONFIRM.as_millis());
 
@@ -149,7 +143,6 @@ fn supervise(
 ) -> Supervised {
     let fallback = system_output_encoding();
 
-    // Set up stdin channel
     let (stdin_tx, mut stdin_rx) = mpsc::channel::<String>(64);
     let mut stdin = child.stdin.take().expect("Failed to take stdin");
 
@@ -168,13 +161,11 @@ fn supervise(
         }
     });
 
-    // Set up stdout reading
     let stdout = child.stdout.take().expect("Failed to take stdout");
     let log_tx_stdout = log_tx.clone();
     let stdout_task =
         tokio::spawn(async move { forward_output(stdout, log_tx_stdout, "", fallback).await });
 
-    // Set up stderr reading
     let stderr = child.stderr.take().expect("Failed to take stderr");
     let log_tx_stderr = log_tx.clone();
     let stderr_task =
@@ -182,7 +173,6 @@ fn supervise(
             async move { forward_output(stderr, log_tx_stderr, "[STDERR] ", fallback).await },
         );
 
-    // Set up kill channel and exit notification
     let (kill_tx, mut kill_rx) = mpsc::channel::<()>(1);
     let (exited_tx, exited) = exit_signal();
 
@@ -191,7 +181,6 @@ fn supervise(
             Some(()) = kill_rx.recv() => {
                 info!("Kill signal received, terminating server process");
                 let _ = child.kill().await;
-                // Wait for process to fully exit after kill
                 child.wait().await
             }
             status = child.wait() => status,
@@ -215,8 +204,8 @@ fn supervise(
         publish_confirmed_exit(
             [stdout_task, stderr_task],
             log_tx,
-            // Surface to in-app console so users (and bug reports) see the
-            // actual exit status, not just "exited unexpectedly".
+            // Shown in the console so users and bug reports see the real exit
+            // status.
             format!("{}{}", super::SERVER_EXIT_LINE, status),
             &ownership,
             exited_tx,
@@ -235,11 +224,10 @@ fn supervise(
 type ActivityOwnership =
     std::sync::Arc<std::sync::Mutex<Option<crate::managers::runtime_lifecycle::RuntimeActivity>>>;
 
-/// Runs once `wait` has confirmed the server process exited. Gives the output
-/// readers `grace` to reach EOF, then aborts any still blocked (a helper that
-/// inherited the pipes can hold them open indefinitely) so their pipe ends and
-/// log sender clones drop. Reader errors are ignored: the exit is published
-/// either way, and the pid marker and activity are retired by `finalize_run`.
+/// Runs once `wait` has confirmed the exit. Gives the output readers `grace` to
+/// reach EOF, then aborts any still blocked (a helper that inherited the pipes
+/// can hold them open forever) so their pipes and log senders drop. The pid
+/// marker and activity are retired by `finalize_run`.
 async fn publish_confirmed_exit<T>(
     readers: [tokio::task::JoinHandle<T>; 2],
     log_tx: mpsc::UnboundedSender<String>,
@@ -297,8 +285,8 @@ impl ServerProvider for LocalServerProvider {
         let xmx = heap_mb(xmx)?;
 
         let mut cmd = tokio::process::Command::new(java_path);
-        // Only an explicit captured-generation kill may terminate this child.
-        // Losing ownership is Unknown and leaves durable recovery evidence.
+        // Only an explicit kill of this run may end the child; dropping the
+        // handle leaves it running and recorded as Unknown.
         cmd.kill_on_drop(false)
             .arg(format!("-Xmx{}m", xmx))
             .arg(format!("-Xms{}m", xms));
@@ -322,9 +310,9 @@ impl ServerProvider for LocalServerProvider {
         }
 
         if let Some(args_file) = &launch_config.args_file {
-            // Modern Forge/NeoForge: hand the argument file to the JVM and let
-            // it expand the tokens, exactly as the installer's own run.sh does.
-            // The file supplies the module path, main class and game args.
+            // Modern Forge/NeoForge: hand the argument file to the JVM to
+            // expand, as the installer's run.sh does. It supplies the module
+            // path, main class and game args.
             let args_file_path = data_path.join(args_file);
             if !args_file_path.exists() {
                 anyhow::bail!(
@@ -346,9 +334,8 @@ impl ServerProvider for LocalServerProvider {
             let jar_path = data_path.join(jar_name);
 
             if !jar_path.exists() {
-                // The resolved jar has since gone missing. For a modded server
-                // this must not silently fall back to the untouched vanilla
-                // server.jar — refuse instead of masking a broken install.
+                // The resolved jar is gone. A modded server must not fall back
+                // to the vanilla server.jar, so refuse.
                 if let Some(modloader) = modloader_type {
                     anyhow::bail!(
                         "Modded server has no valid launch configuration for {modloader} (expected {} to exist) — For a pack server, use Repair. Otherwise back up the server directory and restore the matching loader files from its installer into this directory, preserving worlds, server.properties and eula.txt.",
@@ -365,15 +352,10 @@ impl ServerProvider for LocalServerProvider {
                 cmd.arg("-jar").arg(&jar_path);
             }
         } else {
-            // Nothing loader-specific was resolved at all (no args_file, no
-            // main_class, no jar_path). For a genuine vanilla server this is
-            // the normal case — launch server.jar. For a modded server
-            // (modloader_type set) it means the launch config never got
-            // populated (interrupted install, or a config predating the
-            // args-file lookup): server.jar is always present (it's
-            // downloaded unconditionally at create time) regardless of
-            // modloader, so silently launching it here would boot a vanilla
-            // server that modded clients cannot join. Refuse instead.
+            // Nothing loader-specific was resolved. Normal for vanilla. For a
+            // modded server the launch config was never filled in, and
+            // server.jar always exists, so launching it would boot vanilla.
+            // Refuse instead.
             if let Some(modloader) = modloader_type {
                 anyhow::bail!(
                     "Modded server has no valid launch configuration for {modloader} — For a pack server, use Repair. Otherwise back up the server directory and restore the matching loader files from its installer into this directory, preserving worlds, server.properties and eula.txt."
@@ -416,8 +398,8 @@ impl ServerProvider for LocalServerProvider {
 
         info!("Server process started with PID {}", pid);
 
-        // Recovery records identity; startup never automatically signals this
-        // process. Current destructive recovery remains an explicit operator action.
+        // The record is for recovery; startup never signals this process on
+        // its own.
         if let Some(record) = runtime_activity.child_identity() {
             super::provider::write_process_file(&server_root, record).await;
         } else {
@@ -485,9 +467,8 @@ mod tests {
 
     #[tokio::test]
     async fn forward_output_decodes_bad_bytes_lossily_and_keeps_reading() {
-        // Java on Windows prints "été" in Cp1252 as E9 74 E9. The old
-        // `lines()` reader stopped the console (and, after 826b603e6, the exit
-        // confirmation) at the first such byte.
+        // Java on Windows prints "été" in Cp1252 as E9 74 E9. The console and
+        // the exit confirmation must not stop at such a byte.
         let (tx, rx) = mpsc::unbounded_channel();
         forward_output(&b"a\n\xe9t\xe9\nb\r\n"[..], tx, "", None).await;
         assert_eq!(
@@ -679,28 +660,21 @@ mod tests {
 
     #[test]
     fn heap_mb_honors_large_heaps_and_rejects_non_positive() {
-        // A deliberately large heap must reach the JVM unclamped — the old
-        // u16::MAX cap silently rewrote a 100 GB `-Xmx100000m` down to ~464 MB.
+        // A large heap reaches the JVM unclamped.
         assert_eq!(heap_mb(100_000).unwrap(), 100_000);
         assert_eq!(format!("-Xmx{}m", heap_mb(100_000).unwrap()), "-Xmx100000m");
 
-        // A normal, already-sane value passes through unchanged.
         assert_eq!(heap_mb(1024).unwrap(), 1024);
 
-        // Zero/negative is a corrupt config; fail loud rather than silently
-        // booting the JVM with a nonsensical heap.
+        // Zero or negative is a corrupt config.
         assert!(heap_mb(0).is_err());
         assert!(heap_mb(-100).is_err());
     }
 
     #[tokio::test]
     async fn modded_server_with_no_launch_config_refuses_to_boot_vanilla() {
-        // Regression: a modded server whose launch config resolved to nothing
-        // (no args_file, no main_class, no jar_path) used to fall through to
-        // `-jar server.jar` — silently booting vanilla instead of surfacing
-        // the broken install. The vanilla server.jar always exists (it's
-        // downloaded unconditionally at create time), so this must be caught
-        // before ever reaching `cmd.spawn()`.
+        // A modded server whose launch config resolved to nothing must fail
+        // before spawning, not boot the vanilla server.jar.
         let dir = tempfile::tempdir().unwrap();
         let server_path = ServerPath::new(dir.path().to_path_buf());
         std::fs::create_dir_all(server_path.get_data_path()).unwrap();
@@ -710,8 +684,8 @@ mod tests {
         let provider = LocalServerProvider;
         let result = provider
             .start(
-                // Never reached if the guard fires correctly — spawning this
-                // would fail anyway (ENOENT), but with a different message.
+                // Never reached when the check works; spawning it would fail
+                // with a different message.
                 Path::new("/nonexistent/gdl-test-java-binary"),
                 &server_path,
                 1024,
@@ -739,8 +713,7 @@ mod tests {
 
     #[tokio::test]
     async fn vanilla_server_without_modloader_type_still_attempts_to_launch() {
-        // A genuine vanilla server (modloader_type: None) must still reach the
-        // spawn attempt instead of being caught by the modded-only guard.
+        // A vanilla server still reaches the spawn attempt.
         let dir = tempfile::tempdir().unwrap();
         let server_path = ServerPath::new(dir.path().to_path_buf());
         std::fs::create_dir_all(server_path.get_data_path()).unwrap();
@@ -775,12 +748,8 @@ mod tests {
         );
     }
 
-    /// A server whose identity cannot be written into its process record
-    /// once it started (the drive just filled up, say) is still started and
-    /// supervised. Start used to fail there while the JVM ran on untracked,
-    /// holding the port and the world, so a retry could not start it and
-    /// every quit waited on the unconfirmed run. Its marker still names it
-    /// and Kill still stops it.
+    /// A server whose identity cannot be written to its process record (a full
+    /// drive, say) is still started and supervised, and Kill still stops it.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_started_server_whose_record_cannot_be_written_stays_supervised() {
@@ -876,9 +845,8 @@ done
 "#;
 
     /// The core of `a_server_asked_to_stop_finishes_saving_after_the_core_is_killed`,
-    /// run as its own process: it starts the stub server through this
-    /// provider and drains it as a quit does, until it is killed. Does
-    /// nothing when run on its own.
+    /// run as its own process: it starts the stub server and drains it as a
+    /// quit does, until it is killed. Does nothing when run on its own.
     #[cfg(unix)]
     #[tokio::test]
     #[ignore = "a stand-in core the forced-quit test starts and kills"]
@@ -917,14 +885,10 @@ done
         std::future::pending::<()>().await;
     }
 
-    /// PB2, and the settled 'Quit now' decision: a server that was asked to
-    /// stop and is still saving when the user chooses Quit now (Electron
-    /// sends SIGTERM, which the core refuses while its quit is pending, then
-    /// SIGKILL) keeps running once the core is gone and finishes its save on
-    /// its own. Nothing ties it to the core: it is spawned with
-    /// kill_on_drop(false), in no group or job the core's death ends, and a
-    /// console that goes away does not stop it. Windows ends the core with
-    /// TerminateProcess, which never reaches its children either.
+    /// A server asked to stop that is still saving when the user picks Quit
+    /// now (the core gets SIGKILL) keeps running and finishes its save. It is
+    /// spawned with kill_on_drop(false) in no group the core's death ends, and
+    /// ignores a console that goes away.
     #[cfg(unix)]
     #[test]
     fn a_server_asked_to_stop_finishes_saving_after_the_core_is_killed() {
@@ -987,11 +951,9 @@ done
         wait_for("saved", Duration::from_secs(30));
     }
 
-    /// The same within one process: once everything that supervises the
-    /// server is dropped (its tasks, its child handle and its console pipes,
-    /// as when the core's runtime goes away), a server that was asked to
-    /// stop still finishes its save. Dropping the child handle must not
-    /// kill it (kill_on_drop(false)).
+    /// Within one process: once everything supervising the server is dropped
+    /// (tasks, child handle, console pipes), a server asked to stop still
+    /// finishes its save.
     #[cfg(unix)]
     #[test]
     fn a_server_asked_to_stop_finishes_saving_once_its_supervisor_is_gone() {

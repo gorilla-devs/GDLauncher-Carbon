@@ -12,8 +12,7 @@ const mount = (html: string) => {
 
 const byId = (id: string) => document.getElementById(id)!
 
-/** Presses a key on `target` and asks, as the manager's document listener
- *  does after the target's own handlers, whether it closes the modal. */
+/** Presses a key on `target` and asks, like the manager's listener, whether it closes the modal. */
 const press = (
   target: Element,
   init: KeyboardEventInit = {},
@@ -103,8 +102,8 @@ describe("escapeClosesModal", () => {
   })
 
   it("closes from a tab, whose Kobalte list cancels every Escape", () => {
-    // New Instance: Kobalte's selectable collection calls preventDefault on
-    // Escape, though tabs never clear their selection.
+    // New Instance: Kobalte's collection prevents Escape's default, though
+    // tabs never clear their selection.
     mount(
       `<div role="dialog" tabindex="-1"><div role="tablist"><button role="tab" id="custom">Custom</button></div></div>`
     )

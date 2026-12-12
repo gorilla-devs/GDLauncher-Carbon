@@ -1,12 +1,7 @@
 /**
  * Snapshots an instance's file tree so a test can assert what a modpack
- * version change did to it — and, more importantly, what it left alone.
- *
- * Pure Node: no Playwright, no DOM, so it unit-tests directly and is
- * reusable by any spec. Deliberately hashes every file rather than sampling
- * (unlike `installVerify.ts`'s asset-index sampling): a modpack instance is
- * a few hundred files of a few MB, and a version-change test's whole value
- * is knowing exactly which bytes moved.
+ * version change did to it and what it left alone. Hashes every file: a
+ * modpack instance is small, and the test needs to know which bytes moved.
  */
 
 import { createHash } from "node:crypto"
@@ -33,10 +28,8 @@ async function walk(dir: string, prefix: string, out: Tree): Promise<void> {
   try {
     entries = await fs.readdir(dir, { withFileTypes: true })
   } catch (err) {
-    // A tree that does not exist is an empty tree, not a throw: callers
-    // snapshot directories the app creates lazily (`mods/` is not created
-    // until the first mod install — see `installedInstance.ts`), and an
-    // ENOENT there is information, not an error.
+    // A missing tree is empty: the app creates some folders (such as `mods/`)
+    // only when first needed.
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return
     throw err
   }
@@ -45,10 +38,8 @@ async function walk(dir: string, prefix: string, out: Tree): Promise<void> {
     const abs = path.join(dir, entry.name)
     const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`
 
-    // Symlinks are recorded as absent rather than followed. Nothing in the
-    // modpack pipeline creates one, so encountering one means something
-    // outside this suite's model happened, and silently following it could
-    // hash the same bytes under two paths.
+    // Symlinks are recorded as absent, not followed. The modpack code never
+    // creates one, and following it could hash the same bytes twice.
     if (entry.isDirectory()) {
       await walk(abs, rel, out)
     } else if (entry.isFile()) {

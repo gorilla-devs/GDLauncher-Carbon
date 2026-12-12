@@ -634,7 +634,7 @@ test.each(["instance", "server"] as const)(
   }
 )
 
-test("D10 mixed partial retry acknowledges member successes separately from equal-ID folders", async () => {
+test("mixed partial retry acknowledges member successes separately from equal-ID folders", async () => {
   const completedServers = new Set<number>()
   let rejectSecond = true
   control.mutation.mockImplementation(async (key: string, id: number) => {
@@ -687,7 +687,7 @@ test.each([
   ["instance", "unlink"],
   ["instance", "deleteAll"]
 ] as const)(
-  "D10 %s folder %s retry processes only pending folders",
+  "%s folder %s retry processes only pending folders",
   async (kind, mode) => {
     const completed = new Set<number>()
     let rejectSecond = true
@@ -934,7 +934,7 @@ test.each([
     endpoint: "instance.deleteGroupWithInstances"
   }
 ] as const)(
-  "R1 partial $mode refuses changing the captured action and retries only pending folders",
+  "partial $mode refuses changing the captured action and retries only pending folders",
   async ({ chosen, alternate, endpoint }) => {
     let rejectSecond = true
     const completed = new Set<number>()
@@ -977,7 +977,7 @@ test.each([
     expect(control.navigate).not.toHaveBeenCalled()
     rejectSecond = false
     const alternateButton = button(alternate)
-    // Call the production callback independently of the DOM disabled guard.
+    // Call the callback directly, bypassing the disabled button.
     await control.buttonActions.get(alternateButton)!()
     expect(control.mutation.mock.calls).toEqual([
       [endpoint, 2],
@@ -1007,7 +1007,7 @@ test.each([
   }
 )
 
-test("R1 a partial pinned operation still permits cancellation without completing pending targets", async () => {
+test("a partial pinned operation still permits cancellation without completing pending targets", async () => {
   control.mutation.mockImplementation(async (_key: string, id: number) => {
     if (id === 3) throw new Error("Busy folder")
   })

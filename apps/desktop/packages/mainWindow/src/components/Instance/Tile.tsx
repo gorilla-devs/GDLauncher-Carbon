@@ -60,7 +60,7 @@ interface Props {
   failError?: string
   /** Raw `LaunchState` tag ("inactive" | "queued" | "preparing" | "running" | "deleting"). */
   instanceState?: string
-  /** True only when inactive with a non-null failed task; omit rather than "false" when not failed. */
+  /** Only when inactive with a failed task; omitted otherwise. */
   instanceFailed?: boolean
   instanceFailReason?: string
   identifier: string
@@ -115,8 +115,7 @@ const Tile = (props: Props) => {
       ? props.instance.status.value
       : undefined
 
-  // The file is fine, only written by a newer launcher: the tile says so
-  // instead of calling the instance broken.
+  // A file written by a newer launcher: say so instead of calling it broken.
   const needsNewerVersion = () => {
     const status = props.instance.status
     return (
@@ -127,8 +126,7 @@ const Tile = (props: Props) => {
     )
   }
 
-  // An instance whose instance.json is missing or broken can't run or be
-  // edited: its menu keeps Open folder, Favorite and Delete.
+  // A missing or broken instance.json leaves only Open folder, Favorite and Delete.
   const unavailable = () =>
     isLoading() || isInQueue() || props.isDeleting || props.isInvalid
 
@@ -521,8 +519,7 @@ const Tile = (props: Props) => {
                           name: props.instance.name
                         })}
                         class="-m-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
-                        // The fix is in the instance's settings. The tile
-                        // must neither open the instance nor start a drag.
+                        // The fix is in the settings; neither open the instance nor drag.
                         onPointerDown={(e: PointerEvent) => e.stopPropagation()}
                         onClick={(e: MouseEvent) => {
                           e.stopPropagation()

@@ -1,24 +1,8 @@
-//! Where work is built before a rename publishes it.
-//!
-//! A new instance is built in full somewhere private and then renamed into
-//! `instances`, so the library never holds half of one. A rename cannot leave
-//! its drive, and the folder it publishes into can be on another drive than
-//! the data folder's `temp`: people replace `instances` with a link or a mount
-//! to keep their instances elsewhere. So the place to build depends on where
-//! the work ends up, and this module is the one place that decides it:
-//!
-//! - [`RuntimePath::staging_for`] gives the place to build for a destination:
-//!   `<data>/temp` when a rename from there reaches the destination, and
-//!   otherwise a hidden [`STAGING_FOLDER`] inside the destination itself,
-//!   which is on the destination's drive whatever that drive is.
-//! - [`RuntimePath::cleanup_staging`] empties every such place at start-up,
-//!   when whatever is in them was left by a session that ended mid-way.
-//!
-//! Both go by [`PublishInto`], the list of destinations. Code that builds
-//! something a rename will publish asks `staging_for` and never chooses a
-//! folder itself; publishing into a folder not listed yet takes a new
-//! `PublishInto` entry and nothing else. [`RuntimePath::get_temp`] stays for
-//! scratch work that is read or copied from, never renamed into place.
+//! Where work is built before a rename publishes it. A rename cannot leave its
+//! drive and `instances` may link to another one, so
+//! [`RuntimePath::staging_for`] picks `<data>/temp` when a rename from there
+//! reaches the destination, else a hidden [`STAGING_FOLDER`] inside it. New
+//! destinations go in [`PublishInto`].
 
 use std::{
     io,
@@ -100,7 +84,7 @@ impl RuntimePath {
 /// another drive, found by renaming an empty folder there: the same call the
 /// publish makes, so it is right for links, mounts, junctions and drives
 /// alike. Anything else that goes wrong (no destination yet, or one that
-/// takes nothing) answers no, and the publish reports it as it always did.
+/// takes nothing) answers no, and the publish reports the error itself.
 async fn on_another_drive(temp: &TempPath, staging: &Path) -> bool {
     let Ok(probe) = temp.maketmpdir().await else {
         return false;

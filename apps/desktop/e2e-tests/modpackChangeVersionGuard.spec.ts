@@ -31,110 +31,15 @@ import {
 import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 
 /**
- * Covers `change_modpack`
- * (`crates/carbon_app/src/managers/instance/modpack/mod.rs:139-207`) started
- * while the game is running — the one half of this feature's launch-state
- * story that `modpackReinstall.spec.ts` does not reach.
- *
- * **The guard, and what it protects.** `change_modpack` and
- * `repair_modpack` carry the same `LaunchState` match
- * (`modpack/mod.rs:156-163` and `234-241`): either call bails immediately,
- * before touching `.setup/` at all, unless the instance is `Inactive`. For
- * `change_modpack` that guard sits *before* the `setup_path.exists()` check,
- * `create_dir_all`, and the `change-pack-version.json` write
- * (`modpack/mod.rs:176-190`), so a call made while the instance is
- * launching, queued, running, or being deleted leaves nothing on disk at
- * all — not a leak, not a deferred apply, nothing for a later launch to
- * find. `repair_modpack`'s guard was already closing this gap on its own
- * path; this file is what proves `change_modpack` now matches it, since
- * `modpackReinstall.spec.ts` never drives `change_modpack` itself.
- *
- * **The refusal reaches the user.** `handleUpdate`
- * (`ModPackVersionUpdate/index.tsx:170-201`) wraps the mutation in a
- * `try/catch`: a rejection sets an inline-error signal instead of closing the
- * modal and navigating to `/library`, and the modal renders it under
- * `data-testid="modpack-version-update-error"`. Pinned below by asserting
- * that testid becomes visible and the route never leaves the instance
- * detail — proof the user is actually told something, not just that nothing
- * navigated out from under them.
- *
- * That behaviour also dictates this file's shape. Because the page stays on
- * the Settings route behind a modal overlay, there is **no instance tile on
- * screen** after the refusal, so the running-state check is made against the
- * core's own `GAME_CLOSED` stream rather than a tile attribute — the first
- * draft asserted the tile and reported "the instance left the running state"
- * when the guard had in fact held perfectly, which is precisely the class of
- * misleading red this suite's sabotage checks exist to catch.
- * For the same reason a second attempt is driven *inside* the open modal
- * rather than navigating back to it, and the modal is explicitly cancelled
- * only once both attempts have been observed.
- *
- * **A second attempt refuses identically to the first.** Unlike the old
- * `setup_path.exists()` bail it replaced, the `LaunchState` guard reads
- * instance state rather than a marker file on disk, so there is no "the
- * first call poisons `.setup/` for the second" distinction left to prove —
- * both calls take the exact same branch for the exact same reason, and the
- * guard itself never inspects which version was requested. The modal is
- * still open from the first refusal with a version still selected, so the
- * second attempt clicks `modpackVersionUpdateConfirm` directly instead of
- * reopening the version select: the ad SDK element `TopBannerAd`/`AdsBanner`
- * render can tile duplicated ad content over the whole page during this
- * file's longer real-launch run (a found, documented product bug — see the
- * README), which pushes the select "outside of the viewport" and makes it
- * unclickable. Resubmitting the still-selected version proves the same
- * guard behaviour a second, different selection would. Asserts the same two
- * things as the first attempt: the inline error reappears, and
- * `change-pack-version.json` still does not exist.
- *
- * **Own harness**, like `modpackLifecycle.spec.ts` and
- * `modpackReinstall.spec.ts`'s second test: this leaves a real JVM running
- * and must be free to kill it without disturbing an app other specs share.
- * The `startHarness`/`stopHarness` try/finally with inline `stdout` capture is
- * **copied** from `modpackReinstall.spec.ts`, not imported — importing any
- * value from a `.spec.ts` re-registers that file's own `test()` calls (see
- * `helpers/resolutionFixtures.ts`).
- *
- * `installModpackVersion` asserts its way to the version row rather than
- * retrying towards it (`helpers/modpacks.ts`), so this file does not wrap it.
- * Wrapping it is actively wrong here: a local `installModpackVersionRetrying`
- * once retried the *whole* install, which turned one lost row into a double
- * install. The row loss it was covering was
- * `InfiniteScrollVersionsQueryWrapper` tearing the list down on an unchanged
- * scope, and that is fixed in the product now.
- *
- * **Sabotage result.** `change_modpack`'s own `LaunchState` guard
- * (`modpack/mod.rs:156-163`) and `prepare_game`'s independent
- * `LaunchState::Running(_)` bail (`run/mod.rs:194-196`) are redundant layers
- * for a *running* instance, and the `.setup/` cleanup that follows either one
- * (`modpack/mod.rs:200-204`) fires unconditionally on any `Err`. So this file
- * cannot discriminate deleting just `change_modpack`'s own guard: `.setup/`
- * and `change-pack-version.json` still get written, `prepare_game` still
- * bails — sub-second, well inside `SECOND_ATTEMPT_SETTLE` — cleanup still
- * runs, and the mutation still rejects, just with a different message. The
- * leak-absence poll stays green and the inline error still appears; a
- * single-guard sabotage here is invisible to this test.
- *
- * What this file does trip: removing **both** guards (or otherwise letting
- * `prepare_game` proceed while running) resurrects the deferred-apply bug —
- * `.setup/` survives, and the remain-MID relaunch assertion goes red once a
- * later launch picks it up. Removing the `try`/`catch` in `handleUpdate`
- * (`ModPackVersionUpdate/index.tsx:170-201`) kills the inline-error
- * assertion instead, independent of which backend guard is in play.
+ * A modpack version change started while the game runs is refused with an
+ * inline error and leaves no `.setup/` for a later launch to apply.
  */
 
-/** How long `.setup/` is given to stay swept — i.e. absent — once a launch
- *  has had the chance to create it. The guard refuses before `create_dir_all`
- *  ever runs, so in practice this bound is never approached; kept generous
- *  rather than re-tuned tight, since a slow pass here is far cheaper than a
- *  false red on the assertion that is this file's whole point. */
+/** How long `.setup/` may take to be absent after a launch. */
 const SETUP_SWEEP_TIMEOUT = 120_000
 
-/** Settle window used wherever this test must prove a fixed-window absence
- *  or no-change rather than wait for a positive signal — that
- *  `change-pack-version.json` never appears after a refused change, and that
- *  a later, unrelated launch never moves the pinned version off what the
- *  guard left it at. Long enough that a call which *did* write, or a launch
- *  which *did* re-pin, would have done so. */
+/** How long to wait before checking that something did not happen (a pending
+ *  file written, the version re-pinned). */
 const SECOND_ATTEMPT_SETTLE = 3_000
 
 /** Navigates to the instance's Settings tab and opens the version modal. */
@@ -146,9 +51,7 @@ async function openVersionModal(
   await page.click(byTestId(TEST_IDS.instanceSettingsChangeVersion))
 }
 
-/** Closes the still-open modal via its Cancel link, which carries no test
- *  id — matched by role and its English label (`general:_trn_cancel`,
- *  "Cancel"). Only one modal is ever open here. */
+/** Closes the open modal with its Cancel link, which has no test id. */
 async function cancelVersionModal(page: Page): Promise<void> {
   await page
     .getByRole("button", { name: "Cancel", exact: true })
@@ -182,19 +85,13 @@ test.describe("modpack change version guard", () => {
     } | null = null
     let stdout: string[] = []
     let name: string | undefined
-    /** `GAME_CLOSED` count immediately before Play is clicked, so `finally`
-     *  can tell "still running" from "already stopped" — same as
-     *  `gameLaunch.spec.ts`. */
+    /** `GAME_CLOSED` count just before Play, so cleanup can tell whether the
+     *  game still runs. */
     let closedBeforeLaunch = 0
 
-    // Counted rather than searched for: a plain modpack install also ends with
-    // a GAME_CLOSED transition to Inactive, so an unscoped `.includes()` would
-    // be satisfied before the game ever launches.
+    // Counted: the install itself also logs a GAME_CLOSED.
     const closedCount = () => stdout.join("").split("GAME_CLOSED").length
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         current = await launchApp(launchOpts)
@@ -228,12 +125,11 @@ test.describe("modpack change version guard", () => {
           "the instance never reached the running state after GAME_LAUNCHED"
         ).toHaveAttribute("data-instance-state", "running")
 
-        // Drive the modal directly — NOT changeModpackVersion, whose last step
-        // is waitForInstallComplete, exactly what must not be reached here.
+        // Not `changeModpackVersion`: it waits for an install that must not happen.
         await openVersionModal(page, name)
         await pickModpackVersionAndConfirm(page, MODPACK_MR_V_NEW)
 
-        // The guard refuses before touching .setup — nothing may appear on disk.
+        // The guard refuses before touching .setup, so nothing may appear on disk.
         await page.waitForTimeout(SECOND_ATTEMPT_SETTLE)
         expect(
           fs.existsSync(pendingFile),
@@ -241,25 +137,15 @@ test.describe("modpack change version guard", () => {
             "running — the LaunchState guard regressed"
         ).toBe(false)
 
-        // The game must still be running: the guard bails before `prepare_game`
-        // is ever called, so this is not `prepare_game`'s own LaunchState check
-        // holding — it is `change_modpack` refusing outright, earlier. Asserted
-        // from the core's own state stream rather than the instance tile,
-        // because a refused change leaves the page on the instance's Settings
-        // route with the modal still open — there is no tile on screen to
-        // read, and asserting one here would report "the instance left the
-        // running state" for a routing reason while the guard was in fact
-        // holding perfectly.
+        // The game must still be running. Read from the core's output: the
+        // modal is still open, so there is no tile on screen.
         expect(
           closedCount(),
           "the game stopped after a mid-game version change — change_modpack's " +
             "LaunchState guard did not hold"
         ).toBe(closedBeforeLaunch)
 
-        // The refusal must reach the user. `handleUpdate`
-        // (`ModPackVersionUpdate/index.tsx`) catches the rejected mutation and
-        // renders an inline error in the still-open modal instead of closing it
-        // and navigating away.
+        // The refusal shows as an inline error in the still-open modal.
         const firstErrorLocator = page.locator(
           byTestId("modpack-version-update-error")
         )
@@ -268,12 +154,8 @@ test.describe("modpack change version guard", () => {
           "a refused version change surfaced no inline error in the modal"
         ).toBeVisible({ timeout: 15_000 })
 
-        // The inline error must render the parsed backend message
-        // (`extractErrorDisplay` in `rspcClient.ts`), not the raw serialized
-        // rspc error — which carries the full axum/tokio backtrace (recognized
-        // here by its `::poll` async-state-machine frames) plus a trailing
-        // JSON fragment. Both assertions would have failed before that helper
-        // existed, when `handleUpdate` rendered `e.message` unparsed.
+        // The error shows the parsed message (`extractErrorDisplay`), not the
+        // raw rspc error with its backtrace (`::poll` frames).
         await expect(
           firstErrorLocator,
           "the inline error did not contain the backend's refusal message"
@@ -286,17 +168,9 @@ test.describe("modpack change version guard", () => {
 
         expect(page.url()).toMatch(/#\/library\/\d+/)
 
-        // A SECOND attempt refuses identically to the first — the guard reads
-        // `LaunchState`, not `.setup/`'s presence, so there is no "the first
-        // call poisons `.setup/` for the second" distinction left to observe,
-        // and it never inspects which version was requested. Driven inside the
-        // modal that is still open, with the version still selected from the
-        // first attempt: a direct click of Confirm, not
-        // `pickModpackVersionAndConfirm`'s open-select/pick-option/confirm
-        // sequence — reopening the version select races the ad banner's
-        // duplication bug (found, documented product bug; see the README),
-        // which can tile enough ad content over the page to push the select
-        // outside the viewport.
+        // A second attempt is refused the same way. Confirm is clicked in the
+        // open modal: reopening the version select can fail when ad banners
+        // push it out of the viewport.
         await page.click(byTestId(TEST_IDS.modpackVersionUpdateConfirm))
         await expect(
           page.locator(byTestId("modpack-version-update-error")),
@@ -328,9 +202,7 @@ test.describe("modpack change version guard", () => {
             "while it was running was refused"
         ).toBe(MODPACK_MR_V_MID)
 
-        // Launch again. THE load-bearing assertion: a version change the guard
-        // refused must not resurrect itself on a later, perfectly normal
-        // launch — there was never anything queued for it to find.
+        // A refused change must not apply itself on a later normal launch.
         closedBeforeLaunch = closedCount()
         await clickPlayAndAwaitLaunched(page, name, {
           stdout,
@@ -346,8 +218,7 @@ test.describe("modpack change version guard", () => {
             "somewhere"
         ).toBe(MODPACK_MR_V_MID)
 
-        // ...and `.setup/` was never created in the first place, so there is
-        // nothing left for a later launch to sweep.
+        // Nothing pending is left for a later launch.
         await expect
           .poll(() => fs.existsSync(pendingFile), {
             timeout: SETUP_SWEEP_TIMEOUT,
@@ -361,16 +232,12 @@ test.describe("modpack change version guard", () => {
       async (alreadyFailed) => {
         if (current) {
           try {
-            // Only stop what is still running — clicking Play again would
-            // launch a fresh game if the body failed after the client died.
+            // Only stop a game that still runs; clicking the toggle on a
+            // stopped game would launch it again.
             if (name && closedCount() <= closedBeforeLaunch) {
-              // Get back to the library grid first. A body that failed anywhere
-              // between opening the version modal and cancelling it leaves the
-              // page on the instance's Settings route behind a modal overlay,
-              // where no tile exists — so the stop click below would time out,
-              // the game would outlive the test, and `app.close()` would then
-              // sit waiting on a live JVM. That is exactly how the first run of
-              // this file hung for thirteen minutes after failing in one second.
+              // Close the modal and go back to the library first: there is no
+              // tile to stop on the Settings route, and `app.close()` hangs
+              // while the game runs.
               await current.page
                 .getByRole("button", { name: "Cancel", exact: true })
                 .last()
@@ -401,8 +268,7 @@ test.describe("modpack change version guard", () => {
           )
           await current.app.close()
         }
-        // Best-effort: also sweeps any leftover game process via
-        // killGameProcesses(harness.runtimePath).
+        // Also kills any game process left behind.
         await stopHarness(harness)
       }
     )

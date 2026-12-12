@@ -110,8 +110,7 @@ it("shows a task's warnings once, as a sticky toast, then acknowledges them", as
     "vtask.acknowledgeTaskWarnings",
     7
   ])
-  // The acknowledgement invalidation refetches the same entry before the
-  // backend drops it: it is not shown again.
+  // The refetch after acknowledging still returns the entry; it is not shown again.
   setData([entry(7)])
   await flush()
   expect(io.warning).toHaveBeenCalledTimes(1)

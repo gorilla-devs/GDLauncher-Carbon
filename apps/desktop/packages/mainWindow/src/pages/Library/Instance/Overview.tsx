@@ -16,10 +16,8 @@ const Overview = () => {
   const navigator = useGDNavigate()
   const [t, { getI18next }] = useTransContext()
 
-  // The mods card counts what the core has read from the mods folder. Mods
-  // put there from outside are only read once something asks for this
-  // instance first, as the Addons tab does, so the card would say 0 until
-  // that tab was opened. Ask here too, again whenever the instance changes.
+  // The core reads mods added from outside only when something prioritizes
+  // the instance, so do it here too or the mods card would show 0.
   const prioritizeCache = rspc.createMutation(() => ({
     mutationKey: ["instance.prioritizeInstanceCache"]
   }))

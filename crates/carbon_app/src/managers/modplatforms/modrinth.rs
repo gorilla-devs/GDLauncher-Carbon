@@ -645,9 +645,8 @@ mod test {
         Ok(())
     }
 
-    /// The channel filter is only useful if it actually reaches the wire, and a
-    /// serialisation change would drop it silently. Uses a stand-in for the API
-    /// so it keeps holding regardless of what any project publishes.
+    /// The channel filter reaches the request body. Uses a stand-in for the API, so it holds
+    /// whatever any project publishes.
     #[tokio::test]
     async fn test_version_types_is_sent_on_the_wire() -> anyhow::Result<()> {
         use super::*;
@@ -705,9 +704,8 @@ mod test {
         );
     }
 
-    /// `version_types` is absent from Modrinth's published schema for this route
-    /// even though the server implements it, so update paths would silently lose
-    /// their per channel meaning if the API ever stopped honouring it.
+    /// `version_types` is missing from Modrinth's published schema for this route though the
+    /// server honours it; update paths lose their per-channel meaning if it ever stops.
     #[tokio::test]
     #[traced_test]
     async fn test_get_latest_versions_from_hashes_honours_version_types() -> anyhow::Result<()> {

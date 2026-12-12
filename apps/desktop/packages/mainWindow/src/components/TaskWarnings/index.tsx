@@ -29,8 +29,10 @@ const WarningLines = (props: { content: WarningToast }) => (
   </div>
 )
 
-/** Shell-level: shows what a finished task left out (for example a required
- * dependency that has no compatible version), whichever view started it. */
+/**
+ * Shows what a finished task left out (e.g. a required dependency with no
+ * compatible version), whichever view started it.
+ */
 export default function TaskWarnings() {
   const ctx = rspc.useContext()
   const modals = useModal()

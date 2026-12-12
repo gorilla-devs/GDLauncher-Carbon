@@ -1,36 +1,8 @@
 //! Carries a player's choice about a mod over to the file a pack update
-//! ships that mod in next.
-//!
-//! The planner ([`super::apply_plan`]) knows files by path alone, and a mod's
-//! file name carries its version. To the planner an update that ships a mod's
-//! next version is one file dropped and an unrelated file added. Left at
-//! that, a mod the player switched off comes back on, and a mod the player
-//! replaced with their own copy gets the pack's copy beside it, which most
-//! mod loaders refuse to start with.
-//!
-//! Here two files are the same mod when their jars declare the same mod id
-//! and sit in the same folder under `/mods`. A version change uses that in
-//! two steps:
-//!
-//! - [`carry`] runs between planning and applying. A file the update adds is
-//!   installed switched off when the player switched off the file of that mod
-//!   the update drops, and is left out when the player's own file of that mod
-//!   is in place.
-//! - [`Carried::replaced`] is asked once everything is published. It names
-//!   the switched-off files the update dropped that can go: still the pack's
-//!   original, with a successor in place.
-//!
-//! Repair puts the pack back as it ships, so there the pack's file wins:
-//! [`repair`] pairs each pack file it puts back or switches back on with the
-//! player's own enabled file of that mod, and [`Carried::displaced`] names
-//! the player's files to switch off once the pack's are in place. Mod loaders
-//! refuse two files of one mod, and an Update All followed by a Repair left
-//! dozens.
-//!
-//! Nothing is remembered between attempts. Both steps go by what is on disk,
-//! so an interrupted apply decides the same way again. A jar that declares no
-//! id is the same mod as nothing and is handled by path, as before. So is a
-//! mod the player deleted, which leaves no jar to read an id from.
+//! ships it in next, since a mod's file name carries its version. Two files
+//! are the same mod when their jars declare the same mod id in the same
+//! folder under `/mods`. Both [`carry`] and [`repair`] go by what is on disk,
+//! so an interrupted apply decides the same way again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -71,11 +43,10 @@ impl Carried {
         self.switched_off.contains_key(path)
     }
 
-    /// The switched-off files that can go now, by plan path and by the file
-    /// to remove: each still holds the bytes the pack shipped, and a file of
-    /// the same mod from the new version is in place, switched off, with the
-    /// pack's bytes. Asked after the apply has published, so it holds for a
-    /// first attempt and for one that resumes after the successor landed.
+    /// The switched-off files that can go now, by plan path and by the file to
+    /// remove: each still holds the pack's bytes, and a switched-off file of the
+    /// same mod from the new version is in place. Asked after the apply has
+    /// written its files, so it also holds for a resumed attempt.
     pub async fn replaced(&self, data: &Path) -> Vec<(String, PathBuf)> {
         let mut ready = Vec::new();
         for replaced in &self.replaced {
@@ -94,9 +65,8 @@ impl Carried {
     }
 
     /// The player's files to switch off now, each with the pack's file of the
-    /// same mod: that one is in place and enabled, theirs is still enabled,
-    /// and its switched-off name is free. Asked after the apply has
-    /// published.
+    /// same mod: that one is in place and enabled, theirs is still enabled, and
+    /// its switched-off name is free. Asked after the apply has written its files.
     pub fn displaced(&self, data: &Path) -> Vec<(String, String)> {
         self.displaced
             .iter()
@@ -133,14 +103,9 @@ impl Carried {
     }
 }
 
-/// Adjusts the plan of a version change for the files that are the same mod
-/// as one the player made a choice about, and returns what the apply needs
-/// to finish it. `data` is the instance's data folder and `staged` the
-/// staged copy of it that the plan installs from.
-///
-/// Reads jars only when a folder under `/mods` gets a new file while it
-/// holds a switched-off pack file the update drops, or a jar of the
-/// player's. A jar that can't be read declares no id.
+/// Adjusts a version change's plan for files that are the same mod as one
+/// the player made a choice about, and returns what the apply needs to finish
+/// it. `staged` is the copy of `data` the plan installs from.
 pub async fn carry(
     entries: &mut [PlanEntry],
     old: &PackInfo,
@@ -173,14 +138,9 @@ pub async fn carry(
     }
 }
 
-/// Pairs, for a Repair, each pack file it puts back or switches back on
-/// under `/mods` with the player's own enabled files of the same mod: see
-/// [`Carried::displaced`]. `ticked` are the files the player ticked for
-/// removal in the preview, which go anyway. `data` is the instance's data
-/// folder and `staged` the staged copy of it that the plan installs from.
-///
-/// Reads jars only in a folder under `/mods` that gets a pack file back and
-/// holds a jar of the player's. A jar that can't be read declares no id.
+/// Pairs, for a Repair, each pack file it restores under `/mods` with the
+/// player's own enabled files of the same mod (see [`Carried::displaced`]).
+/// `ticked` files, chosen for removal in the preview, go anyway.
 pub async fn repair(
     entries: &[PlanEntry],
     target: &PackInfo,

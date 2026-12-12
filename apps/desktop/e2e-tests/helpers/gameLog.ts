@@ -1,25 +1,7 @@
 /**
- * Reads the per-launch game log the launcher captures for a running instance.
- *
- * When `launch_account.is_some()`, `run/mod.rs` writes Minecraft's own output
- * to `<instance_root>/logs/<YYYY-MM-DD_HH-MM-SS>.log`, wrapped one message
- * per log4j event (`format_message_as_log4j_event`). It also prefixes its own
- * preamble — the resolved Java, the library list, the client jar — through
- * the same channel, so the file mixes launcher-authored and game-authored
- * lines. Nothing here distinguishes them; callers assert on content.
- *
- * The game's own output stays one log4j event per message only until its
- * logging leaves the XML layout. Forge 47.0.1 on Windows does that after
- * "Launching target", when log4j cannot parse the Windows path of its config
- * (run 42060254731); from then on the file holds the game's plain lines, as
- * it always holds what the JVM prints raw. Both are read here.
- *
- * The pure parsing and matching live here rather than in the spec so they are
- * unit-testable without a running game, following `installVerify.ts`'s split.
- * `waitForLogQuiescence` is the one exception — a real Playwright polling
- * loop, not a pure function — kept here anyway because it is built directly
- * on `newestLogFile`/`logSize` above and is shared by every spec that drives
- * a real launch (`gameLaunch.spec.ts`, `modpackLifecycle.spec.ts`).
+ * Reads the per-launch game log, `<instance_root>/logs/<timestamp>.log`. It
+ * mixes log4j XML events with plain lines (the core's preamble, raw JVM
+ * output, and loaders that leave the XML layout mid-launch); both are read.
  */
 
 import fs from "node:fs"
@@ -27,12 +9,8 @@ import path from "node:path"
 import { expect, test, type TestInfo } from "@playwright/test"
 
 /**
- * Skips the calling test on a machine that has no OpenGL, where Minecraft
- * can't open its window at all. CI says so with `E2E_NO_OPENGL`: GitHub's
- * Mac runners have no GPU ("NSGL: Failed to find a suitable pixel format").
- * Only for a test that needs the game to reach its menu or keep running; a
- * test that only needs the launch to start runs anyway. Call it at the top
- * of the test.
+ * Skips a test that needs the game window on a machine CI marks with
+ * `E2E_NO_OPENGL` (GitHub's Mac runners have no GPU). Call it first.
  */
 export function skipWithoutOpenGL(): void {
   test.skip(
@@ -44,30 +22,14 @@ export function skipWithoutOpenGL(): void {
 /** One complete log4j event, from its start tag to its end tag. */
 const EVENT_RE = /<log4j:Event\b[\s\S]*?<\/log4j:Event>/g
 
-/** One event's message payload, including multi-line ones — the launcher
+/** One event's message payload, including multi-line ones: the launcher
  *  pretty-prints Rust structs across a dozen lines inside a single event. */
 const EVENT_MESSAGE_RE =
   /<log4j:Message><!\[CDATA\[([\s\S]*?)\]\]><\/log4j:Message>/
 
 /**
- * Corroborating startup-log markers; they do not witness a menu or response.
- *
- * Minecraft logs no explicit title-screen event, so every entry here is a
- * proxy rather than the thing itself — and each one's exact wording has
- * changed at some point in Minecraft's history (the atlas line's `WxHxD`
- * format gained its depth field; older builds phrased the sound engine
- * differently). That is precisely why the assertion built on this is a
- * quorum rather than a conjunction: any single line going stale on a
- * Minecraft release must not turn the suite red.
- *
- * Deliberately loose, and deliberately loader-agnostic: no Forge or NeoForge
- * banner appears here, so the same pool works for Fabric and Quilt launches
- * without a per-loader table. Also deliberately excluded is the Realms
- * authorization failure — the most title-screen-specific line in a real log,
- * but an artifact of the e2e mock account that would stop matching the
- * moment anyone ran this with a real one.
- *
- * When a version drifts, update this list — it is the single place to do so.
+ * Startup-log markers that corroborate a launch. Their wording varies across
+ * Minecraft releases, so the check is a quorum, not all of them.
  */
 export const LAUNCH_MARKERS: RegExp[] = [
   /Setting user:/,
@@ -77,19 +39,14 @@ export const LAUNCH_MARKERS: RegExp[] = [
   /atlas/i
 ]
 
-/** How many of `LAUNCH_MARKERS` must appear. Below the pool size on purpose:
- *  see that constant's doc comment. */
+/** How many of `LAUNCH_MARKERS` must appear, below the pool size so one
+ *  stale marker does not matter. */
 export const LAUNCH_MARKER_QUORUM = 3
 
 /**
- * Signatures that mean the JVM itself died, as opposed to the game reporting
- * something it recovered from.
- *
- * Kept narrow on purpose. A real launch under the e2e mock account always
- * logs `Failed to verify authentication`, `Failed to retrieve profile key
- * pair` and a Realms authorization failure, because the mock token is not
- * one any session server accepts. Matching on "error" or "failed" would make
- * this permanently red while proving nothing.
+ * Signatures that mean the JVM itself died, not something the game recovered
+ * from. Kept narrow: every launch under the mock account logs auth and
+ * Realms failures, so matching "error" or "failed" would always fail.
  */
 const FATAL_SIGNATURES: RegExp[] = [
   /Exception in thread "main"/,
@@ -98,27 +55,15 @@ const FATAL_SIGNATURES: RegExp[] = [
 ]
 
 /**
- * Driver messages that mean the machine gives the game no OpenGL context, so
- * no launch here can get past window creation and the startup this file
- * observes cannot happen. Not a launcher failure: the game was found, started
- * and got as far as asking for a window.
- *
- * Seen on GitHub's windows-2022 runners, which have no GPU and no OpenGL
- * driver of their own, before CI installed Mesa there (`all_os.yml`): Forge's
- * early window logged "Failed to find a valid GLFW profile" with "GLFW error:
- * [0x10006]WGL: The driver does not appear to support OpenGL" for every
- * version from 4.6 down to 3.2 (develop run 32960118348).
- * GitHub's macOS runners fail the same way with "NSGL: Failed to find a
- * suitable pixel format" (run 41466362930).
- * Add a signature only from a real log; a guess would skip real failures.
+ * Driver messages meaning the machine gives the game no OpenGL context (not a
+ * launcher failure). Add a signature only from a real log.
  */
 const GRAPHICS_UNAVAILABLE_SIGNATURES: RegExp[] = [
   /WGL: The driver does not appear to support OpenGL/,
   /NSGL: Failed to find a suitable pixel format/,
-  // The JVM's fatal-error banner, which it prints raw rather than as a log4j
-  // event, naming the Windows OpenGL driver as the frame that crashed. A
-  // Fabric pack crashed this way inside `GL.createCapabilities` on
-  // windows-2022 without logging a WGL message first (run 41774657124).
+  // The JVM's fatal-error banner, printed raw, naming the Windows OpenGL
+  // driver as the crashing frame. A Fabric pack crashed this way inside
+  // `GL.createCapabilities` without logging a WGL message first.
   /^# C {2}\[opengl32\.dll\+0x[0-9a-f]+\]/
 ]
 
@@ -160,15 +105,8 @@ export function findGraphicsUnavailable(
 }
 
 /**
- * For a game that died or went quiet: its window-system line, when it
- * stopped after starting its window system and before its window opened, on
- * a machine declared to have no OpenGL driver. Otherwise `undefined`.
- *
- * Some packs stop at that step without naming the driver. On macos-15 the
- * system killed one (SIGKILL, no crash report) right after this line (run
- * 41774657124), and in the next run the same pack hung there instead (run
- * 41799780827). Only trusted where `noOpenGl` is declared: on a machine with
- * a driver, a game stopping there is a real failure.
+ * On a machine declared to have no OpenGL, the window-system line of a game
+ * that stopped before its window opened (some macOS packs name no driver).
  */
 export function findStopOpeningWindow(
   messages: string[],
@@ -184,16 +122,9 @@ export function findStopOpeningWindow(
 }
 
 /**
- * What the game log `text` of a game that died or went quiet means for the
- * running test, given what CI declares about the machine's OpenGL:
- * - `skip` when the log names no OpenGL driver the game can use (see
- *   `GRAPHICS_UNAVAILABLE_SIGNATURES`), or shows the game stopped opening its
- *   window where `noOpenGl` is declared (`findStopOpeningWindow`);
- * - `fail` instead for a log naming no driver where `openGlRequired` is
- *   declared: that machine was set up with one, so the setup broke;
- * - `undefined` for a log without either: the caller's own assertions decide.
- *
- * The reason carries the log line that decided it.
+ * What a dead or quiet game's log means for the test: `skip` when it shows no
+ * usable OpenGL, `fail` instead where `openGlRequired` is declared (the setup
+ * broke), `undefined` when the caller's own assertions decide.
  */
 export function judgeGraphicsUnavailable(
   text: string,
@@ -233,13 +164,8 @@ export function judgeGraphicsUnavailable(
 }
 
 /**
- * Skips the running test, for a game that died or went quiet, when the
- * newest game log under `logsDir` shows the machine has no OpenGL driver, or
- * that the game stopped opening its window on a machine declared to have
- * none. Where CI declares games have OpenGL (`GDL_E2E_REQUIRE_OPENGL`), a log
- * naming no driver fails the test instead. See `judgeGraphicsUnavailable`.
- * The reason, with the log line, lands in the report. A log without either
- * changes nothing: the caller's own assertions still decide.
+ * Applies `judgeGraphicsUnavailable` to the newest log under `logsDir`, for a
+ * game that died or went quiet. `GDL_E2E_REQUIRE_OPENGL` turns a skip into a fail.
  */
 export function skipIfGraphicsUnavailable(logsDir: string): void {
   const logFile = newestLogFile(logsDir)
@@ -254,8 +180,8 @@ export function skipIfGraphicsUnavailable(logsDir: string): void {
 }
 
 /** Every event's message, and every non-blank line outside events, in file
- *  order. Plain lines keep their leading whitespace: see
- *  `findStopOpeningWindow`. */
+ *  order. Plain lines keep their leading whitespace (see
+ *  `findStopOpeningWindow`). */
 export function parseLogMessages(raw: string): string[] {
   const messages: string[] = []
   let plainStart = 0
@@ -274,11 +200,8 @@ function nonBlankLines(text: string): string[] {
 }
 
 /**
- * How many of `markers` matched at least one message.
- *
- * Distinct markers, not total matches: a real startup stitches eleven
- * atlases, and counting matches would let one chatty subsystem reach quorum
- * by itself while every other subsystem stayed silent.
+ * How many of `markers` matched at least one message. Counts distinct
+ * markers, so one chatty subsystem cannot reach quorum alone.
  */
 export function countMatchedMarkers(
   messages: string[],
@@ -297,7 +220,7 @@ export function findFatalSignature(messages: string[]): string | undefined {
   return undefined
 }
 
-/** `<instance_root>/logs` — where `run/mod.rs` puts per-launch game logs. */
+/** `<instance_root>/logs`, where the core writes per-launch game logs. */
 export function instanceLogsDir(
   runtimePath: string,
   shortpath: string
@@ -330,24 +253,17 @@ export function readLogMessages(logFile: string | undefined): string[] {
 }
 
 /**
- * How long the client is given to produce its first byte of log output after
- * Play is clicked, inside `waitForLogQuiescence` below. Generous: a cold
- * instance re-resolves Java and assets first. The two callers
- * (`gameLaunch.spec.ts`, `modpackLifecycle.spec.ts`) independently arrived at
- * this same 180s figure for their own, separate GAME_LAUNCHED poll — this is
- * the stricter (i.e. no looser) of the two values either ever used for the
- * first-log-output wait specifically, kept as the single figure now that both
- * share one implementation.
+ * How long the client gets to write its first log output after Play. Long,
+ * because a cold instance resolves Java and assets first.
  */
 const LOG_FIRST_OUTPUT_TIMEOUT = 180_000
 
 /** How long to wait for the game log to stop growing once it has started. */
 const LOG_QUIESCENCE_TIMEOUT = 240_000
 
-/** How long the log must hold steady for the quiet-output observation. Long
- *  enough to clear the gaps between startup phases — texture stitching
- *  pauses for seconds at a time under software GL — without waiting out the
- *  whole test budget. */
+/** How long the log must hold steady. Long enough to clear the pauses
+ *  between startup phases (texture stitching under software GL), short of
+ *  the test budget. */
 const LOG_QUIESCENCE_HOLD_MS = 20_000
 
 /** Poll interval for log growth. */
@@ -358,31 +274,9 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Waits for the newest game log under `logsDir` to grow and then stop
- * growing during a live-process observation. This is startup-output evidence;
- * it does not observe menu rendering or input responsiveness.
- * `isAlive` is polled throughout so a crash mid-load is reported as a crash
- * rather than as a slow, eventually-satisfied quiescence; both current
- * callers pass a predicate over their own tracked `GAME_CLOSED` count
- * compared against its pre-launch baseline.
- *
- * Skips the test (`skipIfGraphicsUnavailable`) when the client exited or
- * went quiet and its log shows the machine has no OpenGL driver, or that it
- * stopped opening its window on a machine CI declares has none. Where CI
- * declares games have OpenGL, a log naming no driver fails it instead.
- *
- * Growth is checked before stillness: a log that never grows at all means
- * the JVM produced nothing, a different failure from one that started and
- * stopped, worth distinguishing in the message.
- *
- * Stillness only ends the wait once `LAUNCH_MARKER_QUORUM` of
- * `LAUNCH_MARKERS` are in the log, so a long pause mid-load is not taken for
- * the menu. Markers that never come (drifted with a Minecraft version) run
- * the wait to its timeout, and the caller's own marker check then says so.
- *
- * A single shared implementation: both `gameLaunch.spec.ts` and
- * `modpackLifecycle.spec.ts` call this rather than each keeping their own
- * copy. Silence and liveness alone do not establish responsiveness or menu rendering.
+ * Waits for the newest game log to grow and then stop growing while the
+ * process stays alive. Stillness counts only once `LAUNCH_MARKER_QUORUM`
+ * markers are in, so a long pause mid-load is not taken for the menu.
  */
 export async function waitForLogQuiescence(
   logsDir: string,
@@ -408,11 +302,9 @@ export async function waitForLogQuiescence(
       steadySince = Date.now()
     } else if (
       Date.now() - steadySince >= LOG_QUIESCENCE_HOLD_MS &&
-      // Quiet alone can be a pause mid-load: on a slow machine Forge's early
-      // loading stayed silent past the hold right after "Setting user:", and
-      // the wait ended 35s into a launch. So the quiet only counts once the
-      // log shows the startup got as far as the menu; until the timeout, a
-      // pause short of that keeps waiting.
+      // Quiet alone can be a pause mid-load (Forge's early loading can stay
+      // silent past the hold), so it only counts once the markers show the
+      // startup reached the menu.
       countMatchedMarkers(
         readLogMessages(newestLogFile(logsDir)),
         LAUNCH_MARKERS
@@ -421,11 +313,8 @@ export async function waitForLogQuiescence(
       break
     }
 
-    // Checked every poll rather than once at the end: a client that died is
-    // not going to start logging again, so continuing to wait for
-    // quiescence would just burn the timeout before reporting the real
-    // cause. A client that died for lack of an OpenGL driver skips instead,
-    // or fails naming the driver where CI declares games have OpenGL.
+    // Checked every poll: a dead client will not log again, so waiting on
+    // would only burn the timeout.
     if (!isAlive()) skipIfGraphicsUnavailable(logsDir)
     expect(
       isAlive(),
@@ -447,14 +336,9 @@ export async function waitForLogQuiescence(
 }
 
 /**
- * Attaches the game's own per-launch log to the Playwright report on a
- * failing run — the game-log analogue of `attachCoreLogOnFailure`, which
- * only ever covers the core's own tracing log, never the game's. Added
- * because `stopHarness` deletes the whole runtime path, including
- * `instances/<shortpath>/logs/`, before any failure diagnosis gets a chance
- * to read it otherwise — a real gap hit live investigating why the launch
- * leg's quiescence reading turned out to be premature on one run, with no
- * way afterward to confirm how far the client actually got.
+ * Attaches the game's own per-launch log to the report on a failing run.
+ * `stopHarness` deletes the runtime path, logs included, so this is the only
+ * copy left afterwards.
  */
 export async function attachGameLogOnFailure(
   testInfo: TestInfo,

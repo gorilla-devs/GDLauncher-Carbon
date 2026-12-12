@@ -21,20 +21,10 @@ export function upsertKeyValue(
 }
 
 /**
- * Registered as the session's sole `onBeforeSendHeaders` listener (see the
- * comment at the registration site: Electron allows exactly one listener per
- * webRequest event per session, so all request-header rewriting lives here).
- *
- * YouTube's embedded player requires an HTTP Referer identifying the
- * embedding site; packaged builds load from file://, which sends none, so
- * the player refuses to play with error 153. Insert-only: when a real
- * Referer exists (dev server pages, the player's own sub-requests) it is
- * kept.
- *
- * `details.requestHeaders` is guarded against `undefined` before use, and
- * the whole body runs under try/catch, so `callback` is always invoked
- * exactly once — on any internal error the original (unmodified) headers
- * are passed through rather than leaving the request hanging.
+ * The session's only `onBeforeSendHeaders` listener (Electron allows one per
+ * webRequest event per session). YouTube's embedded player needs a Referer
+ * naming the embedding site, and file:// pages send none (error 153), so one is
+ * added when missing. `callback` runs once; on an error the headers pass as they are.
  */
 export function handleBeforeSendHeaders(
   details: OnBeforeSendHeadersListenerDetails,
@@ -66,19 +56,10 @@ export function handleBeforeSendHeaders(
 }
 
 /**
- * Registered as the session's sole `onHeadersReceived` listener (see the
- * comment at the registration site: Electron allows exactly one listener per
- * webRequest event per session, so all response-header rewriting lives
- * here).
- *
- * The renderer runs from file:// in packaged builds, so cross-origin
- * responses need permissive CORS headers for fetches to succeed. Insert-only:
- * servers that set their own values keep them.
- *
- * `details.responseHeaders` is guarded against `undefined` before use, and
- * the whole body runs under try/catch, so `callback` is always invoked
- * exactly once — on any internal error the original (unmodified) headers
- * are passed through rather than leaving the request hanging.
+ * The session's only `onHeadersReceived` listener (Electron allows one per
+ * webRequest event per session). The renderer runs from file://, so
+ * cross-origin responses get permissive CORS headers unless the server set its
+ * own. `callback` runs once; on an error the headers pass as they are.
  */
 export function handleHeadersReceived(
   details: OnHeadersReceivedListenerDetails,

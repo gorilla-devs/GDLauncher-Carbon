@@ -24,16 +24,15 @@ queries! {
         "SELECT url, status_code, data, expiresAt, lastModified, etag FROM HTTPCache WHERE url = :url";
 }
 
-/// The two statements executed by `replace_cached`, kept as consts so the
-/// checker validates the exact SQL the fn runs.
+/// The two statements `replace_cached` runs, as consts so the checker covers
+/// them.
 const DELETE_HTTP_CACHE_SQL: &str = "DELETE FROM HTTPCache WHERE url = :url";
 const INSERT_HTTP_CACHE_SQL: &str =
     "INSERT INTO HTTPCache (url, status_code, data, expiresAt, lastModified, etag)
      VALUES (:url, :status_code, :data, :expires_at, :last_modified, :etag)";
 
-/// Replaces any cached response for `url` with a fresh one, in one
-/// transaction: a `DELETE` followed by an `INSERT`. The `DELETE` tolerates a
-/// missing row, so no existence check is needed before it.
+/// Replaces any cached response for `url` with a new one in one transaction:
+/// a `DELETE` (a missing row is fine) and an `INSERT`.
 pub async fn replace_cached(
     db: &Db,
     url: String,

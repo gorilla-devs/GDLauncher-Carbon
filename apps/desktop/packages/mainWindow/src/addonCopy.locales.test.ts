@@ -11,9 +11,8 @@ import {
   getTaskTranslationKey
 } from "../../../../../packages/i18n/helpers"
 
-// This addon, datapack, search, login, cache and updater copy once shipped
-// in English only. Every key below is shown to players, so each of the seven
-// shipped languages must carry its own text.
+// Every key below is shown to players, so each shipped language must have its
+// own text.
 const LANGUAGES = [
   "english",
   "french",

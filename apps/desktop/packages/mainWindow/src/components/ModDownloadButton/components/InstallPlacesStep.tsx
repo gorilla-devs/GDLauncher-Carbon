@@ -7,15 +7,16 @@ import { worldNames } from "@/utils/worldLabel"
 interface InstallPlacesStepProps {
   /** Undefined while the instance's worlds and addons are read. */
   places: InstallPlaces | undefined
-  /** Shown above the choices: the picker's way back, naming the instance. */
+  /** Above the choices: the picker's way back, naming the instance. */
   header?: JSX.Element
   onWorld: (world: ReadableWorld) => void
   onInstance: () => void
 }
 
-/** The "where" step of a data pack install, inside a dropdown menu: the
- *  instance's worlds as a group, then the instance itself. A choice keeps the
- *  menu open; the caller decides what it shows next. */
+/**
+ * The "where" step of a data pack install: the instance's worlds, then the
+ * instance. A choice keeps the menu open; the caller decides what comes next.
+ */
 export const InstallPlacesStep = (props: InstallPlacesStepProps) => (
   <div class="p-1">
     {props.header}

@@ -26,80 +26,14 @@ import {
 import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 
 /**
- * Covers `instance.getRepairPreview` (`RepairModpack/index.tsx`'s dry-run
- * counts/file-list/checkbox) against what a real repair (`repair_modpack`)
- * THEN actually does to the same instance — two tests, one per checkbox
- * state:
- *
- * 1. The default (`re_enable_disabled: false`): the preview's counts and
- *    per-file verdicts for a deleted, a truncated, and an edited pack file
- *    match the repair that follows, and a disabled pack mod is counted and
- *    reported as kept disabled, not touched.
- * 2. Ticking "Also re-enable disabled pack mods": the same disabled mod
- *    instead counts (and is reported) as re-enabled, and the repair that
- *    follows actually renames it back.
- *
- * **Out of scope, deliberately.** The untracked-file list and its
- * "Check pack origin" button (`repair-untracked-row`/`repair-check-origin`/
- * `repair-select-proven`) are not exercised here: origin-checking hits the
- * live Modrinth API per untracked file, which is expensive and flaky to
- * script into a counts test, and the verdict-matching logic itself
- * (`origin_check.rs`) is already unit-tested. This file only proves the
- * preview/repair correspondence for the packinfo-tracked buckets.
- *
- * **Mechanism.** `repair_preview` (`managers/instance/modpack/mod.rs`) is a
- * pure, read-only dry run of the exact same planner
- * (`apply_plan::plan`/`decide_repair`) a real repair executes: it hashes
- * what's on disk (`disk_scan::scan_disk_state`), treats the recorded
- * `packinfo.json` as the target, and — since nothing is actually staged for
- * a preview — synthesizes every declared path as "obtainable" so the plan
- * never blocks on a real staging directory. `tally_counts` then buckets each
- * `(action, reason)` pair: a present-but-wrong-hash file with the correct
- * bytes assumed available is `Replace(Disabled)`/`RepairOverwrote` ->
- * `restore_modified`; a missing one is `Create`/`RepairRestored` ->
- * `restore_deleted`; an untouched disabled twin is `Keep`/`DisabledByUser`
- * -> `disabled_kept` unless `re_enable_disabled` is set, in which case it's
- * `ReEnable`/`ReEnabled` -> `re_enabled` instead, unconditionally (see
- * `apply_plan.rs`'s own `decide_repair` doc comment — that flag alone
- * decides the whole `Disabled` arm). `RepairModpack/index.tsx`'s
- * `countRows` renders one line per non-zero bucket, and its raw file list
- * (behind `repair-preview-expand`) renders `repairReasonLabel` for every
- * entry, whatever the count.
- *
- * This test 1 uses a HEALTHY instance — a fresh install that has never been
- * through a version change — deliberately, matching `modpackReinstall.spec.ts`'s
- * own precedent. `repair_preview`'s own doc comment names a real
- * preview/execution asymmetry: the preview treats the recorded
- * `packinfo.json` as authoritative for both `old` and `target` and never
- * touches the network, while a real repair re-verifies the pack's true
- * current manifest over the wire. A version-changed instance is where that
- * asymmetry could start to matter; a fresh install removes the variable
- * entirely, which is what lets this test compare the preview's own counts
- * directly against what the real repair that follows actually does.
- *
- * Every key both tests mutate is picked at runtime from `classifyPackinfo`'s
- * own `pristine` list, cross-referenced against the live `.mrpack` index
- * (overrides for the delete/truncate/edit legs, `files[]`-declared `/mods/`
- * entries for the disable leg) — never a hardcoded filename — each carrying
- * a named `toBeDefined()` check, the same convention
- * `modpackReinstall.spec.ts` established for exactly this reason.
- *
- * **The re-enable checkbox has no native input to click.** `repair-reenable-checkbox`
- * (`helpers/selectors.ts`) anchors the `@gd/ui` `Checkbox`'s own label
- * `children`, not the control itself — `Checkbox` doesn't forward unknown
- * props, and unlike a native `<input>`+`<label for>` pair, its toggle
- * handlers live on the wrapping `<div>` all of `Checkbox`'s own rendered
- * content (icon box and label alike) sits inside, so a plain click anywhere
- * within it — the anchored label span included — toggles it via ordinary
- * event bubbling.
+ * The repair preview matches what the repair then does, with and without
+ * "Also re-enable disabled pack mods". The preview targets the recorded
+ * `packinfo.json`, so the tests start from a fresh install.
  */
 
-/** The counts block renders one line per non-zero `RepairCounts` bucket
- *  (`RepairModpack/index.tsx`'s `countRows`), each the translated,
- *  `{{count}}`-interpolated sentence for that bucket
- *  (`packages/i18n/locale/english/instances.json`). No row carries its own
- *  id, so a specific bucket's count is read by matching its own fixed
- *  phrase against the whole block's text rather than by position. */
+/** The counts block has one line per non-zero bucket (`countRows`) and no row
+ *  ids, so a count is read by matching its sentence
+ *  (`packages/i18n/locale/english/instances.json`). */
 const MODIFIED_PHRASE = /(\d+) files you modified will be reset/
 const DELETED_PHRASE = /(\d+) files you deleted will be restored/
 const DISABLED_KEPT_PHRASE = /(\d+) disabled mods kept disabled/
@@ -111,12 +45,8 @@ function extractCount(countsText: string, phrase: RegExp): number {
 }
 
 /**
- * One `repair-preview-entry` row, located by the exact path in its path
- * span's own `title` attribute — every packinfo-tracked path renders a row
- * once the list is expanded, not just the ones a test mutated, and `title`
- * carries the full path even where the sibling text node is CSS-truncated,
- * so this can never be fooled by a visually-clipped rendering of a
- * different, merely similar-looking path.
+ * One `repair-preview-entry` row, found by the full path in its `title`
+ * attribute, which stays whole where the visible text is truncated.
  */
 function repairEntryRow(page: Page, filePath: string): Locator {
   const escaped = filePath.replace(/(["\\])/g, "\\$1")
@@ -131,9 +61,6 @@ test.describe("modpack repair preview", () => {
   }, testInfo) => {
     const { page, harness } = authenticatedApp
     let name: string | undefined
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         const index = await fetchMrpackIndex(MODPACK_MR_V_MID)
@@ -149,9 +76,7 @@ test.describe("modpack repair preview", () => {
 
         const status = await classifyPackinfo(root)
 
-        // Delete/truncate/edit legs: pristine OVERRIDES, same reasoning
-        // `modpackReinstall.spec.ts` gives for why (simplest to seed; no
-        // behavioural difference from a `.files`-declared mod under repair).
+        // Delete, truncate and edit: pristine overrides, the simplest to seed.
         const overridePaths = new Set(index.overrides)
         const overrideCandidates = status.pristine.filter((k) =>
           overridePaths.has(k.slice(1))
@@ -160,9 +85,8 @@ test.describe("modpack repair preview", () => {
         const corruptKey = overrideCandidates[1]
         const editKey = overrideCandidates[2]
 
-        // Disable leg: a pristine `.files`-declared mod — a real jar under
-        // `/mods/`, not an override, since the leg under test is specifically
-        // "a pack MOD the user disabled".
+        // Disable: a pristine `.files` mod, since the case is a pack mod the
+        // user disabled.
         const declaredPaths = new Set(index.files.map((f) => f.path))
         const modCandidates = status.pristine.filter(
           (k) =>
@@ -272,8 +196,8 @@ test.describe("modpack repair preview", () => {
         const audit = await readInstallAudit(root)
         expect(audit, "repair wrote no install audit").not.toBeNull()
 
-        // Deleted -> restored: byte-identical to its pre-deletion pristine
-        // copy and to the pack's own declared content, recorded as created.
+        // Deleted -> restored: the same bytes as before and as the pack
+        // declares, recorded as created.
         expect(
           after.get(deletedKey.slice(1))?.sha256,
           "repair did not restore the deleted pack file"
@@ -287,8 +211,8 @@ test.describe("modpack repair preview", () => {
           `audit did not record creating ${deletedKey}`
         ).toContain(deletedKey)
 
-        // Truncated -> repaired: non-empty again, byte-identical to its own
-        // pristine original, recorded as replaced.
+        // Truncated -> repaired: the same bytes as the original, recorded as
+        // replaced.
         expect(
           after.get(corruptKey.slice(1))?.size,
           "repair did not repair the truncated pack file"
@@ -320,8 +244,8 @@ test.describe("modpack repair preview", () => {
           `audit did not record repairing ${editKey}`
         ).toContain(editKey)
 
-        // Disabled mod -> left disabled (the default preserves it), recorded
-        // as skipped/disabled-by-user, never re-enabled.
+        // Disabled mod -> left disabled, recorded as skipped (disabled by
+        // user), never re-enabled.
         expect(
           fs.existsSync(disabledEnabledPath),
           "repair re-enabled the disabled mod even though the checkbox was " +
@@ -368,9 +292,6 @@ test.describe("modpack repair preview", () => {
   }, testInfo) => {
     const { page, harness } = authenticatedApp
     let name: string | undefined
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         const index = await fetchMrpackIndex(MODPACK_MR_V_MID)
@@ -420,9 +341,7 @@ test.describe("modpack repair preview", () => {
             "before the re-enable checkbox was ever ticked"
         ).toContainText(DISABLED_KEPT_PHRASE)
 
-        // See this file's module doc comment for why a plain click on the
-        // anchored label span toggles the checkbox despite there being no
-        // native input under it.
+        // The checkbox has no native input: a click on its label toggles it.
         await page.click(byTestId(TEST_IDS.repairReenableCheckbox))
 
         await expect(

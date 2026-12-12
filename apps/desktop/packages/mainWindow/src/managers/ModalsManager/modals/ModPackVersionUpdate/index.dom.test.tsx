@@ -83,8 +83,7 @@ vi.mock("@/utils/rspcClient", async () => {
 let dispose: undefined | (() => void)
 let root: HTMLElement
 
-// Wrapped, so a list that failed to load (no data) isn't taken for the
-// default.
+// Wrapped, so a failed list (no data) is not taken for the default.
 function open(
   installed: string,
   versions: { list: typeof c.versions } = {
@@ -190,7 +189,7 @@ it("can't be dismissed during the check, and Cancel stops the check", async () =
   confirm().click()
   expect(layout().getAttribute("data-prevent-close")).toBe("true")
   expect(confirm().disabled).toBe(true)
-  // What was clicked is what changes: the choice can't move during the check.
+  // The choice is locked during the check, so what was clicked is what changes.
   expect(root.querySelector("select")!.disabled).toBe(true)
 
   cancel().click()

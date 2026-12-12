@@ -29,17 +29,11 @@ import {
   FERepairReason
 } from "@gd/core_module/bindings"
 
-/** Translated label for one `FERepairEntry.reason`, shown in the raw
- *  expandable file list. Every arm mirrors the exact `(PlanAction,
- *  PlanReason)` pairing `apply_plan::decide_repair` / `decide_dropped`
- *  actually produce (see `apply_plan.rs`) — e.g. `DroppedButModified` and
- *  `ModifiedByUser` both resolve to `Keep`, not a destructive action, so
- *  their labels say "kept", not "removed"/"reset". `DisabledReplaceResumed`
- *  is the one exception: it's `decide_version_change`-only (an interrupted
- *  disabled Replace's finishing Delete), so this repair preview — which
- *  only ever runs `decide_repair` — can never actually produce it; still
- *  given a real label rather than falling through, since `FERepairReason`
- *  is one enum shared with the rest of `PlanReason`. */
+/**
+ * Label for a `FERepairEntry.reason` in the file list. Labels follow what
+ * `decide_repair` and `decide_dropped` do: user-modified files are kept.
+ * `DisabledReplaceResumed` never comes from a repair preview but shares the enum.
+ */
 function repairReasonLabel(t: TypedTFunction, reason: FERepairReason): string {
   switch (reason) {
     case "PackUpdate":
@@ -75,9 +69,7 @@ function repairReasonLabel(t: TypedTFunction, reason: FERepairReason): string {
   }
 }
 
-/** Display text for an untracked file's origin check verdict, or `null`
- *  before any check has run for this exact path (distinct from the
- *  post-check `"Unknown"` verdict, which does render). */
+/** Null before a check ran for this path (unlike the `"Unknown"` verdict). */
 function originVerdictText(
   t: TypedTFunction,
   verdict: FEOriginVerdict | null
@@ -92,7 +84,7 @@ function originVerdictText(
   if (verdict === "Unknown") {
     return t("instances:_trn_repair_origin_unknown")
   }
-  // Rendered as text, so the version name is passed through unescaped.
+  // Rendered as text, so the version name is not escaped.
   return t("instances:_trn_repair_origin_shipped_in", {
     version: verdict.ShippedIn.version_name,
     interpolation: { escapeValue: false }
@@ -162,10 +154,8 @@ const RepairModpack = (props: ModalProps) => {
     })
   }
 
-  // If the user triggered a repair from inside the detail page of the
-  // instance/server being repaired, kick them back to the library —
-  // the page is about to wipe its `.setup` and re-run the install pipeline,
-  // so it'd just show a broken / loading state until the task finishes.
+  // Leave the detail page of the instance being repaired: it reinstalls and
+  // would only show a loading state until the task ends.
   const navigateAwayIfInsideDetail = () => {
     const pathname = location.pathname
     const id = props.data?.id
@@ -176,23 +166,18 @@ const RepairModpack = (props: ModalProps) => {
     }
   }
 
-  // An unfinished install or update never blocks Repair: Confirm discards
-  // it (the core keeps it as `.setup-cancelled-*`) and reinstalls the pack.
-  // The core only discards the setup this status showed (`expected_pending`).
+  // An unfinished install or update never blocks Repair: Confirm discards it
+  // (kept as `.setup-cancelled-*`), but only the setup this status showed.
   const pendingSetup = rspc.createQuery(() => ({
     queryKey: ["instance.getPendingSetup", instanceId()],
     enabled: !isServer(),
     refetchInterval: 2000
   }))
   const pending = () => !isServer() && !!pendingSetup.data?.pending
-  // The instance is being installed, launched, run or deleted: the core
-  // refuses Repair (and Cancel or Resume) until it stops, so the dialog says
-  // so and offers nothing to click.
+  // Installing, running or deleting: the core refuses Repair until it stops.
   const busy = () => !isServer() && !!pendingSetup.data?.busy
-  // An install or update still running: nothing to discard or preview yet.
   const installing = () => pending() && busy()
-  // The setup may have changed installed files, so the installed record
-  // can't predict what Repair changes: no preview, no file selection.
+  // The setup may have changed installed files, so no preview is possible.
   const previewWithheld = () =>
     !isServer() && !!pendingSetup.data?.preview_withheld
   const cancelPending = rspc.createMutation(() => ({
@@ -210,7 +195,7 @@ const RepairModpack = (props: ModalProps) => {
       void pendingSetup.refetch()
     }
   }))
-  // Play's own preparation (with a deep check), without launching.
+  // Play's preparation (with a deep check), without launching.
   const resumeSetup = rspc.createMutation(() => ({
     mutationKey: ["instance.prepareInstance"],
     onSuccess: () => {
@@ -227,12 +212,8 @@ const RepairModpack = (props: ModalProps) => {
     }
   }))
 
-  // Keyed on the instance alone: the backend returns both
-  // `re_enable_disabled` outcomes (`with_re_enable`/`without_re_enable`) in
-  // one response, computed over a single disk scan — see `RepairPreview`'s
-  // own doc (`managers/instance/modpack/mod.rs`). Toggling the checkbox
-  // below is therefore a pure client-side selection between the two
-  // already-fetched variants (`selectedVariant` below), never a refetch.
+  // One response holds both `re_enable_disabled` variants, so the checkbox
+  // only switches between them.
   const preview = rspc.createQuery(() => ({
     queryKey: ["instance.getRepairPreview", { instance: instanceId() }],
     enabled:
@@ -240,28 +221,17 @@ const RepairModpack = (props: ModalProps) => {
       pendingSetup.isSuccess &&
       !pendingSetup.data?.preview_withheld &&
       !installing(),
-    // Keeps the previous response visible (as `isPlaceholderData`) during a
-    // background refetch — e.g. right after a `checkPackOrigin` run
-    // completes and invalidates this query to surface fresh untracked-file
-    // verdicts — instead of clearing `data` and re-showing the loading
-    // fallback below for a query that already has something to show.
+    // Keep the old response visible during refetches (e.g. after an origin check).
     placeholderData: keepPreviousData
   }))
 
-  // The counts/entries half of `preview.data` the re-enable checkbox
-  // currently selects; `has_packinfo`/`untracked`/`duplicates` don't depend
-  // on `re_enable_disabled` and are read directly off `preview.data`.
+  // The part of the preview that depends on the re-enable checkbox.
   const selectedVariant = createMemo(() =>
     reEnable() ? preview.data?.with_re_enable : preview.data?.without_re_enable
   )
 
-  // Only Modrinth packs can be origin-checked (see
-  // `InstanceManager::check_pack_origin`'s own doc comment) — the button
-  // that fires it must stay hidden for a CurseForge pack rather than let the
-  // user hit the backend's refusal. Nothing in `props.data` carries the
-  // pack's platform (none of the six call sites pass one), so it's read off
-  // the instance's own details instead of widening every openModal payload
-  // for a single button's visibility.
+  // Only Modrinth packs can be origin-checked. The modal payload carries no
+  // platform, so read it from the instance details.
   const instanceDetails = rspc.createQuery(() => ({
     queryKey: ["instance.getInstanceDetails", instanceId()],
     enabled: !isServer()
@@ -269,16 +239,12 @@ const RepairModpack = (props: ModalProps) => {
   const isModrinthPack = createMemo(
     () => instanceDetails.data?.modpack?.modpack.type === "modrinth"
   )
-  // The configured pack's version name, shown for the version Repair
-  // installs when that is the configured one.
+  // Names the version Repair installs when it is the configured one.
   const modpackInfo = rspc.createQuery(() => ({
     queryKey: ["instance.getModpackInfo", instanceId()],
     enabled: pending()
   }))
-  // Set when Repair installs another version than the configured one: the
-  // one an interrupted change was installing. Named by its platform, as the
-  // configured one is (a Modrinth version number, a CurseForge file's
-  // display name).
+  // Set when Repair installs the version an interrupted change was installing.
   const repairTarget = createMemo(() => {
     const version = pendingSetup.data?.repair_version ?? null
     const pack = instanceDetails.data?.modpack?.modpack
@@ -318,8 +284,7 @@ const RepairModpack = (props: ModalProps) => {
       enabled: target?.type === "curseforge" && target.fileId > 0
     }
   })
-  // What the pending block names the version Repair installs by, never a
-  // raw platform id: without a name, a sentence that needs none is shown.
+  // Never a raw platform id: without a name, a sentence without one is shown.
   const repairVersionName = (): string | undefined => {
     const target = repairTarget()
     if (target === null) return modpackInfo.data?.version_name || undefined
@@ -334,8 +299,7 @@ const RepairModpack = (props: ModalProps) => {
       ? file.displayName || undefined
       : undefined
   }
-  // The text is rendered as text, so a version name like "Farmer's Pack
-  // 1.2/Forge" is passed through unescaped instead of as &#39; and &#x2F;.
+  // Rendered as text, so names like "Farmer's Pack 1.2/Forge" are not escaped.
   const pendingText = () => {
     const version = repairVersionName()
     const other = repairTarget() !== null
@@ -435,8 +399,8 @@ const RepairModpack = (props: ModalProps) => {
       : undefined
   })
 
-  // A background refetch keeps the last status: the core refuses a repair
-  // whose `expected_pending` no longer matches, so it can't authorize one.
+  // A refetch keeps the last status, but the core rejects a stale
+  // `expected_pending`, so it cannot be used to repair.
   const setupReady = () =>
     pendingSetup.isSuccess &&
     !pendingSetup.isError &&
@@ -470,7 +434,7 @@ const RepairModpack = (props: ModalProps) => {
       )
         await preview.refetch()
     } catch {
-      // The query's error state owns the visible error and keeps Confirm blocked.
+      // The query shows the error and keeps Confirm blocked.
     }
   }
 
@@ -487,10 +451,8 @@ const RepairModpack = (props: ModalProps) => {
     ).filter(([, count]) => count > 0)
   })
 
-  // Paths a completed origin check proved were shipped by *some* published
-  // version of the pack — "proven stale" rather than merely unrecognised.
-  // Excludes anything the backend wouldn't actually delete (`!deletable`),
-  // same rule the per-row checkbox uses.
+  // Paths an origin check proved some published pack version shipped, and
+  // that the core would delete.
   const provenPaths = createMemo(() =>
     (preview.data?.untracked ?? [])
       .filter(
@@ -536,12 +498,7 @@ const RepairModpack = (props: ModalProps) => {
       noHeader={props.noHeader}
       title={props?.title}
       width="w-110"
-      // The server branch's content is short and static, so it keeps
-      // ModalLayout's own default sizing (`h-full` +
-      // `overflow-hidden`). The instance branch grows with the preview
-      // (counts, expandable file list, untracked files, duplicates), which
-      // can easily exceed that default's clipping `overflow-hidden` — cap
-      // the height and make it scroll instead of silently hiding content.
+      // The instance preview can grow long, so it scrolls; the server text is short.
       height={isServer() ? undefined : "h-[640px] max-h-[85vh]"}
       scrollable={isServer() ? undefined : "overflow-y-auto overflow-x-hidden"}
     >
@@ -565,9 +522,7 @@ const RepairModpack = (props: ModalProps) => {
           )}
         </p>
 
-        {/* Without a preview (withheld, or hidden while an install or
-            update runs) there is no re-enable option or file list below to
-            point at. */}
+        {/* No preview means no re-enable option or file list to point at. */}
         <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
           {t(
             isServer()
@@ -724,7 +679,7 @@ const RepairModpack = (props: ModalProps) => {
                     try {
                       await originTask.refetch()
                     } catch {
-                      /* The accepted attempt remains owned. */
+                      /* The attempt is still running. */
                     }
                   }}
                 >
@@ -934,14 +889,12 @@ const RepairModpack = (props: ModalProps) => {
             if (isServer()) {
               repairServerMutation.mutate(props?.data?.id)
             } else if (status) {
-              // Without a preview nothing was shown to select or re-enable.
               const withheld = status.preview_withheld
               repairInstanceMutation.mutate({
                 instance: instanceId(),
                 cleanup_paths: [],
                 cleanup_selections: withheld ? [] : [...ticked().values()],
                 re_enable_disabled: withheld ? false : reEnable(),
-                // Sent back as the core gave it.
                 expected_pending: status.discard_token ?? null
               })
             }

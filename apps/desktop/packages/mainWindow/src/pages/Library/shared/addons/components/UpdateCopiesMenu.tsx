@@ -7,10 +7,8 @@ import {
 import { Trans } from "@gd/i18n"
 import { JSX } from "solid-js"
 
-/** The update arrow of a data pack with several copies in the instance:
- *  update this copy, or every copy with an update. */
+/** A data pack's update arrow with several copies: update this one or every copy. */
 export const UpdateCopiesMenu = (props: {
-  /** The arrow the menu opens from. */
   children: JSX.Element
   copies: number
   testId: string

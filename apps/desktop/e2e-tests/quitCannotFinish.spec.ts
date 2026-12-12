@@ -1,28 +1,7 @@
 /**
- * A quit that cannot finish brings the window back with a way out.
- *
- * Closing the window used to destroy it before the core was asked to stop.
- * When the core could not finish (a long copy, a Recycle Bin move, a stuck
- * task), GDLauncher kept running with no window, the core refused every
- * Play, install and settings save, and only Task Manager ended it.
- *
- * The core's `e2e` build has a hook that admits a task which ignores
- * cancellation, as such work does. With it held:
- *
- * 1. Closing the window hides it; within a few seconds it comes back with
- *    the shutdown prompt, shown over the launcher (not inside the hidden
- *    #overlay layer) and naming the task. While it is on screen it keeps
- *    waiting, also past the core's 15 s budget, instead of turning into a
- *    "can't close yet" error. "Keep GDLauncher open" gives the launcher
- *    back: the core admits new work again (a launch goes through the same
- *    admission; Play itself needs a signed-in account, which this harness
- *    does not have).
- * 2. Closing it again and choosing "Quit now" ends both the core and
- *    Electron within 5 s, even though the core's own SIGTERM handler is
- *    refused while the quit is pending (the launcher escalates to SIGKILL).
- *
- * Own harness: the app quits itself, so the shared fixtures' `app.close()`
- * teardown would wait on an exit that has already happened.
+ * A quit held by a task that ignores cancellation brings the window back with
+ * the shutdown prompt. "Keep GDLauncher open" accepts work again; "Quit now"
+ * ends the core and Electron within 5 s. Own harness: the app quits itself.
  */
 
 import path from "node:path"
@@ -133,7 +112,7 @@ test.describe("a quit that cannot finish", () => {
           await expect(prompt).toBeHidden()
           expect(await launcher.visible()).toBe(true)
           await expect(page.locator("#auth-flow")).toBeVisible()
-          // Admission is open again: new work is not refused with
+          // New work is accepted again, not refused with
           // "Runtime shutdown or relocation is in progress".
           expect(await runtime(page, "e2e-hold-task")).toBe(200)
         })

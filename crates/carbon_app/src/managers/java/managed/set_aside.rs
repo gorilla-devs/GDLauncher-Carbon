@@ -1,8 +1,7 @@
-//! A managed Java's folder is moved aside before it is deleted or unpacked
-//! again. On Windows a file in use cannot be deleted, so deleting in place
-//! stopped halfway and left a Java that no longer ran but stayed listed.
-//! A folder holding a file in use cannot be renamed either, so the move
-//! takes the whole Java or nothing.
+//! A managed Java's folder is moved aside before it is deleted or unpacked again. On
+//! Windows a file in use cannot be deleted, so deleting in place can stop halfway and leave
+//! a Java that no longer runs but stays listed. A folder holding a file in use cannot be
+//! renamed either, so the move takes the whole Java or nothing.
 
 use anyhow::Context;
 use std::path::{Path, PathBuf};

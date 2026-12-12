@@ -1,14 +1,6 @@
-//! Repository queries for the `Server` and `ServerGroup` tables.
-//!
-//! Mirrors the instance repository: the same two parallel ordering systems
-//! (`groupIndex`/`index` and the nullable `libraryPosition`) are kept in sync,
-//! and `libraryPosition IS NOT NULL` is used as a deliberate proxy for
-//! "belongs to the default group / library root" so a query never has to
-//! resolve the default group id.
-//!
-//! Library-position shifts during a group move are scoped to the default
-//! group on `Server`. Unlink allocates the legacy group index and mixed root
-//! library position separately inside its writer transaction.
+//! Repository queries for the `Server` and `ServerGroup` tables. As for
+//! instances, `groupIndex`/`index` and `libraryPosition` are kept in sync, and
+//! `libraryPosition IS NOT NULL` means "in the default group".
 
 use crate::db_error::DbResult;
 use crate::db_exec::Db;
@@ -165,13 +157,11 @@ queries! {
         "DELETE FROM ServerGroup WHERE id = :id";
 }
 
-/// `INSERT` shared by `insert_server` and its `QueryCheck`. The columns not
-/// listed (motd, maxPlayers, onlineMode, xmx, xms, extraJavaArgs, autoRestart,
+/// `INSERT` shared by `insert_server` and its `QueryCheck`. Unlisted columns
+/// (motd, maxPlayers, onlineMode, xmx, xms, extraJavaArgs, autoRestart,
 /// providerType, hostedServerId, iconRevision) take their DDL defaults.
-/// `dateCreated` is written explicitly as epoch-millis (not the SQL
-/// `CURRENT_TIMESTAMP` text default); `lastStarted` is listed explicitly as a
-/// literal `NULL` (a server has never been started at creation) rather than
-/// left to the column-list omission the datetime lint forbids.
+/// `dateCreated` is written as epoch millis, and `lastStarted` as a literal
+/// `NULL` because the datetime lint requires every datetime column listed.
 const INSERT_SERVER_SQL: &str =
     "INSERT INTO Server (name, shortpath, \"index\", groupId, gameVersion, port, serverType, modloaderType, modloaderVersion, modpackPlatform, modpackProjectId, modpackFileId, libraryPosition, dateCreated, lastStarted)
          VALUES (:name, :shortpath, :index, :group_id, :game_version, :port, :server_type, :modloader_type, :modloader_version, :modpack_platform, :modpack_project_id, :modpack_file_id, :library_position, :date_created, NULL)";
@@ -328,9 +318,8 @@ fn insert_restored_server_conn(
     Ok(conn.last_insert_rowid())
 }
 
-/// One index shift to run inside `move_server_tx`, mapping to a registered
-/// `shift_server_indexes_*` query. Encodes the conditional index shift applied
-/// alongside the final server update.
+/// One index shift run inside `move_server_tx`, mapping to a registered
+/// `shift_server_indexes_*` query.
 #[derive(Debug, Clone, Copy)]
 pub enum IndexShift {
     DownExclusive { group_id: i32, gt: i32, lt: i32 },
@@ -543,9 +532,9 @@ pub async fn arrange_server_library_tx(
     .await
 }
 
-/// Return members to the root without changing existing destination coordinates.
-/// The caller holds the manager index lock. Both coordinate domains are allocated
-/// inside this transaction; `(index, id)` defines source order, including ties.
+/// Moves the group's members to the root without changing positions already
+/// there. The caller holds the manager index lock. `(index, id)` gives the
+/// source order, ties included.
 pub async fn delete_server_group_tx(db: &Db, group_id: i32, default_group_id: i32) -> DbResult<()> {
     db.write(move |mut conn| {
         let tx = conn.transaction()?;
@@ -564,7 +553,7 @@ pub async fn delete_server_group_tx(db: &Db, group_id: i32, default_group_id: i3
             }
             let destination = get_servers_by_group_conn(&tx, default_group_id)?;
             let mut index = destination.iter().map(|row| row.index).max();
-            // Legacy root rows with null positions render at their group index.
+            // Root rows without a position render at their group index.
             let mut position = destination
                 .iter()
                 .map(|row| row.library_position.unwrap_or(row.index))
@@ -602,10 +591,9 @@ pub async fn delete_server_group_tx(db: &Db, group_id: i32, default_group_id: i3
     .await
 }
 
-/// A partial update to a single `Server` row. Each present field becomes one
-/// `SET col = :param` clause; absent fields are left untouched. All targeted
-/// columns are `NOT NULL`, so a plain `Option<T>` suffices. Covers both
-/// partial-update sites (`update_server` and `update_server_properties`).
+/// A partial update to one `Server` row. Each present field becomes one
+/// `SET col = :param` clause. All targeted columns are `NOT NULL`, so a plain
+/// `Option<T>` is enough. Used by `update_server` and `update_server_properties`.
 #[derive(Debug, Default, Clone)]
 pub struct ServerPatch {
     pub name: Option<String>,
@@ -739,16 +727,12 @@ pub fn all_queries() -> Vec<QueryCheck> {
     all
 }
 
-/// Deletes a server together with the mod-file cache rows that belong to it, in
-/// one write-pool transaction.
+/// Deletes a server and its mod-file cache rows in one write transaction.
 ///
-/// The `ON DELETE CASCADE` edge does this itself whenever foreign keys are
-/// enforced, but `fk::sweep_and_decide` falls back to leaving them off for the
-/// whole session when it meets a violation it cannot repair, and
-/// `GDL_DISABLE_FK_ENFORCEMENT=1` selects the same state. Issuing the delete
-/// here rather than leaving it to the caller keeps the two halves together:
-/// server ids are `AUTOINCREMENT` so orphaned rows are never adopted by a later
-/// server, but nothing else would ever reclaim them.
+/// The `ON DELETE CASCADE` edge does this when foreign keys are on, but
+/// `fk::sweep_and_decide` can leave them off for a session (and
+/// `GDL_DISABLE_FK_ENFORCEMENT=1` does the same). Server ids are
+/// `AUTOINCREMENT`, so orphan rows would never be reused or cleaned up.
 pub async fn delete_server_tx(db: &Db, id: i32) -> DbResult<usize> {
     db.write(move |mut conn| {
         let tx = conn.transaction()?;

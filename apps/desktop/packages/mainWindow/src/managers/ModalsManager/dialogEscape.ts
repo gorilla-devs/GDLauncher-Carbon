@@ -1,22 +1,16 @@
-// Whether Escape closes the top modal. Free of solid-js and app imports, so
-// jsdom tests can drive it; the ModalsManager's keydown listener asks it.
+// Whether Escape closes the top modal. Free of solid-js so jsdom tests can
+// drive it; used by the ModalsManager's keydown listener.
 
 import { POPPER_SELECTOR } from "./dialogFocus"
 
-/** Popup content that takes an Escape itself: a listbox or a menu, and any
- *  open Kobalte popper (a popover) but a tooltip, which never held Escape
- *  back. */
+/** Popups that handle Escape themselves: listboxes, menus and open poppers except tooltips. */
 const OPEN_POPUP_SELECTOR = `[role="listbox"], [role="menu"], ${POPPER_SELECTOR} > :not([data-closed]):not([role="tooltip"])`
 
-/** Whether `event`, an Escape keydown read on the document after the focused
- *  control's own handlers, closes the top modal. Not while a text field is
- *  composing, not while a popup is open (it closes itself, so one press
- *  doesn't close both), and not when a control cancelled the Escape.
- *
- *  Kobalte's Tabs list is the exception: its selectable collection cancels
- *  every Escape, to clear the selection, which tabs never allow
- *  (`disallowEmptySelection`). So with focus on a tab, as on New Instance,
- *  its cancel doesn't count. */
+/**
+ * Read on the document after the focused control's handlers. Not while an
+ * IME is composing, a popup is open, or a control cancelled the Escape.
+ * Kobalte's Tabs cancel every Escape, so on a tab that cancel is ignored.
+ */
 export const escapeClosesModal = (
   event: KeyboardEvent,
   doc: Document

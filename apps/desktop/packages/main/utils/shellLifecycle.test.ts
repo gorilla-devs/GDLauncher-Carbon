@@ -479,7 +479,7 @@ describe("Main window closed listener on destroyed windows", () => {
     value.lifecycle.snapshot('{"revision":2,"instances":[]}')
     value.lifecycle.event("GAME_CLOSED|1|7|closeWindow")
     const reopened = value.current!.webContents
-    // The closed window's renderer can no longer claim the request.
+    // The closed window's renderer cannot claim the request.
     expect(value.queue.session(first)).toBeNull()
     value.queue.ready(first, "1", 1)
     expect(value.deliveries).toHaveLength(0)
@@ -583,7 +583,7 @@ describe("Close warning needs a mounted App (adopted games)", () => {
       }
     }
   }
-  it("X during startup with an adopted game closes instead of silently doing nothing", () => {
+  it("X during startup with an adopted game closes instead of doing nothing", () => {
     const value = windows({ app: false }),
       w = value.make()
     // The startup scan adopted a game from an earlier session before READY.
@@ -903,7 +903,7 @@ describe("Close warning before a quit stops a server or an install", () => {
     expect(w.warnings).toBe(0)
     expect(w.destroyed).toBe(true)
   })
-  it("X before App mounts closes instead of silently doing nothing", () => {
+  it("X before App mounts closes instead of doing nothing", () => {
     const value = windows({ app: false }),
       w = value.make()
     value.lifecycle.shutdownStops(stops(true, true))
@@ -1543,7 +1543,7 @@ describe("restore on a volume without hard links", () => {
         throw Object.assign(Error("no hard links here"), { code: "EPERM" })
       },
       copyFile: async (from: string, to: string, flags?: number) => {
-        // The staged copy of the snapshot works; its publication does not.
+        // The staged copy of the snapshot works; moving it into place does not.
         if (from.endsWith("snapshot-staged.db"))
           throw Object.assign(Error("disk trouble"), { code: "EIO" })
         return fs.copyFile(from, to, flags)
@@ -2234,7 +2234,7 @@ it("a new core session rejects old snapshots and owned actions", () => {
   expect(w.destroyed).toBe(false)
 })
 
-// Round01 controls execute the actual owners with inert windows and runner-local bytes.
+// These run the real restore and close code with inert windows and local files.
 describe("restore namespace and close settlement", () => {
   async function absent() {
     const value = await fixture()
@@ -2558,7 +2558,7 @@ describe("a quit under way", () => {
     value.lifecycle.event("GAME_CLOSED|2|2|hideWindow")
     expect(w.shown).toBe(0)
     expect(value.creates).toBe(1)
-    // Keep GDLauncher open: a game exit restores the window as before.
+    // Keep GDLauncher open: a game exit restores the window again.
     value.lifecycle.quitFailed()
     value.lifecycle.event("GAME_CLOSED|3|3|minimizeWindow")
     expect(w.shown).toBe(1)

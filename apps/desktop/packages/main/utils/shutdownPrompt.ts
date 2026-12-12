@@ -6,7 +6,7 @@ export interface PromptWindow {
   focus(): void
   webContents: { send(channel: string, ...args: unknown[]): void }
 }
-/** What the renderer receives on "shutdown-prompt": a view, or null to close it. */
+/** Sent on "shutdown-prompt": a view, or null to close it. */
 export interface ShutdownPromptMessage {
   id: number
   view: ShutdownView | null
@@ -14,30 +14,18 @@ export interface ShutdownPromptMessage {
 const choices = new Set<string>(["wait", "force", "keep"])
 
 /**
- * Shows a stop that did not finish in the launcher window and collects the
- * user's choice. A window whose App has mounted the prompt shows it in its
- * own language; anything else (the loading or startup error screen, a
- * renderer that is reloading) gets a native dialog parented to the window.
- *
- * The App reports each prompt it has on screen ("shutdown-prompt-shown").
- * One it does not report within `shownWithinMs` (a renderer that hangs, or
- * a prompt it cannot show) is closed there and asked with the native dialog
- * instead, so the window's close button, which is held while a prompt is
- * open, never leaves the user without a visible way out.
- *
- * A prompt with nothing to choose (the core is being ended) is only shown
- * by an App: a dialog needs a button, and that prompt goes away by itself
- * within seconds.
+ * Shows an unfinished stop and collects the choice: in the App when it is
+ * mounted, else in a native dialog. A prompt the App does not confirm within
+ * `shownWithinMs` falls back to the native dialog.
  */
 export class ShutdownPrompts<W extends PromptWindow> {
-  /** Renderers whose App listens for the prompt. */
   private receivers = new WeakSet<object>()
   private pending = new Map<
     number,
     {
       contents: W["webContents"]
       signal: AbortSignal
-      /** What it says now; what the native dialog asks if it is not seen. */
+      /** Current view; what the native dialog asks if the App never shows it. */
       view: ShutdownView
       finish(choice: ShutdownChoice | null): void
       shown(): void
@@ -55,12 +43,11 @@ export class ShutdownPrompts<W extends PromptWindow> {
     ) => Promise<ShutdownChoice | null>,
     private readonly shownWithinMs = 2000
   ) {}
-  /** Whether a prompt is up, and the window's close button held for it. */
+  /** A prompt is up, so the window's close button is held. */
   get open() {
     return this.pending.size > 0 || this.nativeOpen > 0 || this.unshown > 0
   }
-  /** Records whether `contents`' App can show the prompt. A document that
-   *  goes away takes its unanswered prompt with it. */
+  /** A document that goes away takes its unanswered prompt with it. */
   receiver(contents: object, ready: boolean) {
     if (ready) {
       this.receivers.add(contents)
@@ -70,23 +57,19 @@ export class ShutdownPrompts<W extends PromptWindow> {
     for (const [, prompt] of [...this.pending])
       if (prompt.contents === contents) prompt.finish(null)
   }
-  /** The renderer has prompt `id` on screen. Anything else is ignored. */
+  /** Ignores ids or senders that do not match. */
   shown(contents: object, id: unknown) {
     const prompt = typeof id === "number" ? this.pending.get(id) : undefined
     if (prompt?.contents === contents) prompt.shown()
   }
-  /** The renderer's answer to prompt `id`. Anything else is ignored. */
+  /** Ignores ids or senders that do not match. */
   answer(contents: object, id: unknown, choice: unknown) {
     const prompt = typeof id === "number" ? this.pending.get(id) : undefined
     if (prompt?.contents !== contents) return
     if (typeof choice !== "string" || !choices.has(choice)) return
     prompt.finish(choice as ShutdownChoice)
   }
-  /**
-   * Shows `view` in place of what the App's prompt asked with `signal`
-   * says, under the same id. A native dialog cannot change: it keeps what
-   * it says.
-   */
+  /** Updates the App's prompt for `signal`. A native dialog keeps its text. */
   update(signal: AbortSignal, view: ShutdownView) {
     for (const [id, prompt] of this.pending) {
       if (prompt.signal !== signal) continue
@@ -94,12 +77,11 @@ export class ShutdownPrompts<W extends PromptWindow> {
       try {
         prompt.contents.send("shutdown-prompt", { id, view })
       } catch {
-        // The window is already gone, and its prompt with it.
+        // The window is gone, and its prompt with it.
       }
     }
   }
-  /** Shows `window` with `view` and resolves with the choice, or with null
-   *  once `signal` aborts or the window's App went away unanswered. */
+  /** Resolves with the choice, or null once aborted or the App went away. */
   ask(
     window: W,
     view: ShutdownView,
@@ -120,7 +102,7 @@ export class ShutdownPrompts<W extends PromptWindow> {
         try {
           contents.send("shutdown-prompt", { id, view: null })
         } catch {
-          // The window is already gone, and its prompt with it.
+          // The window is gone, and its prompt with it.
         }
       }
       const finish = (choice: ShutdownChoice | null) => {
@@ -182,9 +164,8 @@ export class ShutdownPrompts<W extends PromptWindow> {
 }
 
 /**
- * The prompt's English text, keyed like `app:_trn_shutdown_prompt.<key>` in
- * packages/i18n. The App sends the same keys in the user's language
- * ("shutdown-prompt-text"); these stand in until it has.
+ * English text for `app:_trn_shutdown_prompt.<key>`, used until the App sends
+ * the translated keys ("shutdown-prompt-text").
  */
 export const SHUTDOWN_PROMPT_ENGLISH = {
   title_quit_waiting: "Closing GDLauncher…",
@@ -236,7 +217,7 @@ export const SHUTDOWN_PROMPT_ENGLISH = {
 } as const
 export type ShutdownPromptKey = keyof typeof SHUTDOWN_PROMPT_ENGLISH
 export type ShutdownPromptText = Partial<Record<ShutdownPromptKey, string>>
-/** Keeps only known keys with text, so a renderer cannot inject anything else. */
+/** Keeps only known keys with text. */
 export function shutdownPromptText(value: unknown): ShutdownPromptText {
   const text: ShutdownPromptText = {}
   if (!value || typeof value !== "object") return text
@@ -257,16 +238,11 @@ const blockerKeys = new Set([
   "task",
   "unconfirmed"
 ])
-/**
- * Work a quit, restart or update cancels as soon as it begins. A hook is
- * the user's own script: it is left to finish.
- */
+/** Cancelled as soon as a stop begins. Hooks are the user's scripts and finish. */
 const cancelledKinds = new Set(["install", "game", "task"])
 /**
- * What a prompt for `view` says, as text keys: the renderer translates them
- * and the native dialog looks them up. Rows are one per kind: two servers
- * are one "a local server is still stopping". A `stopping` prompt only says
- * that the core is being ended, under the action's waiting title.
+ * Text keys for `view`, translated by the renderer or looked up by the native
+ * dialog. One row per kind. A `stopping` prompt only says the core is ending.
  */
 export function shutdownPromptLines(view: ShutdownView) {
   const titleAction =
@@ -297,8 +273,7 @@ export function shutdownPromptLines(view: ShutdownView) {
       )
     )
   ]
-  // Too late to go back once the core is finishing, or agreed to stop and
-  // only its exit was not seen yet.
+  // Too late once the core is finishing, or when only its exit is unseen.
   const canKeep = !view.finishing && view.reason !== "exit"
   const notes: ShutdownPromptKey[] = [
     ...(view.finishing ? (["too_late_to_keep"] as const) : []),
@@ -309,8 +284,7 @@ export function shutdownPromptLines(view: ShutdownView) {
       ? (["hook_warning"] as const)
       : []),
     "force_note",
-    // The quit cancelled them as it began, and keeping GDLauncher open does
-    // not start them again.
+    // Keeping GDLauncher open does not restart cancelled work.
     ...(canKeep &&
     view.blockers.some((blocker) => cancelledKinds.has(blocker.kind))
       ? (["work_cancelled"] as const)
@@ -348,10 +322,8 @@ export function shutdownPromptLines(view: ShutdownView) {
   }
 }
 /**
- * The dialog shown when no App can show the prompt: the loading screen, the
- * startup error screen after a crash, or a renderer that is reloading. It
- * uses the text the App last sent, in English until it has. Returns the
- * options for `dialog.showMessageBox` and the choice each button stands for.
+ * The native fallback dialog, with the text the App last sent (English until
+ * then). Returns `showMessageBox` options and each button's choice.
  */
 export function nativeShutdownDialog(
   view: ShutdownView,
@@ -368,8 +340,7 @@ export function nativeShutdownDialog(
     .filter(Boolean)
     .join("\n\n")
   const choices = lines.buttons.map((button) => button.choice)
-  // Escape keeps GDLauncher open, or else waits. Only a prompt whose sole
-  // button is the force action (already finishing) maps it there.
+  // Escape keeps GDLauncher open, else waits; force only when it is the sole button.
   const cancelId = Math.max(
     choices.includes("keep")
       ? choices.indexOf("keep")

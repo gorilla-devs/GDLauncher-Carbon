@@ -7,11 +7,10 @@ import { LEFT_BEHIND_SHOWN, type RuntimeMoveNotice } from "./runtimeRelocation"
 export const RUNTIME_MOVE_NOTICE_NAME = "runtime_move_notice.json"
 
 /**
- * Keeps what a finished move left in the old folder, shown in the user's language on
- * every start from the new one until the user acknowledges it; null forgets an earlier
- * move's notice. Main restarts right after, so the notice cannot depend on a window
- * being there to read it. Never throws: the move is complete either way and only the
- * notice is lost.
+ * Saves what a finished move left in the old folder, shown on every start from
+ * the new folder until the user dismisses it; null clears an earlier notice.
+ * Main restarts right after, so this does not wait for a window. Never throws:
+ * the move is done either way.
  */
 export async function recordRuntimeMoveNotice(
   userData: string,
@@ -81,11 +80,10 @@ function parseNotice(value: unknown): RuntimeMoveNotice | null {
 }
 
 /**
- * The notice about the move into the data folder in use. Despite the name, a readable
- * notice is not removed here: it stays until the user acknowledges it
- * (dismissRuntimeMoveNotice), so a reload or a modal that failed to open shows it
- * again: it is the only list of what may be newer in the old folder. A notice for
- * another folder (an explicit data path override is in effect) waits.
+ * The notice about the move into the data folder in use. It is not removed
+ * here but only on dismissRuntimeMoveNotice, so a reload shows it again: it is
+ * the only list of what may be newer in the old folder. A notice for another
+ * folder (an explicit data path override is in effect) waits.
  */
 export async function takeRuntimeMoveNotice(
   userData: string,

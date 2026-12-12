@@ -10,7 +10,7 @@ import { VirtualizerHandle } from "virtua/lib/solid"
 
 export const [isFullScreen, setIsFullScreen] = createSignal(false)
 
-/** How long typing in the finder has to pause before the log is searched. */
+/** Typing pause before the log is searched. */
 export const SEARCH_TYPING_PAUSE_MS = 200
 
 export interface LogQuery {
@@ -43,9 +43,7 @@ const Logs = () => {
     useRegex: false
   })
 
-  // What is searched for: the text of the box once typing has paused. A
-  // search goes through the whole log, so one is not started for every
-  // letter on the way to a word. An emptied box counts at once.
+  // Searches the whole log, so wait for typing to pause; an emptied box applies at once.
   const [searchText, setSearchText] = createSignal<string | null>(null)
   createEffect(() => {
     const typed = query.query
@@ -83,9 +81,10 @@ const Logs = () => {
     queryKey: ["instance.getInstanceDetails", parseInt(params.id, 10)]
   }))
 
-  /** Running a game a previous launcher session started. That session owned
-   *  the stdout pipe and took it with it, so there is no live log to select —
-   *  which would otherwise read as the log simply having failed to load. */
+  /**
+   * A game adopted from a previous session: that session owned the stdout
+   * pipe, so there is no live log (rather than a failed load).
+   */
   const isAdoptedRunning = () => {
     const state = instanceDetails.data?.state
     return state?.state === "running" && state.value.adopted
@@ -117,7 +116,7 @@ const Logs = () => {
       if (!current) return
       dirty = true
       if (inFlight || timer !== undefined) return
-      // A fixed batch window still fires during continuous output.
+      // A fixed window, so refreshes still happen during continuous output.
       timer = setTimeout(() => {
         timer = undefined
         refresh()
@@ -125,11 +124,11 @@ const Logs = () => {
     }
     const refresh = () => {
       if (!current || inFlight) return
-      // A request started before opening may contain an older snapshot.
-      // Join it, then obtain one current snapshot after it settles.
+      // A request started before opening may hold an older snapshot: join it,
+      // then fetch a current one.
       dirty = logSearchResults.isFetching
       inFlight = true
-      // Join existing work instead of cancelling it on each chunk.
+      // Join running work instead of cancelling it on each chunk.
       void logSearchResults
         .refetch({ cancelRefetch: false })
         .then(
@@ -137,7 +136,7 @@ const Logs = () => {
             if (current) setSearchResults(result.data)
           },
           () => {
-            // The query retains its failure; obsolete results have no authority.
+            // The query keeps its failure; drop stale results.
             if (current) setSearchResults(undefined)
           }
         )
@@ -154,8 +153,8 @@ const Logs = () => {
       if (timer !== undefined) clearTimeout(timer)
       markSearchDirty = () => {}
     })
-    // Opening, changing the search, or retiring a live session obtains
-    // the current snapshot. Finite owners do not schedule growth refreshes.
+    // Opening, a new search or the session ending fetches a current snapshot.
+    // Finished sessions do not refresh on growth.
     untrack(refresh)
     return key
   })
@@ -167,9 +166,8 @@ const Logs = () => {
     if (activeLogId !== undefined) setSelectedLog(activeLogId)
   })
 
-  // A session that is no longer listed cannot be shown: its file was
-  // rotated away by a new game, or removed by hand and found gone when it
-  // was opened. The view goes back to having nothing selected.
+  // A session no longer listed (rotated away or deleted) cannot be shown, so
+  // clear the selection.
   createEffect(() => {
     const listed = availableLogEntries.data
     const selected = selectedLog()
@@ -179,7 +177,7 @@ const Logs = () => {
 
   createEffect(() => {
     if (selectedLog() === undefined) {
-      // Nothing is being loaded: the session shown before was given up.
+      // Nothing is loading.
       setIsLoading(false)
       return
     }
@@ -207,14 +205,13 @@ const Logs = () => {
       }
     }
 
-    // The core closes the stream without a row when the session could not
-    // be opened; waiting on it would show the spinner for good.
+    // The core closes the stream without a row when it cannot open the session.
     wsConnection.onclose = () => {
       if (current) setIsLoading(false)
     }
 
     onCleanup(() => {
-      // Revoke already-queued callbacks before transport cancellation.
+      // Drop queued callbacks before closing the socket.
       current = false
       wsConnection.onmessage = null
       wsConnection.onclose = null

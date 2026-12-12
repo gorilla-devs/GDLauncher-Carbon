@@ -1,11 +1,6 @@
-//! Produces [`apply_plan::DiskState`] from the real filesystem for a given
-//! universe of packinfo-style paths, and reads the hashes of an installed
-//! pack's files as a [`PackInfo`] for the repair skip-oracle.
-//!
-//! Both are given the paths to look at and report what is actually on disk
-//! right now; neither reads anything else in the instance folder. Callers
-//! combine their output with `old`/`target` packinfos in
-//! [`apply_plan::plan`](super::apply_plan::plan).
+//! Reads what is on disk for a given set of packinfo-style paths: their
+//! [`apply_plan::DiskState`], and the hashes of an installed pack's files for
+//! Repair. Nothing else in the instance folder is read.
 
 use anyhow::Context;
 use futures::{StreamExt, TryStreamExt};
@@ -20,20 +15,16 @@ use sha2::{Digest, Sha512};
 use super::apply_plan;
 use super::packinfo::{FileHashes, PackInfo};
 
-/// Fresh requested-path states and hashes for coexisting disabled twins.
-/// The twin hash supports the existing legacy VersionChange retry rule.
-/// New publication retains staged sources, so Repair retries use those
-/// verified sources instead of inferring ownership from a matching twin.
+/// Disk state of each requested path, and the md5 of a `.disabled` twin found
+/// next to a present file (what an interrupted switched-off Replace leaves).
+/// A version change retry uses that hash; Repair retries use the staged files.
 pub struct DiskScan {
     pub states: HashMap<String, apply_plan::DiskState>,
     pub coexisting_disabled_twin_md5: HashMap<String, [u8; 16]>,
 }
 
-/// Disk state for every path in `universe` (packinfo-style keys with leading '/').
-/// Probes `<data>/<path>` then `<data>/<path>.disabled`; hashes md5. When the
-/// bare spelling is present, also probes the `.disabled` twin (see
-/// [`DiskScan`]'s own doc for why) — this costs one extra probe only in that
-/// branch; the twin-only and neither-present branches already probed it.
+/// Disk state for every path in `universe` (packinfo-style keys with a leading
+/// '/'). Probes `<data>/<path>`, then `<data>/<path>.disabled`, and hashes md5.
 pub async fn scan_disk_state(
     data_path: &Path,
     universe: &BTreeSet<String>,
@@ -83,37 +74,28 @@ pub async fn scan_disk_state(
 /// Where the file of a pack record key is in the instance, refusing a key
 /// that leads outside it. The record is a file anyone can edit.
 fn tracked_path(data_path: &Path, key: &str) -> anyhow::Result<PathBuf> {
-    // `strip_prefix` rather than `[1..]`: char-boundary-safe (an empty
-    // key or one starting with a multibyte character would panic on a
-    // byte-index slice), and it gives `None` instead of a garbage
-    // substring for a key that doesn't actually start with '/'.
+    // `strip_prefix`, not `[1..]`: a byte slice panics on a key that starts
+    // with a multibyte character.
     let rel = key
         .strip_prefix('/')
         .ok_or_else(|| anyhow::anyhow!("packinfo key '{key}' must start with '/'"))?;
-    // Re-checked here rather than trusted from `parse_packinfo`: a `..`
-    // segment survives `Path::join` as a literal component, and
-    // `Path::starts_with` below compares components lexically without
-    // ever resolving `..` — so `data_path.join("mods/../../evil")`
-    // would otherwise pass the containment check below even though the
-    // real, OS-resolved path escapes `data_path` entirely.
+    // `Path::starts_with` below does not resolve `..`, so a `..` segment would
+    // pass it while the real path leaves `data_path`.
     if super::packinfo::has_dotdot_segment(key) {
         anyhow::bail!("packinfo key '{key}' contains a '..' path segment");
     }
     let disk_path = data_path.join(rel);
-    // Belt-and-braces even though `parse_packinfo` already rejects a
-    // doubled leading '/': `Path::join` with an absolute argument
-    // REPLACES the base entirely, so a key like "//tmp/esc" (whose tail
-    // after stripping one '/' is itself still absolute) would otherwise
-    // resolve to a path outside `data_path` — never trust a join alone.
+    // `Path::join` with an absolute argument replaces the base, so a key like
+    // "//tmp/esc" would land outside `data_path`.
     if !disk_path.starts_with(data_path) {
         anyhow::bail!("packinfo key '{key}' escapes the instance data dir");
     }
     Ok(disk_path)
 }
 
-/// Probe the data directory itself (case policy can be per-directory).
-/// Only this call's exclusively created file is removed; old prefix matches
-/// provide no evidence of ownership and are never swept.
+/// Probes the data directory itself (case policy can be per directory).
+/// Removes only the file this call created; other files with the probe's
+/// prefix are never removed.
 pub async fn probe_case_insensitive(dir: &Path) -> bool {
     let dir = dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
@@ -138,9 +120,8 @@ pub async fn probe_case_insensitive(dir: &Path) -> bool {
     .unwrap_or(cfg!(any(windows, target_os = "macos")))
 }
 
-/// Resolve existing aliases of the actual saves root without conflating
-/// independent case-sensitive directories. Resolve ancestors too, so a new
-/// file under an existing symlink into saves is protected consistently.
+/// True if `path`, with its existing ancestors resolved, lands in the saves
+/// folder. Case-sensitive folders that only differ in case are not aliases.
 pub(crate) fn resolves_into_saves(data: &Path, path: &Path) -> bool {
     let Ok(saves) = std::fs::canonicalize(data.join("saves")) else {
         return false;
@@ -160,8 +141,8 @@ fn resolves_into(saves: &Path, path: &Path) -> bool {
     false
 }
 
-/// Physical save aliases get the same preview/apply decision as /saves.
-/// The executor repeats this check at publication to cover later aliases.
+/// A path that resolves into saves gets the same preview and apply decision
+/// as /saves. The executor checks again when it writes, for later links.
 pub(crate) fn protect_resolved_saves(
     entries: &mut [apply_plan::PlanEntry],
     data: &Path,
@@ -184,8 +165,7 @@ pub(crate) fn protect_resolved_saves(
     }
 }
 
-/// `<name>` -> `<name>.disabled`, the same sibling-probe idiom used by the
-/// packinfo-replacement pass in `run/modpack.rs`.
+/// `<name>` -> `<name>.disabled`.
 fn disabled_sibling(path: &Path) -> PathBuf {
     let mut disabled = path.to_path_buf();
     let mut name = disabled
@@ -202,8 +182,8 @@ fn disabled_sibling(path: &Path) -> PathBuf {
 const UNAVAILABLE_LINK: &str = "is a link to a file or folder that cannot be found. Reconnect \
      the drive or folder it points to, or remove the link, then try again.";
 
-/// Opens the file at a tracked path, or `Ok(None)` if it doesn't exist —
-/// including when an intermediate directory component is missing.
+/// Opens the file at a tracked path, or `Ok(None)` if it doesn't exist
+/// (also when a parent folder is missing).
 async fn open_tracked(path: &Path) -> anyhow::Result<Option<tokio::fs::File>> {
     // Asked before opening: opening a pipe waits for its other end.
     if let Ok(metadata) = tokio::fs::metadata(path).await {
@@ -216,8 +196,8 @@ async fn open_tracked(path: &Path) -> anyhow::Result<Option<tokio::fs::File>> {
     match tokio::fs::File::open(path).await {
         Ok(file) => Ok(Some(file)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // A dangling entry (including an ancestor link) is not verified
-            // absence. Keep required-path failures visible to the fresh scan.
+            // A dangling link (also on a parent folder) is not a missing file: report
+            // it rather than call the path absent.
             let mut candidate = Some(path);
             while let Some(entry) = candidate {
                 match tokio::fs::symlink_metadata(entry).await {
@@ -283,17 +263,11 @@ async fn probe_hashes(path: &Path) -> anyhow::Result<Option<FileHashes>> {
     }))
 }
 
-/// What a Repair can skip downloading: the hashes, read now, of the files
-/// the installed pack record lists (`recorded`, packinfo-style keys). A file
-/// is keyed under its enabled name whether it is switched off (`.disabled`)
-/// or not, and the enabled file's hashes win when both exist. A listed file
-/// that is gone has no entry, so it is downloaded. One that is there but
-/// cannot be read fails the Repair, as it fails the apply's own scan
-/// ([`scan_disk_state`]).
-///
-/// Nothing outside the record is read. Only pack paths are ever looked up in
-/// the result, and the rest of an instance folder (backups, map caches,
-/// screenshots, linked folders) can be tens of GB. Saves are never hashed.
+/// The hashes of the files the installed pack record lists (`recorded`),
+/// which a Repair need not download again. A switched-off file is keyed under
+/// its enabled name, and the enabled file wins when both exist. A missing file
+/// has no entry; one that cannot be read fails the Repair. Nothing outside the
+/// record is read (an instance folder can hold tens of GB), and saves never.
 ///
 /// `checked` gets the number of files done so far and the number to do.
 pub async fn scan_repair_oracle(
@@ -397,7 +371,7 @@ mod tests {
         assert!(message.contains("remove the link"), "{message}");
     }
 
-    // --- scan_disk_state --------------------------------------------------
+    // scan_disk_state
 
     #[tokio::test]
     async fn enabled_file_is_present_with_correct_md5() {
@@ -466,10 +440,8 @@ mod tests {
                 md5: md5_of(b"enabled-bytes")
             })
         );
-        // The coexisting `.disabled` twin's own md5 is also surfaced
-        // alongside `Present` — the shape `DiskState` alone can't express,
-        // and what an interrupted disabled `PlanAction::Replace` leaves
-        // behind (see `DiskScan`'s own doc).
+        // The `.disabled` twin's md5 is reported next to `Present`, as an
+        // interrupted switched-off Replace leaves it.
         assert_eq!(
             result.coexisting_disabled_twin_md5.get("/mods/a.jar"),
             Some(&md5_of(b"disabled-bytes"))
@@ -517,7 +489,7 @@ mod tests {
     #[tokio::test]
     async fn path_in_missing_directory_is_missing_without_error() {
         let dir = tempfile::tempdir().unwrap();
-        // Note: `dir.path().join("nonexistent")` is deliberately never created.
+        // `nonexistent` is never created.
 
         let result = scan_disk_state(dir.path(), &universe(&["/nonexistent/a.jar"]))
             .await
@@ -546,14 +518,9 @@ mod tests {
 
     #[tokio::test]
     async fn scan_disk_state_rejects_a_dotdot_segment() {
-        // `Path::starts_with` compares path components lexically and never
-        // resolves `..`, so the plain containment check alone does not
-        // catch this: `data_path.join("mods/../../escaped.jar")` still
-        // lexically "starts with" data_path even though the real,
-        // OS-resolved path is data_path's own parent. `mods` must
-        // physically exist for the filesystem to walk through it while
-        // resolving the `..`s below. This key never goes through
-        // `parse_packinfo` at all, proving the guard holds on its own.
+        // `Path::starts_with` does not resolve `..`, so this key passes a plain
+        // containment check. `mods` must exist for the OS to resolve the `..`s.
+        // The key skips `parse_packinfo`, so the guard has to hold on its own.
         let dir = tempfile::tempdir().unwrap();
         let data_path = dir.path().join("instance");
         std::fs::create_dir_all(data_path.join("mods")).unwrap();
@@ -567,7 +534,7 @@ mod tests {
         );
     }
 
-    // --- scan_repair_oracle -------------------------------------------------
+    // scan_repair_oracle
 
     fn sha512_of(bytes: &[u8]) -> [u8; 64] {
         Sha512::digest(bytes).into()
@@ -715,14 +682,12 @@ mod tests {
         assert_eq!(counts.into_inner(), expected);
     }
 
-    // --- probe_case_insensitive ---------------------------------------
+    // probe_case_insensitive
 
     #[tokio::test]
     async fn probe_case_insensitive_returns_a_bool_and_cleans_up_after_itself() {
-        // CI filesystems vary (ext4 vs. overlay vs. whatever a container
-        // host mounts), so this deliberately does not assert which bool
-        // comes back — only that the probe completes and leaves no marker
-        // file behind, under either outcome.
+        // Filesystems differ between CI hosts, so only check that the probe
+        // leaves no file behind.
         let dir = tempfile::tempdir().unwrap();
 
         let _ = probe_case_insensitive(dir.path()).await;
@@ -734,8 +699,7 @@ mod tests {
         );
     }
 
-    /// Creates `path` with its mtime backdated to `mtime`, for exercising
-    /// the age-gated stale-probe sweep without waiting a real minute.
+    /// Creates `path` with its mtime set to `mtime`.
     fn touch_with_mtime(path: &std::path::Path, mtime: std::time::SystemTime) {
         let file = std::fs::File::create(path).unwrap();
         file.set_modified(mtime).unwrap();
@@ -746,9 +710,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
 
-        // Deliberately different literal names (not case-variants of each
-        // other) so this stays meaningful even on a case-insensitive CI
-        // host, where two spellings of the SAME name would alias one file.
+        // Different names, not case variants, so a case-insensitive host does
+        // not see them as one file.
         let stale_lower = dir.path().join(".gdl-case-probe-stale-lower");
         let stale_upper = dir.path().join(".GDL-CASE-PROBE-STALE-UPPER");
         touch_with_mtime(&stale_lower, old);
@@ -765,11 +728,8 @@ mod tests {
 
     #[tokio::test]
     async fn probe_case_insensitive_does_not_remove_a_fresh_same_prefixed_file() {
-        // Pins the race-avoidance mechanism directly, without needing actual
-        // concurrency: a file matching the probe's own naming prefix but
-        // freshly written (as a genuinely concurrent caller's in-flight
-        // probe file would be) must survive another call's cleanup sweep —
-        // unowned names are never removed by another probe.
+        // A fresh file with the probe's prefix (another call's probe in flight)
+        // survives this call.
         let dir = tempfile::tempdir().unwrap();
         let concurrent = dir.path().join(".gdl-case-probe-concurrent-simulated");
         std::fs::write(&concurrent, b"in-flight-from-another-call").unwrap();

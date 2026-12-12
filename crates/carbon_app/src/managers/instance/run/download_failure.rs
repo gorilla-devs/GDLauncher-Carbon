@@ -83,8 +83,7 @@ mod tests {
         explain("The game's files could not be downloaded", error).to_string()
     }
 
-    /// A failed download said only "Failed to download
-    /// instance files for instance 12". Each cause now has its own sentence.
+    /// Each cause of a failed download gets its own sentence, with what to do.
     #[test]
     fn each_cause_of_a_failed_download_is_said_with_what_to_do() {
         assert_eq!(

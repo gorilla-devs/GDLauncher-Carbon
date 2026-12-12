@@ -1,26 +1,7 @@
 /**
- * Verifies that a mod actually landed on disk in an instance's `mods/`
- * directory, independent of anything the app itself reported. Pure Node: no
- * Playwright, no DOM, so it can be exercised directly against synthetic
- * directories in unit tests and reused from Playwright specs alike.
- *
- * Disabled-mod representation is taken from the Rust runtime source, not
- * guessed: a disabled mod is not a flag or a sidecar file, it is the same
- * file renamed in place with a literal `.disabled` suffix appended to its
- * full filename (extension included), living in the same folder as an
- * enabled mod would. Enabling reverses the rename. See
- * `ManagerRef<InstanceManager>::enable_mod`,
- * crates/carbon_app/src/managers/instance/mods.rs:333-337 (suffix
- * constructed as `<filename>.disabled`) and :348 / :358 (the two
- * `tokio::fs::rename` calls between the enabled and disabled paths). The
- * `mods/` directory itself is `AddonType::Mods::get_folder_path`,
- * crates/carbon_app/src/domain/instance/mod.rs:136 and :146
- * (`InstancePath::get_mods_path`, folder name `"mods"`).
- *
- * The `mods/` directory is created lazily on first mod install — it does
- * not exist on a freshly created instance. Every
- * function here treats an absent `mods/` directory as a legitimate, clearly
- * reported state rather than a thrown `ENOENT` or a vacuous pass.
+ * Checks a mod on disk in an instance's `mods/` folder. A disabled mod has
+ * `.disabled` appended to its full name; a missing `mods/` is reported, not
+ * thrown.
  */
 
 import type { Dirent } from "node:fs"
@@ -49,17 +30,14 @@ function enabledModPath(modsDir: string, filename: string): string {
   return path.join(modsDir, filename)
 }
 
-/** Path the same mod would live at while disabled (see module doc comment). */
+/** Path the same mod would live at while disabled. */
 function disabledModPath(modsDir: string, filename: string): string {
   return path.join(modsDir, `${filename}${DISABLED_SUFFIX}`)
 }
 
 /**
- * True if `candidate` resolves to a location at or under `dir`. Guards
- * against a `filename` such as `"../outside.jar"` — joined onto `modsDir`
- * with `path.join`, that escapes it rather than raising, and would
- * otherwise let a typo in a caller silently verify the wrong file on disk
- * as if it were a mod inside this instance's `mods/` directory.
+ * True if `candidate` resolves at or under `dir`, so a `filename` such as
+ * `"../outside.jar"` cannot verify a file outside `mods/`.
  */
 function isWithinDir(dir: string, candidate: string): boolean {
   const relative = path.relative(path.resolve(dir), path.resolve(candidate))
@@ -70,10 +48,9 @@ function isWithinDir(dir: string, candidate: string): boolean {
 }
 
 /**
- * Verifies that `opts.filename` exists somewhere under `modsDir` — enabled
- * or disabled, either counts as "installed" since this checks presence on
- * disk, not toggle state (use `verifyModEnabled` for that). Optionally
- * checks size and/or sha1 against whichever variant is found.
+ * Verifies that `opts.filename` exists under `modsDir`, enabled or disabled
+ * (use `verifyModEnabled` for the state). Optionally checks size and/or sha1
+ * of whichever variant is found.
  */
 export async function verifyModInstalled(
   modsDir: string,
@@ -108,10 +85,8 @@ export async function verifyModInstalled(
     ])
   }
 
-  // Both variants present at once is not a state the app should ever
-  // produce (enable_mod refuses to rename onto an existing destination) —
-  // report it rather than silently picking one and going quiet about the
-  // other, the same "report every real problem" stance as installVerify.ts.
+  // The app never produces both variants (enable_mod refuses to rename onto
+  // an existing file), so report it.
   if (existsEnabled && existsDisabled) {
     return failResult([
       `mod "${filename}" exists both enabled at ${enabledPath} and disabled at ${disabledPath} — ambiguous state`
@@ -120,12 +95,8 @@ export async function verifyModInstalled(
 
   const actualPath = existsEnabled ? enabledPath : disabledPath
 
-  // `existsEnabled`/`existsDisabled` above only proved *something* is at
-  // that path — it could be a directory (e.g. a stray folder left behind by
-  // a botched extraction) rather than the mod file itself. Reading such a
-  // path (`fs.readFile` for the sha1 check below) throws `EISDIR`, which
-  // would break this module's never-throw contract; stat and check the
-  // type first so that case becomes a reported problem instead.
+  // Something exists at that path, but it could be a directory, which would
+  // make the sha1 read throw `EISDIR`; check the type first.
   const stat = await fs.stat(actualPath)
   if (!stat.isFile()) {
     const kind = stat.isDirectory() ? "a directory" : "not a regular file"
@@ -144,10 +115,8 @@ export async function verifyModInstalled(
     }
   }
 
-  // `!== undefined`, not truthiness: an empty-string `expectedSha1` is a
-  // caller error worth catching, not a "nothing to check" signal — the same
-  // falsy-but-present trap `verifyAssetIndex`'s `objects` key check in
-  // installVerify.ts was written to avoid.
+  // `!== undefined`, not truthiness: an empty `expectedSha1` is a caller
+  // error, not "nothing to check".
   if (expectedSha1 !== undefined) {
     const actual = await sha1OfFile(actualPath)
     if (actual.toLowerCase() !== expectedSha1.toLowerCase()) {
@@ -161,13 +130,8 @@ export async function verifyModInstalled(
 }
 
 /**
- * Verifies `filename`'s enabled/disabled state on disk matches `enabled`.
- * An absent file (neither the enabled nor the disabled variant present) is
- * reported as absence, distinct from and never conflated with "disabled" —
- * a mod that was never installed is not the same fact as one that was
- * installed and then turned off, and collapsing the two would make this
- * function vacuously agree with an `enabled: false` expectation for a mod
- * that isn't there at all.
+ * Verifies that `filename`'s enabled/disabled state on disk matches
+ * `enabled`. A missing file is reported as missing, never as disabled.
  */
 export async function verifyModEnabled(
   modsDir: string,
@@ -190,7 +154,7 @@ export async function verifyModEnabled(
     ])
   }
 
-  // Occupancy and artifact type are separate: a directory twin remains ambiguous.
+  // A directory at either path is still a twin, and still ambiguous.
   const variants = await Promise.all(
     [enabledPath, disabledPath].map(async (target) => {
       try {
@@ -245,17 +209,10 @@ export async function verifyModEnabled(
 }
 
 /**
- * Lists mod files present directly under `modsDir` — enabled (`*.jar`) and
- * disabled (`*.jar.disabled`) alike, sorted for deterministic assertions.
- * Subdirectories and non-mod files (readmes, OS metadata, etc.) are
- * excluded. A `modsDir` that does not exist yet (see module doc comment) is
- * treated the same as an empty one: zero mod files found, never a thrown
- * `ENOENT`. Any other `readdir` failure (permissions, `modsDir` resolving to
- * a file instead of a directory, ...) is a genuine problem and is not
- * swallowed — the opposite treatment would make every caller's leftover/delete
- * assertion pass vacuously against a directory it never actually read, the
- * same failure mode `verifyModInstalled`/`verifyModEnabled` one screen above
- * are careful to avoid.
+ * Lists mod files (`*.jar` and `*.jar.disabled`) directly under `modsDir`,
+ * sorted. A `modsDir` that does not exist yet means zero files; any other
+ * `readdir` failure is thrown, so delete checks never pass on a folder that
+ * was never read.
  */
 export async function listModFiles(modsDir: string): Promise<string[]> {
   let entries: Dirent[]

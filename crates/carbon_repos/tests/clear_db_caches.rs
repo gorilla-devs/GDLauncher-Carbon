@@ -1,5 +1,5 @@
-//! The maintainer helper must clear the complete addon cache graph, while
-//! preserving unrelated populated data. All databases are synthetic files.
+//! The maintainer helper clears the whole addon cache graph and keeps
+//! unrelated data. All databases are synthetic files.
 use carbon_repos::{compat::OpenVerdict, schema_dump::dump_schema};
 use rusqlite::{Connection, types::Value};
 use std::{collections::BTreeMap, path::PathBuf};

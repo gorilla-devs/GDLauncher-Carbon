@@ -27,10 +27,9 @@ pub trait JavaChecker {
 #[error("Java validation inconclusive: {0}")]
 pub struct JavaValidationInconclusive(pub &'static str);
 
-/// Cancellation/refusal, unconfirmed supervision and the launcher's own
-/// bookkeeping failing (the probe's process record could not be written) do
-/// not establish unusable Java: only the Java process itself can. Preserve
-/// typed causes through context; never infer this from prose.
+/// Whether a Java check failed for a reason that says nothing about the Java: cancelled or
+/// refused, supervision unconfirmed, or the probe's process record could not be written.
+/// Decided by the typed cause, never by the error text.
 pub fn validation_inconclusive(error: &anyhow::Error) -> bool {
     error.downcast_ref::<JavaValidationInconclusive>().is_some()
         || crate::managers::runtime_lifecycle::child_settlement_unknown(error)
@@ -111,7 +110,6 @@ impl JavaChecker for RealJavaChecker {
                     );
                 }
 
-                // Run java
                 let output_cmd = crate::managers::runtime_lifecycle::tracked_output_reserved(
                     &lifecycle,
                     Command::new(&java_bin_path)
@@ -229,9 +227,8 @@ mod bookkeeping_tests {
     use crate::managers::runtime_lifecycle::RuntimeLifecycle;
     use std::sync::Arc;
 
-    /// A data folder that refuses the probe's process record says nothing
-    /// about the Java, so the probe is inconclusive: no caller drops,
-    /// invalidates, unlinks or deletes that Java because of it.
+    /// A probe whose process record cannot be written is inconclusive, so no caller drops or
+    /// deletes that Java because of it.
     #[tokio::test]
     async fn probe_whose_process_record_cannot_be_written_is_inconclusive() {
         let root = tempfile::tempdir().unwrap();

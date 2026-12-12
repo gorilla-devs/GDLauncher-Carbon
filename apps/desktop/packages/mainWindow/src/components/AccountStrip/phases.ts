@@ -1,11 +1,9 @@
 import { createSignal, onCleanup } from "solid-js"
 
 /**
- * When the strip is in the page and when it is shown. Opening mounts it
- * hidden and shows it on the next frame, so its closed look is painted first
- * and the open look transitions from it. Closing hides it at once and keeps
- * it mounted until its closing animation (`closeMs`) is over; opening again
- * meanwhile keeps it.
+ * Opening mounts the strip hidden and shows it next frame, so it transitions
+ * from its closed look. Closing hides it at once and unmounts after `closeMs`
+ * unless it reopens meanwhile.
  */
 export function createStripPhases(opts: {
   closeMs: () => number

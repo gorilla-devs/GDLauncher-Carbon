@@ -37,21 +37,9 @@ import { armInstallOperation } from "./helpers/operationObserver.js"
 import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 
 /**
- * An instance left with an update that stopped while applying is never
- * stuck: it can't be cancelled and its changes can't be previewed, but
- * Repair, opened from the library tile, offers "Discard unfinished setup and
- * repair", which retires the unfinished `.setup` (set aside as
- * `.setup-cancelled-*` until the repair finishes), reinstalls the configured
- * pack, and the instance launches afterwards.
- *
- * The failed update is produced for real, as in
- * `modpackInterruptedStaging.spec.ts`'s first test: a version change is
- * started and the core is SIGKILLed once the new version's archive has
- * landed in `.setup`. The core's own apply marker is then written beside it,
- * which is what an update that stopped part-way through applying its files
- * leaves, the case Cancel can't undo. That spec's
- * `startHarness`/`stopHarness` block is copied rather than imported for the
- * same reason it gives (importing a `.spec.ts` re-registers its tests).
+ * After an update stopped while applying, Repair offers "Discard unfinished
+ * setup and repair": `.setup` is set aside, the pack reinstalled and the
+ * instance launches.
  */
 
 /** How long the version change is given to download the new archive. */
@@ -141,12 +129,9 @@ test.describe("modpack repair with an unfinished setup", () => {
         await dismissStartupModals(page)
         await ensureLibraryInteractive(page)
 
-        // Repair from the tile's context menu ("More options" submenu),
-        // opened with the keyboard. Opened by hovering, it closed again
-        // within ~100 ms under the resting pointer on macOS, while the menu
-        // around it stayed open (run 41799780827, all three attempts); with
-        // the keyboard no pointer rests on the menu. Retried whole, from a
-        // closed menu, in case the submenu still closes before the click.
+        // Repair from the tile's context menu ("More options" submenu), opened
+        // with the keyboard: on macOS a hovered submenu closes under a resting
+        // pointer. Retried whole, from a closed menu, in case it still closes.
         const tile = byInstanceName(name)
         const repairEntry = page.locator(
           byTestId(TEST_IDS.instanceContextRepair)
@@ -199,8 +184,8 @@ test.describe("modpack repair with an unfinished setup", () => {
           fs.existsSync(setupDir),
           "the repair finished but left a `.setup/` behind"
         ).toBe(false)
-        // The update it discarded is settled once the repair finished, so it
-        // goes too, download and records, as 2.0.40 removed a finished setup.
+        // The discarded update goes too, download and records, once the
+        // repair finished.
         const retired = fs
           .readdirSync(root)
           .filter((entry) => entry.startsWith(".setup-cancelled-"))

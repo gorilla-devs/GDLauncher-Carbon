@@ -9,19 +9,11 @@ export interface StubResponse {
 /**
  * The GDL routes the launcher calls between startup and the library
  * rendering, answered locally when there is no api-test to proxy to.
- *
- * Derived from the call sites in `gdl_account.rs`, `terms_and_privacy.rs`,
- * `api/mod.rs`, and `managers/mod.rs`. `/v1/auth/token` is handled by the
- * server itself, since its response body depends on the run's provisioned
- * token.
+ * `/v1/auth/token` is answered by the server, since it returns the run's token.
  */
 export const STANDALONE_STUBS: Record<string, StubResponse> = {
-  // Shape matches `GDLUser` (gdl_account.rs) field-for-field: every field
-  // that is neither `Option<_>` nor `#[serde(default)]` is present under its
-  // serde name (the struct's `rename_all = "snake_case"` is a no-op here,
-  // since the Rust field names are already snake_case). The `Option` fields
-  // are included as `null` rather than omitted, because the struct has no
-  // `skip_serializing_if` — a real response serializes them too.
+  // Matches `GDLUser` field for field, with the `Option` fields as `null` as
+  // a real response sends them.
   "/v1/users/user": {
     status: 200,
     contentType: "application/json",
@@ -47,9 +39,8 @@ export const STANDALONE_STUBS: Record<string, StubResponse> = {
       scheduled_deletion_effective_at: null
     })
   },
-  // `TermsAndPrivacy::get_latest_consent_sha` (terms_and_privacy.rs) reads
-  // the response with `.text()`, not `.json()` — the body is the checksum
-  // string itself, not a JSON envelope around it.
+  // `TermsAndPrivacy::get_latest_consent_sha` reads the body as text: the
+  // checksum itself, not JSON.
   "/v1/latest_consent_checksum": {
     status: 200,
     contentType: "text/plain",
@@ -68,24 +59,21 @@ export const STANDALONE_STUBS: Record<string, StubResponse> = {
     contentType: "text/markdown",
     body: "# Privacy Statement\n\nStandalone e2e stub.\n"
   },
-  // `TermsAndPrivacy::record_consent` reads the response with `.text()` — the
-  // accepted checksum comes back as a bare string, not `{ "recorded": true }`.
+  // `TermsAndPrivacy::record_consent` reads the body as text: the accepted
+  // checksum as a bare string.
   "/v1/record_consent": {
     status: 200,
     contentType: "text/plain",
     body: "e2e-standalone-consent"
   },
-  // `api/mod.rs` decodes this with `.json::<Vec<Announcement>>()`; an empty
-  // array satisfies that regardless of `Announcement`'s own field shape.
+  // Decoded as `Vec<Announcement>`, so an empty array is enough.
   "/v1/announcements": {
     status: 200,
     contentType: "application/json",
     body: JSON.stringify([])
   },
-  // Singular, and a different call site from the one above: `managers/mod.rs`
-  // fires this at app init and discards the result with `let _ = ...`, so any
-  // response satisfies it — stubbed anyway so a standalone run never logs a
-  // 501 for a route the launcher legitimately calls.
+  // Singular, a separate call at app init whose result is ignored. Stubbed so
+  // a standalone run doesn't log a 501 for it.
   "/v1/announcement": {
     status: 200,
     contentType: "application/json",
@@ -98,18 +86,9 @@ export function standaloneStub(route: string): StubResponse | undefined {
 }
 
 /**
- * Header names stripped from a forwarded request.
- *
- * `host` must name the upstream, not the mock the launcher actually dialed.
- * The rest are hop-by-hop (RFC 7230 §6.1) or otherwise scoped to the
- * launcher-to-mock connection: relaying `transfer-encoding`, `upgrade`, or
- * `keep-alive` verbatim makes `fetch` throw synchronously on the forwarded
- * call, and `te`/`trailer`/`proxy-authorization`/`proxy-authenticate` have no
- * meaning one hop further on. `content-length` is dropped and recomputed
- * below from the bytes actually sent. `accept-encoding` is deliberately not
- * in this set: `fetch` decompresses the upstream response transparently, and
- * the `content-length` this function writes back is recomputed from those
- * decoded bytes, so relaying it is already correct.
+ * Headers stripped from a forwarded request: `host` must name the upstream,
+ * the rest are hop-by-hop (RFC 7230 §6.1) or recomputed, and some make
+ * `fetch` throw.
  */
 const STRIPPED_HEADERS = new Set([
   "host",
@@ -129,8 +108,7 @@ const STRIPPED_HEADERS = new Set([
  * unchanged, so every GDL call except the token exchange exercises the real
  * backend with a real token.
  *
- * `route` must already carry the query string (e.g. `/v1/x?limit=10`) — this
- * function only concatenates it onto `apiTestBase`, it does not add one.
+ * `route` must already carry the query string (e.g. `/v1/x?limit=10`).
  */
 export async function forwardToApiTest(
   req: IncomingMessage,
@@ -139,14 +117,8 @@ export async function forwardToApiTest(
   apiTestBase: string,
   route: string
 ): Promise<void> {
-  // Concatenated, not resolved: `new URL(route, apiTestBase)` treats
-  // `apiTestBase` as a page URL and replaces its whole path with `route`,
-  // silently discarding any path component `apiTestBase` carries (e.g. a
-  // `/api` mount) — `new URL("/v1/x", "https://host/api")` resolves to
-  // `https://host/v1/x`. Trimmed here rather than trusting the caller:
-  // `readProvisionConfig` happens to strip a trailing slash from `apiBase`,
-  // but nothing enforces that on every caller, and a doubled slash would
-  // change the request path just as silently.
+  // Concatenated, not resolved: `new URL("/v1/x", "https://host/api")` drops
+  // the `/api` path. The trailing slash is trimmed to avoid a doubled slash.
   const target = `${apiTestBase.replace(/\/+$/, "")}${route}`
   const headers = new Headers()
 

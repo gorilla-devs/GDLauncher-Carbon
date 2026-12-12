@@ -13,11 +13,10 @@ import ConfirmActions, {
 export interface DeleteJavaConfirmData extends ConfirmCallbacks {
   vendor: string
   version: string
-  /** A Java the user added is only taken off the list; its files stay. */
+  /** A user-added Java is only removed from the list; its files stay. */
   source: FEJavaComponentType
   usedBy: FEJavaUsage[]
-  /** Live: a game using the Java is running, as the row's disabled delete
-   *  icon says. */
+  /** Live: a game using the Java is running. */
   runningGame: () => boolean
 }
 
@@ -30,11 +29,10 @@ const DeleteJavaConfirm = (props: ModalProps) => {
   const blocked = () => data().runningGame()
 
   const removesFromList = () => data().source === "custom"
-  // Profile users are counted under their profile, which loses its Java
-  // and so uses Automatic too.
+  // Profile users count under their profile, which also falls back to Automatic.
   const users = () => profileUsers(data().usedBy)
   const names = () => firstNames(users().instances)
-  // Every instance that moves, its profile's users included.
+  // Every instance that moves, profile users included.
   const movingCount = () =>
     users().instances.length +
     users().profiles.reduce((sum, profile) => sum + profile.count, 0)
@@ -57,8 +55,7 @@ const DeleteJavaConfirm = (props: ModalProps) => {
     >
       <div class="flex flex-col gap-6">
         <div class="flex flex-col gap-4">
-          {/* One list: the instances, then each profile with how many
-              instances use it. */}
+          {/* The instances, then each profile with its instance count. */}
           <Show when={movingCount() > 0}>
             <div class="flex flex-col gap-2">
               <p class="text-lightSlate-700 m-0">

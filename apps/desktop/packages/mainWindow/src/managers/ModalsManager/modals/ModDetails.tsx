@@ -43,8 +43,8 @@ const ModDetails: Component<ModDetailsProps> = (props) => {
     mod().modrinth?.version ||
     t("modals:_trn_mod_details.unknown")
 
-  // A keyed component owns each provider/project query. Replacing the mod
-  // disposes that owner, so a late result cannot populate the new description.
+  // Each project's query lives in a keyed component, so replacing the mod
+  // drops late results.
   const descriptionSource = createMemo(() => {
     const current = mod()
     if (current.curseforge)

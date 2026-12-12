@@ -478,12 +478,8 @@ const General = () => {
             <Trans key="settings:_trn_show_world_deletion_warning_title" />
           </Title>
           <RightHandSide>
-            {/* The anchor lives on this wrapping div rather than as a prop on
-                Switch: Switch spreads all its props onto the native
-                `<input type="checkbox">` it renders, but that input is
-                zero-size (`w-0 h-0`) — the visible, clickable surface is the
-                enclosing `<label>`. Same pattern as the mod-row toggle
-                (pages/Library/shared/addons/components/columns/enabledColumn.tsx). */}
+            {/* The test id sits on a wrapper: Switch's own input is zero-size,
+                and its label takes the click. */}
             <div data-testid="settings-world-deletion-warning">
               <Switch
                 checked={!worldDeletionWarningDismissed.data}
@@ -499,12 +495,8 @@ const General = () => {
             <Trans key="settings:_trn_potato_mode_title" />
           </Title>
           <RightHandSide>
-            {/* The anchor lives on this wrapping div rather than as a prop on
-                Switch: Switch spreads all its props onto the native
-                `<input type="checkbox">` it renders, but that input is
-                zero-size (`w-0 h-0`) — the visible, clickable surface is the
-                enclosing `<label>`. Same pattern as the mod-row toggle
-                (pages/Library/shared/addons/components/columns/enabledColumn.tsx). */}
+            {/* The test id sits on a wrapper: Switch's own input is zero-size,
+                and its label takes the click. */}
             <div data-testid="settings-reduced-motion-toggle">
               <Switch
                 checked={settings.reducedMotion}

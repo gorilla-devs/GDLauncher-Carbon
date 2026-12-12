@@ -100,8 +100,7 @@ function fixture(method: "browser" | "device-code" = "browser") {
       return { data: waiting }
     })
   }
-  // This file keeps its controlled rendered callers. Installed Query lifecycle
-  // and request ownership are exercised separately in queryOwnership.test.tsx.
+  // Query lifecycle is tested in EnrollingStep.queryOwnership.dom.test.tsx.
   const entries = new Map<string, any>()
   const cache = {
     get: (hash: string) => entries.get(hash),
@@ -199,7 +198,7 @@ describe("actual enrollment error presentation", () => {
   })
   it("typed failure is actionable while complete and profile continuation keep their ownership", async () => {
     const { root, setData, flow } = fixture("device-code")
-    // Existing EnrollmentError wire fields; this control consumes description.
+    // Uses the EnrollmentError wire fields; only description is shown.
     setData({
       failed: {
         errorType: "deviceCodeExpired",
@@ -258,7 +257,7 @@ describe("actual enrollment error presentation", () => {
     await Promise.resolve()
     let reject!: (error: unknown) => void
     flow.startEnrollment.mockImplementationOnce((_method: string) => {
-      // Retire synchronously, as the actual FlowController does.
+      // Cancel synchronously, as the real FlowController does.
       flow.cancelEnrollment()
       return new Promise<void>((_, r) => {
         reject = r
@@ -274,7 +273,7 @@ describe("actual enrollment error presentation", () => {
   })
 })
 
-// The production effects and the query-owner seam, with an inert cache.
+// The real effects and query seam, with a fake cache.
 describe("absolute enrollment deadlines", () => {
   it.each(["browser", "device-code"] as const)(
     "%s expires when the clock skips the final window",

@@ -181,8 +181,8 @@ it.each(["empty", "rejected"])(
     expect(buttons.every((b) => !b.disabled)).toBe(true)
   }
 )
-// Refusals are written for players in their language. The backend's own
-// lookup error is shown as-is, under the same translated title.
+// Refusals are translated; the backend's lookup error is shown as-is under
+// the translated title.
 it.each([
   [
     "no Modrinth versions",

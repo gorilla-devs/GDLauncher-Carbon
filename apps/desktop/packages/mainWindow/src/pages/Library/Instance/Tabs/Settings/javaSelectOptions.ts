@@ -9,9 +9,10 @@ import { javaHomeName, javaNeedText } from "../../../../../utils/java/javaText"
 
 export { javaHomeName }
 
-/** One item of the instance's Java dropdown. `fits` is false exactly when
- *  choosing it is what the core calls a mismatch, so it gets marked. A
- *  download names the build it must stay below, if any (Forge 1.16.5). */
+/**
+ * One item of the instance's Java dropdown. `fits` is false when the core
+ * would call it a mismatch. A download names the build it must stay below.
+ */
 export type JavaOption =
   | { kind: "automatic" }
   | { kind: "java"; entry: FEJavaEntry; fits: boolean }
@@ -19,8 +20,7 @@ export type JavaOption =
   | { kind: "profile"; name: string; major?: number; fits?: boolean }
   | { kind: "file" }
 
-/** What Automatic would download for the instance, when no Java that fits
- *  is installed. */
+/** What Automatic would download when no fitting Java is installed. */
 export interface JavaDownload {
   major: number
   below: string | null
@@ -31,10 +31,11 @@ export interface JavaOptionSection {
   options: JavaOption[]
 }
 
-/** What the instance's Minecraft version needs: the major Automatic gives
- *  it, the build it must stay below if any, and every major it runs on
- *  (16 and 17 for Minecraft 1.17). With a Java `floor`, which a wrong-Java
- *  crash raised the need to, every major from it up. */
+/**
+ * The major Automatic picks, the build to stay below, and every major the
+ * version runs on (16 and 17 for 1.17). A `floor` raised by a wrong-Java
+ * crash allows every major from it up.
+ */
 export interface JavaNeed {
   major: number
   below: string | null
@@ -56,13 +57,13 @@ type JavaSelectLabelKey =
   | "java:_trn_download_java_major"
   | "java:_trn_choose_a_file"
 
-/** The slice of i18next's `t` these helpers need, so tests can pass a stub. */
+/** The part of i18next's `t` these helpers use, so tests can stub it. */
 export type JavaSelectTranslate = (
   key: JavaSelectLabelKey,
   options?: Record<string, string | number>
 ) => string
 
-/** The need from instance details; `null` when it's unknown. */
+/** `null` when unknown. */
 export function javaNeed(
   details: Pick<
     InstanceDetails,
@@ -86,15 +87,14 @@ export function javaNeed(
   }
 }
 
-/** Whether the instance runs on some Java of `major`, the cap aside. */
+/** Ignores the cap. */
 function runsOn(need: JavaNeed, major: number): boolean {
   return need.floor !== null
     ? major >= need.floor
     : need.accepted.includes(major)
 }
 
-/** The key the select compares options by. A path no listed Java has is
- *  keyed by its path, so it never matches a listed one. */
+/** Unlisted paths are keyed by path, so they never match a listed Java. */
 export function optionKey(option: JavaOption): string {
   switch (option.kind) {
     case "java":
@@ -115,8 +115,10 @@ export function optionKey(option: JavaOption): string {
   }
 }
 
-/** The name an option shows, which typeahead matches too. A Java of the
- *  needed major goes without its major, as its group's header names it. */
+/**
+ * Also used for typeahead. Javas of the needed major omit the major, since
+ * the group header names it.
+ */
 export function optionLabel(
   option: JavaOption,
   need: JavaNeed | null,
@@ -157,14 +159,12 @@ function isCapped(e: FEJavaEntry, need: JavaNeed): boolean {
   )
 }
 
-/** Whether `e` runs the instance, by the core's rule: a major it accepts,
- *  below the cap if there is one. Anything goes when the need is unknown. */
+/** The core's rule: an accepted major, below the cap. Anything if unknown. */
 function fitsNeed(e: FEJavaEntry, need: JavaNeed | null): boolean {
   return need === null || (runsOn(need, e.major) && !isCapped(e, need))
 }
 
-/** Why `e` can't run the instance, or `undefined` when it can: what the
- *  instance needs, which for Forge 1.16.5 is always the capped Java 8. */
+/** Why `e` cannot run the instance, or `undefined` when it can. */
 export function misfitNote(
   e: FEJavaEntry,
   need: JavaNeed | null,
@@ -175,9 +175,10 @@ export function misfitNote(
   return javaNeedText(mcVersion, need.major, need.below, t, need.floor)
 }
 
-/** The header over the Javas the instance runs on: "Java 21 · Minecraft
- *  1.21.4", "Java 16 or 17 · Minecraft 1.17.1" where it runs on both, or
- *  "Java 8 older than 8.0.312 · Forge 1.16.5". */
+/**
+ * "Java 21 · Minecraft 1.21.4", "Java 16 or 17 · Minecraft 1.17.1" or
+ * "Java 8 older than 8.0.312 · Forge 1.16.5".
+ */
 function neededHeader(
   need: JavaNeed,
   mcVersion: string,
@@ -201,24 +202,18 @@ function neededHeader(
   })
 }
 
-/** Newest major first, then newest version, then by id so the order holds. */
+/** Newest major, then newest version, then id for a stable order. */
 const newestFirst = (a: FEJavaEntry, b: FEJavaEntry) =>
   b.major - a.major ||
   compareJavaVersions(b.version, a.version) ||
   a.id.localeCompare(b.id)
 
-/** The options of the instance's Java dropdown, in sections:
- *  1. Automatic;
- *  2. the Javas of every major the instance runs on (16 and 17 for 1.17),
- *     under the needed major's header, newest first, with builds at or above
- *     its cap after the ones that fit; then "Download Java N" for the
- *     `download` Automatic would make, which is only set while no Java that
- *     fits is installed;
- *  3. "Other Java versions", newest major first: majors it doesn't run on;
- *  4. "Profiles", when there are custom profiles;
- *  5. "Choose a file".
- *  What doesn't fit is marked, exactly as the core would flag it. With
- *  `need` unknown, every Java is listed in one section with no header. */
+/**
+ * Sections: Automatic; Javas of every major the instance runs on (capped
+ * builds last), then "Download Java N" while nothing fitting is installed;
+ * "Other Java versions"; "Profiles"; "Choose a file". Misfits are marked as
+ * the core would flag them. With `need` unknown, one section, no header.
+ */
 export function buildJavaOptions(
   need: JavaNeed | null,
   mcVersion: string,
@@ -262,8 +257,7 @@ export function buildJavaOptions(
     sections.push({
       header: t("java:_trn_profiles"),
       options: profiles.map((p) => {
-        // A profile with no Java that starts runs on Automatic, as a launch
-        // reads it, so it names no major and fits.
+        // A profile without a working Java runs on Automatic, so it fits.
         const linked = entries.find((e) => e.id === p.javaId && e.isValid)
         return {
           kind: "profile",
@@ -288,11 +282,10 @@ export interface InstanceJavaClient {
   setAutomatic: (instanceId: number) => Promise<unknown>
 }
 
-/** After a Java install the user started from `instanceId`'s settings: moves
- *  that instance to Automatic, which then uses the new build, if its Java
- *  still doesn't fit. Reads the instance's details afresh, since by then the
- *  user may be anywhere. Resolves to whether it did; a failure is the
- *  caller's to report. */
+/**
+ * After a Java install started from this instance's settings, switches it to
+ * Automatic if its Java still does not fit. Resolves whether it did.
+ */
 export async function automaticIfStillMismatched(
   instanceId: number,
   client: InstanceJavaClient
@@ -304,8 +297,7 @@ export async function automaticIfStillMismatched(
   return true
 }
 
-/** A Java no list has, for a `Path` override to it: named after its folder,
- *  with no id, version or major. */
+/** For a `Path` override no list has: named after its folder. */
 function unlistedJava(path: string): FEJavaEntry {
   return {
     id: "",
@@ -326,12 +318,11 @@ function unlistedJava(path: string): FEJavaEntry {
   }
 }
 
-/** What the dropdown shows for the instance's `override`. Like a launch:
- *  - no override, an unset one, or the profile the instance's Minecraft
- *    version asks for (`requiredProfileId`, which older settings stored) is
- *    Automatic;
- *  - with `profiles` known, a profile that's gone, or a custom profile whose
- *    Java is gone or doesn't start, is Automatic too. */
+/**
+ * What the dropdown shows for `override`, like a launch: no override, or the
+ * `requiredProfileId` profile older settings stored, is Automatic; so is a
+ * profile that is gone or whose Java is gone or does not start.
+ */
 export function currentOption(
   override: FEJavaOverride | null,
   requiredProfileId: string | null,
@@ -363,13 +354,11 @@ export function currentOption(
   return { kind: "profile", name, major: linked?.major }
 }
 
-/** The items that run an action rather than store a choice. */
 export type JavaActionOption = Extract<
   JavaOption,
   { kind: "download" } | { kind: "file" }
 >
 
-/** The items that store a choice. */
 export type StoredJavaOption = Exclude<JavaOption, JavaActionOption>
 
 export function isAction(option: JavaOption): option is JavaActionOption {
@@ -392,9 +381,10 @@ export function overrideFor(option: StoredJavaOption): FEJavaOverride | null {
   }
 }
 
-/** Whether `name` is one of the launcher's own profiles, one per Minecraft
- *  Java version, whose ids are codenames the UI never shows. Mirrors the
- *  core's `SYSTEM_JAVA_PROFILE_NAME_PREFIX`. */
+/**
+ * The launcher's own per-version profiles, whose codename ids the UI never
+ * shows. Mirrors the core's `SYSTEM_JAVA_PROFILE_NAME_PREFIX`.
+ */
 export function isSystemProfile(name: string): boolean {
   return name.startsWith("__gdl_system_java_profile__")
 }

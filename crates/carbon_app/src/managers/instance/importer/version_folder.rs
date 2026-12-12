@@ -310,12 +310,9 @@ impl InstanceImporter for VersionFolderImporter {
 }
 
 impl VersionFolderImporter {
-    /// Scans every game folder an HMCL install lists, the way HMCL shows them.
-    ///
-    /// A listed folder that is gone is skipped while another one exists, so
-    /// one stale entry (an unplugged drive, a deleted folder) does not hide
-    /// the rest. A folder that cannot be read gets its own row instead of
-    /// stopping the scan.
+    /// Scans every game folder an HMCL install lists. A listed folder that is
+    /// gone is skipped while another one exists; one that cannot be read gets
+    /// its own row.
     async fn scan_hmcl_install(
         &self,
         app: &Arc<AppInner>,
@@ -454,7 +451,7 @@ fn merge_versions(into: &mut ParsedVersionId, from: ParsedVersionId) {
     }
 }
 
-/// HMCL's `patches` list is authoritative when present.
+/// HMCL's `patches` list wins when present.
 fn versions_from_hmcl_json(json: &serde_json::Value) -> ParsedVersionId {
     let mut from_patches = ParsedVersionId::default();
 
@@ -1500,10 +1497,8 @@ async fn hmcl_home_has_game_directory(home: &Path) -> bool {
 
 /// The running directory a version inherits from its HMCL preset.
 ///
-/// `Ok(None)` keeps the directory read from the version itself, as the importer
-/// did before it read presets. With HMCL's default blank preset that is the game
-/// directory HMCL uses too, and it is the safe choice whenever the presets
-/// cannot be found or read: it never imports a folder the version does not use.
+/// `Ok(None)` keeps the directory read from the version itself, which is what
+/// HMCL's blank default preset uses too, and the choice when presets cannot be read.
 async fn inherited_hmcl_directory(
     version_root: &Path,
     base: &Path,
@@ -1520,8 +1515,8 @@ async fn inherited_hmcl_directory(
             None => return Ok(None),
         }
     } else if legacy_path.exists() {
-        // Modern instance settings supersede legacy settings only when they
-        // exist. Migrated local intent must not be replaced by a default.
+        // Newer instance settings win over legacy ones only when they exist,
+        // so a legacy setting is not replaced by a default.
         match read_hmcl_settings(&legacy_path).await {
             Some(legacy) if json_bool(&legacy, "usesGlobal").unwrap_or(false) => {
                 serde_json::json!({"overrideProperties":[]})
@@ -1745,7 +1740,7 @@ mod hmcl_home_tests {
             assert_eq!(game_dir(scan(&root, &base).await), base, "{broken:?}");
         }
 
-        // No HMCL folder next to the game folder: the game folder itself, as before.
+        // No HMCL folder next to the game folder: the game folder itself.
         std::fs::remove_dir_all(t.path().join(".hmcl")).unwrap();
         assert_eq!(game_dir(scan(&root, &base).await), base);
 
@@ -1764,7 +1759,7 @@ mod hmcl_home_tests {
         assert_eq!(game_dir(scan(&other_root, &other).await), other);
 
         // Instance settings HMCL cannot parse do not refuse the version either:
-        // its own folder layout decides, as it did before presets were read.
+        // its own folder layout decides.
         let other_instance = other_root.join(".hmcl/config/instance-game-settings.json");
         write_json(
             &config.join("game-directories.json"),
@@ -2393,7 +2388,7 @@ mod controls {
             panic!("legacy inheritance rejected")
         };
         assert_eq!(entry.game_dir, defaults);
-        // Missing modern default cannot invalidate an explicit legacy local root.
+        // A missing newer default does not override a legacy local root.
         std::fs::remove_file(t.path().join(".hmcl/config/launcher-settings.json")).unwrap();
         std::fs::write(
             root.join("hmclversion.cfg"),
@@ -2406,7 +2401,7 @@ mod controls {
             panic!("legacy local source became inherited")
         };
         assert_eq!(entry.game_dir, root);
-        // Present selected root and separate common payload remain importable.
+        // A selected root with its common files elsewhere still imports.
         let Some(InternalImportEntry::Valid(entry)) =
             VersionFolderImporter::new(VersionFolderFlavor::Pcl2)
                 .scan_version(root, &base)

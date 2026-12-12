@@ -28,9 +28,7 @@ describe("assertSafeRuntimeTarget", () => {
   })
 
   it("does not reject verbatim-looking paths on non-win32 platforms", () => {
-    // The bypass this guard closes is Windows-specific: on posix platforms a
-    // leading double separator has no special filesystem meaning, so the
-    // early rejection only applies when `platform === "win32"`.
+    // Only Windows gives a leading double separator a meaning.
     expect(() =>
       assertSafeRuntimeTarget("//localhost/C$/gdl", "/tmp/current", "linux")
     ).not.toThrow()

@@ -686,9 +686,8 @@ mod test {
         let app_data = tmp.path().join("xmcl");
         std::fs::create_dir_all(&app_data).unwrap();
         let instances = tmp.path().join("instances");
-        // An instance kept outside the instances folder, by its absolute
-        // path: built from the temp dir so it is absolute on every platform
-        // (on Windows "/abs/C" has no drive and is relative).
+        // An instance outside the instances folder, by an absolute path built
+        // from the temp dir (on Windows "/abs/C" would be relative).
         let elsewhere = tmp.path().join("elsewhere").join("C");
         std::fs::write(
             app_data.join("instances.json"),

@@ -1,36 +1,32 @@
 # Fresh-install schema baseline
 
-`baseline.sql` is the one committed schema artifact with two consumers (spec
-§11):
+`baseline.sql` is the committed schema of the full migration chain. Two places
+read it:
 
-1. **`tests/schema_snapshot.rs`** byte-compares it against the normalized
-   schema dump ([`carbon_repos::schema_dump::dump_schema`]) produced by
-   replaying the full migration chain — the regression net for the bundled
-   SQLite version.
-2. **The fresh-install runner** (`MigrationSet::open` in `src/compat.rs`)
-   reconstructs a dependency-safe, directly executable DDL sequence from it
-   (`schema_dump::executable_statements`) and runs it in one transaction
-   instead of replaying every historical migration, when it opens a database
+1. **`tests/schema_snapshot.rs`** compares it byte for byte with the normalized
+   schema dump ([`carbon_repos::schema_dump::dump_schema`]) of the replayed
+   migration chain, which catches changes in the bundled SQLite version.
+2. **The fresh-install runner** (`MigrationSet::open` in `src/compat.rs`) turns it
+   into executable DDL (`schema_dump::executable_statements`) and runs it in one
+   transaction instead of replaying every migration, when it opens a database
    with an empty `sqlite_master`.
 
-Both consumers read the exact same file, so there is nothing to keep in sync
-by hand: `tests/baseline.rs` is the CI-fatal equivalence test asserting the
-baseline path and the chain path produce byte-identical schemas, `_migrations`
-metadata, and (empty) data.
+Both read the same file, so nothing has to be kept in sync by hand.
+`tests/baseline.rs` checks that the baseline path and the chain path end with
+the same schema, `_migrations` metadata and (empty) data.
 
 ## Format
 
 One line per `sqlite_master` row: `type|name|tbl_name|sql`, whitespace-
-normalized, ordered by `(type, name)` — identical to `dump_schema`'s output.
+normalized, ordered by `(type, name)`, the same as `dump_schema`'s output.
 SQLite's implicit auto-indexes (created by a table's own `PRIMARY KEY` /
-`UNIQUE` constraint) appear with an empty `sql` field and are not re-executed.
+`UNIQUE` constraint) have an empty `sql` field and are not run.
 
 ## Regenerating
 
-Regenerated automatically by the `new_migration` tool every time it
-successfully generates or verifies a new migration's `down.sql` — the
-committed file always reflects the full chain including the newest migration.
-To regenerate by hand from the current chain:
+The `new_migration` tool rewrites it each time it generates or verifies a new
+migration's `down.sql`, so it always includes the newest migration. To
+regenerate it by hand from the current chain:
 
 ```bash
 cargo test -p carbon_repos --test schema_snapshot -- --ignored generate_snapshot

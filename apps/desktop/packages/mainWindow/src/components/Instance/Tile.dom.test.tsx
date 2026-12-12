@@ -5,7 +5,7 @@ import Tile from "./Tile"
 
 const c = vi.hoisted(() => ({
   mutation: vi.fn(),
-  // What the core answers for the instance that has the install turn.
+  // The instance the core says has the install turn.
   turn: undefined as { instance: number; name: string } | undefined,
   turnAsked: false,
   tile: undefined as any
@@ -201,7 +201,7 @@ test("a queued tile says what it waits for and can leave the queue", () => {
   c.tile.onLeaveWaiting()
   expect(c.mutation).toHaveBeenLastCalledWith("instance.leaveQueue", 7)
 
-  // Play makes no sense while it waits; the menu offers the way out instead.
+  // Play makes no sense while waiting; the menu offers the way out.
   expect(
     [...document.querySelectorAll("button")].some((button) =>
       button.textContent?.includes("instances:_trn_action_play")

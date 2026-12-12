@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 import { MIN_MEMORY_MB, shownMemoryMb, typedMemoryMb } from "./javaMemory"
 
 it("saves a typed memory as whole MB, never under the slider's minimum", () => {
-  // 8 typed for 8 GB used to be saved as 8 MB, and no game started.
+  // 8 typed for 8 GB is saved as the minimum, not as 8 MB.
   expect(typedMemoryMb("8")).toBe(MIN_MEMORY_MB)
   expect(typedMemoryMb("512")).toBe(MIN_MEMORY_MB)
   expect(typedMemoryMb("0")).toBe(MIN_MEMORY_MB)

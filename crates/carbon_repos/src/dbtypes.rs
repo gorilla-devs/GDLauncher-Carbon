@@ -1,7 +1,6 @@
 //! Datetime codec for the on-disk format: INTEGER unix-epoch milliseconds.
-//! The datetime columns store `timestamp_millis()`; every decoder that assumes
-//! epoch-seconds (sqlx chrono, rusqlite's `chrono` feature) produces garbage
-//! dates. All datetime traffic goes through this type.
+//! Decoders that assume epoch seconds (sqlx chrono, rusqlite's `chrono`
+//! feature) produce wrong dates, so all datetime traffic goes through this type.
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime, Offset, TimeZone, Utc};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -19,10 +18,9 @@ pub fn from_millis(ms: i64) -> Option<DateTime<FixedOffset>> {
         .map(|dt| dt.with_timezone(&Utc.fix()))
 }
 
-/// Decodes the TEXT datetime forms quaint accepted, for rows that predate the
-/// epoch-millis codec. Migrations that backfill with SQLite's `datetime()` or
-/// take a `CURRENT_TIMESTAMP` default store the first form, so these rows exist
-/// in shipped databases and are not exclusively a prisma-era artifact.
+/// Decodes the TEXT datetime forms quaint accepted. Rows written under Prisma
+/// have them, and so do rows from migrations that backfill with SQLite's
+/// `datetime()` or take a `CURRENT_TIMESTAMP` default.
 fn from_text(s: &str) -> Option<DateTime<FixedOffset>> {
     let s = s.trim();
 
@@ -72,11 +70,11 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE t (d DATETIME)").unwrap();
 
-        // Real value observed in production DB
+        // A real value from a production database.
         let dt = DbDateTime(from_millis(1_784_557_692_104).unwrap());
         conn.execute("INSERT INTO t (d) VALUES (?)", [&dt]).unwrap();
 
-        // Must be stored as INTEGER storage class with the exact millis value
+        // Stored as INTEGER with the exact millis value.
         let (typeof_, raw): (String, i64) = conn
             .query_row("SELECT typeof(d), d FROM t", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))

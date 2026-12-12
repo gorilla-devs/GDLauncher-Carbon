@@ -206,7 +206,7 @@ it("closing a restart question any other way answers no", () => {
   })
   click(root, "window-close-warning-cancel")
   expect(io.close).toHaveBeenCalledTimes(1)
-  // The modal manager removes it: its X, Escape, the backdrop or Cancel.
+  // The manager removes it (X, Escape, backdrop or Cancel).
   dispose?.()
   dispose = undefined
   expect(answer.mock.calls).toEqual([[false]])

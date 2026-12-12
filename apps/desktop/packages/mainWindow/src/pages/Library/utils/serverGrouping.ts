@@ -1,9 +1,7 @@
 /**
- * Pure computation helpers for the servers library views.
- *
- * Mirrors the instance-side logic in useLibraryData: computeServerLibraryItems
- * feeds the folders view, computeServerVirtualGroups feeds the accordion view
- * and flat search results.
+ * Server library views, mirroring the instance logic in useLibraryData:
+ * computeServerLibraryItems feeds the folders view, computeServerVirtualGroups
+ * the accordion view and flat search results.
  */
 
 import { ListServer } from "@gd/core_module/bindings"
@@ -18,7 +16,6 @@ export function computeServerLibraryItems(
   const items: LibraryItem[] = []
   const nameFilter = filterValue.replaceAll(" ", "").toLowerCase()
 
-  // Group servers by group_id
   const serversByGroup = new Map<number, ListServer[]>()
   for (const server of servers) {
     const list = serversByGroup.get(server.groupId) || []
@@ -41,7 +38,7 @@ export function computeServerLibraryItems(
         })
       }
     } else if (groupServers.length === 0 || filteredServers.length > 0) {
-      // Show as folder — servers inside are rendered by ExpandedFolderContent
+      // Servers inside are rendered by ExpandedFolderContent.
       items.push({
         id: `server-folder-${group.id}`,
         type: "folder",
@@ -56,9 +53,7 @@ export function computeServerLibraryItems(
     }
   }
 
-  // Folders always come before ungrouped servers, regardless of
-  // libraryPosition. Within each bucket, sort ascending by libraryPosition
-  // (falling back to index for servers).
+  // Folders first, then each bucket by libraryPosition (index for servers).
   items.sort((a, b) => {
     const aFolder = a.type === "folder"
     const bFolder = b.type === "folder"
@@ -102,7 +97,7 @@ export function computeServerVirtualGroups(
   )
 
   if (groupBy === null || groupBy === undefined) {
-    // Flat search results in folders mode — single group
+    // Flat search results in folders mode: a single group.
     matching.sort((a, b) => a.name.localeCompare(b.name))
     return matching.length > 0
       ? [
@@ -115,9 +110,8 @@ export function computeServerVirtualGroups(
       : []
   }
 
-  // Servers only support grouping by game version, but the setting is shared
-  // with the instances library and can hold instance-only values (modloader,
-  // modplatform) — those fall back to game version grouping too.
+  // Servers group by game version only; instance-only values of the shared
+  // setting (modloader, modplatform) fall back to it.
   const groupsMap = new Map<string, VirtualGroup<ListServer>>()
 
   for (const server of matching) {
@@ -134,7 +128,6 @@ export function computeServerVirtualGroups(
     groupsMap.get(groupName)!.instances.push(server)
   }
 
-  // Sort servers within each group
   for (const group of groupsMap.values()) {
     group.instances.sort((a, b) => {
       let result = sortServers(a, b, sortBy)
@@ -156,9 +149,8 @@ export function computeServerVirtualGroups(
 }
 
 /**
- * Sort servers by the shared instancesSortBy setting. Server mode only offers
- * name, gameVersion and created; instance-only criteria fall through to the
- * caller's name fallback.
+ * Servers offer name, gameVersion and created; instance-only criteria fall
+ * through to the caller's name fallback.
  */
 function sortServers(
   a: ListServer,

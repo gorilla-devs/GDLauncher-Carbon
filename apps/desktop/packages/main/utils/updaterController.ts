@@ -23,11 +23,11 @@ interface DownloadOperation {
   info: UpdateInfo
   preparation?: Promise<void>
   native?: OwnedNativePreparation
-  /** The ready update's id, when this download is that same update again. */
+  /** The ready update's id, when this download repeats that same update. */
   repeats?: number
 }
 
-/** Whether two checks found one and the same update: its version and files. */
+/** Same version and same files. */
 function sameUpdate(a: UpdateInfo, b: UpdateInfo) {
   const files = (info: UpdateInfo) =>
     info.files
@@ -37,8 +37,7 @@ function sameUpdate(a: UpdateInfo, b: UpdateInfo) {
   return a.version === b.version && files(a) === files(b)
 }
 
-/** English reasons, for logs and the untranslated loading screen, why an
- *  install was refused before anything was stopped. */
+/** English reasons an install was refused before anything was stopped. */
 const FAILED_CHECK = {
   message: "Failed to check for updates. Please retry.",
   details: "",
@@ -55,7 +54,7 @@ const CHANNEL_RANK: Record<FEReleaseChannel, number> = {
   alpha: 2
 }
 
-/** Whether `version` is an older release than `than`. Unreadable is not older. */
+/** Unreadable versions are not older. */
 function isOlder(version: string, than: string) {
   return !!valid(version) && !!valid(than) && lt(version, than)
 }
@@ -72,37 +71,28 @@ export function createUpdaterController(io: {
   }
   broadcast(state: UpdateStateData): void
   artifact(info: UpdateInfo): string | null
-  /** Metadata for an installation electron-updater cannot update: no update
-   *  when it is current, otherwise the newer version with its matching
-   *  download, or `downloadUrl: null` when the channel has none for it. */
+  /**
+   * For installs electron-updater cannot update: the newer version and its
+   * download (`downloadUrl: null` when the channel has none), or `noUpdate`.
+   */
   manual(): Promise<
     (UpdateInfo & { downloadUrl: string | null }) | { noUpdate: true } | null
   >
-  /** False for a copy electron-updater would update and must not: a check
-   *  then reads the channel's metadata alone, like one the updater declines,
-   *  and nothing is downloaded. */
+  /** False when electron-updater must not update this copy: checks only. */
   updatesItself?(): boolean
-  /** Why the ready update cannot be installed here, found before the core is
-   *  stopped for it, or null when nothing stands in the way. */
+  /** Why the ready update cannot be installed here, checked before stopping. */
   installBlocker?(): Promise<UpdateErrorCode | null>
-  /**
-   * Stops the core so the installer can run. Resolves "kept" when the user
-   * chose to keep GDLauncher open instead: nothing is installed and the
-   * update stays ready.
-   */
+  /** Stops the core for the installer. "kept": the user cancelled. */
   prepareShutdown(): Promise<void | "stopped" | "forced" | "kept">
   isDownloaded(info: UpdateInfo): boolean
   dispatchInstall?(): () => void
   /**
-   * A deb or rpm install: has the system's package manager install the ready
-   * update now, while GDLauncher still runs, and resolves whether it went in.
-   * The system asks for an administrator password first, so this comes before
-   * anything is stopped: a refused password leaves GDLauncher as it was. A
-   * failure is the updater's error by the time this returns false. Undefined
-   * for an installation updated the usual way, by `dispatchInstall`.
+   * deb/rpm: the package manager installs the update while GDLauncher runs,
+   * after the system's password prompt, so a refusal leaves nothing stopped.
+   * Undefined for installs that use `dispatchInstall`.
    */
   installInPlace?(): boolean | undefined
-  /** Whether an updater error is the user closing that password prompt. */
+  /** The user closed that password prompt. */
   dismissed?(error: unknown): boolean
   /** Restarts GDLauncher into the version `installInPlace` put on disk. */
   restart?(): void
@@ -110,8 +100,7 @@ export function createUpdaterController(io: {
   rememberChannel?(channel: FEReleaseChannel): Promise<void>
   /** The channel last kept, or null. Never rejects. */
   recalledChannel?(): Promise<FEReleaseChannel | null>
-  /** The latest version on the channel the updater is set to, read from the
-   *  channel's metadata alone: nothing is checked for or downloaded. */
+  /** The channel's latest version, from its metadata only. */
   latestVersion?(): Promise<string>
 }) {
   let locked = false
@@ -125,15 +114,13 @@ export function createUpdaterController(io: {
     id: number
     info: UpdateInfo
     operation: DownloadOperation
-    /** An install of it failed. A later download of it is announced anew. */
+    /** An install of it failed, so a later download is announced again. */
     spent?: true
   } | null = null
   let revision = 0
-  // The ready update the package manager has already installed. GDLauncher
-  // was kept open after it, so only the restart is left.
+  // Ready update the package manager already installed: only a restart is left.
   let placed: number | null = null
-  // Set once an install stopped the core. Nothing starts it again in this
-  // process, so every later state says a restart is needed.
+  // Nothing restarts the core in this process once an install stopped it.
   let coreStopped = false
   let state: UpdateStateData = {
     revision: 0,
@@ -162,11 +149,7 @@ export function createUpdaterController(io: {
   }
   const nativeInstallPending = () =>
     installing?.stage === "dispatching" || installing?.stage === "pending"
-  /**
-   * A repeat that fails may have replaced the cached file it started from.
-   * The ready update goes with it then, instead of offering an install that
-   * can only be refused.
-   */
+  /** A failed repeat may have replaced the cached file, so drop the update. */
   function dropLostRepeat(operation: DownloadOperation | null) {
     if (
       !downloaded ||
@@ -211,19 +194,18 @@ export function createUpdaterController(io: {
     } | null
     const work = value?.downloadPromise
     if (!work || typeof work.then !== "function") return
-    // AppUpdater returns the exact object emitted by update-available. Capture
-    // that operation, rather than infer ownership from an equal version/hash.
+    // AppUpdater returns the object emitted by update-available, so look the
+    // operation up by identity rather than by version.
     const info = value?.updateInfo ?? value?.versionInfo
     const operation = info && downloadOperations.get(info)
-    // The check settles before its automatic download. Mac's outer downloaded
-    // event also precedes native serving completion, so this is not an install
-    // admission gate. After failure it fences the known late error callbacks.
+    // The check settles before its automatic download (and on macOS before
+    // native serving ends), so this only fences late error callbacks.
     const settlement = Promise.resolve(work).then(
       () => {},
       (error) => {
         if (!operation) return
-        // Helper metadata precedes Mac native preparation and survives its
-        // rejection. Retire that failed authority so recovery starts fresh work.
+        // macOS native preparation can reject after the helper metadata
+        // arrived: fail the operation so a retry starts fresh.
         failPreparation(operation, error)
       }
     )
@@ -256,9 +238,8 @@ export function createUpdaterController(io: {
   }
   io.updater.on("update-available", (info: UpdateInfo) => {
     if (nativeInstallPending()) return
-    // A later check finds the update that is already downloaded and downloads
-    // it again, from its cached file. It stays ready under its id meanwhile,
-    // so the window neither loses it nor announces it a second time.
+    // A later check downloads the ready update again from its cache. It keeps
+    // its id meanwhile, so the window neither loses nor re-announces it.
     const repeats =
       downloaded && !downloaded.spent && sameUpdate(downloaded.info, info)
         ? downloaded.id
@@ -274,13 +255,13 @@ export function createUpdaterController(io: {
     }
     downloadOperations.set(info, activeDownload)
     locked = true
-    // Automatic download still owns the lock. URL resolution reads the exact
-    // active provider metadata and never starts another check.
+    // The automatic download still holds the lock. Reading the URL never
+    // starts another check.
     let downloadUrl: string | null = null
     try {
       downloadUrl = io.artifact(info)
     } catch {
-      /* Native auto-download remains independently supported. */
+      /* The native auto-download works without it. */
     }
     set({
       state: "downloading",
@@ -315,9 +296,7 @@ export function createUpdaterController(io: {
       return
     }
     const operation = activeDownload
-    // A repeat hands its download to the update that is already ready, which
-    // keeps its id and stays the one an install in progress was started for.
-    // Anything else is a new update with a new id.
+    // A repeat keeps the ready update's id; anything else gets a new one.
     const ready =
       downloaded && downloaded.id === operation.repeats ? downloaded : null
     downloaded?.operation.native?.dispose()
@@ -352,7 +331,6 @@ export function createUpdaterController(io: {
       state: "error",
       updateInfo: null,
       progress: 0,
-      // With nothing downloading or installing, it was the check that failed.
       error:
         attempt || failed
           ? {
@@ -362,8 +340,7 @@ export function createUpdaterController(io: {
             }
           : FAILED_CHECK
     })
-    // Keep synchronous failure ownership until quitAndInstall returns. A later
-    // error releases admission only after known native download callbacks end.
+    // A failed dispatch is released only after native download callbacks end.
     if (attempt?.stage === "pending") releaseFailedDispatch(attempt)
   })
   const busy = () =>
@@ -375,12 +352,10 @@ export function createUpdaterController(io: {
       downloaded?.operation.native?.pending() ||
       activeDownload?.native?.pending()
     )
-  /** A channel below the one this build was published on: the only place an
-   *  older release can come from. */
+  /** Older releases can only come from a channel below this build's. */
   const below = (channel: FEReleaseChannel) =>
     CHANNEL_RANK[channel] < CHANNEL_RANK[buildChannel(io.version)]
-  /** Sets the updater to a channel. Setting its channel alone would also
-   *  allow older releases, so that is always said last. */
+  /** Sets the channel. Older releases are allowed last, and only if asked. */
   function point(channel: FEReleaseChannel, older: boolean) {
     io.updater.channel = channel === "stable" ? "latest" : channel
     io.updater.allowPrerelease = channel !== "stable"
@@ -477,23 +452,18 @@ export function createUpdaterController(io: {
   }
   return {
     getState: () => state,
-    /**
-     * A check never takes an older release by itself. `older` says the user
-     * agreed to go back to the one `olderRelease` named on a lower channel.
-     */
+    /** `older`: the user agreed to go back to the release `olderRelease` named. */
     check(
       channel: FEReleaseChannel,
       older = false
     ): Promise<CheckForUpdatesResult> {
-      // Not awaited: the check must be admitted in the caller's own turn.
+      // Not awaited: the check must start in the caller's turn.
       if (isReleaseChannel(channel)) void io.rememberChannel?.(channel)
       return check(channel, older)
     },
     /**
-     * The version a check on `channel` would take this build back to, for the
-     * question asked before it does. Null when there is nothing to ask: the
-     * channel is not below this build's, its latest release is not older, or
-     * it cannot be read just now. Never rejects.
+     * The older version a check on `channel` would install, to ask first.
+     * Null when there is nothing to ask or it cannot be read. Never rejects.
      */
     async olderRelease(channel: FEReleaseChannel): Promise<string | null> {
       if (
@@ -504,8 +474,7 @@ export function createUpdaterController(io: {
         busy()
       )
         return null
-      // Held like a check: one that started now would set the updater to its
-      // own channel while this one is still being read.
+      // Locked like a check, so another check cannot change the channel.
       locked = true
       try {
         point(channel, false)
@@ -518,9 +487,8 @@ export function createUpdaterController(io: {
       }
     },
     /**
-     * The check of the screen shown when the core cannot start, which cannot read the
-     * release channel setting: the channel last checked, else the build's own. It
-     * never installs an older release, since the user is not there to have chosen one.
+     * Check for the startup error screen, which cannot read settings: uses the
+     * last checked channel, else the build's. Never installs an older release.
      */
     async checkForRecovery(): Promise<CheckForUpdatesResult> {
       return check(
@@ -552,12 +520,10 @@ export function createUpdaterController(io: {
       const attempt: InstallAttempt = { stage: "settling", failed: false }
       installing = attempt
       try {
-        // Checks admitted before the click may still publish a replacement.
-        // Reconcile all of them before shutdown; newly requested checks are busy.
+        // Checks started before the click may still replace the update.
         if (checkSettlements.size) await Promise.all([...checkSettlements])
-        // Squirrel.Mac may still be fetching the update. If that failed after
-        // the core was stopped, GDLauncher would be left without its core, so
-        // wait for it while the core still runs.
+        // Squirrel.Mac may still be fetching the update. Wait while the core
+        // runs, so a failure cannot leave GDLauncher without its core.
         const native = captured.operation.native
         if (native?.pending()) await native.settled
         const blocker = io.installBlocker ? await io.installBlocker() : null
@@ -569,8 +535,7 @@ export function createUpdaterController(io: {
         if (attempt.failed)
           throw new Error("Update failed before installation. Please retry.")
         if (blocker) {
-          // Nothing was stopped and the update stays ready: once the cause is
-          // fixed, Install works again.
+          // Nothing was stopped and the update stays ready.
           const message =
             BLOCKED_INSTALL[blocker] ?? "The update cannot be installed here."
           set({
@@ -594,14 +559,12 @@ export function createUpdaterController(io: {
         const restartOnly = placed === captured.id
         attempt.stage = "shutdown"
         if ((await io.prepareShutdown()) === "kept") {
-          // The core is back to normal and the download is untouched, so
-          // the same update can be installed later.
+          // The download is untouched, so it can be installed later.
           if (installing === attempt) installing = null
           return "kept"
         }
         coreStopped = true
-        // A package that is installed is restarted into whatever happened
-        // meanwhile: the version on disk is the new one already.
+        // An installed package only needs the restart: it is on disk already.
         if (!restartOnly) {
           if (!admitted())
             refuse(
@@ -616,8 +579,8 @@ export function createUpdaterController(io: {
         else if (io.dispatchInstall) attempt.retire = io.dispatchInstall()
         else io.updater.quitAndInstall(true, true)
         attempt.stage = "pending"
-        // A void return is neither completion nor failure. Retain this owner
-        // until a real error permits recovery or the application exits.
+        // A void return is neither success nor failure: hold the attempt until
+        // an error or exit.
         if (attempt.failed) releaseFailedDispatch(attempt)
       } catch (error) {
         captured.spent = true
@@ -625,8 +588,7 @@ export function createUpdaterController(io: {
           attempt.failed = true
           releaseFailedDispatch(attempt)
         } else if (installing === attempt) installing = null
-        // A failure reported before the core finished stopping, or none at
-        // all, still has to tell the player that only a restart helps now.
+        // The core is stopped, so the player must be told to restart.
         if (coreStopped && !state.restartRequired)
           set({
             state: "error",

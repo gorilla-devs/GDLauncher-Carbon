@@ -1,12 +1,10 @@
 //! Schema-diff down-generation tests.
 //!
-//! Synthetic fixtures exercise the generator against every diff shape it must
-//! invert — created/dropped table, added/dropped column, added/dropped index,
-//! trigger, and the rename/DML touchpoints it must refuse to auto-invert — and
-//! each generated down is round-tripped: applying `up` then the generated `down`
-//! must reproduce the prior schema byte-for-byte. A real-schema case proves the
-//! generator works against the committed migrations' actual DDL, and a census
-//! walks every committed migration that carries a down and round-trips it.
+//! Synthetic fixtures cover every diff shape the generator inverts (created or
+//! dropped table, column, index, trigger) and the renames and DML it refuses;
+//! each generated down must reproduce the prior schema byte for byte. One case
+//! runs against the real migrations' DDL, and one round-trips every committed
+//! migration that has a down.
 
 use carbon_repos::downgen::{
     HumanAction, InsertError, MIGRATION_LIST_ANCHOR, analyze_up, detect_dml_on_existing_tables,
@@ -15,8 +13,8 @@ use carbon_repos::downgen::{
 use carbon_repos::schema_dump::dump_schema;
 use rusqlite::Connection;
 
-/// Builds a fresh in-memory DB, applies `ups` (FKs off), then applies `extra`,
-/// and returns the normalized schema dump — the reference a round-trip targets.
+/// Builds an in-memory DB, applies `ups` (FKs off) and then `extra`, and
+/// returns the normalized schema dump.
 fn dump_after(ups: &[&str], extra: &[&str]) -> String {
     let conn = Connection::open_in_memory().unwrap();
     conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
@@ -30,8 +28,8 @@ fn dump_after(ups: &[&str], extra: &[&str]) -> String {
 /// schema, and returns the generated SQL for further inspection.
 fn gen_ok(prev: &[&str], up: &str) -> String {
     let down = generate_down(prev, up).unwrap_or_else(|e| panic!("generate_down failed: {e}"));
-    // generate_down self-verifies, but assert it explicitly against an
-    // independently-built reference too.
+    // generate_down checks itself; this checks again against a separately
+    // built reference.
     let before = dump_after(prev, &[]);
     let conn = Connection::open_in_memory().unwrap();
     conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
@@ -83,8 +81,8 @@ fn added_column_is_dropped() {
 
 #[test]
 fn added_indexed_column_round_trips_via_rebuild() {
-    // The column is indexed, so SQLite forbids DROP COLUMN; the generator must
-    // fall back to the rebuild dance. Round-trip is the assertion.
+    // SQLite forbids DROP COLUMN on an indexed column, so the generator
+    // rebuilds the table.
     gen_ok(
         &[BASE],
         "ALTER TABLE \"A\" ADD COLUMN slug TEXT;\
@@ -94,8 +92,8 @@ fn added_indexed_column_round_trips_via_rebuild() {
 
 #[test]
 fn column_drop_via_rebuild_dance_round_trips() {
-    // The up drops A.name via the classic table-rebuild dance; the down must
-    // rebuild A back to its two-column shape.
+    // The up drops A.name with a table rebuild; the down rebuilds A with
+    // both columns.
     let up = "CREATE TABLE \"A_new\" (id INTEGER PRIMARY KEY);\
               INSERT INTO \"A_new\" (id) SELECT id FROM \"A\";\
               DROP TABLE \"A\";\
@@ -140,8 +138,8 @@ fn rename_column_is_flagged_and_not_auto_inverted() {
 
 #[test]
 fn rename_shaped_column_change_is_flagged() {
-    // Drop one column and add another in the same up on a pre-existing table:
-    // the diff cannot tell this from a rename, so it must be flagged.
+    // Dropping one column and adding another on an existing table looks like
+    // a rename, so it is flagged.
     let up = "CREATE TABLE \"A_new\" (id INTEGER PRIMARY KEY, label TEXT NOT NULL);\
               INSERT INTO \"A_new\" (id) SELECT id FROM \"A\";\
               DROP TABLE \"A\";\
@@ -154,8 +152,7 @@ fn rename_shaped_column_change_is_flagged() {
 
 #[test]
 fn rename_keyword_inside_a_string_literal_is_not_flagged() {
-    // A plain additive column whose default value happens to contain the word
-    // RENAME must not trip the textual detector.
+    // A default value containing the word RENAME is not a rename.
     let up = "ALTER TABLE \"A\" ADD COLUMN hint TEXT DEFAULT 'RENAME COLUMN please';";
     assert!(
         !detect_rename(&[BASE], up).unwrap(),
@@ -168,7 +165,7 @@ fn rename_keyword_inside_a_string_literal_is_not_flagged() {
 #[test]
 fn dml_on_existing_table_is_flagged_but_rebuild_temp_writes_are_not() {
     // CENSUS-SELFTEST: downgen.dml-flag
-    // Direct DML on a pre-existing table is flagged.
+    // Direct DML on an existing table is flagged.
     let dml = detect_dml_on_existing_tables(&[BASE], "UPDATE \"A\" SET name = 'x' WHERE id = 1;")
         .unwrap();
     assert_eq!(dml, vec!["UPDATE A".to_string()]);
@@ -178,7 +175,7 @@ fn dml_on_existing_table_is_flagged_but_rebuild_temp_writes_are_not() {
             .unwrap();
     assert_eq!(ins, vec!["INSERT A".to_string()]);
 
-    // The rebuild dance's INSERT targets a brand-new table, so it is NOT flagged.
+    // The rebuild's INSERT targets a new table, so it is not flagged.
     let rebuild = "CREATE TABLE \"A_new\" (id INTEGER PRIMARY KEY);\
                    INSERT INTO \"A_new\" (id) SELECT id FROM \"A\";\
                    DROP TABLE \"A\";\
@@ -193,8 +190,7 @@ fn dml_on_existing_table_is_flagged_but_rebuild_temp_writes_are_not() {
 #[test]
 fn a_wrong_hand_written_down_fails_round_trip_verification() {
     // CENSUS-SELFTEST: downgen.round-trip
-    // Planted-failure self-test: the down is valid SQL but leaves a spurious
-    // table, so it must not verify.
+    // The down is valid SQL but leaves an extra table, so it fails.
     let up = "CREATE TABLE \"C\" (id INTEGER PRIMARY KEY);";
     let bogus_down = "CREATE TABLE \"Bogus\" (x INTEGER);";
     let err = verify_round_trip(&[BASE], up, bogus_down).unwrap_err();
@@ -209,8 +205,8 @@ fn a_wrong_hand_written_down_fails_round_trip_verification() {
 
 #[test]
 fn generates_and_round_trips_against_the_real_committed_schema() {
-    // Append a synthetic migration to the real 25-migration chain and prove the
-    // generator inverts it against the actual shipped DDL.
+    // A synthetic migration on top of the real chain is inverted against the
+    // shipped DDL.
     let (set, _n) = carbon_repos::get_migrations();
     let prev: Vec<&str> = set.migrations.iter().map(|d| d.up_sql).collect();
 
@@ -221,9 +217,8 @@ fn generates_and_round_trips_against_the_real_committed_schema() {
 
 #[test]
 fn every_committed_migration_with_a_down_round_trips() {
-    // Auto-derived over the whole list: every migration that carries a stored
-    // down must round-trip against its own predecessors. Vacuous until the first
-    // post-floor migration ships a down; wired now so it activates automatically.
+    // Every migration with a stored down round-trips against its
+    // predecessors.
     let (set, _n) = carbon_repos::get_migrations();
     for (i, def) in set.migrations.iter().enumerate() {
         if let Some(down) = def.down_sql {
@@ -272,7 +267,7 @@ fn insert_migration_entry_places_entry_directly_above_the_anchor() {
         updated.contains("20240120134904_init"),
         "the pre-existing entry must be preserved:\n{updated}"
     );
-    // The anchor line itself is untouched (still present exactly once).
+    // The anchor line itself stays, once.
     assert_eq!(updated.matches(MIGRATION_LIST_ANCHOR).count(), 1);
 }
 
@@ -309,10 +304,8 @@ fn insert_migration_entry_is_idempotent_on_rerun_for_the_same_migration() {
 
 #[test]
 fn full_schema_dump_matches_the_committed_baseline() {
-    // `new_migration` writes exactly this (baseline regenerated on
-    // every new migration) after the newest migration in the chain. Against
-    // the real 25-migration chain this must equal the committed
-    // `baseline/baseline.sql` byte-for-byte, or the two have drifted apart.
+    // `new_migration` writes this dump after the newest migration; it must
+    // equal the committed `baseline/baseline.sql`.
     let (set, _n) = carbon_repos::get_migrations();
     let prev: Vec<&str> = set.migrations[..set.migrations.len() - 1]
         .iter()

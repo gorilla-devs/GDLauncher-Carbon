@@ -61,10 +61,8 @@ mod vanilla;
 mod version_folder;
 mod xmcl;
 
-/// A share code is a server-issued opaque token, but it becomes a filename
-/// component (`{share_code}.gdlpack`) before it's ever checked against anything
-/// server-side, so it's validated as such rather than trusted to already be
-/// safe: a plain, bounded, separator-free token.
+/// A share code becomes a filename (`{share_code}.gdlpack`) before the server
+/// checks it, so only a plain, bounded token without separators is accepted.
 fn is_valid_share_code(share_code: &str) -> bool {
     !share_code.is_empty()
         && share_code.len() <= 64
@@ -105,10 +103,7 @@ impl ManagerRef<'_, InstanceImportManager> {
         mpsc::Receiver<ImportShareCodeProgress>,
         tokio::task::JoinHandle<Result<(), anyhow::Error>>,
     )> {
-        // The share code becomes a filename component (`{share_code}.gdlpack`) below,
-        // before it's ever checked against anything server-side. Reject anything but a
-        // plain, bounded token up front so it can never be used to escape the temp
-        // directory (e.g. a code containing `..` or a path separator).
+        // The code becomes a filename below; reject `..`, separators and the like.
         if !is_valid_share_code(&share_code) {
             return Err(anyhow!("Invalid share code"));
         }
@@ -120,7 +115,7 @@ impl ManagerRef<'_, InstanceImportManager> {
             "share import operation",
             crate::managers::runtime_lifecycle::ActivityPolicy::Installer,
         )?;
-        // The public handle only awaits this already retained producer.
+        // The returned handle only awaits this tracked task.
         let worker = crate::managers::runtime_lifecycle::spawn_retained(activity, move |slot| {
             Box::pin(async move {
                 let runtime_cancel = slot.as_ref().unwrap().cancellation();
@@ -178,12 +173,8 @@ impl ManagerRef<'_, InstanceImportManager> {
                 let chunk = chunk_result?;
                 downloaded += chunk.len() as u64;
 
-                // Bound the download independent of what the server claims via
-                // Content-Length (total_size, used only for the progress percentage
-                // below): a malicious or misbehaving presigned URL response could
-                // otherwise stream an unbounded amount of data onto disk. Genuine
-                // shares are already capped at this same size on export, so nothing
-                // legitimate is ever rejected here.
+                // Bound the download whatever Content-Length says; exports are
+                // capped at the same size, so no real share is refused.
                 if downloaded > MAX_SHARE_SIZE_BYTES {
                     return Err(anyhow!(
                         "Share code archive exceeds the {MAX_SHARE_SIZE_BYTES} byte limit"
@@ -282,8 +273,8 @@ impl ManagerRef<'_, InstanceImportManager> {
             }
         };
         let app = self.app.clone();
-        // Admission captures an immutable, completed scanner. Closing the modal
-        // revokes new requests, but cannot drop an accepted import's private IO.
+        // The task takes a finished scanner. Closing the modal refuses new
+        // requests but does not stop an import already started.
         crate::managers::runtime_lifecycle::spawn_retained(runtime_activity, move |_| {
             Box::pin(async move { scanner.begin_import(&app, index, name).await })
         })
@@ -655,9 +646,7 @@ mod test {
         assert!(is_valid_share_code(&"a".repeat(64)));
     }
 
-    /// Regression test: the share code becomes a filename component
-    /// (`{share_code}.gdlpack`) with no other validation, so anything that could
-    /// escape the intended temp directory must be rejected up front.
+    /// Share codes that could escape the temp directory are rejected.
     #[test]
     fn share_codes_that_could_escape_the_temp_directory_are_rejected() {
         assert!(!is_valid_share_code("../../etc/passwd"));
@@ -920,7 +909,7 @@ mod watch_tests {
     }
 }
 
-/// Retain temporary storage through outstanding IO even if the request is dropped.
+/// Keeps the temporary archive until its IO ends, even if the request is dropped.
 async fn with_share_archive<T, F, Fut>(
     activity: crate::managers::runtime_lifecycle::RuntimeActivity,
     tmpdir: carbon_rt_path::TempEntry<carbon_rt_path::tempentry::Folder>,
@@ -1134,8 +1123,7 @@ mod scan_panic_tests {
         }
     }
 
-    /// A drive root holding a legacy config.json used to panic the scanner and
-    /// leave every importer unusable until GDLauncher restarted.
+    /// A drive root holding a legacy config.json is scanned without a panic.
     #[tokio::test]
     async fn a_panicking_scan_is_reported_and_later_scans_still_run() {
         let manager = Arc::new(InstanceImportManager::new());
@@ -1168,7 +1156,7 @@ mod scan_panic_tests {
         let status = finished(&manager, "one", &mut notices).await;
         let error = status.error.unwrap();
         assert!(error.contains("The scan stopped unexpectedly"), "{error}");
-        // The bug's own text is for the log, not for the banner.
+        // The panic's own text is for the log, not for the banner.
         assert!(!error.contains("synthetic importer bug"), "{error}");
 
         manager

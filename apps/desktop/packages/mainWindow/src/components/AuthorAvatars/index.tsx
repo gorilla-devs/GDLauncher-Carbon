@@ -103,8 +103,8 @@ const AuthorAvatars = (props: AuthorAvatarsProps) => {
             />
             <Show when={image()} keyed fallback={renderInitials()}>
               {(image) => {
-                // Each URL visit gets a fresh image owner, including A/B/A.
-                // A retired image's late error cannot affect its replacement.
+                // A fresh image per URL (also A/B/A), so a late error of an old
+                // image cannot affect the new one.
                 const [failed, setFailed] = createSignal(false)
                 let active = true
                 onCleanup(() => {

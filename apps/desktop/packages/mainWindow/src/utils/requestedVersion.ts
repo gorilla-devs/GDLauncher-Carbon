@@ -1,6 +1,6 @@
 import { TranslatedError } from "./translatedError"
 
-/** Navigation is untrusted until the requested version's owner is checked. */
+/** The version the route asks for, once it is known to belong to `projectId`. */
 export function validatedRequestedVersion(
   requested: string | undefined,
   projectId: string | undefined,

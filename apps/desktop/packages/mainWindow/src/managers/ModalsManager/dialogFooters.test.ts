@@ -10,8 +10,8 @@ const sources = import.meta.glob<string>("./modals/**/*.tsx", {
 const BACK_OUT = /_trn_[\w.]*(cancel|later|never|anyway)\b/
 
 /**
- * Boxed buttons that legitimately carry a back-out looking key because they
- * act on something in the dialog body, not on the dialog. Format: "file::key".
+ * Boxed buttons whose key looks like a back-out but act on something in the
+ * dialog body. Format: "file::key".
  */
 const ALLOWED = new Set<string>([
   // Cancels the unfinished install the dialog describes, not the dialog.

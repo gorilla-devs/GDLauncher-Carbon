@@ -63,8 +63,8 @@ const rowKinds = (
 const serverFileName = (addon: ServerAddon) =>
   addon.filename.replace(/\.disabled$/, "")
 
-/** Match actual provider/kind ownership. Server project metadata cannot prove
- *  a version, except for a copy named like a link's file: GDLauncher installs
+/** Matches by platform and kind. Server project metadata cannot prove a
+ *  version, except for a copy named like a link's file: GDLauncher installs
  *  server addons under the platform's file name, so that copy is the file. */
 export function findInstalledAddon(
   addon: FEUnifiedSearchResult,

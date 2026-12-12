@@ -1,4 +1,4 @@
-//! Whole-operation deletion producer shared by single and group deletion.
+//! Runs an instance deletion as one tracked task, for single and group deletes.
 use crate::managers::runtime_lifecycle::{ActivityPolicy, RuntimeLifecycle, spawn_retained};
 use std::{future::Future, sync::Arc};
 
@@ -7,9 +7,8 @@ pub(super) fn spawn_deletion<T: Send + 'static>(
     owner: String,
     work: impl Future<Output = T> + Send + 'static,
 ) -> anyhow::Result<tokio::task::JoinHandle<T>> {
-    // Admission is synchronous: no producer can acknowledge or yield first.
-    // The shared supervisor finishes only after the entire worker returns;
-    // losing a requester does not cancel entered removal or error recovery.
+    // Registered before anything can yield. The activity ends only when the
+    // whole worker returns; a caller that goes away does not cancel it.
     let activity = lifecycle.admit_owned(owner, ActivityPolicy::Deletion)?;
     Ok(spawn_retained(activity, move |_| Box::pin(work)))
 }
@@ -61,8 +60,7 @@ mod tests {
                 tokio::fs::remove_file(selected).await.unwrap();
                 entered.send(()).unwrap();
                 released.await.unwrap();
-                // The producer includes the terminal retirement or error recovery,
-                // rather than acknowledging only completion of removal.
+                // The task covers the cleanup after the removal too.
                 tokio::fs::write(
                     worker_retired,
                     if fail {
@@ -107,8 +105,8 @@ mod tests {
                     b"retired"
                 }
             );
-            // Retry through the production watch-based settlement path. The
-            // injected server drain owns no external work or native process.
+            // Retry through the real settle path. The test server drain runs
+            // no external work or process.
             tokio::time::timeout(
                 std::time::Duration::from_secs(2),
                 lifecycle
@@ -142,7 +140,7 @@ mod tests {
             tokio::fs::remove_file(child1).await.unwrap();
             entered.send(()).unwrap();
             released.await.unwrap();
-            // Already admitted selected children must settle even after freeze.
+            // Children already started must finish even after the freeze.
             tokio::fs::remove_file(child2).await.unwrap();
             Ok::<_, anyhow::Error>(())
         })
@@ -173,9 +171,8 @@ mod tests {
             .unwrap();
     }
 
-    /// A deletion starts no program, so a panic that unwinds its worker
-    /// leaves nothing of it running: the panic is kept for its caller, but
-    /// it does not hold up every later quit or refuse every move.
+    /// A panic in a deletion worker is passed to its caller and does not
+    /// block later quits or moves.
     #[tokio::test]
     async fn deletion_worker_panic_is_settled_and_kept() {
         let lifecycle = ready();

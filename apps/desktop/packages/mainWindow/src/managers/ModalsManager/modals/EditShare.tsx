@@ -11,10 +11,7 @@ import { shareChanges, shareChangesApplied } from "@/utils/shareEdit"
 
 interface Props {
   share: FEShareInfo
-  /**
-   * Reads the list again and answers with the share as it is listed now, or
-   * with nothing when that could not be read.
-   */
+  /** Re-reads the list and returns the share as listed, or nothing if unreadable. */
   onUpdated: () => Promise<FEShareInfo | undefined>
 }
 
@@ -59,9 +56,8 @@ const EditShare = (props: ModalProps) => {
       return
     }
 
-    // The server answers the same whether or not it took the change, so what
-    // it lists afterwards decides the notice. When that cannot be read, the
-    // list says so itself and no notice is shown.
+    // The server answers the same either way, so the re-read list decides the
+    // notice. If it cannot be read, the list says so and no notice shows.
     const listed = await data()
       ?.onUpdated()
       ?.catch(() => undefined)

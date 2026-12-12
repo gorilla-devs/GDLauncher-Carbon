@@ -41,8 +41,8 @@ export default async function changeLanguage(language: string) {
     for (const ns in resources) {
       addResources(localeCode, ns, resources[ns])
     }
-    // Once dispatched, an older write must commit before the next write can
-    // start. Resource ordering alone cannot prevent reversed DB commits.
+    // Each write waits for the one before it to commit, so two saves never
+    // reach the database in reverse order.
     await settingsMutation.mutateAsync({ language: { Set: lang } })
     if (selection === latestSelection) changeLanguage(localeCode)
   })

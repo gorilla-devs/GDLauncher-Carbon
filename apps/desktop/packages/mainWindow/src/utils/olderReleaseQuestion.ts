@@ -1,10 +1,7 @@
 /**
- * The question asked before GDLauncher goes back to an older release.
- *
- * A build from the beta or alpha channel whose Release Channel is set lower
- * can find that channel's latest release older than itself. Installing it is
- * going back, so the updater asks first, and the modal manager shows the
- * question. Not answering, or closing it, leaves everything as it was.
+ * The question asked before GDLauncher goes back to an older release (a beta
+ * or alpha build whose Release Channel is set lower). Closing it changes
+ * nothing.
  */
 import type { FEReleaseChannel } from "@gd/core_module/bindings"
 import type { NamespacedTranslationKey } from "@gd/i18n"

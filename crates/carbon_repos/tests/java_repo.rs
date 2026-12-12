@@ -114,7 +114,7 @@ fn java_lookups_and_updates_by_type_and_path() {
             .is_empty()
     );
 
-    // set_java_validity_by_path flips exactly the row at that path.
+    // set_java_validity_by_path flips only the row at that path.
     assert_eq!(
         j::set_java_validity_by_path_conn(&wg(&mut conn), "/opt/java/bin/java", false).unwrap(),
         1
@@ -163,7 +163,7 @@ fn java_lookups_and_updates_by_type_and_path() {
         "update_java_component marks the component valid"
     );
 
-    // delete_java_by_path removes exactly the row at that path.
+    // delete_java_by_path removes only the row at that path.
     assert_eq!(
         j::delete_java_by_path_conn(&wg(&mut conn), "/usr/bin/java").unwrap(),
         1
@@ -212,8 +212,7 @@ fn profile_linked_paths_and_delete_profile() {
     assert_eq!(j::delete_profile_conn(&wg(&mut conn), "nope").unwrap(), 0);
 }
 
-/// Read-class `_conn` fns accept `ReadAccess`-only guards — exercised at the
-/// suite level, not just by the compile_fail doctests.
+/// Read-class `_conn` functions accept `ReadAccess`-only guards.
 #[test]
 fn read_class_fns_accept_read_guards() {
     let (_d, mut conn) = migrated_db();

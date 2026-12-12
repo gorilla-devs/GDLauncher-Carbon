@@ -46,16 +46,12 @@ const blockerLabel = {
   shutdown: "java:_trn_runtime_relocation_busy.shutdown",
   relocation: "java:_trn_runtime_relocation_busy.relocation"
 } as const satisfies Record<RuntimeBlocker["kind"], string>
-// A kind this build does not know yet still gets a plain label.
+// Unknown kinds from a newer core still get a label.
 const labelFor = (kind: string) =>
   Object.hasOwn(blockerLabel, kind)
     ? blockerLabel[kind as RuntimeBlocker["kind"]]
     : blockerLabel.task
-/**
- * Running work that the plain "close Minecraft, stop your servers and let
- * downloads finish" body covers. Any other row gets the "here is what to do"
- * body; every label says what to do about it, so a mixed list keeps each step.
- */
+/** Rows the plain "close Minecraft, stop servers, let downloads finish" text covers. */
 const closable = new Set<string>([
   "game",
   "server",
@@ -66,20 +62,11 @@ const closable = new Set<string>([
   "previousGame"
 ])
 /**
- * Only restarting GDLauncher clears these; Try again never will. A failed
- * startup check never holds up a quit or restart, so the restart goes
- * through. An unreadable record is not listed: Try again reads its file
- * again, so deleting it, or a lock on it lifting, clears it without a
- * restart, and so does a launch of its instance once the game exits. An
- * unconfirmed task is not listed either: it can still settle on its own,
- * and restarting with one left ends unresolved.
+ * Only a restart clears these. Unreadable records and unconfirmed tasks are
+ * not listed: they can clear without one.
  */
 const restartOnly = new Set<string>(["startupCheckFailed"])
-/**
- * For running work the name is an internal owner ("game 3", a function
- * name), so only its label is shown. The other kinds, and any kind this build
- * does not know, name a folder, a process or an error the user can act on.
- */
+/** Kinds whose name is internal ("game 3", a function name): show the label only. */
 const hiddenName = new Set<string>([
   "game",
   "server",
@@ -93,17 +80,12 @@ const hiddenName = new Set<string>([
   "relocation"
 ])
 const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? ""
-/**
- * A launch of the instance replaces its marker and the game's exit removes
- * it, so that file has a way out that needs no file manager.
- */
+/** Launching the instance replaces this marker and the game's exit removes it. */
 const isInstanceMarker = (path: string) =>
   fileName(path) === ".gdl_instance.pid"
 /**
  * A server's folder (`<runtime>/servers/<name>`) and its marker. The server
- * page can stop a server left running by an earlier session, letting it save
- * where the system allows, or clear its record, so those rows point there
- * before Task Manager or a reboot.
+ * page can stop a leftover server or clear its record, so those rows point there.
  */
 const isServerFolder = (path: string) =>
   path.split(/[\\/]/).filter(Boolean).at(-2) === "servers"
@@ -111,12 +93,9 @@ const isServerMarker = (path: string) => fileName(path) === ".gdl_server.pid"
 /** Finder and most Linux file managers hide dot files; Explorer does not. */
 const hiddenByFileManager = (path: string) =>
   fileName(path).startsWith(".") && !navigator.platform.startsWith("Win")
-/**
- * Everything else here is not selectable (index.html), but a path is
- * something to copy into a file manager or a support request.
- */
+/** The page is not selectable, but paths are worth copying. */
 const selectable = { "user-select": "text", cursor: "text" } as const
-/** One row per label and detail: two servers are one "a server is running". */
+/** One row per label and detail: two servers make one row. */
 function blockerRows(blockers: RuntimeBlocker[]) {
   const rows = new Map<
     string,
@@ -129,10 +108,9 @@ function blockerRows(blockers: RuntimeBlocker[]) {
   >()
   for (const blocker of blockers) {
     const detail = hiddenName.has(blocker.kind) ? "" : blocker.name
-    // What Task Manager and Activity Monitor list a leftover process by.
+    // What Task Manager and Activity Monitor list the process by.
     const pid = typeof blocker.pid === "number" ? blocker.pid : undefined
-    // The program holding that PID now, so the user can tell whether it is
-    // Java before ending anything.
+    // The program holding that PID now, so the user can check it is Java.
     const program =
       pid !== undefined &&
       typeof blocker.program === "string" &&
@@ -147,9 +125,10 @@ function blockerRows(blockers: RuntimeBlocker[]) {
   return [...rows.values()]
 }
 
-/** The migration error's way out. Its overlay covers the dialog, and focus
- *  was on body while the migration ran (Confirm was disabled), so it takes
- *  focus when it shows. */
+/**
+ * The migration error's way out. Takes focus when shown, since focus was on
+ * body while the migration ran.
+ */
 const DismissButton = (props: { onClick: () => void }) => {
   let button: HTMLButtonElement | undefined
   onMount(() => button?.focus())
@@ -172,26 +151,25 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
     switchOnly: !!props.data.isTargetFolderAlreadyUsed
   }
   const [shutdownUnresolved, setShutdownUnresolved] = createSignal(false)
-  // The new folder kept a partial copy; deleting it is the way to retry there.
+  // The new folder kept a partial copy; delete it to retry there.
   const [incompleteTarget, setIncompleteTarget] = createSignal(false)
-  // The move stopped and removed what it had copied: the new folder is as it was.
+  // The move stopped and removed its copy: the new folder is as it was.
   const [copyRemoved, setCopyRemoved] = createSignal(false)
-  // What the core named when it refused to start the move. Empty when it
-  // refused without a list: nothing was moved, so the same calm view fits.
+  // What the core named when it refused to start the move (may be empty).
   const [busy, setBusy] = createSignal<RuntimeBlocker[]>()
-  // The busy view's Restart failed; nothing was moved, so the view stays.
+  // The busy view's Restart failed; nothing was moved.
   const [restartFailed, setRestartFailed] = createSignal(false)
-  // Stopped before the core was asked to stop: nothing was moved or changed.
+  // Stopped before the core was asked to stop: nothing changed.
   const [stoppedBeforeMove, setStoppedBeforeMove] = createSignal(false)
-  // The links or special files that keep the data folder from moving.
+  // Links or special files that keep the data folder from moving.
   const [unsupported, setUnsupported] =
     createSignal<UnsupportedRuntimeEntries>()
-  // An earlier unresolved attempt keeps its recovery view, whatever this one found.
+  // An earlier unresolved attempt keeps its recovery view.
   const notMoved = () => stoppedBeforeMove() && !runtimeRecoveryRequired()
-  // The drive of the new folder is too small; found before anything was stopped.
+  // Not enough space on the new folder's drive, found before stopping anything.
   const [noSpace, setNoSpace] = createSignal<RuntimeSpaceShortage>()
   const tooSmall = () => (notMoved() ? noSpace() : undefined)
-  // "Move anyway" holds for every later attempt from this dialog.
+  // "Move anyway" applies to every later attempt from this dialog.
   let ignoreSpace = false
 
   const [migrationError, setMigrationError] = createSignal<string | undefined>(
@@ -203,9 +181,8 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
   })
 
   const [t] = useTransContext()
-  // What a switch would open, and what in the old folder is not the
-  // launcher's. Nothing can be confirmed until this is known; if it cannot
-  // be read, nothing is shown and a move leaves those items where they are.
+  // What a switch would open and what in the old folder is not the launcher's.
+  // If it cannot be read, a move leaves those items in place.
   const [change] = createResource(async () => {
     try {
       return await window.describeRuntimePathChange(submitted.target)
@@ -217,7 +194,7 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
   const unfamiliarCount = () =>
     submitted.switchOnly ? 0 : (change()?.unfamiliarCount ?? 0)
   const unfamiliar = () => change()?.unfamiliar ?? []
-  // Only this choice makes a move take what is not the launcher's.
+  // Only this choice moves items that are not the launcher's.
   const [moveUnfamiliar, setMoveUnfamiliar] = createSignal(false)
   const locked = () => isChangingRuntimePath() || runtimeRecoveryRequired()
 
@@ -245,14 +222,12 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
       )
       if (result.type === "failed") {
         if (result.refused) {
-          // The live core confirmed it holds no move for us, also after an
-          // earlier unresolved attempt: nothing is frozen, so dismissing is safe.
+          // The core holds no move for this dialog, so dismissing is safe.
           setRuntimeRecoveryRequired(false)
           setShutdownUnresolved(false)
           setBusy(result.refused.blockers)
         } else if (result.recovery !== "none") {
-          // Once shutdown ownership is unresolved, a later validation/IPC error
-          // cannot silently grant dismissal of the stopped/draining service.
+          // Once shutdown is unresolved, a later error must not allow dismissal.
           setRuntimeRecoveryRequired(true)
           setShutdownUnresolved(result.recovery === "shutdown_unresolved")
         }
@@ -293,7 +268,7 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
         width="w-180"
       >
         <div class="flex flex-col gap-4" data-testid="runtime-path-dialog">
-          {/* The window may be lower than all of this; the buttons stay in view. */}
+          {/* Scrolls on short windows so the buttons stay in view. */}
           <div class="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
             <div>
               <Switch>
@@ -472,13 +447,11 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
 
       <Show when={isChangingRuntimePath() || migrationError()}>
         <Portal mount={document.getElementById("overlay")!}>
-          {/* Outside the dialog's element, yet part of it
-              (DIALOG_PORTAL_ATTR): focus may stay here and Tab stays inside.
-              Dismiss takes focus when the error shows. */}
+          {/* Part of the dialog (DIALOG_PORTAL_ATTR) though outside its element. */}
           <div
             data-dialog-portal
             class="z-9999 fixed inset-0 flex flex-col items-center justify-center bg-opacity-65 p-8 backdrop-blur-sm"
-            // The ad column stays on top at the right: centre in what is left.
+            // Centre beside the ad column.
             style={{
               "padding-right": adLayoutMounted()
                 ? `${adSize.width + 32}px`
@@ -547,7 +520,7 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                                         options={{
                                           pid: row.pid,
                                           program: program(),
-                                          // Rendered as text; escaping would show "&amp;" for "&".
+                                          // Rendered as text, so not escaped.
                                           interpolation: { escapeValue: false }
                                         }}
                                       />
@@ -639,8 +612,7 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                             try {
                               await window.relaunch()
                             } catch (error) {
-                              // Nothing was moved, so the calm view stays and
-                              // says so; the raw reason is for the logs only.
+                              // Nothing was moved; the raw reason goes to the logs.
                               console.error(
                                 "Restart from the move refusal failed",
                                 error
@@ -724,7 +696,7 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                     <Show
                       when={notMoved()}
                       fallback={
-                        /* A copy that stopped means nothing was published or removed: say so calmly. */
+                        /* A stopped copy switched and removed nothing. */
                         <Trans
                           key={
                             incompleteTarget() || copyRemoved()
@@ -810,7 +782,7 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                         key="java:_trn_runtime_recovery.incomplete_target"
                         options={{
                           path: submitted.target,
-                          // Rendered as text; escaping would show "&#x2F;" for "/".
+                          // Rendered as text, so not escaped.
                           interpolation: { escapeValue: false }
                         }}
                       />
@@ -822,7 +794,7 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                         key="java:_trn_runtime_recovery.copy_removed"
                         options={{
                           path: submitted.target,
-                          // Rendered as text; escaping would show "&#x2F;" for "/".
+                          // Rendered as text, so not escaped.
                           interpolation: { escapeValue: false }
                         }}
                       />
@@ -882,8 +854,8 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                   <div class="i-hugeicons:loading-03 ml-2 animate-spin" />
                 </div>
 
-                {/* Until the core is asked to stop nothing is moved, and closing the
-                    app ends the move there (main/index.ts quitUnlessKeptAlive). */}
+                {/* Nothing moves until the core is asked to stop, and quitting
+                    ends the move there (quitUnlessKeptAlive). */}
                 <Show
                   when={RTprogress() && RTprogress()!.action !== "check"}
                   fallback={
@@ -911,12 +883,12 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                           key="java:_trn_copying_file"
                           options={{
                             file: RTprogress()?.currentName,
-                            // Rendered as text; escaping would show "&#x2F;" for "/".
+                            // Rendered as text, so not escaped.
                             interpolation: { escapeValue: false }
                           }}
                         />
                       </Match>
-                      {/* The copy is complete and is being written to the drive. */}
+                      {/* The copy is being written to the drive. */}
                       <Match when={RTprogress()?.action === "flush"}>
                         <Trans key="java:_trn_saving_copy" />
                       </Match>
@@ -925,18 +897,18 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                           key="java:_trn_removing_file"
                           options={{
                             file: RTprogress()?.currentName,
-                            // Rendered as text; escaping would show "&#x2F;" for "/".
+                            // Rendered as text, so not escaped.
                             interpolation: { escapeValue: false }
                           }}
                         />
                       </Match>
-                      {/* The move stopped; its copy is removed from the new folder. */}
+                      {/* The move stopped; its copy is being removed. */}
                       <Match when={RTprogress()?.action === "rollback"}>
                         <Trans
                           key="java:_trn_removing_partial_copy"
                           options={{
                             file: RTprogress()?.currentName,
-                            // Rendered as text; escaping would show "&#x2F;" for "/".
+                            // Rendered as text, so not escaped.
                             interpolation: { escapeValue: false }
                           }}
                         />

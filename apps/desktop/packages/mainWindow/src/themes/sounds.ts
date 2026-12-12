@@ -118,12 +118,9 @@ export function isPrimaryButton(target: EventTarget | null): boolean {
 const TOAST = "[data-somoto-toast]"
 
 /**
- * Reports each toast added under `region` once, with its type. somoto sets
- * its attributes reactively, so they are read in a microtask. somoto keys its
- * list by object: a dismiss swaps the toast for a copy marked
- * `data-removed="true"` (a fresh node), and an update by id is a fresh node
- * too. So a node counts once it is still in place and not marked removed.
- * Returns the disconnect; nothing is reported after it.
+ * Reports each toast added under `region` once, with its type. somoto replaces
+ * a node on dismiss (marked `data-removed`) and on update, so a node counts
+ * only if it is still in place and not removed after a microtask.
  */
 export function watchToasts(
   region: Element,
@@ -211,12 +208,9 @@ interface Player {
 }
 
 /**
- * One preloading player per sound of a theme; a bank exists only while sounds
- * are switched on. Sounds play only under run, each is cut at SOUND_MAX_MS,
- * and no timer runs while motion isn't run. A player whose file fails (the
- * core cuts a theme's streams before replacing it) is re-created once after
- * SOUND_RELOAD_MS; a good load re-arms that, up to MAX_SOUND_RELOADS per URL
- * for the session.
+ * One preloading player per sound of a theme, while sounds are on. A player
+ * whose file fails is re-created after SOUND_RELOAD_MS, up to
+ * MAX_SOUND_RELOADS per URL per session.
  */
 export function createSoundBank(
   sounds: FEThemeSounds,

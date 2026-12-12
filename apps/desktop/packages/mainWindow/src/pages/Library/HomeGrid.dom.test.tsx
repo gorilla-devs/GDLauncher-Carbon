@@ -31,7 +31,7 @@ vi.mock("@/managers/ModalsManager", () => ({
 vi.mock("@/managers/NavigationManager", () => ({
   useGDNavigate: () => ({ lastPathVisited: () => ({ path: "/" }) })
 }))
-// The theme's preferences (its default tile size); none saved here.
+// The theme's preferences (its default tile size); none saved.
 vi.mock("@/utils/rspcClient", () => ({
   rspc: { createQuery: () => ({ isPending: false, data: undefined }) }
 }))

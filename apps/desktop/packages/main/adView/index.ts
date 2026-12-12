@@ -1,6 +1,6 @@
 // Electron adapter: hosts the ad column in its own WebContentsView, positioned
-// and shown only by the main process (see controller.ts), so page CSS/themes
-// can never hide it. There is deliberately no renderer-callable show/hide.
+// and shown only by the main process (see controller.ts), so page CSS and
+// themes cannot hide it. The renderer has no show or hide call.
 import { app, ipcMain, shell, WebContentsView } from "electron"
 import type { BrowserWindow, IpcMainEvent } from "electron"
 import { join } from "path"

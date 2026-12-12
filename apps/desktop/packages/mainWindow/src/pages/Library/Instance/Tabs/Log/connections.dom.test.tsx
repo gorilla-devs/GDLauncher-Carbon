@@ -11,8 +11,7 @@ vi.mock("@/utils/rspcClient.js", () => ({
   apiWsUrl: (path: string) => `ws://injected.invalid${path}`,
   rspc: {
     createQuery: (options: any) => ({
-      // The two sessions the tests select; one that is not listed cannot
-      // be selected.
+      // The two sessions the tests select; unlisted ones cannot be selected.
       data:
         options().queryKey[0] === "instance.getLogs"
           ? [

@@ -7,20 +7,17 @@ interface Props {
   platform: Platform
   class?: string
   alt?: string
-  /** The CurseForge mark's colour class. By default white on a dark
-   *  palette and the text colour on a light one (themes/controls.css); pass
-   *  `text-white` where it sits on a fixed dark backing. */
+  /**
+   * The CurseForge mark's colour class. Defaults follow the palette
+   * (themes/controls.css); pass `text-white` on a fixed dark backing.
+   */
   color?: string
 }
 
 /**
- * The CurseForge or Modrinth logo (`platform-logo`, with
- * `platform-logo.curseforge` or `platform-logo.modrinth`).
- *
- * The CurseForge mark is drawn inline in `currentColor`: white on a dark
- * palette, as the old white picture was, and the palette's text colour on a
- * light one, where the white one vanished. A theme recolours it with
- * `color`. The Modrinth logo keeps its own green.
+ * The CurseForge or Modrinth logo (`platform-logo`, plus `.curseforge` or
+ * `.modrinth`). The CurseForge mark uses `currentColor` so it shows on light
+ * palettes too and themes can recolour it; Modrinth keeps its green.
  */
 export const PlatformLogo = (props: Props) => {
   const clip = createUniqueId()

@@ -1,18 +1,10 @@
 //! Pack files a version change kept as the player has them although the new
 //! version ships them changed, and the way to take the pack's instead.
 //!
-//! A version change never overwrites a pack file whose bytes changed since it
-//! was installed (see `apply_plan::decide_version_change`). The launcher
-//! cannot tell the player's edit from a config the game or a mod saved again,
-//! so the new version's copy of such a file would otherwise be thrown away
-//! with the rest of the setup, and only a full Repair could bring it back.
-//!
-//! Instead the apply sets the pack's copy of each such file aside
-//! ([`set_aside`]) in the audit folder, which every apply replaces, and tells
-//! the player which files those are. [`use_pack_versions`] then puts the
-//! copies the player picks in place: no download, and nothing else in the
-//! instance changes. The installed record already holds the pack's hashes for
-//! these paths, so it needs no change either way.
+//! The apply sets the pack's copy of each such file aside ([`set_aside`]) in
+//! the audit folder, and [`use_pack_versions`] puts the copies the player
+//! picks in place. The installed record already holds the pack's hashes, so it
+//! needs no change either way.
 
 use super::{
     apply_plan::{PlanAction, PlanEntry, PlanReason},
@@ -220,12 +212,10 @@ impl ManagerRef<'_, InstanceManager> {
         Ok((root, path.get_data_path()))
     }
 
-    /// Replaces the player's copy of each of `paths` (as [`set_aside`]
-    /// returned them) with the installed pack version's, which the last
-    /// update set aside. The player's copy goes to the Recycle Bin when the
-    /// "Deletion through Recycle Bin" setting is on, and is overwritten
-    /// otherwise. Each path has its own result, in the order asked, so one
-    /// that can't be replaced does not hide what happened to the others.
+    /// Replaces the player's copy of each of `paths` (as [`set_aside`] returned
+    /// them) with the copy the last update set aside. The player's copy goes to
+    /// the Recycle Bin when that setting is on, and is overwritten otherwise. Each
+    /// path has its own result, in the order asked.
     pub async fn use_pack_versions(
         self,
         instance_id: InstanceId,

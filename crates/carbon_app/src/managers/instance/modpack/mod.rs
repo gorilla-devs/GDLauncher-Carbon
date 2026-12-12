@@ -287,10 +287,9 @@ impl ManagerRef<'_, InstanceManager> {
         .await?;
         #[cfg(test)]
         self.test_hooks.pause("change_checked", instance_id).await;
-        // The check only looks between files, so a cancel can land after the
-        // last look. Asked once the check can no longer be stopped, so any
-        // cancel that reached it counts. A record it wrote stays for the next
-        // attempt to read.
+        // The check only looks between files, so a cancel can land after its last
+        // look; any cancel up to here counts. A record it wrote stays for the next
+        // attempt.
         drop(check);
         if cancel.is_cancelled() {
             return Err(ChangeVersionRefusal::Cancelled.into());
@@ -326,26 +325,11 @@ impl ManagerRef<'_, InstanceManager> {
         .await
     }
 
-    /// Repair the instance's current modpack. Equivalent to wiping the
-    /// `.setup` folder by hand and relaunching, but without leaving the user
-    /// to figure that out. Re-runs the modpack download/extract pipeline in
-    /// repair mode: every pack-tracked path is reconciled against what is
-    /// actually on disk right now (via the `.setup/repair` marker this
-    /// writes), so a missing *or* damaged file is restored, not just a
-    /// missing one.
-    ///
-    /// A pending setup, whatever it is (a failed install, update or repair,
-    /// one a duplicate copied, one 2.0.40 left, or one whose record can't be
-    /// read), is retired to `.setup-cancelled-<operation|legacy>-<uuid>` and
-    /// replaced, as long as it is still the one `expected_pending` names (see
-    /// [`PendingSetupStatus::discard_token`]): a dialog that went stale never
-    /// discards a setup accepted after it opened. The repair installs the
-    /// configured pack, or the pack an interrupted apply was installing (see
-    /// [`session::Session::repair_target`]), from a fresh download with a
-    /// deep check, planned against the root `packinfo.json`, which stays.
-    ///
-    /// Refuses to run if the instance is currently launching or running —
-    /// wiping `.setup` mid-install would corrupt the in-flight task.
+    /// Repairs the instance's current modpack: runs the pack pipeline in repair
+    /// mode (the `.setup/repair` marker), restoring missing or damaged files.
+    /// A pending setup of any kind, including one left by 2.0.40, is retired to
+    /// `.setup-cancelled-<operation|legacy>-<uuid>` while it is still the one
+    /// `expected_pending` names. Refused while the instance launches or runs.
     pub async fn repair_modpack(
         self,
         instance_id: InstanceId,
@@ -400,13 +384,8 @@ impl ManagerRef<'_, InstanceManager> {
             }
         }
 
-        // Fail fast on a malformed cleanup path before anything on disk is
-        // touched — a bad path here must surface to the user immediately,
-        // not after `.setup` has already been wiped and rewritten (see the
-        // apply-time cleanup pass in `run/modpack.rs::apply_user_cleanup`,
-        // which does the rest of the validation — tracked-path checks need
-        // packinfo, not available yet here — and never bails once staging
-        // has actually started).
+        // Reject a malformed cleanup path before anything on disk changes.
+        // `run/modpack.rs::apply_user_cleanup` does the checks that need packinfo.
         for path in &options.cleanup_paths {
             if normalize_cleanup_path(path).is_none() {
                 anyhow::bail!("repair cleanup path {path:?} is not a valid packinfo-style path");
@@ -463,8 +442,7 @@ impl ManagerRef<'_, InstanceManager> {
         if !options.cleanup_paths.is_empty() {
             tracing::warn!("legacy path-only repair cleanup is unbound and will be preserved");
         }
-        // Persist this storage identifier in the repair marker for retry.
-        // It never grants admission to setup or ownership of the instance.
+        // Kept in the repair marker for a retry.
         options.cleanup_batch = if options.cleanup_selections.is_empty() {
             None
         } else {
@@ -564,8 +542,8 @@ impl ManagerRef<'_, InstanceManager> {
                 super::run::LaunchState::Inactive { .. }
             )
         };
-        // A replacement a crash left half-published is the pending setup.
-        // Only while Inactive: a running preparation owns its own setup.
+        // A replacement a crash left half-written is the pending setup. Only
+        // while Inactive: a running preparation handles its own setup.
         if inactive {
             if let Err(error) = session::settle_replacement(&root).await {
                 tracing::warn!(?error, "unfinished setup replacement left as is");
@@ -588,9 +566,8 @@ impl ManagerRef<'_, InstanceManager> {
             return Ok((status, None));
         }
         let mut loaded = match session::Session::load(&root).await {
-            // A 2.0.40 setup without a record that provably never reached
-            // apply gets its session here, so the dialog can offer Cancel. Only
-            // while Inactive: a running preparation owns its own adoption.
+            // A 2.0.40 setup without a record that never reached apply gets its
+            // session here, so the dialog can offer Cancel. Only while Inactive.
             Ok(None) if inactive => {
                 session::Session::adopt_legacy(&root, instance_id, &current).await
             }
@@ -633,8 +610,8 @@ impl ManagerRef<'_, InstanceManager> {
                     warnings: session.warnings.clone(),
                 }
             }
-            // Without a readable record, the configured pack: 2.0.40 wrote an
-            // update's pack there before applying it.
+            // Without a readable record, the configured pack (2.0.40 wrote an
+            // update's pack there before applying it).
             _ => {
                 let changed_files = session::unrecorded_interrupted(&root, &current);
                 PendingRepair {
@@ -745,12 +722,10 @@ impl ManagerRef<'_, InstanceManager> {
             .await
     }
 
-    /// Gives up the version change this instance's own preparation was
-    /// making, when it has changed nothing yet, so the instance stays on its
-    /// installed version: what [`cancel_pending_setup`](Self::cancel_pending_setup)
-    /// does for the user, done by the preparation that found it can't
-    /// install the version whole (see `run::modpack::UpdateLostFiles`). The
-    /// instance is still preparing, which is the caller itself.
+    /// Gives up the version change this instance's own preparation was making,
+    /// when it has changed nothing yet, so the instance stays on its installed
+    /// version (as [`cancel_pending_setup`](Self::cancel_pending_setup) does).
+    /// Called by the preparation itself (see `run::modpack::UpdateLostFiles`).
     pub(super) async fn abandon_version_change(
         self,
         instance_id: InstanceId,
@@ -775,21 +750,13 @@ impl ManagerRef<'_, InstanceManager> {
         self.retire_unapplied_setup(instance_id, &root, owner).await
     }
 
-    /// Settles the pending update or repair of a pack for an instance that
-    /// leaves the pack: one being unpaired, or one that was unpaired while
-    /// it waited. Without the link nothing offers to cancel it (Repair, and
-    /// its Cancel, need a pack), so every Play would try it again.
+    /// Settles the pending update or repair of an instance that leaves its pack
+    /// (being unpaired, or unpaired while it waited). Without the link nothing
+    /// offers to cancel it, so every Play would try it again.
     ///
-    /// One that has changed nothing is cancelled as Repair's Cancel does,
-    /// and the instance stays on what is installed. One that may have
-    /// changed files is left to finish: half of each version is no instance
-    /// to keep. Any other pending setup (a first install, a game version
-    /// that still has to install, a record that is not this instance's own
-    /// or can't be read) is none of this, and stays as it is.
-    ///
-    /// `busy` is whether another operation is running on the instance; the
-    /// preparation that settles its own passes `false`. Requires the
-    /// instance gate.
+    /// One that changed nothing is cancelled; one that may have changed files is
+    /// left to finish. Any other pending setup stays as it is. `busy` is whether
+    /// another operation runs on the instance. Requires the instance gate.
     pub(super) async fn settle_unlinked_setup(
         self,
         instance_id: InstanceId,
@@ -860,11 +827,11 @@ impl ManagerRef<'_, InstanceManager> {
             }
             tokio::fs::rename(&temporary, root.join(".setup/cancelled-target.json")).await?;
         }
-        // Rename retains evidence and atomically restores the ordinary no-setup
-        // installed-version launch path, without downloading or rewriting config.
+        // Renaming keeps the files and puts the instance back on a plain launch
+        // of its installed version, with no download or config rewrite.
         let retained = session::retire(root, &owner.operation).await?;
-        // A cancellable setup never changed installed content, so its
-        // downloads are evidence of nothing; its records stay.
+        // A cancellable setup never changed installed content, so its downloads
+        // are not needed; its records stay.
         if let Err(error) = session::trim_retired(&retained).await {
             tracing::warn!(?error, "cancelled setup payload kept");
         }
@@ -881,41 +848,15 @@ impl ManagerRef<'_, InstanceManager> {
         Ok(())
     }
 
-    /// Computes what [`repair_modpack`](Self::repair_modpack) would do,
-    /// read-only: it only reads the recorded `packinfo.json`, hashes what is
-    /// already on disk (via [`disk_scan::scan_disk_state`]) once, and runs
-    /// [`apply_plan::plan`] — the exact same pure planner the real repair
-    /// uses — twice over that one disk scan, once per
-    /// `re_enable_disabled` setting, followed by the DB-only duplicate-mod
-    /// scan. Nothing is ever written to disk, no staged bytes are produced
-    /// or consumed, the network is never touched, and no plan entry is ever
-    /// executed.
-    ///
-    /// Returns both `re_enable_disabled` variants in one
-    /// [`RepairPreview`] — [`RepairPreview::with_re_enable`] and
-    /// [`RepairPreview::without_re_enable`] — rather than taking the flag as
-    /// a parameter: `plan` is pure and cheap relative to the disk scan
-    /// (`entries`/`counts` alone versus a real filesystem walk+hash), so the
-    /// caller (`RepairModpack/index.tsx`, via `GET_REPAIR_PREVIEW`) can
-    /// switch which variant it displays entirely client-side, on a query
-    /// keyed only by instance — no re-scan, and no second network
-    /// round-trip, just to reflect the re-enable checkbox toggling.
-    ///
-    /// Preview/execution asymmetry (documented, intentional): a real repair
-    /// re-downloads and re-verifies the pack's true current manifest, so a
-    /// modpack that changed server-side since the last install can surface
-    /// new corruption the preview never saw. The preview instead treats the
-    /// **recorded** `packinfo.json` as both `old` and `target` — it never
-    /// hits the network — and synthesizes `staged` as the full set of
-    /// packinfo-declared paths ("everything the pack declares is
-    /// obtainable"), so the plan is never blocked on a real staging
-    /// directory that (for a preview) was never populated.
+    /// What [`repair_modpack`](Self::repair_modpack) would do, offline and
+    /// without writing: plans both `re_enable_disabled` settings against the
+    /// recorded `packinfo.json` and lists duplicate mods. A real repair
+    /// downloads the pack again, so it can find damage the preview did not.
     pub async fn repair_preview(self, instance_id: InstanceId) -> anyhow::Result<RepairPreview> {
         let _operation = self.lock_instance(instance_id).await;
-        // A pending setup that may have changed installed files, or whose
-        // repair installs another pack, would make the recorded pack's plan
-        // describe something Repair won't do. Every other one is replaced by
-        // exactly this plan.
+        // A pending setup that may have changed installed files, or whose repair
+        // installs another pack, would make this plan differ from what Repair
+        // does. Every other one is replaced by this plan.
         if self
             .pending_setup_owned(instance_id)
             .await?
@@ -939,10 +880,7 @@ impl ManagerRef<'_, InstanceManager> {
             .map(|p| PackProofContext::from(&p.modpack));
         drop(instances);
 
-        // Cloned out (rather than holding the read lock across the rest of
-        // this — potentially slow, disk-walking — function) the same way
-        // `instances` above is: whatever the last completed
-        // `check_pack_origin` run found, if any.
+        // Cloned out so the lock isn't held across the slow disk walk.
         let origin_results = self.origin_checks.read().await.get(&instance_id).cloned();
 
         let runtime_path = self.app.settings_manager().runtime_path.clone();
@@ -953,10 +891,8 @@ impl ManagerRef<'_, InstanceManager> {
         // A damaged record previews as no record does: Repair replaces it.
         let recorded = packinfo::Installed::read(&instance_root).await?.usable();
 
-        // Computed regardless of packinfo presence — a duplicate mod isn't a
-        // packinfo concept, it's purely a fact about what's currently
-        // installed, so even an instance with no recorded packinfo at all
-        // still gets a meaningful duplicates list.
+        // Duplicate mods don't depend on packinfo, so an instance without one
+        // still gets the list.
         let mods = mfcdb::get_instance_mods_full(&self.app.db, instance_id.0).await?;
         let candidates: Vec<DuplicateCandidate> = mods
             .into_iter()
@@ -984,21 +920,14 @@ impl ManagerRef<'_, InstanceManager> {
             states: disk,
             coexisting_disabled_twin_md5,
         } = disk_scan::scan_disk_state(&data_path, &universe).await?;
-        // Synthetic: the preview never actually stages anything, so every
-        // target path is simply assumed obtainable — see the doc comment
-        // above for why this is the documented preview/execution asymmetry.
+        // The preview stages nothing, so every target path counts as staged.
         let staged: HashSet<String> = universe.iter().cloned().collect();
-        // See `disk_scan::probe_case_insensitive`'s own doc for the fallback
-        // semantics; threaded into both the planner and the untracked-file
-        // walk below for the same reason `process_modpack_staging` threads
-        // it (`run/modpack.rs`).
+        // The planner and the untracked walk both need it, as in
+        // `process_modpack_staging`.
         let fs_case_insensitive = disk_scan::probe_case_insensitive(&data_path).await;
 
-        // `plan` itself never touches the filesystem, so running it twice —
-        // once per `re_enable_disabled` setting — over the single disk scan
-        // above is negligible next to the scan itself; see this method's own
-        // doc for why both variants are computed unconditionally rather than
-        // one selected by a parameter.
+        // `plan` doesn't touch the disk, so running it twice is cheap next to the
+        // scan.
         let plan_variant = |re_enable_disabled: bool| -> anyhow::Result<RepairPlanVariant> {
             let mut entries = apply_plan::plan(apply_plan::PlanInputs {
                 old: Some(&recorded),
@@ -1052,9 +981,8 @@ pub struct PendingSetupStatus {
     pub pending: bool,
     pub operation: Option<String>,
     /// The pack version the pending setup started from and the one it
-    /// installs, by platform id. The dialog names versions by
-    /// `repair_version` instead; these identify the setup for diagnostics
-    /// and tests.
+    /// installs, by platform id, for diagnostics and tests (the dialog uses
+    /// `repair_version`).
     pub installed_version: Option<String>,
     pub pending_version: Option<String>,
     pub can_cancel: bool,
@@ -1185,12 +1113,10 @@ pub(crate) fn create_cleanup_batch(root: &Path) -> anyhow::Result<String> {
     Ok(batch.file_name().unwrap().to_string_lossy().into_owned())
 }
 
-/// Body of the `.setup/repair` marker `repair_modpack` writes. Its mere
-/// presence (checked by `run/modpack.rs::process_modpack`) is what switches
-/// the staging pipeline from an ordinary version-change reconciliation to a
-/// disk-scan-driven repair; an absent marker (including a `.setup` left by
-/// an older build that never wrote one) falls back to
-/// `apply_plan::ApplyMode::VersionChange` unchanged.
+/// Body of the `.setup/repair` marker `repair_modpack` writes. Its presence
+/// (checked by `run/modpack.rs::process_modpack`) makes staging a repair; a
+/// `.setup` without it (including one from an older version) is a version
+/// change.
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq, Eq)]
 pub struct RepairMarkerFile {
     pub re_enable_disabled: bool,
@@ -1199,37 +1125,14 @@ pub struct RepairMarkerFile {
     pub cleanup_paths: Vec<String>,
     #[serde(default)]
     pub cleanup_selections: Vec<CleanupSelection>,
-    /// Relative storage batch, allocated by admission; not setup ownership.
+    /// Relative storage folder for this cleanup.
     #[serde(default)]
     pub cleanup_batch: Option<String>,
 }
 
-/// Syntactically validates and normalizes one `RepairMarkerFile::cleanup_paths`
-/// entry. Returns the rebuilt packinfo-style key — always exactly the
-/// re-joined validated components, *never* the original string — or `None`
-/// if the path fails any check. Two independent callers rely on this being
-/// the single source of truth for "is this cleanup path even well-formed":
-/// `repair_modpack` (route-time, fails the whole request fast) and
-/// `run/modpack.rs::apply_user_cleanup` (apply-time, skips just this one
-/// entry — see its own docs for why it can never bail).
-///
-/// Requires a leading `/`, and every remaining path component must be
-/// [`Component::Normal`] and valid UTF-8. This alone is what kills a `.` or
-/// `..` segment, a smuggled second root (`//etc/passwd`, whose tail after
-/// stripping one leading `/` is itself still absolute), and — on Windows —
-/// a smuggled drive prefix: [`Path::join`]'s documented behaviour is that an
-/// *absolute* `path` argument replaces the base entirely, so any of those
-/// would silently escape the instance the moment a caller joined the result
-/// onto the instance data dir, however careful the joining code is. A `..`
-/// occurring only as a substring of a longer segment (`foo..bar.jar`) is
-/// unaffected — component parsing only treats a segment as `ParentDir` when
-/// the *entire* segment is `..`, never as a substring match.
-///
-/// Also rejects a path that normalizes to nothing (bare `/`) and one that
-/// lands under `/saves` — repair must never be able to touch a save file via
-/// this path any more than the planner itself can. Callers still owe their
-/// own pack-tracked-path check; this only proves the path is syntactically
-/// safe to resolve and would never touch `/saves`.
+/// Normalizes one `RepairMarkerFile::cleanup_paths` entry, or `None` when it
+/// could escape the instance (`.`, `..`, a second root, a drive prefix), is a
+/// bare `/` or lies under `/saves`. Callers still check the pack tracks it.
 pub fn normalize_cleanup_path(path: &str) -> Option<String> {
     let normalized = normalize_pack_path(path)?;
     if apply_plan::is_saves_path(&normalized) {
@@ -1318,13 +1221,9 @@ impl From<PackVersionFile> for Modpack {
     }
 }
 
-/// Manager-side result of [`ManagerRef::repair_preview`]; the FE-facing
-/// `FERepairPreview` (`api/instance/mod.rs`) is built from this via `From`.
-/// `with_re_enable`/`without_re_enable` are the two `plan` outcomes over the
-/// SAME disk scan — see [`ManagerRef::repair_preview`]'s own doc for why both
-/// are always computed rather than one selected by a parameter; every other
-/// field (`untracked`, `duplicates`, `has_packinfo`) doesn't depend on
-/// `re_enable_disabled` at all, so it isn't duplicated per variant.
+/// Result of [`ManagerRef::repair_preview`], turned into `FERepairPreview`
+/// (`api/instance/mod.rs`). `with_re_enable` and `without_re_enable` are the
+/// two plans over one disk scan; the other fields don't depend on the flag.
 #[derive(Debug)]
 pub struct RepairPreview {
     pub has_packinfo: bool,
@@ -1334,16 +1233,15 @@ pub struct RepairPreview {
     pub duplicates: Vec<DuplicateGroup>,
 }
 
-/// One `re_enable_disabled` setting's worth of [`apply_plan::plan`] output —
-/// see [`RepairPreview::with_re_enable`]/[`RepairPreview::without_re_enable`].
+/// The [`apply_plan::plan`] output for one `re_enable_disabled` setting.
 #[derive(Debug, Default)]
 pub struct RepairPlanVariant {
-    /// Path-sorted (guaranteed by [`apply_plan::plan`]'s own output).
+    /// Sorted by path.
     pub entries: Vec<apply_plan::PlanEntry>,
     pub counts: RepairCounts,
 }
 
-/// Per-bucket tallies over [`RepairPreview::entries`] — see [`tally_counts`].
+/// Per-bucket tallies over the entries (see [`tally_counts`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RepairCounts {
     pub restore_modified: u32,
@@ -1362,14 +1260,11 @@ pub struct UntrackedFile {
     pub path: String,
     pub size: u64,
     pub label: UntrackedLabel,
-    /// Whether this exact path is a member of the set
-    /// [`walk_untracked_files`] would actually remove if ticked for cleanup.
-    /// Always `true` for [`UntrackedLabel::Unknown`]. For
-    /// [`UntrackedLabel::DisabledPackFile`] this depends on coexistence —
-    /// see [`is_coexisting_disabled_twin`]: `true` for a stale twin left
-    /// beside its still-present enabled copy, `false` for a tracked path's
-    /// *sole* on-disk representation, which cleanup must never be able to
-    /// remove out from under the planner.
+    /// Whether [`walk_untracked_files`] would remove this path if ticked.
+    /// Always `true` for [`UntrackedLabel::Unknown`]. A
+    /// [`UntrackedLabel::DisabledPackFile`] is deletable only beside its enabled
+    /// copy (see [`is_coexisting_disabled_twin`]), never as a tracked path's
+    /// only file.
     pub deletable: bool,
     pub origin: Option<OriginVerdict>,
     pub selection: Option<CleanupSelection>,
@@ -1381,8 +1276,8 @@ pub enum UntrackedLabel {
     DisabledPackFile,
 }
 
-/// Filled in by the origin checker (a later task) via [`origin_verdict_for`];
-/// always `None` until that checker exists.
+/// Which pack version shipped an untracked file, from the origin checker
+/// (see [`origin_verdict_for`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OriginVerdict {
     ShippedIn {
@@ -1394,8 +1289,7 @@ pub enum OriginVerdict {
     Unknown,
 }
 
-/// Every currently-enabled mod file sharing a modid with at least one other
-/// currently-enabled mod file — see [`group_duplicates`].
+/// Enabled mod files that share a modid (see [`group_duplicates`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateGroup {
     pub modid: String,
@@ -1408,28 +1302,18 @@ pub struct DuplicateSide {
     pub pack_owned: bool,
 }
 
-/// A packinfo-style key's top-level directory segment, for restricting a
-/// walk to only the directories a pack could plausibly reference:
-/// `"mods"` for `/mods/a.jar`. A key with no nested directory at all
-/// (`/options.txt`) has no such segment, so it maps to the empty string — a
-/// pseudo top-level shared by every root-level file. That sharing is
-/// deliberate: a single packinfo-tracked root file is enough to allow
-/// walking every OTHER root-level file too, not just that one exact name —
-/// mirroring how a single tracked file under `/mods` allows walking the
-/// rest of `/mods`, not just that one file.
+/// A key's top-level folder, used to limit the walk to folders the pack
+/// uses: `"mods"` for `/mods/a.jar`. Root files (`/options.txt`) map to "",
+/// so one tracked root file lets the walk list every root file, as one
+/// tracked file under `/mods` lets it list all of `/mods`.
 fn top_level_segment(key: &str) -> &str {
     let rest = key.strip_prefix('/').unwrap_or(key);
     rest.split_once('/').map_or("", |(dir, _)| dir)
 }
 
-/// The top-level segments (see [`top_level_segment`]) `target` — and, if
-/// given, `old` — declare, unioned. This is the walk-restriction allow-list
-/// both [`walk_untracked_files`] and [`untracked_files_for_preview`] derive
-/// from whatever packinfo(s) they have and pass down to [`walk_data_files`],
-/// so a directory the pack has never referenced at all (logs, crash
-/// reports, screenshots, …) is never surfaced as untracked content. A
-/// target with zero tracked files yields an empty allow-list, hence an
-/// empty walk — there is nothing to compare "untracked" against.
+/// The top-level folders (see [`top_level_segment`]) `target` and `old`
+/// use. The untracked walks only look there, so logs, crash reports and
+/// screenshots are never listed. A pack with no files yields an empty walk.
 fn top_level_segments(
     target: &packinfo::PackInfo,
     old: Option<&packinfo::PackInfo>,
@@ -1442,47 +1326,17 @@ fn top_level_segments(
         .collect()
 }
 
-/// True iff `key` — assumed to already be classified untracked (its raw
-/// form is absent from packinfo) and to end in `.disabled` — has its bare
-/// (enabled) spelling ALSO present in the very same walk, i.e. `all_files`
-/// (no extra I/O: the walk already found it if it's there). This is what
-/// distinguishes a genuinely stale, safely-removable leftover twin (the
-/// pack's own enabled copy is right there, so the `.disabled` file is pure
-/// redundant garbage) from a tracked path's *sole* on-disk representation,
-/// which cleanup must never be allowed to remove — that copy, disabled or
-/// not, is what the planner itself owns and will act on. Meaningless
-/// (returns `false`) for a key with no `.disabled` suffix, since such a key
-/// has no "bare" counterpart to coexist with.
+/// True if `key` (untracked, ending in `.disabled`) has its enabled spelling
+/// in the same walk too. Such a twin is a stale leftover and safe to remove;
+/// a disabled file that is a tracked path's only copy belongs to the planner.
 fn is_coexisting_disabled_twin(key: &str, all_files: &HashMap<String, PathBuf>) -> bool {
     key.strip_suffix(".disabled")
         .is_some_and(|bare| all_files.contains_key(bare))
 }
 
-/// Walks `instance_data` once (skipping `/saves`, `/.install_audit`, and any
-/// top-level directory or root-level file not named by `allowed_top_level` —
-/// see [`top_level_segments`]) and returns every remaining file's raw walked
-/// key mapped to that file's own real [`PathBuf`] — never normalized, cased,
-/// or otherwise derived from anything other than what the filesystem
-/// actually reports. Shared by [`walk_untracked_files`] (repair's
-/// user-requested-cleanup eligibility set, consumed by
-/// `run/modpack.rs::apply_user_cleanup`) and [`untracked_files_for_preview`]
-/// (the repair preview's untracked-file listing) — each derives its own
-/// `allowed_top_level` from whatever packinfo(s) it has and applies its own
-/// classification on top of this single walk, rather than walking the tree
-/// a second time.
-///
-/// `/saves` and `/.install_audit` are excluded unconditionally, regardless
-/// of `allowed_top_level` — a modpack override can legitimately ship files
-/// under `/saves` (packinfo CAN track a `/saves/...` key; the planner always
-/// forces `Keep`/`InSaveFolder` for it regardless), which would otherwise
-/// let `"saves"` slip into the allow-list and defeat this protection.
-///
-/// Never bails: a walk failure is `tracing::warn!`-logged and simply yields
-/// however much of the set was collected before the failure (possibly
-/// empty). Note this restricts the *returned set*, not the underlying
-/// traversal — `NormalizedWalkdir` has no subtree-skip API, so an excluded
-/// top-level directory's contents are still enumerated on disk, just never
-/// inserted into the result.
+/// Walks `instance_data` once and maps every file's walked key to its real
+/// path, skipping `/saves`, `/.install_audit` and top-level entries not in
+/// `allowed_top_level`. A walk error is logged and ends the walk early.
 pub async fn walk_data_files(
     instance_data: &Path,
     allowed_top_level: &HashSet<String>,
@@ -1527,28 +1381,9 @@ pub async fn walk_data_files(
     files
 }
 
-/// Every file [`walk_data_files`] finds that is safe to remove on a
-/// user-supplied cleanup request — the ground truth
-/// `run/modpack.rs::apply_user_cleanup` checks a cleanup path against,
-/// keyed by the raw spelling the walk itself observed and mapped to that
-/// same entry's own real [`PathBuf`].
-///
-/// A file whose raw key IS present in `old` or `target` is never included —
-/// that is the pack's own live copy, and deleting it would fight the
-/// planner, which already owns that path. When `fs_case_insensitive` is set,
-/// a raw key that merely case-aliases a tracked key (e.g. disk spells it
-/// `/mods/foo.jar`, packinfo tracks `/mods/Foo.jar`) is treated identically —
-/// on such a filesystem the two spellings resolve to the same physical file,
-/// so it is exactly as pack-owned as an exact match and must never be
-/// classified untracked or deletable either. A file whose raw key is absent
-/// but whose `.disabled`-stripped key IS tracked (exactly or, when
-/// case-insensitive, by fold) is included only when
-/// [`is_coexisting_disabled_twin`] finds its enabled sibling ALSO on disk
-/// right now — a genuinely stale leftover twin — and excluded when it's the
-/// tracked path's *sole* on-disk representation, disabled or not, which is
-/// exactly what the planner already owns and will act on; cleanup must
-/// never be able to remove it out from under that. Anything else is
-/// unrelated to the pack entirely and always included.
+/// The files a cleanup request may remove, keyed by walked spelling: all but
+/// those `old` or `target` tracks (or a case variant on a case-insensitive
+/// disk). A tracked path's `.disabled` copy is in only beside its enabled copy.
 pub async fn walk_untracked_files(
     instance_data: &Path,
     old_packinfo: Option<&packinfo::PackInfo>,
@@ -1557,8 +1392,7 @@ pub async fn walk_untracked_files(
 ) -> HashMap<String, PathBuf> {
     let all_files = walk_packinfo_scoped_files(instance_data, target_packinfo, old_packinfo).await;
 
-    // Built once for the whole walk, not per lookup, and only when the
-    // filesystem itself can't tell two differently-cased spellings apart.
+    // Only needed when the filesystem folds case.
     let folded = if fs_case_insensitive {
         fold_tracked_keys(target_packinfo, old_packinfo)
     } else {
@@ -1592,13 +1426,9 @@ pub async fn walk_untracked_files(
         .collect()
 }
 
-/// ASCII-only case fold of every key `target` tracks, unioned with `old`'s if
-/// given, mapping the folded spelling to the original. Built once per walk by
-/// both [`walk_untracked_files`] and [`untracked_files_for_preview`], and
-/// consulted only when their own `fs_case_insensitive` flag is set. ASCII
-/// fold only, deliberately: NTFS/APFS case-folding tables differ from
-/// Unicode simple folding (e.g. Turkish İ), and ASCII covers the practical
-/// modpack namespace without chasing filesystem-specific folding rules.
+/// ASCII case fold of every key `target` (and `old`) tracks, mapped to the
+/// original. ASCII only: NTFS and APFS fold differently from Unicode (for
+/// example Turkish İ), and pack paths are ASCII in practice.
 fn fold_tracked_keys<'a>(
     target: &'a packinfo::PackInfo,
     old: Option<&'a packinfo::PackInfo>,
@@ -1611,22 +1441,11 @@ fn fold_tracked_keys<'a>(
         .collect()
 }
 
-/// Walks `instance_data` scoped to `packinfo`'s (and, if given, `old`'s)
-/// referenced top-level directories and returns every file found there —
-/// both tracked and untracked — keyed by its raw walked path. A thin,
-/// shared wrapper around [`top_level_segments`] + [`walk_data_files`].
-///
-/// Deliberately does NOT filter tracked keys out itself, despite what a name
-/// like "untracked files" might suggest: [`untracked_files_for_preview`]
-/// needs the *tracked* entries still present in this same map too, to tell a
-/// stale coexisting disabled twin (see [`is_coexisting_disabled_twin`]) from
-/// a tracked path's sole on-disk representation — a genuinely
-/// untracked-only view would silently break that check. Callers that only
-/// want the untracked subset (e.g. `origin_check`) filter
-/// `packinfo.files.contains_key(key)` out themselves.
-///
-/// Shared by [`untracked_files_for_preview`], [`walk_untracked_files`], and
-/// [`origin_check::run_check_pack_origin`](origin_check).
+/// Walks the top-level folders `packinfo` (and `old`) use and returns every
+/// file there, tracked and untracked, by walked key. Tracked files stay in:
+/// [`untracked_files_for_preview`] needs them to tell a stale disabled twin
+/// from a tracked path's only copy. Callers that want only untracked files
+/// (such as [`origin_check::run_check_pack_origin`](origin_check)) filter.
 async fn walk_packinfo_scoped_files(
     instance_data: &Path,
     packinfo: &packinfo::PackInfo,
@@ -1636,25 +1455,12 @@ async fn walk_packinfo_scoped_files(
     walk_data_files(instance_data, &allowed).await
 }
 
-/// Builds [`RepairPreview::untracked`]: every file [`walk_data_files`] finds
-/// whose raw walked key is not itself a literal `packinfo` key. A tracked
-/// path's own on-disk file (enabled or disabled) is excluded here — it is
-/// already represented in [`apply_plan::plan`]'s `entries` — but a
-/// `.disabled`-suffixed key whose *stripped* form IS a packinfo key
-/// (typically a stale twin left beside a since-restored enabled copy — the
-/// planner has no way to see a path's "other" spelling once
-/// [`disk_scan::scan_disk_state`] picks one, and it never deletes such
-/// twins outright) is still listed, labeled
-/// [`UntrackedLabel::DisabledPackFile`] rather than [`UntrackedLabel::Unknown`]
-/// so the UI can tell the user it is a disabled copy of a real pack file
-/// rather than unrelated content. `deletable` mirrors exactly what
-/// [`walk_untracked_files`] would actually remove for that same path — see
-/// [`UntrackedFile::deletable`]. `origin_results` is the instance's last
-/// completed [`origin_check::check_pack_origin`](InstanceManager) run, if
-/// any — see [`origin_verdict_for`]. When `fs_case_insensitive` is set, a raw
-/// key that merely case-aliases a `packinfo` key (or its `.disabled`-stripped
-/// form) is treated as tracked too, the same fold [`walk_untracked_files`]
-/// applies — see [`fold_tracked_keys`].
+/// Builds [`RepairPreview::untracked`]: every walked file whose key is not
+/// a `packinfo` key (or a case variant of one when `fs_case_insensitive`).
+/// A `.disabled` file of a tracked path is listed as
+/// [`UntrackedLabel::DisabledPackFile`], with `deletable` as
+/// [`walk_untracked_files`] decides. `origin_results` is the last
+/// [`origin_check::check_pack_origin`](InstanceManager) result, if any.
 async fn untracked_files_for_preview(
     instance_data: &Path,
     packinfo: &packinfo::PackInfo,
@@ -1662,12 +1468,10 @@ async fn untracked_files_for_preview(
     context: Option<&PackProofContext>,
     fs_case_insensitive: bool,
 ) -> anyhow::Result<Vec<UntrackedFile>> {
-    // old == target == packinfo for a preview (see `repair_preview`'s own
-    // docs), so packinfo's own keys already cover the union this needs.
+    // old == target == packinfo for a preview, so its keys cover the union.
     let all_files = walk_packinfo_scoped_files(instance_data, packinfo, None).await;
 
-    // Built once for the whole preview, not per lookup, and only when the
-    // filesystem itself can't tell two differently-cased spellings apart.
+    // Only needed when the filesystem folds case.
     let folded = if fs_case_insensitive {
         fold_tracked_keys(packinfo, None)
     } else {
@@ -1727,12 +1531,9 @@ async fn untracked_files_for_preview(
     Ok(untracked)
 }
 
-/// Seam for the origin checker: given the instance's cached
-/// [`origin_check::OriginResults`] (if [`check_pack_origin`](InstanceManager)
-/// has ever completed for it) and an untracked file's path, returns its
-/// cached origin verdict. `None` when no check has ever run, or when this
-/// exact path wasn't assigned a verdict by the last completed run (e.g. it
-/// appeared on disk after that run, or that run failed before reaching it).
+/// The cached origin verdict for an untracked file. `None` when no check
+/// has run, or the last one gave this path no verdict (it appeared later,
+/// or the run failed first).
 fn origin_verdict_for(
     results: Option<&origin_check::OriginResults>,
     path: &str,
@@ -1749,13 +1550,10 @@ fn origin_verdict_for(
     results.verdicts.get(path).cloned()
 }
 
-/// Tallies [`RepairPreview::counts`] from the `(action, reason)` of every
-/// plan entry. Each bucket maps to exactly one combination the
-/// [`Repair`](apply_plan::ApplyMode::Repair) planner can produce; an
-/// `(action, reason)` pair outside all seven buckets (only reachable in
-/// [`ApplyMode::VersionChange`](apply_plan::ApplyMode::VersionChange), which
-/// the preview never runs) is silently not counted rather than treated as an
-/// error, so this stays total over any input.
+/// Tallies [`RepairPreview::counts`] from each entry's `(action, reason)`.
+/// Each bucket is one pair the [`Repair`](apply_plan::ApplyMode::Repair)
+/// planner produces; any other pair (only a version change makes them) is
+/// not counted.
 fn tally_counts(entries: &[apply_plan::PlanEntry]) -> RepairCounts {
     use apply_plan::{PlanAction::*, PlanReason::*};
 
@@ -1779,10 +1577,8 @@ fn tally_counts(entries: &[apply_plan::PlanEntry]) -> RepairCounts {
     counts
 }
 
-/// Minimal per-file view [`group_duplicates`] needs. Deliberately not
-/// [`carbon_repos::repos::mod_file_cache::ModFullRow`] itself, whose ~30
-/// largely-irrelevant metadata columns would make the pure grouping logic
-/// painful to construct in tests.
+/// The fields [`group_duplicates`] needs, so tests need not build a whole
+/// [`carbon_repos::repos::mod_file_cache::ModFullRow`].
 #[derive(Debug, Clone)]
 struct DuplicateCandidate {
     modid: Option<String>,
@@ -1791,14 +1587,11 @@ struct DuplicateCandidate {
     filename: String,
 }
 
-/// Groups every currently-enabled candidate by modid; a group with more than
-/// one member is a real duplicate (the same mod installed under more than
-/// one file). `path` is rebuilt in packinfo-style form (`/<addon folder
-/// name>/<filename>`) from the addon type's actual on-disk folder NAME
-/// (e.g. `shaderpacks`, not [`AddonType::to_db_string`]'s `shaders`) via
-/// [`AddonType::get_folder_path`], mirroring the folder resolution
-/// `mods.rs` (`enable_mod`/`delete_mod`) already uses — so `pack_owned` can
-/// check that exact string against `packinfo`.
+/// Groups enabled candidates by modid; a group of two or more is a
+/// duplicate. `path` is rebuilt as `/<folder>/<filename>` from the addon
+/// type's real folder name (`shaderpacks`, not `shaders`; see
+/// [`AddonType::get_folder_path`]), so `pack_owned` can look it up in
+/// `packinfo`.
 fn group_duplicates(
     candidates: &[DuplicateCandidate],
     packinfo: Option<&packinfo::PackInfo>,
@@ -1879,7 +1672,7 @@ mod tests {
         assert!(!checks.contains_key(&id));
     }
 
-    // --- normalize_cleanup_path ---------------------------------------
+    // normalize_cleanup_path
 
     #[test]
     fn accepts_and_normalizes_a_well_formed_path() {
@@ -1891,9 +1684,8 @@ mod tests {
 
     #[test]
     fn accepts_a_filename_that_merely_contains_a_dotdot_substring() {
-        // ".." only matters as an entire path COMPONENT, never as a
-        // substring of a longer segment — "foo..bar.jar" is a perfectly
-        // legal, single filename and must not be treated as traversal.
+        // ".." counts only as a whole component: "foo..bar.jar" is a normal
+        // file name.
         assert_eq!(
             normalize_cleanup_path("/mods/foo..bar.jar"),
             Some("/mods/foo..bar.jar".to_string())
@@ -1922,12 +1714,8 @@ mod tests {
 
     #[test]
     fn rejects_a_smuggled_second_root() {
-        // Stripping exactly one leading '/' from "//etc/passwd" leaves
-        // "/etc/passwd" — still absolute. `Path::join`'s documented
-        // behaviour for an absolute `path` argument is to replace the base
-        // entirely, so joining this onto the instance data dir would
-        // escape it completely rather than merely resolve to a weird
-        // sub-path.
+        // Stripping one '/' from "//etc/passwd" leaves an absolute path, which
+        // `Path::join` would let replace the instance folder.
         assert_eq!(normalize_cleanup_path("//etc/passwd"), None);
     }
 
@@ -1938,8 +1726,7 @@ mod tests {
 
     #[test]
     fn rejects_a_curdir_path_that_would_otherwise_land_under_saves() {
-        // Must be rejected at the component-validity stage, before ever
-        // getting far enough to ask "is the normalized key under /saves?".
+        // Rejected as an invalid component, before the /saves check.
         assert_eq!(normalize_cleanup_path("/./saves/world/level.dat"), None);
     }
 
@@ -1954,7 +1741,7 @@ mod tests {
         assert_eq!(normalize_pack_path("/"), None);
     }
 
-    // --- RepairMarkerFile -----------------------------------------------
+    // RepairMarkerFile
 
     #[test]
     fn repair_marker_file_round_trips_through_json() {
@@ -1976,16 +1763,14 @@ mod tests {
 
     #[test]
     fn repair_marker_file_default_matches_the_repair_modpack_placeholder_args() {
-        // `RepairModpack/index.tsx` currently sends `{ cleanup_paths: [],
-        // re_enable_disabled: false }` (real values land in a later task) —
-        // this pins `Default` staying in lockstep with that placeholder so a
-        // future change to one is not silently inconsistent with the other.
+        // `Default` matches what `RepairModpack/index.tsx` sends with nothing
+        // chosen.
         let marker = RepairMarkerFile::default();
         assert_eq!(marker.re_enable_disabled, false);
         assert!(marker.cleanup_paths.is_empty());
     }
 
-    // --- untracked_files_for_preview -------------------------------------
+    // untracked_files_for_preview
 
     #[tokio::test]
     async fn untracked_files_for_preview_labels_unknown_vs_coexisting_disabled_pack_file_and_excludes_saves()
@@ -1993,16 +1778,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
         std::fs::create_dir_all(data.join("mods")).unwrap();
-        // The live, pack-tracked copy — must never appear as untracked.
+        // The tracked copy: never untracked.
         std::fs::write(data.join("mods/tracked.jar"), b"tracked-bytes").unwrap();
-        // A stray `.disabled` twin COEXISTING beside that live copy — a
-        // stale leftover: untracked, labeled DisabledPackFile, and
-        // (unlike a sole twin, see the dedicated test below) deletable.
+        // A stale `.disabled` twin beside it: untracked, DisabledPackFile, and
+        // deletable (unlike a twin that is the only copy, tested below).
         std::fs::write(data.join("mods/tracked.jar.disabled"), b"stale-twin-bytes").unwrap();
-        // A file the packinfo has never heard of — plain Unknown, always
-        // deletable.
+        // A file the packinfo doesn't know: Unknown, deletable.
         std::fs::write(data.join("mods/mystery.jar"), b"mystery-bytes").unwrap();
-        // Never surfaced at all, tracked or not.
+        // Never listed, tracked or not.
         std::fs::create_dir_all(data.join("saves/world")).unwrap();
         std::fs::write(data.join("saves/world/level.dat"), b"save-bytes").unwrap();
 
@@ -2051,9 +1834,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
         std::fs::create_dir_all(data.join("mods")).unwrap();
-        // ONLY the disabled spelling exists — this IS the tracked path's
-        // sole on-disk representation (the planner owns it, e.g.
-        // Keep/DisabledByUser), not a stale leftover.
+        // Only the disabled spelling exists: the tracked path's only copy, not
+        // a stale leftover.
         std::fs::write(data.join("mods/tracked.jar.disabled"), b"sole-twin-bytes").unwrap();
 
         let mut files = HashMap::new();
@@ -2088,8 +1870,7 @@ mod tests {
         std::fs::create_dir_all(data.join("mods")).unwrap();
         std::fs::write(data.join("mods/tracked.jar"), b"tracked-bytes").unwrap();
         std::fs::write(data.join("mods/mystery.jar"), b"mystery-bytes").unwrap();
-        // None of these top-level dirs are ever packinfo-tracked by any
-        // real modpack — every played instance accumulates them.
+        // Folders no pack tracks, which every played instance has.
         std::fs::create_dir_all(data.join("logs")).unwrap();
         std::fs::write(data.join("logs/latest.log"), b"log-bytes").unwrap();
         std::fs::create_dir_all(data.join("crash-reports")).unwrap();
@@ -2120,15 +1901,9 @@ mod tests {
         );
     }
 
-    // --- case-alias fold: walk_untracked_files / untracked_files_for_preview
-    //
-    // A packinfo tracks `/mods/Foo.jar`; the file actually on disk is
-    // spelled `/mods/foo.jar` — the shape a case-only pack rename or a
-    // user's own OS produces on a case-insensitive filesystem, where the
-    // two spellings are one physical file. Byte-exact `contains_key`
-    // against the tracked key alone would misclassify that disk spelling as
-    // untracked and, in `walk_untracked_files`'s case, deletable — the
-    // "mirror hazard" alongside the planner's own Delete-guard.
+    // Case variants: packinfo tracks `/mods/Foo.jar` and the disk has
+    // `/mods/foo.jar`, one file on a case-insensitive filesystem. It must not
+    // be listed as untracked, nor as deletable.
 
     #[tokio::test]
     async fn walk_untracked_files_case_variant_of_tracked_path_is_not_listed_when_insensitive() {
@@ -2240,7 +2015,7 @@ mod tests {
         );
     }
 
-    // --- tally_counts ------------------------------------------------------
+    // tally_counts
 
     #[test]
     fn tally_counts_maps_each_repair_bucket_from_hand_built_plan_entries() {
@@ -2315,7 +2090,7 @@ mod tests {
         assert_eq!(tally_counts(&[]), RepairCounts::default());
     }
 
-    // --- group_duplicates ---------------------------------------------------
+    // group_duplicates
 
     #[test]
     fn group_duplicates_groups_enabled_files_sharing_a_modid_and_flags_pack_ownership() {
@@ -2411,19 +2186,12 @@ mod tests {
         assert!(groups[0].files.iter().all(|f| !f.pack_owned));
     }
 
-    // --- repair_preview (integration) --------------------------------------
-    //
-    // Exercises the whole manager fn against a real (temp-dir-backed) App,
-    // unlike the pure-function tests above: proves packinfo load, disk_scan,
-    // apply_plan, and the untracked walk actually wire together, and — the
-    // binding requirement on this task — that the preview is read-only: it
-    // must detect corruption without ever executing a plan entry against
-    // the real file.
+    // repair_preview against a real temp-dir App: checks the pieces work
+    // together and that the preview finds damage without changing the file.
     //
     // A new instance's first install is still pending in both fixtures. It
-    // never touched installed files, so Repair would replace it with exactly
-    // the plan shown: the preview is withheld only while a pending setup may
-    // have changed files (see `PendingSetupStatus::preview_withheld`).
+    // changed no installed files, so the preview is shown (see
+    // `PendingSetupStatus::preview_withheld`).
 
     #[tokio::test]
     async fn repair_preview_detects_corruption_without_touching_the_file() {
@@ -2505,16 +2273,14 @@ mod tests {
             .expect("packinfo-tracked path must have a plan entry");
         assert_eq!(entry.action, PlanAction::Replace);
 
-        // A present-but-modified file's plan entry never depends on
-        // `re_enable_disabled` (that flag only governs the `Disabled` arm) —
-        // both variants must agree over the same disk scan.
+        // `re_enable_disabled` only affects the Disabled arm, so both variants
+        // agree here.
         assert_eq!(
             preview.with_re_enable.counts, preview.without_re_enable.counts,
             "a modified-but-present file's outcome must not depend on re_enable_disabled"
         );
 
-        // Read-only: the corrupted file on disk must be untouched by the
-        // preview — repair_preview must never execute any plan entry.
+        // The preview left the damaged file as it was.
         let bytes_after = tokio::fs::read(&jar_path).await.unwrap();
         assert_eq!(bytes_after, b"corrupted-on-disk-bytes");
     }

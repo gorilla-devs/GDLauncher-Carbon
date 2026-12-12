@@ -1,5 +1,5 @@
 //! The open plan: what a build will do with a database, read without changing
-//! it, and the runner doing exactly what the plan names.
+//! it, and the runner doing what the plan names.
 
 use carbon_repos::compat::{
     MigrationDef, MigrationKind, MigrationSet, OpenPlan, OpenVerdict, RefusalKind, sha256_hex,
@@ -7,7 +7,7 @@ use carbon_repos::compat::{
 use rusqlite::{Connection, params};
 use std::path::{Path, PathBuf};
 
-/// The real floor list (the first 25 historical migrations), the "old binary".
+/// The first 25 migrations, as the "old binary".
 fn base() -> MigrationSet {
     let mut set = carbon_repos::get_migrations().0;
     assert!(set.migrations.len() >= 25);

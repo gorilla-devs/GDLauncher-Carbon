@@ -50,99 +50,9 @@ import {
 import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 
 /**
- * The modpack pipeline interrupted part-way, in the two places it can be.
- * Nothing else in this suite kills the app mid-install; `repair_modpack`'s
- * own doc comment calls the resulting poisoned `.setup/` "the state it exists
- * to fix", so the recovery path is real, reachable, and until now untested.
- *
- * ## Why one test crashes for real and the other reconstructs
- *
- * `process_modpack_staging` has two phases a crash can land in, and they are
- * not equally reachable from a test.
- *
- * The **download** phase is seconds wide for a 28 MiB pack, so test 1 simply
- * waits for the download directory to start filling and `SIGKILL`s the core.
- * That is a genuine crash — no cleanup, no graceful shutdown — and it produces
- * the interrupted state rather than imitating it.
- *
- * The download directory is **not** `.setup/staging`. `process_modpack`
- * downloads and extracts into a private `.setup/preparing-<uuid>/` and only
- * renames the finished tree to `.setup/staging` once every file is in and the
- * setup record is bound (`run/modpack.rs`, `staging_dir` and the
- * `live_staging` rename). So `.setup/staging` never fills gradually: it
- * appears complete, and on a version change that reuses most of its mods it
- * is applied and swept a few hundred milliseconds later. Polling it once a
- * second missed that window outright ("never began filling", received 0),
- * and when it did catch it the crash landed *after* the download, so the
- * test no longer interrupted what its title says. Test 1 therefore polls
- * `preparing-*` every 100 ms, and asserts after the crash that a
- * `preparing-*` survived and `staging/` never appeared.
- *
- * The **apply** phase is one md5 pass plus a handful of renames. Racing it
- * would be flaky, and `retries: 0` (`playwright.config.ts`) turns flaky into a
- * red build. There is also no log signal to time against: the core's
- * `debug!`/`trace!` output does not reach this suite's stdout capture, only
- * `_STATUS_:` lines do. Making that race reliable would need a test-only hook
- * in product code, which this suite has never done.
- *
- * So test 2 reproduces the *consequence* of an interrupted apply instead, and
- * does it without faking a staging tree. The key is that promotion is the last
- * step: `process_modpack` writes its fresh scan to `tmp-packinfo.json`
- * (`run/modpack.rs:638`) and only renames it to `packinfo.json` at :899,
- * *after* the apply. So a crash during the apply leaves the **old** packinfo
- * describing files that are already the **new** version on disk — which is
- * exactly what you get by performing a complete version change and then
- * restoring the packinfo you saved beforehand. Same end state, no race, no
- * synthetic `.setup/`.
- *
- * ## Why the two tests use different packs
- *
- * Test 2 needs at least one file whose bytes genuinely differ between the two
- * versions, because that is the only kind of file that can end up recorded in
- * the stale packinfo under one hash while sitting on disk under another.
- * **`remarkably` has none** — its MID -> NEW delta is pure add/remove, with
- * zero same-path replacements among mods (`modpackFixtures.ts`, and
- * `modpackLifecycle.spec.ts`'s own note at :554). Against that pack the
- * misclassification set would come back empty and the assertion would be
- * vacuous rather than failing honestly.
- *
- * `boosted-fps` `4595849` -> `4713831` has **six measured** shared override
- * paths whose bytes differ (`config/fabric/indigo-renderer.properties`,
- * `config/immediatelyfast.json`, `config/iris.properties`,
- * `config/modernfix-mixins.properties`, `config/sodium-options.json`,
- * `options.txt`), so test 2 runs on CurseForge. It is also 4 MiB rather than
- * 28, which makes it the wrong pack for test 1 — the download window would be
- * too narrow to interrupt reliably. Hence one file, two packs, each chosen for
- * the property the test actually depends on.
- *
- * ## Scoping
- *
- * Test 1 owns its harness (it kills the core and relaunches onto the same
- * runtime path); test 2 uses the shared worker-scoped `authenticatedApp`
- * fixture, since it never launches anything. That mixed shape is the same one
- * `modpackReinstall.spec.ts` uses, and for the same reason: a shared
- * `afterEach` naming `authenticatedApp` would force the worker fixture to be
- * built for the own-harness test too, paying for an app launch it never uses.
- *
- * The `startHarness`/`stopHarness` block is **copied**, not imported —
- * importing any value from a `.spec.ts` re-registers that file's `test()`
- * calls (`helpers/resolutionFixtures.ts`).
- *
- * `installModpackVersion` asserts its way to the version row rather than
- * retrying towards it (`helpers/modpacks.ts`), so this file does not wrap it.
- * Wrapping it is actively wrong here: a local `installModpackVersionRetrying`
- * once retried the *whole* install, which turned one lost row into a double
- * install. The row loss it was covering was
- * `InfiniteScrollVersionsQueryWrapper` tearing the list down on an unchanged
- * scope, and that is fixed in the product now.
- *
- * **Sabotage results.**
- *   1. Test 1: `run/modpack.rs`'s `is_setup && !is_modpack_complete` forced to
- *      `false`, so the relaunch never re-runs the modpack steps and the
- *      interrupted install is never resumed.
- *   2. Test 2: the `ModifiedByUser` md5 comparison forced to always match
- *      (`run/modpack.rs:776`), so nothing is classed modified-by-user and the
- *      misclassification set comes back empty.
+ * The modpack pipeline interrupted in each phase, and recovered. Test 1 kills
+ * the core while `.setup/preparing-*` fills. The apply is too short to race,
+ * so test 2 rebuilds its crash state: new files with the old packinfo.
  */
 
 /** How long the download directory is given to start filling before the test
@@ -150,7 +60,7 @@ import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 const STAGING_FILL_TIMEOUT = 120_000
 
 /** The `.setup/preparing-<uuid>` directories a pack is downloaded into before
- *  being renamed to `.setup/staging` (see the module doc comment). */
+ *  being renamed to `.setup/staging`. */
 async function listPreparingDirs(setupDir: string): Promise<string[]> {
   try {
     return (await fs.promises.readdir(setupDir)).filter((n) =>
@@ -222,9 +132,6 @@ test.describe("modpack interrupted staging", () => {
 
     const closedCount = () => stdout.join("").split("GAME_CLOSED").length
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         current = await launchApp(launchOpts)
@@ -244,16 +151,13 @@ test.describe("modpack interrupted staging", () => {
         const setupDir = path.join(root, ".setup")
         const stagingDir = path.join(setupDir, "staging")
 
-        // Start a version change and deliberately do NOT await it.
+        // Start a version change without waiting for it.
         await openInstanceSettings(page, name)
         await page.click(byTestId(TEST_IDS.instanceSettingsChangeVersion))
         await pickModpackVersionAndConfirm(page, MODPACK_MR_V_NEW)
 
-        // Wait for the download directory to start filling. Seconds wide for
-        // this pack, unlike the apply window, but only a couple of seconds on
-        // a version change that reuses most mods — hence the 100 ms interval.
-        // See the module doc comment for why this is `preparing-*`, not
-        // `staging/`.
+        // Wait for the download to start. On a version change that reuses most
+        // mods it lasts only a couple of seconds, hence the 100 ms interval.
         await expect
           .poll(() => countPreparingFiles(setupDir), {
             timeout: STAGING_FILL_TIMEOUT,
@@ -265,9 +169,7 @@ test.describe("modpack interrupted staging", () => {
           })
           .toBeGreaterThan(2)
 
-        // Crash the core. SIGKILL rather than app.close(): a graceful close runs
-        // main.rs's termination handler, which is the opposite of what this test
-        // is about.
+        // SIGKILL, not app.close(): a graceful close runs the shutdown handler.
         const corePid = await getCoreProcessId(current.app)
         expect(
           corePid,
@@ -276,7 +178,7 @@ test.describe("modpack interrupted staging", () => {
         process.kill(corePid!, "SIGKILL")
         await waitForPidExit(corePid!)
 
-        // The interrupted state, asserted before anything is allowed to touch it.
+        // The interrupted state, checked before anything touches it.
         expect(
           fs.existsSync(setupDir),
           "the crash left no `.setup/`, so there is nothing to resume from"
@@ -285,8 +187,8 @@ test.describe("modpack interrupted staging", () => {
           fs.existsSync(path.join(setupDir, "modpack-complete")),
           "the pipeline reported itself complete despite being killed mid-download"
         ).toBe(false)
-        // The crash really landed in the download, not after it: the private
-        // download directory is still there and was never promoted.
+        // The crash landed in the download: `preparing-*` is still there and
+        // was never renamed to `staging`.
         expect(
           (await listPreparingDirs(setupDir)).length,
           "no `.setup/preparing-*` survived the crash, so it landed after the " +
@@ -304,13 +206,8 @@ test.describe("modpack interrupted staging", () => {
             "not have on disk"
         ).toBe(MODPACK_MR_V_MID)
 
-        // Relaunch onto the same runtime path and resume by launching.
-        //
-        // No `completeLogin` here: the enrolled account lives in the runtime
-        // path this relaunch reuses, so the app boots straight to the library
-        // and there is no `#auth-flow` to drive — the same reason
-        // `persistence.spec.ts` follows its own `relaunchApp` with
-        // `dismissStartupModals` alone.
+        // Relaunch onto the same runtime path and resume by launching. No
+        // `completeLogin`: the account is kept with the runtime path.
         current = await relaunchApp(current, launchOpts)
         page = current.page
         stdout = current.stdout
@@ -334,21 +231,8 @@ test.describe("modpack interrupted staging", () => {
           )
           .toBe(MODPACK_MR_V_NEW)
 
-        // **The version pin is written before the files are placed**, so it is
-        // not a valid signal that the resume has finished. `process_modpack`
-        // updates `instance.json` and invalidates `GET_MODPACK_INFO` around
-        // `run/modpack.rs:600`, well before `process_modpack_staging` runs its
-        // two passes, sweeps `staging/` (:898) and promotes `tmp-packinfo.json`
-        // (:899) — and `.setup/` itself is only removed later still, by the
-        // launch path that called all of it (`run/mod.rs:527-528`).
-        //
-        // Asserting the tree on the pin alone raced that gap and produced a
-        // thoroughly convincing false positive: a full-suite run reported the
-        // five mods the target adds as missing, while the install audit written
-        // moments later listed those same five under `Files created:` and
-        // `staging/` was already empty. The pipeline had placed them; the
-        // snapshot was simply taken first. Waiting for `.setup/` to disappear
-        // is the one signal that means every phase is done.
+        // `instance.json` is re-pinned before the files are placed, so it doesn't
+        // mean the resume is done. `.setup/` disappearing does.
         await expect
           .poll(() => fs.existsSync(setupDir), {
             timeout: RESUME_TIMEOUT,
@@ -359,9 +243,7 @@ test.describe("modpack interrupted staging", () => {
           })
           .toBe(false)
 
-        // Verify against the pack's own index — an oracle wholly external to the
-        // app. Modrinth's CDN is key-free, so this is available here; it is not
-        // on the CurseForge path (see modpackCurseforgeVersion.spec.ts).
+        // Check against the pack's own index (Modrinth needs no API key).
         const index = await fetchMrpackIndex(MODPACK_MR_V_NEW)
         const tree = await snapshotTree(path.join(root, "instance"))
         const missing = index.files
@@ -369,14 +251,8 @@ test.describe("modpack interrupted staging", () => {
           .filter((p) => !tree.has(p))
           .sort()
 
-        // Diagnostics, emitted only when the assertion is about to fail. A
-        // full-suite run on 2026-08-02 failed here with exactly the five mods
-        // the target version *adds* missing and none of the twenty it shares
-        // with the source — a categorical split, not a partially-completed
-        // download. It has not reproduced since (four clean runs, including one
-        // with the crash forced as early as possible), so the next occurrence
-        // needs to say more than which files were lost: whether staging
-        // survived, and what the apply pass believed it created.
+        // On failure, log whether the missing files are ones the target adds,
+        // whether staging survived, and what the apply pass says it created.
         if (missing.length > 0) {
           const midIndex = await fetchMrpackIndex(MODPACK_MR_V_MID)
           const midPaths = new Set(midIndex.files.map((f) => f.path))
@@ -437,9 +313,6 @@ test.describe("modpack interrupted staging", () => {
     const { page, harness } = authenticatedApp
     let name: string | undefined
 
-    // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why cleanup
-    // must never re-throw over an already-failing body, only over a passing
-    // one.
     await withCleanup(
       async () => {
         name = await installModpackVersion(
@@ -452,7 +325,7 @@ test.describe("modpack interrupted staging", () => {
         const root = path.join(harness.runtimePath, "instances", shortpath)
         const packinfoPath = path.join(root, "packinfo.json")
 
-        // The old packinfo, captured exactly as it stands before the change.
+        // The packinfo as it stands before the change.
         const oldPackinfoText = await fs.promises.readFile(packinfoPath, "utf8")
 
         await changeModpackVersion(page, name, MODPACK_CF_FILE)
@@ -461,18 +334,13 @@ test.describe("modpack interrupted staging", () => {
         const pristineTarget = await capturePristinePackinfo(root, targetTree)
         verifyPristinePackinfo(targetPackinfo, targetPackinfo, pristineTarget)
 
-        // Restore it. `process_modpack` writes its scan to tmp-packinfo.json and
-        // renames it over packinfo.json only at run/modpack.rs:803, after the
-        // apply — so this is precisely the state a crash during the apply
-        // leaves: new files on disk, old record of them.
+        // Restore it: new files on disk with the old packinfo, as a crash during
+        // the apply leaves them.
         await fs.promises.writeFile(packinfoPath, oldPackinfoText)
 
         const stale = await readPackinfo(root)
-        // The paths whose current on-disk bytes no longer match the stale
-        // packinfo's recorded hash — the population the restore above exists
-        // to produce: bytes that are already the NEW version's, tracked under
-        // the OLD version's hash. `classifyPackinfo` reads `packinfo.json` at
-        // call time, which right now is the stale content just written above.
+        // The paths whose bytes are already the new version's but whose stale
+        // packinfo entry holds the old hash.
         const staleTracked = (await classifyPackinfo(root)).modified
         expect(
           staleTracked.length,
@@ -489,12 +357,8 @@ test.describe("modpack interrupted staging", () => {
         const audit = await readInstallAudit(root)
         expect(audit, "the repair pass wrote no install audit").not.toBeNull()
 
-        // None of them are misclassified `modified-by-user` any more. This is
-        // the half-upgraded state an interrupted apply strands an instance in
-        // — and the fix for it: the repair reconciles against the target
-        // version it is repairing onto, not blindly against packinfo's stale
-        // record, so a path whose on-disk bytes already match that target is
-        // recognised as already correct rather than as a user edit.
+        // The repair compares against the version it repairs onto, so none of
+        // them count as `modified-by-user`.
         const misclassified = staleTracked.filter((key) =>
           audit!.skipped.some(
             (s) => s.file === key && s.reason === "modified-by-user"
@@ -509,9 +373,7 @@ test.describe("modpack interrupted staging", () => {
         ).toEqual([])
 
         for (const key of staleTracked) {
-          // Bytes were already the target's before the repair ran, so "the
-          // repair left them untouched" and "the repair recognised them as
-          // already correct" are the same fact, checked two ways.
+          // Already the target's bytes, so the repair leaves them untouched.
           expect(
             afterRepair.get(key.slice(1))?.sha256,
             `${key}'s bytes changed across the repair, even though they were ` +
@@ -523,9 +385,7 @@ test.describe("modpack interrupted staging", () => {
           ).toContain(key)
         }
 
-        // packinfo was promoted: the repair's own fresh scan now records
-        // these paths' actual hashes, not the stale ones restored into
-        // packinfo.json above.
+        // The repair's scan now records these paths' real hashes.
         const packinfoAfterRepair = await readPackinfo(root)
         verifyPristinePackinfo(
           packinfoAfterRepair,
@@ -540,10 +400,8 @@ test.describe("modpack interrupted staging", () => {
           harness.runtimePath,
           alreadyFailed
         )
-        // A body that fails inside the version or repair modal leaves it open
-        // over the instance page, where it covers the navbar logo. Close it
-        // first, the same way `ensureLibraryInteractive` does, so the logo
-        // click below can bring back the library grid the delete needs.
+        // A failure inside the version or repair modal leaves it open over the
+        // navbar logo, so close it first.
         const modalClose = page.locator(byTestId(TEST_IDS.modalClose)).last()
         if (await modalClose.isVisible().catch(() => false)) {
           await modalClose.dispatchEvent("click").catch(() => {})
@@ -563,10 +421,7 @@ test.describe("modpack interrupted staging", () => {
             )
           }
         }
-        // Guarded like the delete. Unguarded, its throw replaced the body's
-        // own error: twice this test reported only a missing `library-root`,
-        // while the body had failed inside the version modal and left the
-        // page on the instance's Settings tab.
+        // Guarded so its error doesn't replace the body's.
         try {
           await ensureLibraryInteractive(page)
         } catch (cleanupError) {

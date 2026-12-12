@@ -32,87 +32,9 @@ import {
 } from "./helpers/mods.js"
 
 /**
- * Worlds are the one addon type that is a **directory** on disk, and every
- * behaviour below follows from that.
- *
- * Install extracts the downloaded zip into `saves/` and deletes the zip
- * (`CurseforgeModInstaller::post_process`, `managers/instance/installer/mod.rs`),
- * so the end state is a directory and no archive. Enable/disable is not
- * offered, because renaming a save to `<name>.disabled` does not hide it from
- * Minecraft and our own scanner re-reports it as a new, enabled world
- * (`supportsEnableToggle`, `pages/Library/shared/addons/addonCapabilities.ts`).
- * Delete asks first, because a world is the only addon whose removal destroys
- * unrecoverable user data (`requiresDeletionConfirmation`, same file) —
- * unless "don't ask again" was ticked on an earlier delete, which persists as
- * a Settings toggle (`settings.get/setWorldDeletionWarningDismissed`) and
- * suppresses the dialog on every later delete until it's flipped back on.
- *
- * The third test's relaunch assertion is why this file exists at all, rather
- * than one more case bolted onto `addonLifecycle.spec.ts`. The bug it guards
- * against: a world delete that removes nothing from disk while dropping the
- * cache row anyway (`remove_addon_from_disk`'s doc comment,
- * `managers/instance/mods.rs`), so the entry vanishes from the UI and the
- * next scan re-inserts it from the directory that is still there.
- *
- * That "next scan" is not gated on a boot, and this test does not claim it
- * is. The scan that would re-insert an orphaned world directory as a "new"
- * one is `cache_local` (`managers/metadata/cache/mod.rs`), driven by the
- * `instance.prioritizeInstanceCache` mutation that `useAddonData.tsx`'s
- * `onMount` fires on *every* mount of the Addons tab, not only at startup —
- * the same mechanism `installWorld`'s own reconciliation poll below already
- * depends on to see a freshly installed world appear. Confirmed directly:
- * sabotaging both `remove_addon_from_disk` and `delete_mod`'s bail-check to
- * reproduce that state, then polling the same live session's own list
- * instead of relaunching, resurrects
- * the orphaned world within the same process — no restart required. A
- * same-session re-poll would therefore also have caught this bug; the
- * relaunch below is not the only assertion capable of it.
- *
- * It is still the right one to write here. A relaunch exercises the actual,
- * end-to-end path a user would hit the bug through — closing and reopening
- * the launcher, not clicking a tab twice in one sitting — and a full cold
- * boot (process start, DB open, the same reconciliation scan a real next
- * launch runs) is strictly more of the real product than a same-session
- * re-poll happens to share with it. Read this assertion as the stronger,
- * more product-realistic of two checks that would both have caught the
- * historical bug, not as the only one that could.
- *
- * **This describe block drives its own app, harness and instance instead of
- * the shared `installedInstance` fixture every other addon spec in this suite
- * uses.** `installedInstance` is worker-scoped (`fixtures/index.ts`) —
- * computed once and handed, as the same object, to every test in every spec
- * file this worker runs, and this suite is pinned to `workers: 1` specifically
- * so that holds across a whole run (`playwright.config.ts`'s own comment on
- * why). The third test below has to close that app and replace it with a
- * freshly launched one (`relaunchApp`) to prove anything at all — fine for an
- * app this file owns outright, but doing that to the shared fixture would
- * leave its `.app`/`.page` pointing at a closed Electron process for every
- * later test in the worker that requests it, breaking them regardless of
- * whether this file happens to sort alphabetically last (which is the only
- * thing that would save it today, and exactly the kind of ordering hazard
- * `fixtures/installedInstance.ts`'s own doc comment warns is fragile).
- * `persistence.spec.ts` hit the identical conflict for the identical reason —
- * it also has to close and relaunch the app mid-test — and resolved it the
- * same way: drive `startHarness`/`launchApp`/`relaunchApp`/`stopHarness`
- * directly instead of going through `fixtures/index.ts`. This file follows
- * that precedent rather than inventing a second one.
- *
- * The cost is the same trade `persistence.spec.ts` already made: paying for
- * its own login/enrollment and a **cold** instance install rather than
- * reusing `installedInstance`'s warm, worker-shared substrate
- * (assets/libraries/managed_javas) — accepted because the alternative is
- * silently corrupting every other test that shares the worker.
- *
- * All five tests share one instance across the file's lifetime
- * (`test.describe.configure({ mode: "serial" })` plus `beforeAll`/`afterAll`
- * holding the app/harness). The second and third tests reuse the one world
- * the first test installs — they're specifically about the state that
- * install leaves behind, so re-installing per test would just re-prove the
- * first test for no added coverage. The fourth and fifth tests each need
- * their own fresh, not-yet-deleted world instead (a delete consumes the
- * world it's proving something about), so they share a small `installWorld`
- * helper that repeats the search-install-reconcile sequence rather than the
- * full placement assertions the first test already owns.
+ * Worlds install as a directory under `saves/` and have no enable or disable.
+ * Delete asks first unless "don't ask again" was ticked, and a deleted world
+ * stays deleted after a relaunch. Own harness, since it relaunches the app.
  */
 test.describe("world addon lifecycle", () => {
   test.describe.configure({ mode: "serial" })
@@ -124,58 +46,33 @@ test.describe("world addon lifecycle", () => {
         "helpers/addonFixtures.ts may have changed shape"
     )
   }
-  // Rebound with an explicit, non-optional type rather than relying on
-  // narrowing surviving into `installWorld` below (a named function
-  // declaration, not a `test(...)` callback in the same scope the guard
-  // ran in) — `tsc` does not carry the `if (!maybeFixture) throw` guard's
-  // narrowing that far, so without this rebinding `installWorld` sees
-  // `fixture` as possibly `undefined` again.
+  // Rebound with a non-optional type: `tsc` does not carry the guard's
+  // narrowing into `installWorld`.
   const fixture: AddonFixture = maybeFixture
 
   const INSTANCE_NAME = "gdl-e2e-world-lifecycle"
   const MC_VERSION = "1.20.1"
-  // Fastest loader to install (~8s warm, per fixtures/installedInstance.ts's
-  // own measurement) — worth picking here too even on this file's cold
-  // substrate, since a world's own behaviour has nothing to do with which
-  // loader the instance runs.
+  // The fastest loader to install; a world does not depend on the loader.
   const LOADER = "fabric"
 
-  // True for a download-in-progress marker, never a finished addon's real
-  // on-disk name — see addonPlacement.spec.ts's identical constant for the
-  // full mechanism (carbon_net's `.__gdl_part~` suffix while a download is in
-  // flight). Copied, not imported: a three-line predicate, not worth a
-  // cross-file dependency.
+  // A download in progress (carbon_net's `.__gdl_part~` suffix), as in
+  // addonPlacement.spec.ts.
   const isPartFile = (name: string) => name.endsWith(".__gdl_part~")
 
-  // How long the app's own addon list is given to catch up with a file
-  // already confirmed on disk. Mirrors addonPlacement.spec.ts's identical
-  // constant and rationale: a world's completion signal is a raw disk poll,
-  // not the button-text wait that's otherwise guaranteed to already be caught
-  // up by the time it resolves.
+  // How long the app's addon list is given to catch up with a file already
+  // on disk, as in addonPlacement.spec.ts.
   const RECONCILIATION_WAIT = 30_000
 
   let harness!: Harness
   let launchOpts!: LaunchOptions
   let current!: { app: ElectronApplication; page: Page; pageErrors: Error[] }
-  // `saves/` for this file's one instance, resolved once its shortpath is
-  // known in beforeAll. Stable for the file's whole life, relaunch included —
-  // a relaunch never changes an instance's on-disk directory name.
+  // `saves/` of this file's instance, set in beforeAll. A relaunch keeps it.
   let saves!: string
 
   /**
    * Installs a fresh copy of the world fixture into `saves/` and returns the
-   * new directory's name, diffed against whatever was already there.
-   *
-   * Shared by the first test (which additionally asserts the placement
-   * contract — directory, no leftover zip — on top of this) and the fourth
-   * and fifth tests (which only need an undeleted world to run a delete
-   * scenario against, not a re-proof of placement). Ends with `page` parked
-   * on the instance's Addons tab with the new world's row already rendered —
-   * every caller immediately locates that row via `byModRow`, so this waits
-   * for the app's own list to report it rather than returning the instant
-   * the file lands on disk (the periodic `cache_local` pass that inserts the
-   * `ModFileCache` row runs decoupled from the install completing — see
-   * `RECONCILIATION_WAIT`'s doc comment).
+   * new directory's name. Ends on the instance's Addons tab once the app's own
+   * list reports the world.
    */
   async function installWorld(page: Page): Promise<string> {
     const before = fs.existsSync(saves) ? fs.readdirSync(saves) : []
@@ -186,40 +83,19 @@ test.describe("world addon lifecycle", () => {
       platform: fixture.platform,
       searchType: fixture.searchType
     })
-    // Required before installModIntoInstance: `addon-install-button` only
-    // exists on the addon's own page, never on the search-results list
-    // `searchForMod` leaves `page` on — see TEST_IDS.addonInstallButton's doc
-    // comment in helpers/selectors.ts.
+    // `addon-install-button` is on the addon's own page, not the search results.
     await openAddonPage(page, fixture.projectId)
 
-    // What `saves/` gained since `before`, minus the in-flight download
-    // marker. The single source of truth for both "is the install finished?"
-    // below and "what did it install?" after it, so the two cannot disagree
-    // about what they are looking at.
+    // What `saves/` gained since `before`, minus a download in progress.
     const addedEntries = () =>
       (fs.existsSync(saves) ? fs.readdirSync(saves) : []).filter(
         (f) => !before.includes(f) && !isPartFile(f)
       )
 
-    // installModIntoInstance's own button-text completion check cannot see a
-    // world finishing — ModDownloadButton's `isWorld` spinner logic conflates
-    // "not started" with "finished" (see that function's doc comment in
-    // helpers/mods.ts). The real target directory is the completion signal
-    // instead.
-    //
-    // The condition is the install's **settled** end state, not the first
-    // sign of progress toward it: exactly one new entry, and it is not the
-    // downloaded archive. `CurseforgeModInstaller::post_process`
-    // (`managers/instance/installer/mod.rs`) decompresses the zip into
-    // `saves/` and unlinks it *afterwards*, so for the entire duration of the
-    // extraction the new directory and the zip it came from sit in `saves/`
-    // side by side. A condition satisfied by "some new non-zip entry exists"
-    // is true throughout that whole window, which makes every read taken
-    // after it a coin flip on whether the zip is gone yet — and the window
-    // widens with machine load (a 4MB extraction), so it opens up precisely
-    // when the whole suite is running rather than this file alone. Requiring
-    // the diff to have collapsed to the one extracted directory waits the
-    // window out by construction.
+    // The install button's text cannot tell when a world finishes, so the
+    // disk is the signal. Wait for one new entry that is not the archive: the
+    // zip is deleted only after the extraction, and under load both sit side
+    // by side for a while.
     const waitForCompletion = async () => {
       await expect
         .poll(
@@ -254,11 +130,8 @@ test.describe("world addon lifecycle", () => {
     }
     const worldName = added[0]
 
-    // The app's own list can lag disk by several seconds after an install
-    // (the periodic metadata-cache pass runs decoupled from the mutation
-    // installModIntoInstance already awaited) — poll rather than read once,
-    // the same hazard addonPlacement.spec.ts's own RECONCILIATION_WAIT
-    // documents.
+    // The app's list can lag the disk by several seconds after an install,
+    // so poll.
     let installed: InstalledMod | undefined
     await expect
       .poll(
@@ -375,9 +248,8 @@ test.describe("world addon lifecycle", () => {
     const { page } = current
     const worldName = fs.readdirSync(saves)[0]
 
-    // Sanity precondition: the absence checks below would pass just as well
-    // on a page that never rendered, which would prove nothing. The world is
-    // selected and its own actions are on screen.
+    // The absence checks below would also pass on a page that never
+    // rendered, so the world must be selected with its actions on screen.
     await openWorld(page, worldName)
     await expect(page.locator(byTestId(TEST_IDS.worldDelete))).toBeVisible()
     await expect(page.locator(byTestId(TEST_IDS.modRowToggle)), {
@@ -418,20 +290,8 @@ test.describe("world addon lifecycle", () => {
       })
       .toBe(false)
 
-    // A relaunch is not the only thing that could observe this bug — a
-    // same-session re-poll of the Addons tab would too, since the scan that
-    // would re-insert an orphaned world (`cache_local`,
-    // `managers/metadata/cache/mod.rs`) is driven by every tab mount, not
-    // gated on a boot (see this file's own header doc comment for the
-    // experiment that confirmed this). A relaunch is used here anyway
-    // because it exercises the real, end-to-end path a user would actually
-    // hit the bug through, not merely one mechanism among several capable of
-    // detecting it.
-    //
-    // `current` is reassigned here rather than destructured into a local
-    // `page` at the top of this test, so every reference below (and
-    // `afterEach`'s log attachment) reaches the new page/app rather than a
-    // stale handle to the one just closed.
+    // `current` is reassigned, so every reference below (and `afterEach`'s
+    // log attachment) reaches the new app rather than the closed one.
     current = await relaunchApp(current, launchOpts)
     await dismissStartupModals(current.page)
 
@@ -458,12 +318,8 @@ test.describe("world addon lifecycle", () => {
       message: "deleting a world must raise a confirmation dialog"
     }).toBeVisible()
 
-    // The testid sits on a `<span>` inside `Checkbox`'s children, not on the
-    // Checkbox itself — `Checkbox` (packages/ui) puts its pointer handlers on
-    // the outer wrapping div, not a native `<label>`/`<input>` pair, and
-    // renders `props.children` as a plain sibling inside that same div. A
-    // click anywhere inside it — including here — bubbles up to those
-    // handlers, so this reaches a real toggle rather than an inert label.
+    // The test id is on a span inside `Checkbox`; a click on it reaches the
+    // wrapper's handlers.
     await current.page.locator(byTestId(TEST_IDS.worldDeletionDontAsk)).click()
     await confirm.click()
 
@@ -476,11 +332,8 @@ test.describe("world addon lifecycle", () => {
       .toBe(false)
 
     await current.page.click(byTestId(TEST_IDS.navbarSettings))
-    // Same split as every other Switch anchor in this suite
-    // (TEST_IDS.settingsReducedMotionToggle, modRowToggle): the testid is on
-    // a wrapping div because the native `<input type="checkbox">` Switch
-    // renders is zero-size and cannot itself be asserted against visually,
-    // but its `checked` property is what's actually readable.
+    // The test id is on the Switch's wrapper; the zero-size native input is
+    // what holds `checked`.
     const warningToggle = current.page
       .locator(byTestId(TEST_IDS.settingsWorldDeletionWarning))
       .locator('input[type="checkbox"]')
@@ -492,14 +345,10 @@ test.describe("world addon lifecycle", () => {
   })
 
   test("suppresses the confirmation on the next delete, until re-enabled in Settings", async () => {
-    // installWorld navigates via the library regardless of where `page`
-    // currently is (the previous test left it on Settings), so no extra
-    // navigation is needed before calling it here.
+    // installWorld navigates from the library wherever `page` is.
     const worldName = await installWorld(current.page)
 
-    // The warning is dismissed from the previous test, so `handleDeleteMod`
-    // (useAddonMutations.tsx) must skip straight to performDeleteMod without
-    // ever opening the modal.
+    // The warning was dismissed in the previous test, so no modal opens.
     const dialog = current.page.locator(byTestId(TEST_IDS.worldDeletionConfirm))
     await clickDeleteWorld(current.page, worldName)
     await expect(dialog, {
@@ -514,16 +363,11 @@ test.describe("world addon lifecycle", () => {
       })
       .toBe(false)
 
-    // Re-enable the warning from Settings — the delete left `page` on the
+    // Re-enable the warning from Settings: the delete left `page` on the
     // instance's Worlds tab, not Settings, so this needs its own navigation.
     await current.page.click(byTestId(TEST_IDS.navbarSettings))
-    // Click target vs. assertion target are deliberately two different
-    // locators, same split as every other Switch anchor in this suite
-    // (persistence.spec.ts's settingsReducedMotionToggle,
-    // helpers/mods.ts's modRowToggle): the native `<input type="checkbox">`
-    // Switch renders is zero-size (`w-0 h-0`) and cannot itself receive a
-    // pointer click — the wrapping div is the real clickable surface, the
-    // input underneath is what `toBeChecked()` reads.
+    // The zero-size native input cannot take a click: click the wrapper and
+    // read the input with `toBeChecked()`.
     const warningWrapper = current.page.locator(
       byTestId(TEST_IDS.settingsWorldDeletionWarning)
     )

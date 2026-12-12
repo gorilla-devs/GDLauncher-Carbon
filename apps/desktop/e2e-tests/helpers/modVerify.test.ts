@@ -43,8 +43,7 @@ describe("verifyModInstalled", () => {
   })
 
   it("reports on an empty mods/ directory rather than passing vacuously", async () => {
-    // modsDir exists (created in beforeEach) but has nothing in it — the
-    // requested mod must still be reported missing, not silently ok.
+    // modsDir exists but is empty: the mod must still be reported missing.
     const entries = await fs.readdir(modsDir)
     expect(entries).toHaveLength(0)
 
@@ -132,9 +131,8 @@ describe("verifyModInstalled", () => {
   })
 
   it("reports a directory occupying the mod's filename as a problem rather than throwing EISDIR", async () => {
-    // A stray directory (e.g. left behind by a botched extraction) sitting
-    // where the mod file should be. Requesting a sha1 check is the specific
-    // shape that throws: `fs.readFile` on a directory raises EISDIR.
+    // A stray directory where the mod file should be. With a sha1 check,
+    // `fs.readFile` on it raises EISDIR.
     await fs.mkdir(path.join(modsDir, "sodium.jar"))
 
     await expect(
@@ -163,10 +161,8 @@ describe("verifyModInstalled", () => {
   })
 
   it("reports an empty-string expectedSha1 as a mismatch rather than skipping the check", async () => {
-    // `if (expectedSha1)` would treat "" as "nothing to check" and pass
-    // vacuously — the same falsy-but-present trap as `installVerify.ts`'s
-    // `parsed.objects ?? {}`. An empty string is a
-    // caller error, not an opt-out, and must be reported.
+    // An empty string is a caller error, not "nothing to check", and must be
+    // reported rather than pass because "" is falsy.
     await fs.writeFile(path.join(modsDir, "sodium.jar"), "mod bytes")
 
     const result = await verifyModInstalled(modsDir, {
@@ -180,8 +176,8 @@ describe("verifyModInstalled", () => {
   })
 
   it("reports a filename that resolves outside modsDir rather than verifying the wrong file", async () => {
-    // A real file exists one level above modsDir — if path.join's escape
-    // went unguarded, this would resolve to it and verify clean.
+    // A real file exists one level above modsDir; an unguarded path.join
+    // escape would resolve to it and verify clean.
     await fs.writeFile(
       path.join(tmpRoot, "outside.jar"),
       "not actually inside mods/"
@@ -231,21 +227,16 @@ describe("verifyModEnabled", () => {
   })
 
   it("reports absence rather than 'disabled' for a file that does not exist at all", async () => {
-    // The precise trap this pins: a verifier that infers "disabled" purely
-    // from "the enabled path doesn't exist" would call this case clean
-    // (enabled: false matches "not found at the enabled path"), silently
-    // treating "never installed" as indistinguishable from "installed and
-    // toggled off". They must stay distinct problems.
+    // "Never installed" and "installed and disabled" must stay distinct
+    // problems, even though neither has a file at the enabled path.
     const result = await verifyModEnabled(modsDir, "never-installed.jar", false)
 
     expect(result.ok).toBe(false)
     expect(result.problems).toHaveLength(1)
     expect(result.problems[0]).toContain("never-installed.jar")
     expect(result.problems[0]).toContain("not found")
-    // The path it checked is allowed to mention "disabled" (it names both
-    // candidate paths it looked for) — what must never appear is a claim
-    // that the mod *is* disabled, which would conflate "never installed"
-    // with "installed and toggled off".
+    // The message may mention "disabled" (it names both paths it looked
+    // for), but must never claim the mod is disabled.
     expect(result.problems[0]).not.toMatch(/\bis disabled\b/)
   })
 
@@ -321,11 +312,8 @@ describe("listModFiles", () => {
   })
 
   it("propagates a non-ENOENT readdir error instead of swallowing it", async () => {
-    // A `modsDir` that resolves to a file rather than a directory throws
-    // ENOTDIR, not ENOENT — only the latter (the directory legitimately not
-    // existing yet) is a state this function treats as "zero mod files
-    // found"; anything else must surface rather than pass silently as an
-    // empty result.
+    // A `modsDir` that is a file throws ENOTDIR. Only ENOENT (the folder not
+    // created yet) means zero mod files; anything else must surface.
     const filePath = path.join(tmpRoot, "not-a-directory")
     await fs.writeFile(filePath, "not a directory")
 

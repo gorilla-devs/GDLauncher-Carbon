@@ -34,7 +34,7 @@ export function createDeleteGuard(): {
         settle()
         throw error
       }
-      // Its failure is told where it was before: only the waiting ends here.
+      // The caller reports its failure; only the waiting ends here.
       if (result instanceof Promise) result.then(settle, settle)
       else settle()
     }

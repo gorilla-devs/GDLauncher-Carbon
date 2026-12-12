@@ -7,9 +7,8 @@ import {
 } from "@/utils/recoveredServer"
 
 /**
- * Runs the main action of a server left behind by an earlier session: Stop
- * right away where the server can save first, otherwise the dialog that
- * asks the user to confirm a force stop or clearing the record.
+ * The main action for a server left by an earlier session: Stop where it can
+ * save first, otherwise the dialog confirming a force stop or clearing the record.
  */
 export function useRecoveredServerAction() {
   const modalsContext = useModal()

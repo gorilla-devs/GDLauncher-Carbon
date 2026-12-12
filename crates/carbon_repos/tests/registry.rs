@@ -50,9 +50,8 @@ fn typed_wrappers_and_registry() {
     assert_eq!(set.params, &[":id", ":major"]);
 }
 
-/// The macro's async wrappers must route a SELECT to the read pool and an
-/// UPDATE to the write pool. Since the read pool is opened read-only, a write
-/// misrouted there would fail loudly — so the write succeeding proves routing.
+/// The macro's async wrappers route a SELECT to the read pool and an UPDATE to
+/// the write pool. The read pool is read-only, so a misrouted write would fail.
 #[tokio::test]
 async fn async_wrappers_route_reads_to_read_pool_and_writes_to_write_pool() {
     use carbon_repos::db_exec::Db;
@@ -79,15 +78,10 @@ async fn async_wrappers_route_reads_to_read_pool_and_writes_to_write_pool() {
     assert_eq!(q::get_by_id(&db, "a").await.unwrap().unwrap().major, 22);
 }
 
-/// L5 (spec: pool routing keyed off return-shape, not SQL verb): a real
-/// `queries!`-declared write whose return shape is `i64` rather than `usize`.
-/// `RETURNING` makes any DML row-returning, so this fits the `i64` arm's
-/// `query_row` shape and is legal Rust — but that arm hard-codes
-/// `routes_write: false` (routes to the read pool) regardless of what the SQL
-/// actually does, while `class_of` still correctly derives `Write` from the
-/// leading verb. `check_pool_routing` (`src/checker.rs`) is the static fence
-/// for this; the test below empirically reproduces the runtime failure it
-/// exists to catch before it ships.
+/// A `queries!` write that returns `i64`: with `RETURNING` it fits the `i64`
+/// arm, which routes to the read pool whatever the SQL does.
+/// `check_pool_routing` catches this statically; the test below shows the
+/// runtime failure.
 mod shape_verb_mismatch {
     use carbon_repos::queries;
 
@@ -126,16 +120,14 @@ async fn a_write_declared_through_a_read_routing_arm_fails_against_the_read_only
         .unwrap();
     }
 
-    // Sanity: the exact same statement succeeds when run directly against a
-    // regular (non-read-only) connection — the SQL and the RETURNING shape
-    // are both valid; only the pool it gets routed to is wrong.
+    // The same statement works on a writable connection: only the pool is
+    // wrong.
     let mut direct_conn = Connection::open(&path).unwrap();
     let direct = shape_verb_mismatch::bump_major_returning_conn(&wg(&mut direct_conn), "a", 22);
     assert_eq!(direct.unwrap(), 22);
 
-    // The async wrapper, routed by return-shape rather than verb, hits the
-    // read-only pool and fails loudly (SQLITE_READONLY) rather than silently
-    // no-op-ing or corrupting data.
+    // Through the async wrapper it reaches the read-only pool and fails with
+    // SQLITE_READONLY.
     let db = Db::open(&path, 2, false).unwrap();
     let err = shape_verb_mismatch::bump_major_returning(&db, "a", 99).await;
     assert!(

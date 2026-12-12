@@ -9,8 +9,7 @@ export type Translate = (
 // Instance names are the user's own, and the toast renders text.
 const noEscape = { escapeValue: false }
 
-/** What the notice says of a game that crashed or did not start: which
- * instance, and the one thing known about how it ended. */
+/** Which instance crashed or failed to start, and what is known about how it ended. */
 export function describeGameCrash(
   crash: FEGameCrash,
   t: Translate

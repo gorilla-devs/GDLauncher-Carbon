@@ -2,7 +2,7 @@
 // CurseForge's main file (usually the newest Minecraft build). These tests
 // drive such a link through the real search, row, instance dropdown, addon
 // page and installer hook: the pin is kept only where the file fits the
-// instance; elsewhere the instance gets its own version (2.0.40's path).
+// instance; elsewhere the instance gets its own version.
 import { afterEach, expect, it, vi } from "vitest"
 import { For } from "solid-js"
 import { render } from "solid-js/web"
@@ -566,8 +566,8 @@ it("a Versions-tab pick still installs exactly that file into a mismatched insta
   expect(installs("instance.installLatestMod")).toEqual([])
 })
 
-// Server-scoped searches and addon pages apply the same gate, against the
-// server's release and loader (2.0.40 installed the server's own version).
+// Server-scoped searches and addon pages apply the same check, against the
+// server's release and loader.
 const firstRow = (root: HTMLElement) =>
   root.querySelector<HTMLElement>('[data-testid="search-result-row"]')!
 
@@ -624,8 +624,8 @@ it("in a server search that fits the linked file, the install keeps it", async (
 })
 
 // GDLauncher installs a server addon under CurseForge's file name, so a
-// server copy named like the linked file is that file (2.0.40 showed it as
-// Installed); a copy under another name can still switch to it.
+// server copy named like the linked file is that file; a copy under another
+// name can still switch to it.
 const serverLinkedJei = {
   ...serverJei,
   filename: mainFile.fileName,
@@ -716,8 +716,8 @@ it("the addon page header applies the same gate on a server", async () => {
   expect(installs("server.installServerMod")).toEqual([])
 })
 
-// A link whose file is gone keeps the project for non-modpacks, unpinned, as
-// 2.0.40 showed it; only a modpack link needs its exact file.
+// A link whose file is gone keeps the project for non-modpacks, unpinned;
+// only a modpack link needs its own file.
 const unloadable = [
   ["a failed lookup", { fileError: new Error("synthetic lookup failure") }],
   ["an unavailable file", { file: { ...mainFile, isAvailable: false } }],
@@ -873,8 +873,8 @@ it("the addon page keeps a Modrinth version link's pin when its version cannot b
     "/addon/u6dRKJwZ/modrinth?instanceId=1&requestedVersionId=IZskON6d"
   )
   await flush()
-  // The deliberate pick is not swapped for the latest version: the page says
-  // what failed and offers Retry, as before.
+  // A picked version is not swapped for the latest: the page says what
+  // failed and offers Retry.
   expect(
     root.querySelector('[data-testid="linked-file-unavailable"]')
   ).toBeNull()

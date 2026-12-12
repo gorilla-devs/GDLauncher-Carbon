@@ -74,8 +74,7 @@ const ExportCheckbox = (props: {
     const initialData = props.initialData
     setContents(initialData ?? null)
 
-    // The parent query owns unnamed roots. Expansion is presentation only and
-    // cannot revoke a request belonging to this instance/directory.
+    // The parent query loads top-level entries; expanding never cancels its request.
     if (
       initialData === undefined &&
       currentPath &&

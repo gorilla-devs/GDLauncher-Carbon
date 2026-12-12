@@ -55,8 +55,8 @@ export function writeShard(dataDir, platform, type, list, io = fs) {
   } catch (cause) {
     failures.push(cause)
   } finally {
-    // A failed close acknowledgement must not skip stage cleanup or retry a
-    // descriptor whose ownership is now uncertain.
+    // A failed close must not skip cleaning up the staged file, nor retry a
+    // descriptor that may already be closed.
     if (descriptor !== undefined) {
       try { io.closeSync(descriptor) } catch (cause) { failures.push(cause) }
     }
@@ -72,7 +72,7 @@ export function writeShard(dataDir, platform, type, list, io = fs) {
   return path
 }
 
-/** The CLI and fixtures share the same dry-run and publication path. */
+/** The CLI and the fixtures share the same dry-run and publish path. */
 export function publishShards(dataDir, shards, { dryRun = false, io = fs } = {}) {
   prevalidateShards(dataDir, shards, io)
   if (dryRun) return []

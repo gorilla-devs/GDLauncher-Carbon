@@ -22,9 +22,8 @@ export function buildChannel(version: string): FEReleaseChannel {
 }
 
 /**
- * Keeps the release channel the user last checked for updates on. The setting itself
- * lives in the core's database, which the screen shown when the core cannot start has
- * no way to read. Never throws: only the memory is lost.
+ * Remembers the channel last checked, for the startup error screen, which
+ * cannot read the core's database. Never throws.
  */
 export async function rememberUpdateChannel(
   userData: string,

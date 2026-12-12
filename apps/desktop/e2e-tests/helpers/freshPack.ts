@@ -3,7 +3,7 @@ import path from "node:path"
 import { createHash } from "node:crypto"
 import type { PackIndex } from "./modpacks.js"
 import type { Tree } from "./instanceTree.js"
-/** Fresh fixture's declared-content and independent effective-override assertions. */
+/** Checks a fresh install against the pack's declared files and its overrides. */
 export async function verifyFreshPack(
   instanceRoot: string,
   index: PackIndex,

@@ -31,14 +31,11 @@ const BUNDLE_FILES = new Set<string>([
 const DAY = 24 * 60 * 60 * 1000
 
 /**
- * Removes recovery copies of the database older than RECOVERY_COPY_DAYS. Runs
- * after the core started cleanly: the database in use works, and the copies hold
- * old sign-in tokens and take the space of a whole database. A folder is first
- * renamed to a retired name, which Windows refuses while a file in it is open, so
- * a lock is found before anything is deleted. A retired folder is finished on the
- * next start whatever its age, as deleting from it updates its date. Nothing is
- * removed from a folder holding something else, or while a restore is pending.
- * Returns the folders removed, by their original names.
+ * Removes recovery copies of the database older than RECOVERY_COPY_DAYS, after
+ * a clean core start. A folder is first renamed to a retired name, which Windows
+ * refuses while a file in it is open; a retired folder is finished on the next
+ * start whatever its age. Folders holding other files are left alone, and
+ * nothing is removed while a restore is pending. Returns the original names.
  */
 export async function pruneRecoveryCopies(
   root: string,

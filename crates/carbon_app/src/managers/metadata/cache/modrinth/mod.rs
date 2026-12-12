@@ -24,11 +24,9 @@ use tracing::{debug, error, trace, warn};
 
 pub mod modpack;
 
-/// The game version and loaders an entity runs, as Modrinth spells them.
-///
-/// Update paths are only ever read filtered by this pair, so it is also the only
-/// filter worth asking the API about. `None` when the entity has no usable
-/// version yet, in which case update paths are left alone.
+/// The game version and loaders an entity runs, as Modrinth spells them. Update paths are
+/// only read filtered by this pair, so it is the only filter worth asking the API about.
+/// `None` when the entity has no usable version yet; update paths are then left alone.
 pub(crate) async fn target_compatibility(
     app: &App,
     entity_id: CacheEntityId,
@@ -98,13 +96,10 @@ pub(crate) async fn target_compatibility(
     }
 }
 
-/// The `gamever,loader,channel` triples an installed file can be updated along,
-/// in the `;`-separated form the cache stores and the mod list parses back.
-///
-/// `candidates` are the versions the platform reported as compatible with what
-/// the entity runs. A candidate only describes an update when it belongs to the
-/// same project and was published after the installed file: the newest version
-/// for this entity's game version can predate a file installed for another one.
+/// The `gamever,loader,channel` triples an installed file can be updated along, in the
+/// `;`-separated form the cache stores. A candidate counts only when it belongs to the same
+/// project and was published after the installed file: the newest version for this game
+/// version can predate a file installed for another one.
 fn build_update_paths(installed: &Version, project_id: &str, candidates: &[Version]) -> String {
     let mut paths = HashSet::<(&str, String, ModChannel)>::new();
 
@@ -155,14 +150,10 @@ fn lookup_context(context: &UpdateContext, kind: &str) -> UpdateContext {
     }
 }
 
-/// The files of `entity_id` a Modrinth lookup is due for, keyed by hash, each
-/// with its metadata id, hash and addon kind. A file is due when its metadata
-/// has no Modrinth cache row, one cached more than a day ago, or no fresh
-/// update context for what the entity runs (`context`; `world_context` for
-/// the data packs in an instance's worlds, reported as [`WORLD_DATAPACKS`]),
-/// unless a lookup found no match for it within [`super::IGNORED_HASH_TTL`].
-/// Worlds are directories with name-derived pseudo-hashes, so there is
-/// nothing to match on the platform (the instance query excludes them).
+/// The files of `entity_id` due for a Modrinth lookup, keyed by hash, each with its metadata
+/// id, hash and addon kind: no Modrinth cache row, one older than a day, or no fresh update
+/// context for what the entity runs (world data packs use [`WORLD_DATAPACKS`]), unless a
+/// lookup found no match within [`super::IGNORED_HASH_TTL`]. Worlds are left out.
 async fn due_for_lookup(
     app: &App,
     entity_id: CacheEntityId,
@@ -309,14 +300,10 @@ impl ModplatformCacher for ModrinthModCacher {
 
                 let mpm = app.modplatforms_manager();
 
-                // Update paths are only ever read filtered by what the entity runs,
-                // so let the server pick the newest version for that game version
-                // and loader. Fetching every version every project ever published
-                // costs hundreds of requests and answers the same question.
-                //
-                // Each channel is asked separately: a mod whose newest build is a
-                // beta may still have a newer stable one than the installed file,
-                // and which of them counts as an update is the user's choice.
+                // Update paths are only read filtered by what the entity runs, so the server picks the
+                // newest version for that game version and loader; fetching every version costs hundreds of
+                // requests. Each channel is asked separately: a mod whose newest build is a beta may still
+                // have a newer stable one, and which counts as an update is the user's choice.
                 let mut combined_versions_response = Vec::new();
                 if let Some(context) = &target_compat {
                     let kinds = metadata
@@ -412,9 +399,8 @@ impl ModplatformCacher for ModrinthModCacher {
                 Some((hash, (project, team, version)))
             })
             .collect::<HashMap<_, _>>();
-        // Only a file Modrinth has no version for is not on Modrinth. One
-        // whose project didn't come back is asked about again next time
-        // rather than ignored for the rest of the session.
+        // Only a file Modrinth has no version for is not on Modrinth. One whose project didn't come
+        // back is asked about again next time.
         let mcm = app.meta_cache_manager();
         let now = mcm.now();
         mcm.ignored_remote_mr_hashes.write().await.ignore(
@@ -436,16 +422,10 @@ impl ModplatformCacher for ModrinthModCacher {
         let futures = batch.into_iter().filter_map(|(metadata_id, sha512, kind)| {
             let sha512_match = matches.get(&sha512).copied();
             sha512_match.map(|(project, team, version)| async move {
-                // The version matched on the queried hash, but Modrinth's response
-                // is external data: an odd or hash-mismatched result can still list
-                // no file whose own hash matches. Skip just this mod rather than
-                // panicking the shared query/save/icon task group, which would
-                // silently stop all Modrinth caching for the rest of the session.
-                //
-                // `sha512` is `hex::encode`'s (always lowercase) output; `file.hashes.sha512`
-                // is folded lowercase the same way at deserialize
-                // (`carbon_platforms::modrinth::version::Hashes`) — both sides are
-                // guaranteed lowercase, so a plain comparison suffices.
+                // Modrinth's response is outside data: a version matched on the hash may still list no file
+                // with that hash. Skip just this mod; a panic would stop the shared task group and all
+                // Modrinth caching for the session. Both hashes are lowercase hex (see
+                // `carbon_platforms::modrinth::version::Hashes`).
                 let Some(file) = version
                     .files
                     .iter()
@@ -643,8 +623,7 @@ async fn cache_modrinth_meta_unchecked(
     let file_url_owned = file_url.clone();
     let metadata_id_owned = metadata_id.clone();
 
-    // The repository validates the exact physical hash before publishing this
-    // artifact URL, filename and owner. Other files of this version are distinct.
+    // The repository checks the file's hash before writing this URL, file name and owner.
     let result_metadata_id = metarepo::upsert_mr_mod_cache(
         &app.db,
         sha512_owned,
@@ -678,16 +657,11 @@ async fn cache_modrinth_meta_unchecked(
     Ok(())
 }
 
-/// Records the Modrinth version an install just published as the identity of
-/// its file's metadata row, from what the installer downloaded. The hash
-/// lookup that follows can come back without the file, and the addon would
-/// then lack its Modrinth project (the button that installed it reading
-/// Download again) until a later lookup matched.
-///
-/// A row a lookup or an earlier install wrote is kept, and nothing is recorded
-/// unless the row's own hash is `file`'s. The record is due for a lookup from
-/// the start, which fills what the installer does not know (authors, update
-/// paths) and replaces it, even with another version holding the same jar.
+/// Records the Modrinth version an install just wrote as the identity of its metadata row,
+/// since the hash lookup that follows can miss it (and the install button would read
+/// Download again). A row a lookup or an earlier install wrote is kept, and nothing is
+/// recorded unless the row's hash is `file`'s. The record is due for a lookup at once, which
+/// fills in authors and update paths and replaces it.
 pub(crate) async fn record_installed_version(
     app: &App,
     metadata_id: &str,
@@ -926,7 +900,7 @@ pub(crate) mod test {
         let context = target_compatibility(&app, CacheEntityId::Instance(*id))
             .await
             .unwrap();
-        // Negative eligibility has its own freshness and may not erase A's positive path.
+        // A negative answer has its own freshness and does not erase A's positive path.
         metarepo::upsert_mr_update_context(
             &app.db,
             metadata,
@@ -1230,10 +1204,8 @@ pub(crate) mod test {
         assert_eq!(instance.key("datapacks"), fabric.key("datapacks"));
     }
 
-    /// A miss leaves the file out of lookups for `IGNORED_HASH_TTL`, not for
-    /// the rest of the session: a lookup can answer without a file Modrinth
-    /// serves, and the file then had no identity and no update checks until
-    /// the app restarted.
+    /// A miss leaves the file out of lookups for `IGNORED_HASH_TTL`, not for the rest of the
+    /// session.
     #[tokio::test]
     async fn a_missed_file_is_looked_up_again_once_its_ignore_entry_expires() {
         use crate::domain::instance::AddonType;
@@ -1491,13 +1463,12 @@ pub(crate) mod test {
         );
     }
 
-    /// Walking every project's versions as one list would collect nothing as
-    /// soon as another project's version came first.
+    /// Versions of another project are skipped without hiding the later ones.
     #[test]
     fn versions_of_other_projects_are_ignored_without_hiding_later_ones() {
         let installed = version("installed", "project", 10, VersionType::Release);
-        // Published later than the real update and distinguishable, so including
-        // it would both hide the update and show up in the result.
+        // Published after the real update and recognisable, so including it would both hide the
+        // update and show up in the result.
         let mut foreign = version("foreign", "other-project", 30, VersionType::Release);
         foreign.game_versions = vec!["1.19.2".to_string()];
         let newer = version("newer", "project", 20, VersionType::Release);
@@ -1530,20 +1501,13 @@ pub(crate) mod test {
         assert_eq!(build_update_paths(&installed, "project", &[newer]), "");
     }
 
-    /// Regression test: a version can match on the queried hash while an odd or
-    /// hash-mismatched Modrinth response still lists no file whose own hash
-    /// matches it. `save_batch` must skip just that entry rather than panic --
-    /// a panic here would take down the whole shared query/save/icon task group
-    /// (`cache_modplatform`'s unsupervised `join!`), silently stopping ALL
-    /// Modrinth caching for the rest of the session. The rest of the batch --
-    /// including a perfectly normal entry right alongside the bad one -- must
-    /// still cache.
+    /// A version matched on the queried hash whose files all have another hash is skipped, and
+    /// the rest of the batch still caches.
     #[tokio::test]
     async fn odd_response_for_one_mod_does_not_abort_the_rest_of_the_batch() {
         let app = crate::setup_managers_for_test().await;
 
-        // The version matched on this hash, but (an odd/hash-mismatched
-        // response) none of its files actually carry that hash.
+        // The version matched on this hash, but none of its files carry it.
         let bad_sha512 = "b".repeat(128);
         let mut bad_version = version("bad-version", "bad-project", 1, VersionType::Release);
         bad_version.files = vec![file("some-other-hash")];
@@ -1583,9 +1547,7 @@ pub(crate) mod test {
             None,
         );
 
-        // Must not panic: a panic here would take down the shared
-        // query/save/icon task group and stop Modrinth caching for the rest
-        // of the session.
+        // Must not panic, or the shared task group would stop Modrinth caching for the session.
         ModrinthModCacher::save_batch(&app, CacheEntityId::Server(1), bundle).await;
 
         let good_cached = metarepo::get_mr_cache_by_metadata(&app.db, "good-metadata")
@@ -1605,16 +1567,8 @@ pub(crate) mod test {
         );
     }
 
-    /// Modrinth's stored file hash is external data, while the queried hash is
-    /// this app's own lowercase `hex::encode` output. A response serving the hash
-    /// in a different case still describes the same file, so it must cache
-    /// rather than be skipped as unmatched -- being skipped would also park the
-    /// hash in `ignored_remote_mr_hashes` and stop it being retried for the
-    /// session. The file below is built through real JSON deserialization
-    /// (rather than the `file()` literal-construction helper) so the fixture
-    /// actually exercises `Hashes`' `deserialize_lowercase_hex` fold, the
-    /// mechanism now responsible for this -- not an in-memory struct the fold
-    /// never runs on.
+    /// A response hash in another letter case still matches the queried hash, so the file caches
+    /// instead of being ignored. Built through JSON so `Hashes`' lowercase fold runs.
     #[tokio::test]
     async fn a_differently_cased_response_hash_still_matches_the_queried_hash() {
         let app = crate::setup_managers_for_test().await;
@@ -1666,11 +1620,9 @@ pub(crate) mod test {
         );
     }
 
-    /// Modrinth's `/teams` answers in its own order and leaves out teams it
-    /// shows no members for, so its teams can't be paired with `/projects` by
-    /// position. Every mod whose version and project came back must cache,
-    /// with its own team's authors, and none may be ignored for the rest of
-    /// the session: an ignored mod never shows as installed from Modrinth.
+    /// Modrinth's `/teams` answers in its own order and leaves out teams with no members shown,
+    /// so teams are paired with projects by id. Every mod whose version and project came back
+    /// caches with its own team's authors, and none is ignored.
     #[tokio::test]
     async fn teams_are_found_by_id_not_by_position() {
         let app = crate::setup_managers_for_test().await;

@@ -55,8 +55,8 @@ pub(crate) struct AdmittedArchive {
 impl AdmittedArchive {
     pub(crate) async fn capture(source: PathBuf, temp: PathBuf) -> anyhow::Result<Self> {
         tokio::task::spawn_blocking(move || {
-            // Capture before validation: neither admission nor later preparation
-            // may reopen the user's mutable source archive after deciding to accept it.
+            // Copied before it is checked: nothing after this opens the user's archive again, which
+            // they may still change.
             std::fs::create_dir_all(&temp)?;
             let mut file = tempfile::NamedTempFile::new_in(temp)?;
             let mut source = std::fs::File::open(source)?;
@@ -80,8 +80,7 @@ impl AdmittedArchive {
         self.file.path()
     }
     pub(crate) async fn install(self, setup: PathBuf) -> anyhow::Result<()> {
-        // The worker retains the captured file through entered filesystem IO,
-        // even if the awaiting request is dropped.
+        // On a blocking thread, so the copy finishes even if the request is dropped.
         tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&setup)?;
             std::fs::copy(self.path(), setup.join("gdlpack"))?;

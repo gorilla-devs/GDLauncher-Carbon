@@ -21,10 +21,7 @@ interface ModDownloadButtonProps {
   size?: "small" | "medium" | "large"
   iconOnly?: boolean
   splitPosition?: "left" | "right"
-  /** Opt-in anchor for the rendered download button, mirroring
-   *  `ModDownloadButton`'s own `testId` prop. Left unset everywhere this
-   *  component can render more than one instance for different modpacks at
-   *  once; see the call sites for which ones set it and why. */
+  /** Test id for the button, like `ModDownloadButton`'s; unset where several render at once. */
   testId?: string
 }
 
@@ -103,8 +100,7 @@ const ModpackDownloadButton = (props: ModDownloadButtonProps) => {
             "notifications:_trn_pack_details_unavailable",
             "Pack details are unavailable. Retry."
           )
-        // This attempt owns the clicked project and presentation, even when the
-        // same button receives another project's props during latest lookup.
+        // Snapshot the clicked project, as props may change during the lookup.
         const addon = { ...props.addon }
         const name = props.name || addon.title
         const fileId = props.fileId

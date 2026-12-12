@@ -61,18 +61,11 @@ enum LinkedRead {
 }
 
 /// Confirm a mod the export links to its platform file instead of bundling
-/// it still holds the bytes the link names. `stored` is the mod's row stamp.
+/// still holds the bytes the link names. `stored` is the mod's row stamp.
 ///
-/// The export's addon pass has just read every mod and re-stamped the rows
-/// whose bytes matched, so a file whose stamp still equals its row's is only
-/// opened here, not read again: the final re-read of every linked mod
-/// ([`verify_linked_export_files`]) is the byte guard, also for a change no
-/// stamp shows. Any other file is read now, so a changed mod stops the export
-/// before the archive is written. A missing or unreadable mod fails here either
-/// way.
-///
-/// Every error is one plain sentence naming the file and what to do: the
-/// export window shows it as is.
+/// A file whose stamp matches its row is only opened here, since
+/// [`verify_linked_export_files`] reads every linked mod at the end. Any other
+/// file is read now. Errors are one sentence the export window shows as is.
 async fn verify_linked_mod(path: &Path, sha512: &[u8], stored: Option<&str>) -> anyhow::Result<()> {
     let unchanged = crate::managers::metadata::cache::opened_stamp_matches(path, stored)
         .await
@@ -124,14 +117,11 @@ async fn read_linked_mod(
     Ok(stamp)
 }
 
-/// The final byte guard before an export is published: every linked mod is
-/// read again so a file replaced during the export never ships as its old
-/// platform file.
+/// Reads every linked mod again before the export finishes, so a file replaced
+/// during the export never ships as its old platform file.
 ///
-/// Files are read without the instance gate, so Play, toggles and settings
-/// never wait on an export. The gate is then held only to confirm, from each
-/// file's stamp, that nothing changed since it was read; a file that did is
-/// read again with the gate released.
+/// Files are read without the instance lock; the lock is held only to confirm
+/// from each stamp that nothing changed since, and a changed file is read again.
 async fn verify_linked_export_files(
     app: &crate::managers::App,
     instance_id: InstanceId,
@@ -172,7 +162,7 @@ async fn verify_linked_export_files(
     )
 }
 
-/// Wait for authoritative export settlement while forwarding share progress.
+/// Waits for the export task to finish, forwarding its progress to the share.
 async fn wait_for_share_export(
     app: &crate::managers::App,
     vtask_id: VisualTaskId,
@@ -339,9 +329,8 @@ async fn enrich_share_metadata(
         .collect();
 
     if !cf_project_ids.is_empty() {
-        // rusqlite 0.25.4 has no array-param binding, so the `IN (list)` read is
-        // fanned out into one registered per-project-id query; the results are
-        // then collapsed into the same `projectId -> row` map as before.
+        // rusqlite has no array parameters, so this runs one query per project
+        // id and collects the rows into a `projectId -> row` map.
         let mut cf_cache_results: anyhow::Result<Vec<metarepo::CfExportEnrichRow>> = Ok(Vec::new());
         for project_id in cf_project_ids {
             match metarepo::get_cf_export_enrich_by_project(&app.db, project_id).await {
@@ -620,9 +609,7 @@ impl ManagerRef<'_, InstanceExportManager> {
             // Second phase: Calculate the checksum
             current_phase += 1;
 
-            // The export already refused to grow the archive past the limit;
-            // check the finished file again before checksum, authentication
-            // or upload anyway.
+            // Check the finished file against the limit again before upload.
             let content_length = tokio::fs::metadata(&initial_tmpfile).await?.len();
             if content_length > MAX_SHARE_SIZE_BYTES {
                 return Err(InstanceTooLargeError {
@@ -879,10 +866,8 @@ enum ZipMode<'a, W: io::Write + io::Seek, T: FileOptionExtension + Clone> {
     ),
 }
 
-/// Maximum compressed size of a completed shared instance archive. Mirrors
-/// enderium's authoritative `MAX_CONTENT_LENGTH`. The share export stops
-/// writing as soon as its archive would grow past it; uncompressed on-disk
-/// sizes are trimming diagnostics and do not decide whether an archive fits.
+/// Maximum compressed size of a shared instance archive, matching enderium's
+/// `MAX_CONTENT_LENGTH`. The share export stops once the archive would pass it.
 pub const MAX_SHARE_SIZE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// How many of the largest top-level entries to surface when a share is
@@ -960,10 +945,8 @@ pub struct ShareEntry {
 }
 
 /// The top-level entries of an instance a share can include, for the user to
-/// choose from. What the user would want to look at comes first, so a long
-/// list does not hide it: what can say something about its owner, then the
-/// worlds and their backups, then the rest, each group by name. The
-/// always-excluded cache folders are not listed.
+/// choose from: what can say something about its owner first, then worlds and
+/// their backups, then the rest, each group by name. Cache folders are left out.
 fn list_share_entries(basepath: &Path) -> anyhow::Result<Vec<ShareEntry>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(basepath)? {
@@ -1039,10 +1022,9 @@ impl ArchiveStop {
     }
 }
 
-/// The file an export writes its archive to. A share passes its size limit
-/// and cancel token, so an archive that cannot fit, or that the user
-/// cancelled, stops at its next write instead of compressing the rest of the
-/// instance into temp first. Once stopped it refuses every later write.
+/// The file an export writes its archive to. With a size limit or a cancel
+/// token, it refuses every write once the limit would be passed or the token
+/// is cancelled.
 struct ArchiveSink<W> {
     inner: W,
     position: u64,
@@ -1088,8 +1070,8 @@ impl<W: Write> Write for ArchiveSink<W> {
         {
             return Err(self.stop(ArchiveStop::Cancelled));
         }
-        // The zip writer only seeks back to fill in headers it already wrote,
-        // so the archive ends up exactly as long as its furthest write.
+        // The zip writer only seeks back to fill in headers, so the archive is
+        // as long as its furthest write.
         if let Some(limit) = self.limit
             && self.position.saturating_add(buf.len() as u64) > limit
         {
@@ -1157,17 +1139,12 @@ fn is_disk_full(error: &anyhow::Error) -> bool {
     })
 }
 
-/// Build the set of top-level instance entries to include in a share when the
-/// caller names none. Skips the always-excluded cache folders
-/// (`SHARE_EXCLUDED_FOLDERS`) and, unless the user opted in, the `saves`
-/// directory and the backup mods' copies of it (`SHARE_BACKUP_FOLDERS`). Each
-/// kept entry maps to `None`, meaning "include its whole subtree".
+/// The top-level entries a share includes when the caller names none: all but
+/// `SHARE_EXCLUDED_FOLDERS` and, unless asked for, `saves` and
+/// `SHARE_BACKUP_FOLDERS`. Each maps to `None`, its whole subtree.
 fn build_share_filter(basepath: &Path, include_saves: bool) -> anyhow::Result<ExportEntry> {
     let mut hashmap = HashMap::new();
-    // Open the actual worlds root on this filesystem. A missing root is
-    // ordinary; a dangling alias or lookup error is not verified absence.
-    // Keep this stricter export policy separate from the modpack planner's
-    // best-effort resolves_into_saves bool contract.
+    // A missing `saves` is fine; a dangling link or a lookup error is an error.
     let saves_path = basepath.join("saves");
     let saves = if include_saves {
         None
@@ -1210,10 +1187,9 @@ fn build_share_filter(basepath: &Path, include_saves: bool) -> anyhow::Result<Ex
             if is_share_backup_folder(&name) {
                 continue;
             }
-            // Open-handle identity is independent of canonical path spelling:
-            // Unix device/inode or Windows volume/file index. Keep both handles
-            // alive while comparing; a distinct case-sensitive Saves survives.
-            // Open relevant spellings even without a root to surface errors.
+            // Compare open handles (device and inode, or volume and file index)
+            // to find the real worlds folder; a separate `Saves` on a
+            // case-sensitive filesystem is kept.
             if name.eq_ignore_ascii_case("saves") {
                 let candidate = same_file::Handle::from_path(entry.path())?;
                 if saves.as_ref().is_some_and(|root| root == &candidate) {
@@ -1230,13 +1206,8 @@ fn build_share_filter(basepath: &Path, include_saves: bool) -> anyhow::Result<Ex
 
 /// Sum the on-disk size of every regular file a share would include, grouped by
 /// top-level entry and sorted largest-first. Mirrors `zip_excluding`'s
-/// inclusion rules: only entries present in `filter` are counted, a nested
-/// filter counts only the children it names (so mods the export links instead
-/// of bundling are left out), and symlinks are skipped (so we never follow a
-/// link out of the instance or double-count).
-///
-/// The result only explains a refused share, so unreadable entries simply
-/// count as zero.
+/// inclusion rules: only entries in `filter` count (so linked mods are left
+/// out) and symlinks are skipped. Unreadable entries count as zero.
 fn compute_share_breakdown(base_path: &Path, filter: &ExportEntry) -> (u64, Vec<ShareFolderSize>) {
     fn entry_size(path: &Path, filter: Option<&ExportEntry>) -> u64 {
         let Ok(meta) = fs::symlink_metadata(path) else {
@@ -1621,8 +1592,7 @@ mod share_breakdown_tests {
         let base = dir.path();
         std::fs::create_dir(base.join("Saves")).unwrap();
         std::fs::write(base.join("Saves/world.dat"), "original world").unwrap();
-        // Independent oracle: observe the actual lookup and shared file edits.
-        // Neither canonical pathname equality nor same-file is assumed here.
+        // Find out by reading which folder the filesystem resolves `saves` to.
         let is_actual_saves = match std::fs::read(base.join("saves/world.dat")) {
             Ok(contents) => {
                 assert_eq!(contents, b"original world");
@@ -1937,10 +1907,8 @@ mod linked_export_tests {
             .await
             .unwrap();
             if mismatched_hash {
-                // 2.0.40 keyed this cache on (projectId, versionId), so caching
-                // another file of the same version rewrote the hash but kept the
-                // first file's owner. The write path now refuses that, but rows
-                // left by 2.0.40 stay, so put one in place directly.
+                // A row with a mismatched hash, as databases from 2.0.40 can
+                // hold; the write path refuses to create one, so insert it directly.
                 use carbon_repos::db_exec::WriteAccess;
                 let metadata_id = row.metadata_id.clone();
                 app.db
@@ -2283,11 +2251,8 @@ mod linked_export_scan_tests {
         );
     }
 
-    /// The file is replaced while the export's pass is reading it. Where the
-    /// pass sees the change (Unix change time) it re-reads the new bytes;
-    /// where nothing observable changes (Windows keeps size, modification and
-    /// creation time), the export's final re-read of every linked file stops
-    /// it. Either way the old platform file is never shipped for new bytes.
+    /// The file is replaced while the export's pass reads it: either the pass
+    /// re-reads it or the final re-read stops the export.
     #[tokio::test]
     async fn replacement_during_the_export_read_never_ships_the_old_link() {
         let app = crate::setup_managers_for_test().await;
@@ -2427,8 +2392,7 @@ mod linked_export_scan_tests {
             .map(|cause| cause["display"].as_str().unwrap().to_owned())
     }
 
-    /// The final re-read of every linked mod runs with the instance gate free:
-    /// Play, toggles and settings saves never wait for it.
+    /// The final re-read of every linked mod runs without the instance lock.
     #[tokio::test]
     async fn the_final_reread_leaves_the_instance_gate_free() {
         let app = crate::setup_managers_for_test().await;
@@ -2459,7 +2423,7 @@ mod linked_export_scan_tests {
         assert_eq!(manifest_urls(&mut archive), vec![OLD_URL.to_owned()]);
     }
 
-    /// A linked mod that changes after its final re-read and before the gate
+    /// A linked mod that changes after its final re-read and before the lock
     /// confirms it is read again: new bytes stop the export with a message
     /// naming the file; a touch alone (same bytes) lets it finish.
     #[tokio::test]
@@ -2547,10 +2511,8 @@ mod linked_export_scan_tests {
         assert!(!output.exists());
     }
 
-    /// A linked mod that is a link into a shared folder that was later moved
-    /// or unmounted fails every export the same way. The message says it is
-    /// missing and how to get past it, not that it moved during the export,
-    /// which a retry would never fix.
+    /// A linked mod whose link target was moved or unmounted is reported as
+    /// missing, not as changed during the export.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_linked_mod_that_is_a_broken_link_is_named_as_missing() {

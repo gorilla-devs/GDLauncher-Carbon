@@ -95,8 +95,7 @@ const SingleEntity = (props: {
       setBusy: setIsImporting,
       removeSelections: (ids) =>
         setInstances((selected) => selected.filter((id) => !ids.includes(id))),
-      // The translated text already says to rescan; the causes (English,
-      // and for a refused request also in the global toast) go to the log.
+      // The translated text already says to rescan; the causes go to the log.
       onUncertain: (errors) => {
         console.warn("[import] Batch outcome uncertain:", errors)
         setRequestError(t("instances:_trn_import_batch_uncertain"))

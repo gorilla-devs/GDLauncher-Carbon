@@ -6,11 +6,9 @@ import path from "node:path"
 const REFUSED = new Set(["EACCES", "EPERM", "EROFS"])
 
 /**
- * electron-updater installs an AppImage update by deleting the running
- * AppImage and moving the new one into its folder. In a folder this user
- * cannot write to (/opt, a read-only mount) that fails only after GDLauncher
- * has stopped its core for the install, so it is checked first. Any other
- * error leaves the decision to the install itself.
+ * electron-updater replaces the running AppImage in its folder. In a folder
+ * this user cannot write to (/opt, a read-only mount) that fails only after
+ * the core has stopped for the install, so it is checked first.
  */
 export async function appImageInstallBlocker(
   appImage: string | undefined

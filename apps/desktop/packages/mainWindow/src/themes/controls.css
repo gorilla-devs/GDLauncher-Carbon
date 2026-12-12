@@ -40,10 +40,10 @@
 }
 
 /* White on a dark palette, the palette's text colour on a light one: for
-   things the app drew in plain white, like the CurseForge logo and the
-   search box's filter button, which vanished on a light theme. A dark
-   palette's text colour is light, so they stay pure white there. One class's
-   weight, so a theme's hook rule still wins. */
+   things the app draws in plain white, like the CurseForge logo and the
+   search box's filter button. A dark palette's text colour is light, so they
+   stay pure white there. One class's weight, so a theme's hook rule still
+   wins. */
 .gdl-white-text,
 .gdl-white-text-hover:hover {
   color: rgb(

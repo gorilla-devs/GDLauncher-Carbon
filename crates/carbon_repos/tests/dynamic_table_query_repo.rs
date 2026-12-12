@@ -1,7 +1,6 @@
-//! Dedicated execution tests for the `DynamicQuery` construction site used by
-//! `carbon_app`'s cache-cleanup routine, which builds SQL over a runtime
-//! table name (an identifier cannot be a bound `:param`, so this is exempt
-//! from the static checker per registry.rs's `DynamicQuery` doc comment).
+//! Execution tests for the `DynamicQuery` that `carbon_app`'s cache cleanup
+//! builds over a runtime table name. An identifier cannot be a bound param,
+//! so it is exempt from the static checker.
 
 use carbon_repos::db_exec::test_support::{rg, wg};
 use carbon_repos::db_exec::{ReadGuard, WriteGuard};

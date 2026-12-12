@@ -37,7 +37,7 @@ const Files = (props: {
 const RuntimeMoveNotice = (props: ModalProps) => {
   const modalsContext = useModal()
   const notice = () => props.data as Notice
-  // Each start shows the notice again until the user acknowledges it here.
+  // Shown on every start until acknowledged here.
   const acknowledge = async () => {
     modalsContext?.closeModal()
     try {
@@ -65,7 +65,7 @@ const RuntimeMoveNotice = (props: ModalProps) => {
             options={{
               newPath: notice().newFolder,
               oldPath: notice().oldFolder,
-              // Rendered as text; escaping would show "&#x2F;" for "/".
+              // Rendered as text, so not escaped.
               interpolation: { escapeValue: false }
             }}
           />

@@ -105,8 +105,8 @@ pub struct InstanceManager {
     // Folder names promised to a copy that is still being made (see
     // `reserve_folder`): no folder or row holds them yet.
     reserved_folders: Arc<std::sync::Mutex<HashSet<String>>>,
-    // Shared ownership gate for existing-instance config writers and root lifecycle.
-    // Always acquire before a map guard; never wait for this gate holding the map.
+    // Per-instance gate for config writers and folder changes. Take it before
+    // a map guard; never wait for it while holding the map.
     instance_op_locks: Arc<DashMap<InstanceId, Arc<Mutex<()>>>>,
     // Keeps an instance folder in place while a duplicate copies it without
     // the gate (see `hold_root`). Order: gate, then this, then path_lock.
@@ -121,7 +121,7 @@ pub struct InstanceManager {
     game_logs: RwLock<HashMap<GameLogId, log::GameLogRecord>>,
     // One past session's file is read at a time (see `open_log`).
     log_reads: Mutex<()>,
-    // One independent disk-history initialization per instance; never tied to live logs.
+    // Loads each instance's past logs once, apart from the live logs.
     log_history: DashMap<InstanceId, Arc<Mutex<bool>>>,
     /// Stops the installed-version check of a running version change (see
     /// `cancel_version_change_check`).
@@ -135,11 +135,10 @@ pub struct InstanceManager {
     /// adopted the games still running from the last session.
     pub instances_scanned: watch::Sender<bool>,
     instance_running_tracker: Arc<LivenessTracker>,
-    /// Results of the last completed (or failed-but-partial) run of
+    /// Results of the last run of
     /// [`modpack::check_pack_origin`](ManagerRef::check_pack_origin) per
-    /// instance — read by `modpack::origin_verdict_for` when building a
-    /// repair preview. In-memory only: a restart clears it, same as every
-    /// other manager cache in this struct.
+    /// instance, read by `modpack::origin_verdict_for` for the repair preview.
+    /// In memory only.
     pub(crate) origin_checks: RwLock<HashMap<InstanceId, modpack::origin_check::OriginResults>>,
     /// Finished map pieces, made on first use (see `world_map_store`).
     world_map_store: std::sync::OnceLock<Arc<world_map::store::Store>>,
@@ -166,9 +165,9 @@ pub struct InstanceManager {
     forgetting: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
-/// Keeps a per-ID gate stable for every holder and queued waiter. Retire an
-/// idle entry only while holding its DashMap shard exclusively: a concurrent
-/// lookup either clones this gate before retirement or creates a new idle one.
+/// Keeps a per-instance gate the same for every holder and waiter. An idle
+/// entry is removed only while its DashMap shard is held exclusively, so a
+/// concurrent lookup either clones it first or creates a new one.
 #[derive(Debug)]
 pub(crate) struct InstanceOperationGuard {
     locks: Arc<DashMap<InstanceId, Arc<Mutex<()>>>>,
@@ -205,9 +204,8 @@ impl Drop for InstanceOperationGuard {
 fn retire_if_idle<T>(locks: &DashMap<InstanceId, Arc<T>>, id: InstanceId, departing: Arc<T>) {
     locks.remove_if(&id, |_, lock| {
         let same_gate = Arc::ptr_eq(lock, &departing);
-        // Release the wrapper reference while the shard is exclusively
-        // held. Concurrent last departures cannot both leave that release
-        // until after checking the count and accidentally miss retirement.
+        // Drop the reference while the shard is held, so two last holders can't
+        // both miss the removal.
         drop(departing);
         same_gate && Arc::strong_count(lock) == 1
     });
@@ -258,10 +256,10 @@ impl InstanceManager {
         self.test_hooks.pause("addon_scan_owned", id).await;
     }
 
-    /// Lock before reading the current config/path. Global map guards must
-    /// remain short; release them before path/DB/filesystem/network waits.
-    /// Rename/delete take path_lock after this gate, never in reverse order,
-    /// and a folder hold (`hold_root`) between the two.
+    /// Take before reading the current config or path. Keep global map guards
+    /// short and release them before path, DB, file or network waits. Rename
+    /// and delete take path_lock after this gate (never the reverse), with a
+    /// folder hold (`hold_root`) between the two.
     pub(crate) async fn lock_instance(&self, id: InstanceId) -> InstanceOperationGuard {
         let lock = self
             .instance_op_locks
@@ -278,9 +276,8 @@ impl InstanceManager {
         };
         let started = std::time::Instant::now();
         operation.guard = Some(operation.lock.as_ref().unwrap().clone().lock_owned().await);
-        // Debug, not a warning: modpack work, exports and Play preparation
-        // hold the gate this long by design. It tells a stalled action apart
-        // from one queued behind them.
+        // Debug, not a warning: modpack work, exports and Play preparation hold
+        // the gate this long. It tells a stalled action from a queued one.
         let waited = started.elapsed();
         if waited > Duration::from_secs(5) {
             tracing::debug!(
@@ -292,13 +289,12 @@ impl InstanceManager {
         operation
     }
 
-    /// Keeps the instance's folder where it is, taken while holding its gate
-    /// (`operation`). A duplicate shares it and then releases the gate, so
-    /// copying a large folder never holds up Play, settings, logs or a game's
-    /// exit on the original. Deleting the folder or a rename that moves it
-    /// takes it exclusively, so they wait for those copies to finish rather
-    /// than break them. Writers hold the gate while they hold this, so a
-    /// shared hold taken under the gate never waits.
+    /// Keeps the instance's folder where it is; taken while holding its gate
+    /// (`operation`). A duplicate shares it and releases the gate, so copying a
+    /// large folder never holds up Play, settings, logs or a game's exit on the
+    /// original. Deleting the folder or a rename that moves it takes it
+    /// exclusively and waits for those copies. Writers hold the gate while they
+    /// hold this, so a shared hold taken under the gate never waits.
     pub(crate) async fn hold_root(
         &self,
         operation: &InstanceOperationGuard,
@@ -389,21 +385,11 @@ const ILLEGAL_NAMES: &[&str] = &[
     "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-/// Filename of the on-disk marker recording an instance's current game JVM
-/// pid. Lives directly under the instance's root directory
-/// (`InstancePath::get_root`, the parent of the `instance/` data dir) rather
-/// than inside the data dir, so a reinstall/repair that wipes `instance/`
-/// doesn't touch it, and deleting the instance (which removes the whole
-/// root) cleans it up for free. Both the writer (`run`, right after the game
-/// process is spawned) and the reader (`reconcile_running_instances_under`,
-/// on every core startup) compute the pidfile path from the same
-/// `InstancePath::get_root()` / directory-scan root, so they always agree
-/// on the location.
-///
-/// This file is the only channel by which a restarted core can learn that a
-/// game it did not spawn is still running: `LaunchState` lives in memory and
-/// dies with the process that held it, so without the pidfile a game that
-/// outlived the launcher would be invisible to the instance it belongs to.
+/// Name of the file holding the pid of an instance's running game. It sits
+/// in the instance root (the parent of `instance/`), so a repair that wipes
+/// `instance/` keeps it and deleting the instance removes it. A restarted
+/// core learns from it that a game it did not spawn is still running, as
+/// `LaunchState` lives only in memory.
 pub(crate) const PID_FILE_NAME: &str = ".gdl_instance.pid";
 
 /// An instance folder a rename has moved, until the rename is whole: dropped
@@ -484,9 +470,6 @@ impl Drop for FolderReservation {
     }
 }
 
-/// The name of an entry of the instances folder as an instance is known by
-/// (its shortpath), or `None` when the name is not valid UTF-8 and so cannot
-/// be one.
 /// Copies every entry of `from` that `keep` accepts into the new folder `to`,
 /// following links as `fs_extra` does.
 fn copy_entries(
@@ -511,6 +494,9 @@ fn copy_entries(
     Ok(())
 }
 
+/// The name of an entry of the instances folder as an instance is known by
+/// (its shortpath), or `None` when the name is not valid UTF-8 and so cannot
+/// be one.
 fn scanned_name(path: &Path) -> Option<String> {
     path.file_name()?.to_str().map(str::to_owned)
 }
@@ -537,8 +523,8 @@ fn sanitize_name(name: &str) -> String {
 }
 
 fn truncate_name(name: &str, instance_path: &Path) -> String {
-    // Reserve three decimal digits for collision suffixes. Component limits
-    // apply independently of MAX_PATH (bytes on Unix, UTF-16 units on Windows).
+    // Keep three digits for collision suffixes. The name limit is per
+    // component (bytes on Unix, UTF-16 units on Windows), apart from MAX_PATH.
     let available_length = 255usize
         .saturating_sub(3)
         .min(MAX_PATH.saturating_sub(path_length(instance_path).saturating_add(1 + 3 + 1)));
@@ -620,7 +606,7 @@ async fn stage_instance_icon(
 ) -> anyhow::Result<InstanceIcon> {
     match icon {
         Some((name, data)) => {
-            // The caller's basename is metadata, never a staging destination.
+            // The caller's name only gives the extension, never the file name.
             let path = format!("icon.{}", icon_extension(&name));
             tokio::fs::write(root.join(&path), data)
                 .await
@@ -631,23 +617,18 @@ async fn stage_instance_icon(
     }
 }
 
-/// Characters illegal in a Windows filename — and unsafe or meaningless in a
-/// path component on any other OS — that `sanitize_icon_filename` strips from
-/// a URL-derived icon name before it touches disk.
+/// Characters illegal in a Windows file name (and unsafe in a path
+/// component anywhere) that `sanitize_icon_filename` replaces.
 const ILLEGAL_FILENAME_CHARS: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 
-/// Longest filename `download_icon` will write to disk, regardless of how
-/// long the URL's own last path segment is.
+/// Longest file name `download_icon` writes, however long the URL's last
+/// segment is.
 const MAX_ICON_FILENAME_LEN: usize = 64;
 
-/// Turn a URL path segment into a filename safe to write directly to disk:
-/// every character illegal in a Windows filename becomes `_`, the result is
-/// capped to `MAX_ICON_FILENAME_LEN` characters, and a result that is empty
-/// or only dots (`.`, `..` — a bare `.`/`..` segment carries no name at all,
-/// and a leading `..` on a case that ever reached this far would otherwise
-/// walk out of the icon directory) falls back to a fixed safe name rather
-/// than passing through unchanged. The URL a `download_icon` filename is
-/// derived from is caller-supplied, so none of this is optional.
+/// Turns a URL path segment into a file name safe to write: characters
+/// illegal on Windows become `_`, the length is capped at
+/// `MAX_ICON_FILENAME_LEN`, and an empty or dots-only result (`.`, `..`)
+/// becomes a fixed name. The URL comes from the caller.
 fn sanitize_icon_filename(name: &str) -> String {
     let sanitized: String = name
         .chars()
@@ -667,12 +648,9 @@ fn sanitize_icon_filename(name: &str) -> String {
     }
 }
 
-/// The filename `download_icon` should use, derived from `url`'s own last
-/// path segment — `path_segments()` excludes `?query` and `#fragment` by
-/// construction, so `.../icon.png?width=64` yields `icon.png`, never
-/// `icon.png?width=64`. `None` when the URL has no non-empty path segment to
-/// use (e.g. it ends in `/`), so the caller can fall back to the response's
-/// `Content-Type` instead.
+/// The file name `download_icon` uses, from `url`'s last path segment
+/// (without `?query` or `#fragment`). `None` when the URL has no non-empty
+/// segment (it ends in `/`), so the caller uses the `Content-Type` instead.
 fn icon_filename_from_url(url: &reqwest::Url) -> Option<String> {
     url.path_segments()
         .and_then(|mut segments| segments.next_back())
@@ -680,9 +658,8 @@ fn icon_filename_from_url(url: &reqwest::Url) -> Option<String> {
         .map(sanitize_icon_filename)
 }
 
-/// The file extension implied by a response's `Content-Type` header value
-/// (`image/png` -> `png`), lowercased. `png` if the header is absent,
-/// unparseable, or has no `/subtype` to read one from.
+/// The file extension a `Content-Type` value implies (`image/png` -> `png`),
+/// lowercased. `png` when the header is missing or has no subtype.
 fn extension_from_content_type(content_type: Option<&str>) -> String {
     content_type
         .and_then(|value| value.split(';').next())
@@ -692,13 +669,9 @@ fn extension_from_content_type(content_type: Option<&str>) -> String {
         .unwrap_or_else(|| "png".to_string())
 }
 
-/// The filename `download_icon` actually writes to disk: `url_segment` (from
-/// `icon_filename_from_url`) verbatim when it already carries an extension
-/// (contains a `.`), otherwise with one appended from `content_type` — and
-/// the same content-type-derived extension, on a plain `icon` stem, when
-/// there was no usable URL segment at all. A URL segment with no extension
-/// (`.../noext`) must not silently lose the response's real content type the
-/// way falling back only on "no segment at all" would.
+/// The file name `download_icon` writes: `url_segment` as is when it has an
+/// extension, otherwise with one from `content_type`, or `icon.<ext>` when
+/// there is no segment.
 fn icon_filename(url_segment: Option<String>, content_type: Option<&str>) -> String {
     match url_segment {
         Some(name) if name.contains('.') => name,
@@ -737,10 +710,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             .app
             .runtime_lifecycle
             .admit("instance ownership rescan")?;
-        // A quit, restart or update cancels this. The scan then stops before
-        // its next step or instance folder instead of making the quit wait
-        // for a large library on a slow disk: every folder it started is
-        // finished, and the next start scans them all again.
+        // A quit, restart or update cancels this. The scan then stops before its
+        // next step or folder instead of making the quit wait; the next start
+        // scans every folder again.
         let closing = runtime_activity.cancellation();
         let ownership = self
             .app
@@ -766,19 +738,16 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         };
         let scan_start = std::time::Instant::now();
 
-        // Before scanning populates the in-memory instance map, reconcile
-        // every on-disk instance's pidfile against the live process table.
-        // `LaunchState` is in-memory only (never persisted), so the scan
-        // below yields every instance as freshly Inactive and the pidfile is
-        // the only surviving record that a game is still running — from a
-        // session that ended without stopping it, most often because the user
-        // closed the launcher. Each one found is applied to its instance as
-        // it is inserted below, so the map is never briefly wrong about it.
+        // Before the scan fills the instance map, check every instance's pidfile
+        // against the process table: `LaunchState` is not saved, so the pidfile is
+        // the only record that a game from an earlier session (usually one the
+        // user closed the launcher on) still runs. Each one found is applied as
+        // its instance is inserted below.
         let adopted = if ownership_reconciled && !closing.is_cancelled() {
             self.reconcile_running_instances().await
         } else {
-            // Preserve unknown pid evidence; best-effort cleanup must not make
-            // the next startup falsely quiescent. Config scanning remains usable.
+            // Keep pidfiles that could not be checked: removing them could make the
+            // next start miss a running game. The config scan still runs.
             HashMap::new()
         };
 
@@ -799,10 +768,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
 
         let updates_semaphore = Arc::new(tokio::sync::Semaphore::new(20));
         let mut scanned_count: u32 = 0;
-        // Instances that came out of this scan running a game this core does
-        // not own. Collected because nothing else will ever observe those
-        // processes exiting — there is no `child.wait()` behind them — so
-        // they need the liveness poller started for them.
+        // Instances found running a game this core did not spawn. Nothing waits
+        // on those processes, so the liveness poller is started for them.
         let mut adopted_ids: Vec<InstanceId> = Vec::new();
         let mut interrupted = false;
 
@@ -813,12 +780,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             }
             let path = dir.path();
 
-            // A name that is not valid text (Linux allows any bytes; an old
-            // zip unpacked here leaves one) can't be an instance: neither the
-            // database nor instance.json can hold it. It is passed over.
-            // Stopping on it took down the task this scan runs in, and with
-            // it every instance not yet read, the servers, and the import
-            // and mod scans that start after this one.
+            // A name that is not valid text (Linux allows any bytes; an old zip can
+            // leave one) can't be an instance: neither the database nor instance.json
+            // can hold it. It is passed over, and the scan goes on.
             let Some(shortpath) = scanned_name(&path) else {
                 tracing::warn!(
                     entry = %path.display(),
@@ -827,27 +791,22 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                 continue;
             };
 
-            // One directory's failure (an add_instance/get_default_group
-            // error — scan_instance itself never fails, converting a bad
-            // config into an Invalid instance instead) must not abort the
-            // whole scan: instances already adopted from earlier entries
-            // would then never reach the watcher spawn below, and every
-            // directory after this one would silently go unscanned too.
-            // Isolated and logged instead so the rest of the scan keeps
-            // going.
+            // One folder's failure (`scan_instance` itself never fails: a bad config
+            // becomes an Invalid instance) must not stop the scan: the instances
+            // adopted so far still need the watcher below, and the folders after this
+            // one still need scanning. It is logged instead.
             let entry_result: anyhow::Result<Option<InstanceId>> = async {
-                // Resolve current root ownership, not the scan's starting DB
-                // snapshot. Creation/rename hold path_lock through publication.
-                // Never await an ID gate while holding path_lock: release it,
-                // acquire the gate, then revalidate under path ownership.
+                // Resolve the folder's current owner, not the scan's starting snapshot.
+                // Creation and rename hold path_lock until the row and map are written.
+                // Never wait for an instance gate holding path_lock: release it, take the
+                // gate, then check again under path_lock.
                 let (_operation, path_admission, cached) = loop {
                     let path_admission = self.path_lock.lock().await;
                     let cached =
                         instance_repo::get_instance_by_shortpath(&self.app.db, &shortpath).await?;
                     let Some(row) = cached else {
-                        // No identity exists yet. Keep root ownership through
-                        // config validation, non-replacing registration and map
-                        // publication; another producer cannot claim it midway.
+                        // No id yet. Keep path_lock through config checks, registration and the
+                        // map insert, so nothing else claims the folder meanwhile.
                         break (None, path_admission, None);
                     };
                     drop(path_admission);
@@ -858,8 +817,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                     if current.as_ref().map(|row| row.id) == Some(row.id) {
                         break (Some(operation), path_admission, current);
                     }
-                    // The observed identity moved or was retired while we
-                    // waited. Re-admit the current owner before touching JSON.
+                    // The instance moved or was removed while this waited. Look up the
+                    // current owner again before reading its JSON.
                     drop(path_admission);
                     drop(operation);
                 };
@@ -876,11 +835,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                     }
                 }
 
-                // A setup replacement a crash interrupted takes effect (or
-                // goes) before anything reads this instance's setup.
-                // Replacements are written under the instance gate, which
-                // this scan holds for a known instance, so none is being
-                // written.
+                // A setup replacement a crash interrupted takes effect (or goes) before
+                // anything reads this instance's setup. This scan holds the instance gate
+                // for a known instance, so no replacement is being written.
                 if tokio::fs::symlink_metadata(&path)
                     .await
                     .is_ok_and(|metadata| metadata.is_dir())
@@ -912,11 +869,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                     }
                 };
 
-                // The library row keeps a copy of the name, which the tiles
-                // show; the instance page shows instance.json's. A rename
-                // that failed halfway in an earlier version left the two
-                // apart, and nothing brought them together again. The file
-                // is the instance's own, so its name wins.
+                // The library row keeps a copy of the name, which the tiles show; the
+                // instance page shows instance.json's. The file is the instance's own, so
+                // its name wins when the two differ.
                 if let (Some(row), InstanceType::Valid(data)) = (&cached, &instance.type_) {
                     let name = &data.config.name;
                     if *name != row.name && !name.trim().is_empty() {
@@ -940,8 +895,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                 }
 
                 let mut instances = self.instances.write().await;
-                // Invalid startup entries need recovery tiles, but an invalid
-                // rescan must not discard an existing launch's state/kill owner.
+                // An invalid entry gets a recovery tile, but a rescan must not drop the
+                // state of a running launch (and its kill channel).
                 if !is_valid
                     && instances.get(&instance_id).is_some_and(|old| {
                         old.data()
@@ -966,13 +921,10 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                     data.java_issue = old_data.java_issue;
                 }
 
-                // A game this core did not spawn, still running: present the
-                // instance as Running with no channel to signal and no log to
-                // read (see `RunningInstance::adopted`). Guarded on the state
-                // rather than applied unconditionally so a rescan can never
-                // replace a state this core does own — the line above carries an
-                // already-Running instance forward, and overwriting it here would
-                // throw away its `kill_tx` and strand the process.
+                // A game this core did not spawn, still running: show the instance as
+                // Running with no channel to signal and no log (see
+                // `RunningInstance::adopted`). Only from Inactive, so a rescan never
+                // replaces a Running state this core owns and strands its process.
                 if let Some(game) = adopted.get(&instance.shortpath).cloned() {
                     if let InstanceType::Valid(data) = &mut instance.type_ {
                         if matches!(data.state, LaunchState::Inactive { .. }) {
@@ -1180,11 +1132,10 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         }
     }
 
-    /// Reconcile every on-disk instance's pidfile against the live process
-    /// table, returning the games still running — by shortpath, because this
-    /// runs before any instance id exists — and discarding stale or reused
-    /// pids. Entirely best-effort: every failure is logged and swallowed so
-    /// this can never fail or delay startup scanning.
+    /// Checks every instance's pidfile against the process table and returns
+    /// the games still running, by shortpath (no ids exist yet). Stale or
+    /// reused pids are dropped. Failures are logged, so startup never waits on
+    /// this.
     async fn reconcile_running_instances(self) -> HashMap<String, AdoptedGame> {
         let instances_root = self
             .app
@@ -1201,7 +1152,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             .app
             .db
             .read(|conn| {
-                // reads share one WAL snapshot
+                // The reads share one WAL snapshot.
                 let snap = conn.snapshot()?;
                 let groups = instance_repo::get_all_groups_ordered_by_group_index_conn(&snap)?;
                 let instances = instance_repo::get_all_instances_ordered_by_index_conn(&snap)?;
@@ -1382,7 +1333,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                     .app
                     .db
                     .read(|conn| {
-                        // reads share one WAL snapshot
+                        // The reads share one WAL snapshot.
                         let snap = conn.snapshot()?;
                         let inst = instance_repo::max_library_position_instance_conn(&snap)?
                             .and_then(|i| i.library_position);
@@ -1410,12 +1361,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
 
         // Shift libraryPositions of items between start and target
         if start_pos < target_pos {
-            // Moving forward: shift items in (start, target] down by 1 (groups
-            // and ungrouped instances), then place the group at target - 1.
-            // Three writes run in one writer dispatch so no other write
-            // interleaves; they run in ONE transaction —
-            // all-or-nothing: a failure rolls the whole group back and readers
-            // never observe an intermediate state. `_conn` forms on the tx guard.
+            // Moving forward: shift items in (start, target] down by 1 (groups and
+            // ungrouped instances), then place the group at target - 1, in one
+            // transaction.
             self.app
                 .db
                 .write(move |mut conn| {
@@ -1440,12 +1388,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                 })
                 .await?;
         } else {
-            // Moving backward: shift items in [target, start) up by 1, then
-            // place the group at target.
-            // Three writes run in one writer dispatch so no other write
-            // interleaves; they run in ONE transaction —
-            // all-or-nothing: a failure rolls the whole group back and readers
-            // never observe an intermediate state. `_conn` forms on the tx guard.
+            // Moving backward: shift items in [target, start) up by 1, then place the
+            // group at target, in one transaction.
             self.app
                 .db
                 .write(move |mut conn| {
@@ -1467,16 +1411,12 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                 .await?;
         }
 
-        // Also keep groupIndex in sync for backwards compatibility: it's the
-        // legacy ordering field, restamped here from the library-position order.
+        // Also restamp groupIndex, the older ordering field, from the library
+        // position order.
         let all_groups =
             instance_repo::get_groups_with_library_position_ordered(&self.app.db).await?;
 
-        // Interleaved app logic: restamp every group's index from the ordered
-        // in-memory list. Runs in one writer dispatch, so no other write
-        // interleaves; they run in ONE transaction —
-        // all-or-nothing: a failure rolls the whole group back and readers
-        // never observe an intermediate state. `_conn` forms on the tx guard.
+        // Restamp every group's index from the ordered list, in one transaction.
         self.app
             .db
             .write(move |mut conn| {
@@ -1581,7 +1521,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                         .app
                         .db
                         .read(move |conn| {
-                            // reads share one WAL snapshot
+                            // The reads share one WAL snapshot.
                             let snap = conn.snapshot()?;
                             let inst = instance_repo::max_library_position_instance_in_group_conn(
                                 &snap, group_val,
@@ -1683,10 +1623,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             if let Some(target_lib_pos) = target_library_pos {
                 // Only shift if we have a target position (not end of group with no items)
                 if start_library_pos != Some(target_lib_pos) {
-                    // Two shifts run in one writer dispatch so no other write
-                    // interleaves; they run in ONE transaction —
-                    // all-or-nothing: a failure rolls the whole group back and readers
-                    // never observe an intermediate state. `_conn` forms on the tx guard.
+                    // Both shifts run in one transaction.
                     self.app
                         .db
                         .write(move |mut conn| {
@@ -1714,10 +1651,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         // If moving FROM default group, shift library positions to fill the gap
         if start_group == default_group_id && target_group != default_group_id {
             if let Some(start_lib_pos) = start_library_pos {
-                // Two shifts run in one writer dispatch so no other write
-                // interleaves; they run in ONE transaction —
-                // all-or-nothing: a failure rolls the whole group back and readers
-                // never observe an intermediate state. `_conn` forms on the tx guard.
+                // Both shifts run in one transaction.
                 self.app
                     .db
                     .write(move |mut conn| {
@@ -1853,7 +1787,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             .app
             .db
             .read(|conn| {
-                // reads share one WAL snapshot
+                // The reads share one WAL snapshot.
                 let snap = conn.snapshot()?;
                 let inst = instance_repo::max_library_position_instance_conn(&snap)?
                     .and_then(|i| i.library_position);
@@ -1891,11 +1825,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         // (library_position is only set on default-group instances, so no need to filter by group_id
         // — which would require materializing the default group and re-acquiring index_lock.)
         let index_value = index.value;
-        // Interleaved app logic: shift existing items up then insert the new
-        // group at the freed position. Runs in one writer dispatch, so no other
-        // write interleaves; they run in ONE transaction —
-        // all-or-nothing: a failure rolls the whole group back and readers
-        // never observe an intermediate state. `_conn` forms on the tx guard.
+        // Shift existing items up, then insert the new group at the freed
+        // position, in one transaction.
         let group_id = self
             .app
             .db
@@ -2207,8 +2138,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         Ok(())
     }
 
-    /// Register a new identity without replacing an existing shortpath row.
-    /// Production callers hold path_lock through DB and map publication.
+    /// Registers a new instance without replacing a row with the same
+    /// shortpath. Callers hold path_lock until the row and map are written.
     /// Does not invalidate.
     async fn add_instance(
         self,
@@ -2230,7 +2161,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                 .app
                 .db
                 .read(move |conn| {
-                    // reads share one WAL snapshot
+                    // The reads share one WAL snapshot.
                     let snap = conn.snapshot()?;
                     let inst = instance_repo::min_library_position_instance_in_group_conn(
                         &snap, default_id,
@@ -2269,17 +2200,6 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         Ok(InstanceId(new_id as i32))
     }
 
-    /// Remove an instance from the database without checking if it exists.
-    /// Does not invalidate, and leaves the mod metadata it no longer uses for
-    /// the caller to collect (`gc_mod_metadata`) outside path_lock.
-    ///
-    /// Deletes the instance and its `ModFileCache` rows in the same write
-    /// transaction (`delete_instance_tx`) rather than relying on the
-    /// `ON DELETE CASCADE` edge alone: the FK sweep falls back to leaving
-    /// foreign keys off for the whole session when it meets a violation it
-    /// cannot repair, and `GDL_DISABLE_FK_ENFORCEMENT=1` selects the same
-    /// state, so on those sessions the cascade never fires. Mirrors the
-    /// equivalent server-delete fix.
     /// Whether the instances folder holds an entry named `shortpath`.
     fn instance_folder_exists(&self, shortpath: &str) -> bool {
         let path = self
@@ -2312,6 +2232,10 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         members
     }
 
+    /// Removes an instance and its `ModFileCache` rows from the database
+    /// without checking it exists or invalidating. The cascade is not relied
+    /// on because foreign keys can be off for a session. The caller collects
+    /// unused mod metadata (`gc_mod_metadata`) outside path_lock.
     async fn remove_instance(self, instance: InstanceId) -> anyhow::Result<()> {
         let instance_id = *instance;
         instance_repo::delete_instance_tx(&self.app.db, instance_id).await?;
@@ -2369,8 +2293,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         Ok(())
     }
 
-    /// Requires path_lock. DB rows reserve their component even if their
-    /// folder is temporarily absent; creation must not publish into that identity.
+    /// Requires path_lock. A row keeps its folder name even while the folder is
+    /// missing, so a new instance never takes that name.
     async fn next_available_folder(self, name: &str) -> anyhow::Result<(String, PathBuf)> {
         let reserved = instance_repo::get_all_instances(&self.app.db)
             .await?
@@ -2380,13 +2304,11 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         self.next_folder_excluding(name, &reserved)
     }
 
-    /// Keeps `shortpath`, just chosen under path_lock, for the caller until
-    /// the returned guard is dropped, so path_lock need not be held while
-    /// what will carry the name is made: every choice of a folder name
-    /// passes it over (see `next_folder_excluding`). Nothing is created for
-    /// it, so no scan meets a half-made folder, and dropping the guard on
-    /// failure is all the cleanup there is. The caller publishes under
-    /// path_lock again, and the row then holds the name.
+    /// Keeps `shortpath`, just chosen under path_lock, for the caller until the
+    /// guard is dropped, so path_lock need not be held while the instance is
+    /// made: every folder name choice skips it (see `next_folder_excluding`).
+    /// Nothing is created for it, so dropping the guard is the whole cleanup.
+    /// The caller takes path_lock again to write the row.
     fn reserve_folder(&self, shortpath: String) -> FolderReservation {
         self.reserved_folders
             .lock()
@@ -2470,8 +2392,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
     }
 
     pub async fn download_icon(self, url: String) -> anyhow::Result<(String, Vec<u8>)> {
-        // The URL is caller-supplied. Only follow it over http(s) so a `file://`
-        // (or other) scheme can't be used to read arbitrary local resources.
+        // The URL comes from the caller: only http(s), so a `file://` URL can't
+        // read local files.
         let parsed = reqwest::Url::parse(&url).context("invalid icon url")?;
         if !matches!(parsed.scheme(), "http" | "https") {
             anyhow::bail!("icon url must be http or https");
@@ -2487,13 +2409,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             .await?
             .error_for_status()?;
 
-        // The parsed URL's own last path segment, never the raw query
-        // string: a URL like `.../icon.png?width=64` must yield `icon.png`,
-        // not `icon.png?width=64` — `path_segments()` already excludes
-        // `?query` and `#fragment` by construction. `icon_filename` falls
-        // back to the response's declared content type both when the URL
-        // has no usable segment at all (e.g. it ends in `/`) and when its
-        // segment has no extension of its own (e.g. `.../noext`).
+        // The URL's last path segment, without the query string. `icon_filename`
+        // falls back to the response's content type when there is no segment or
+        // the segment has no extension.
         let icon_name = icon_filename(
             icon_filename_from_url(&parsed),
             response
@@ -2502,8 +2420,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                 .and_then(|v| v.to_str().ok()),
         );
 
-        // Read with a hard cap instead of `.bytes()` so a large (or endless)
-        // body can't exhaust memory.
+        // Read with a cap instead of `.bytes()`, so a huge or endless body can't
+        // exhaust memory.
         let mut stream = response.bytes_stream();
         let mut data = Vec::new();
         while let Some(chunk) = stream.next().await {
@@ -2517,12 +2435,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         Ok((icon_name, data))
     }
 
-    /// [`download_icon`](Self::download_icon), but for callers to whom an
-    /// icon is decorative rather than essential — a modpack archive import
-    /// that shouldn't fail just because the platform-supplied icon URL has
-    /// rotted. Any failure is `tracing::warn!`-logged and yields `None`
-    /// rather than propagating, leaving the caller free to fall back to
-    /// another icon source or import without one.
+    /// [`download_icon`](Self::download_icon) for callers to whom the icon is
+    /// optional, such as a modpack import whose icon URL no longer works. A
+    /// failure is logged and gives `None`.
     pub async fn try_download_icon(self, url: &str) -> Option<(String, Vec<u8>)> {
         match self.download_icon(url.to_string()).await {
             Ok(icon) => Some(icon),
@@ -2682,8 +2597,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         trace!("Running extended instance initializer");
         initializer(tmpdir.to_path_buf()).await?;
         trace!("Finished extended instance initializer");
-        // Only this private producer knows that an empty setup really means a
-        // version-only install. A scanner or copied root cannot infer it.
+        // Only this caller knows that an empty setup means a version-only
+        // install; a scanner or a copied folder can't tell.
         let imported_complete = setup_path.join("modpack-complete").try_exists()?;
         let archive = ["curseforge", "modrinth", "gdlpack"]
             .iter()
@@ -2742,8 +2657,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             .add_instance(name.clone(), shortpath.clone(), group)
             .await?;
 
-        // Registration may survive a crash before this write. Such an unbound
-        // record remains recoverable; scanners never grant it the current ID.
+        // A crash before this write leaves a record with no id, which can still
+        // be recovered; scanners never give it the current id.
         setup_session.bind_private(&path, id).await?;
 
         trace!("Adding instance to instances list");
@@ -2803,10 +2718,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         update: domain::InstanceSettingsUpdate,
         runtime_activity: &mut Option<crate::managers::runtime_lifecycle::RuntimeActivity>,
     ) -> anyhow::Result<Option<VisualTaskId>> {
-        // The name as it is kept: without the spaces around it, and never
-        // blank. Refused here, before anything is written: a blank name
-        // used to be written to instance.json and only then fail, at the
-        // folder step.
+        // The name as it is kept: trimmed, and never blank. Refused here, before
+        // anything is written.
         let mut update = update;
         if let Some(name) = &mut update.name {
             *name = name.trim().to_owned();
@@ -2816,7 +2729,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         }
         let _instance_guard = self.lock_instance(update.instance_id).await;
 
-        // Snapshot only after taking ownership; disk writes never hold the map.
+        // Snapshot only after taking the gate; disk writes never hold the map.
         let (mut shortpath, config, mut path, icon_revision, inactive) = {
             let instances = self.instances.read().await;
             let instance = instances
@@ -2873,22 +2786,16 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             None
         };
 
-        // A new version or loader choice replaces a pending setup that only
-        // waits for its game version install (an unfinished or failed
-        // version-only install of a new, edited or imported instance,
-        // including one 2.0.40 left without a record, or a pack whose files
-        // are fully installed, whether this instance installed it, the
-        // instance a duplicate copied it from did, or 2.0.40 did and left no
-        // record): it holds nothing the new choice could lose, as in 2.0.40.
-        // Checked before instance.json is written, so a refusal changes
-        // nothing.
+        // A new version or loader choice replaces a pending setup that only waits
+        // for its game version install (including a `.setup` 2.0.40 left), since
+        // it holds nothing to lose. Checked before instance.json is written.
         const WAITS_FOR_SETUP: &str = "This instance has an unfinished install or update. Press Play to finish it before changing the game version or loader.";
         let changes_version = update.version.is_some() || update.modloader.is_some();
         if changes_version {
-            // A replacement whose publication failed (see
-            // `settle_replacement`) is the pending setup: publish it first,
-            // under the gate, so the check below sees it. One that still
-            // can't be published is waited for like any pending setup.
+            // A replacement that could not be put in place (see
+            // `settle_replacement`) is the pending setup: settle it first, under the
+            // gate, so the check below sees it. One that still fails is waited for
+            // like any pending setup.
             modpack::session::settle_replacement(&path)
                 .await
                 .context(WAITS_FOR_SETUP)?;
@@ -2902,12 +2809,10 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                         mods::unreadable_setup_refusal(&config, mods::PendingChange::GameVersion)
                     })?;
             if let Some(found) = &mut pending {
-                // A content-free record that is not this instance's own (a
-                // duplicate copied it, it was written before the instance had
-                // an id, or the folder kept it from an earlier registration,
-                // such as before a database reset) becomes this instance's
-                // own first, as Play would make it, so the instance is not
-                // stuck repeating an install that failed before.
+                // A content-free record that is not this instance's own (copied by a
+                // duplicate, written before the instance had an id, or kept from an
+                // earlier registration of the folder) becomes its own first, as Play
+                // would do, so the instance doesn't repeat an install that failed.
                 if found.binds_to(update.instance_id)
                     && found
                         .supersedable_once_continued(&path, update.instance_id)
@@ -2991,16 +2896,13 @@ impl<'s> ManagerRef<'s, InstanceManager> {
 
         let mut new_icon_revision = icon_revision;
 
-        // A rename moves the folder first, so one that can't be moved (on
-        // Windows, while another program holds a file in it) changes
-        // nothing. It used to be the last step but one, after instance.json
-        // already carried the new name: the library kept the old name, the
-        // instance page showed the new one after a restart, and renaming
-        // again did nothing. Whatever fails from here on moves it back.
-        // Root ownership is kept through DB and map publication.
+        // A rename moves the folder first, so one that can't be moved (on Windows,
+        // while another program holds a file in it) changes nothing. Whatever
+        // fails from here on moves it back. path_lock is kept until the row and
+        // map are written.
         let mut rename_path_guard = None;
-        // Declared before `moved`, so it is let go after a move back: the map opens no file of
-        // the instance's worlds while its folder moves.
+        // Declared before `moved`, so it is dropped after a move back: the map
+        // opens no file of the instance's worlds while its folder moves.
         let mut map_files = None;
         let mut moved = MovedRoot::default();
         let renamed = update.name.as_ref().is_some_and(|name| *name != old_name);
@@ -3381,8 +3283,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         Ok(count)
     }
 
-    /// Publish only the pack/version fields owned by preparation, merging
-    /// against the current gated config. Preserve a user's detach and lock edit.
+    /// Writes only the pack and version fields preparation sets, merged into
+    /// the current config under the gate, so a detach or lock change the user
+    /// made meanwhile stays.
     pub(super) async fn publish_modpack_config(
         self,
         instance_id: InstanceId,
@@ -3421,8 +3324,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         self.persist_config(instance_id, &shortpath, config).await
     }
 
-    /// Requires lock_instance for this ID. Reject the recovering deletion state
-    /// as well as an absent identity before accessing its filesystem root.
+    /// Requires lock_instance for this id. Refuses an instance being deleted,
+    /// or one that is gone, before touching its folder.
     async fn current_config(
         self,
         instance_id: InstanceId,
@@ -3438,7 +3341,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         Ok((instance.shortpath.clone(), data.config.clone()))
     }
 
-    /// Requires lock_instance for this ID through both persistence and publish.
+    /// Requires lock_instance for this id while it writes and publishes.
     async fn persist_config(
         self,
         instance_id: InstanceId,
@@ -3474,7 +3377,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         Ok(())
     }
 
-    /// Requires lock_instance for this ID. Publishes a config already written.
+    /// Requires lock_instance for this id. Publishes a config already written.
     async fn publish_config(
         self,
         instance_id: InstanceId,
@@ -3506,10 +3409,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         config.last_played = Some(Utc::now());
         config.seconds_played = config.seconds_played.saturating_add(seconds);
         if let Err(error) = self.write_config(&shortpath, &mut config).await {
-            // The library keeps showing what instance.json holds; the seconds
-            // wait for the next playtime write (a minute later while the game
-            // runs, or the next session's) instead of being lost. 2.0.40
-            // carried them the same way; a restart before then loses them.
+            // The library keeps showing what instance.json holds; the seconds wait
+            // for the next playtime write (a minute later while the game runs, or the
+            // next session's). A restart before then loses them.
             let mut unsaved = self.unsaved_playtime.entry(instance_id).or_default();
             *unsaved = unsaved.saturating_add(seconds);
             return Err(error);
@@ -3534,19 +3436,16 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                     tracing::error!("Failed to delete instance {}: {:#}", instance_id.0, e);
                     let coded = crate::error::coded_cause(&e);
 
-                    // The instance was put into `LaunchState::Deleting` before the
-                    // deletion failed. Without restoring it, the frontend stays
-                    // stuck on the deleting/loading state forever. Reset it back to
-                    // Inactive so the UI recovers.
+                    // The instance was put into `LaunchState::Deleting` before the deletion
+                    // failed. Reset it to Inactive, or the frontend stays on the deleting
+                    // state.
                     let instance_name = {
                         let instance_manager = app.instance_manager();
                         let mut instances = instance_manager.instances.write().await;
                         instances.get_mut(&instance_id).and_then(|instance| {
                             if let InstanceType::Valid(data) = &mut instance.type_ {
-                                // Only the mid-delete failure path leaves the instance in Deleting.
-                                // A refusal to delete a running/preparing instance returns Err while
-                                // that live state is still set, so it must not be clobbered here (that
-                                // would drop the kill channel and orphan the running game).
+                                // Only a failed deletion leaves the instance in Deleting. A refusal to
+                                // delete a running instance keeps its live state (and kill channel).
                                 if matches!(data.state, LaunchState::Deleting) {
                                     data.state = LaunchState::Inactive { failed_task: None };
                                 }
@@ -3563,9 +3462,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
                     app.invalidate(GET_ALL_INSTANCES, None);
                     app.invalidate(INSTANCE_DETAILS, Some(instance_id.0.into()));
 
-                    // Push a dedicated failure event so the frontend can show a
-                    // toast (the rspc call already returned Ok before the spawned
-                    // deletion ran, so the caller's onError never fires).
+                    // A failure event, so the frontend can show a toast: the rspc call
+                    // returned Ok before the deletion ran.
                     app.invalidate(
                         DELETE_INSTANCE_FAILED,
                         Some(serde_json::json!({
@@ -3590,9 +3488,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
 
         let mut instances = self.instances.write().await;
         let Some(instance) = instances.get_mut(&instance_id) else {
-            // Already gone — e.g. a concurrent delete (double-clicked confirm)
-            // finished first. Deleting an absent instance is a no-op success,
-            // not a failure to surface to the user.
+            // Already gone, for example a concurrent delete from a double-clicked
+            // confirm finished first. Not a failure.
             return Ok(());
         };
 
@@ -3602,11 +3499,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         // only removes the folder, if still there, and its library entry.
         let valid = match &mut instance.type_ {
             InstanceType::Valid(data) => {
-                // A running/preparing instance must be stopped first (tearing it down
-                // would kill the game and remove its directory mid-session). A second,
-                // redundant delete (double-clicked confirm) is a no-op — see
-                // `DeletePrecheck` — so it never resets the state the in-progress delete
-                // owns nor reports a spurious failure.
+                // A running or preparing instance must be stopped first. A second delete
+                // (double-clicked confirm) does nothing (see `DeletePrecheck`), so it
+                // never resets the first one's state or reports a failure.
                 match delete_precheck(&data.state) {
                     DeletePrecheck::Proceed => {}
                     DeletePrecheck::AlreadyInProgress => return Ok(()),
@@ -3713,12 +3608,10 @@ impl<'s> ManagerRef<'s, InstanceManager> {
 
             if group_id != default_group_id {
                 let gid = *group_id;
-                // What the folder still shows decides, not what the library
-                // remembers: the entry of an instance whose folder was
-                // removed by hand is listed nowhere, and counting it kept
-                // the emptied folder for good. Such entries move to the
-                // default folder, as when a folder alone is deleted, so an
-                // instance put back by hand still finds its entry.
+                // What the folder still shows decides, not what the library remembers:
+                // the entry of an instance whose folder was removed by hand is listed
+                // nowhere. Such entries move to the default folder, so an instance put
+                // back by hand still finds its entry.
                 let members = self
                     .group_members(&instance_repo::get_instances_by_group(&self.app.db, gid).await?)
                     .await;
@@ -3741,8 +3634,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
     /// # Locks
     /// - [InstanceManager::instances] (w) — only briefly at start (read) and
     ///   end (write); not held across the multi-second filesystem copy.
-    /// - the original's gate — only for the snapshot; its folder hold
-    ///   ([`hold_root`](InstanceManager::hold_root)) lasts until publication.
+    /// - the original's gate, only for the snapshot; its folder hold
+    ///   ([`hold_root`](InstanceManager::hold_root)) lasts until the copy is
+    ///   written.
     pub async fn duplicate_instance(
         self,
         instance_id: InstanceId,
@@ -3753,8 +3647,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             .runtime_lifecycle
             .admit(format!("duplicate instance {instance_id}"))?;
         let operation = self.lock_instance(instance_id).await;
-        // The folder stays where it is until the copy is published: deleting
-        // the original, or a rename that moves its folder, waits for it.
+        // The folder stays where it is until the copy is done: deleting the
+        // original, or a rename that moves its folder, waits for it.
         let _root = self.hold_root(&operation, false).await;
         // First snapshot what we need from `instances` under a read lock and
         // release it before the long fs copy. Holding `instances` across the
@@ -3778,9 +3672,9 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             }
             (data.config.clone(), instance.shortpath.clone())
         };
-        // The copy takes what the folder holds as it goes, as in 2.0.40, and
-        // never holds up Play, settings, logs or the game's exit on the
-        // original: only the snapshot above needs its gate.
+        // The copy takes what the folder holds as it goes, and never holds up
+        // Play, settings, logs or the game's exit on the original: only the
+        // snapshot above needs its gate.
         drop(operation);
 
         let id = *instance_id;
@@ -3865,17 +3759,13 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         tokio::fs::write(&tmppath.join("instance.json"), &file.json).await?;
         file.on_disk(&mut new_info);
 
-        // `fs_extra::dir::copy` above copied the whole source root, pidfile
-        // included if the source instance happened to be running — a game's
-        // pid (and its verified start time) belongs to that one process,
-        // never to a duplicate that has not launched anything. Left in
-        // place, a future startup reconcile pass could adopt the duplicate
-        // as if it were running the source's game, or Stop on the duplicate
-        // could signal the source's real, unrelated game process.
+        // The copy took the source's pidfile if its game was running. That pid
+        // belongs to the source's process: left here, a later start could adopt
+        // the copy as running, or Stop on the copy could kill the source's game.
         orphan_pid::remove_pid_file_strict(&tmppath, PID_FILE_NAME).await?;
 
-        // Published under path_lock, held until the row and the map know the
-        // copy, as for a new instance.
+        // Under path_lock until the row and the map know the copy, as for a new
+        // instance.
         let _path_guard = self.path_lock.lock().await;
         // The name was kept from the launcher's own choices, not from a
         // folder made by hand meanwhile, which a rename could replace.
@@ -3894,13 +3784,11 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             )
             .await?;
 
-        // The copied record names the source, so it is provenance of the copy,
-        // not authority to run it, whether or not it is marked (see
-        // `Session::binds_to`); `copied_to` only lets the copy's messages say
-        // it was copied. So a record that can't be read or marked never fails
-        // the duplicate halfway, after its folder and row exist: the copy
-        // keeps it as is, and Play, Edit and Repair handle it on the copy as
-        // they do on the source.
+        // The copied record names the source, so it doesn't let the copy run it,
+        // marked or not (see `Session::binds_to`); `copied_to` only lets messages
+        // say it was copied. A record that can't be read or marked never fails
+        // the duplicate halfway: the copy keeps it, and Play, Edit and Repair
+        // handle it as on the source.
         match modpack::session::Session::load(&new_path).await {
             Ok(Some(mut session)) => {
                 session.copied_to = Some(id.0);
@@ -4087,7 +3975,7 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         // Refuse the whole operation if any contained instance is preparing or running, before
         // deleting anything. Otherwise the per-instance delete below returns an error for the
         // running instance after the others are already gone, and the group row, which that
-        // instance still points at, can't be removed. Mirror the single-instance guard.
+        // instance still points at, can't be removed. Same guard as for one instance.
         {
             let instances = self.instances.read().await;
             for instance in &instances_in_group {
@@ -4134,12 +4022,10 @@ impl<'s> ManagerRef<'s, InstanceManager> {
             }
         }
 
-        // The entries of instances whose folder was removed by hand go too:
-        // the user asked for the folder with its instances. Left in place,
-        // they made the delete below fail on the database's foreign key,
-        // after the visible instances were already gone. (Deleting the last
-        // visible instance may have moved them to the default folder
-        // already; they are this folder's instances all the same.)
+        // The entries of instances whose folder was removed by hand go too: the
+        // user asked for the folder with its instances, and left in place they
+        // would fail the delete below on the foreign key. (Deleting the last
+        // visible instance may have moved them to the default folder already.)
         for gone in members.gone {
             let _path_guard = self.path_lock.lock().await;
             // Put back by hand meanwhile, or loaded by a scan: it stays.
@@ -4157,9 +4043,8 @@ impl<'s> ManagerRef<'s, InstanceManager> {
 
         // Delete the group record. _delete_instance auto-removes an emptied non-default group
         // after deleting its last instance, so the row may already be gone here; a plain DELETE
-        // is idempotent (no error on zero rows), so a group already removed on the happy path
-        // does not surface a spurious error toast on a successful deletion. An entry that came
-        // back above moves to the default folder, as when a folder alone is deleted.
+        // does nothing on zero rows, so that is no error. An entry that came back above moves
+        // to the default folder, as when a folder alone is deleted.
         let default_group = self.get_default_group().await?;
         let _index_lock = self.index_lock.lock().await;
         if group == default_group
@@ -4591,7 +4476,7 @@ pub enum ConfigurationParseErrorType {
     Data,
     Eof,
     Unknown,
-    /// The file is valid JSON written in a format newer than this build reads.
+    /// The file is valid JSON in a format newer than this version reads.
     NewerFormat,
 }
 
@@ -4686,22 +4571,16 @@ pub struct InvalidGroupIdError(GroupId);
 pub struct InvalidInstanceDataError;
 
 /// A game process found still running when the core started: one this core
-/// did not spawn, belonging to an instance that must therefore be presented
-/// as running without a handle to the process behind it.
+/// did not spawn, so its instance shows as running with no handle to it.
 #[derive(Debug, Clone)]
 struct AdoptedGame {
     pid: u32,
-    /// Taken from the pidfile's mtime, which is written immediately after the
-    /// spawn and so approximates the launch time to within a second — near
-    /// enough to keep playtime accounting roughly right across a restart
-    /// instead of resetting it.
+    /// From the pidfile's mtime, written right after the spawn, so playtime
+    /// stays roughly right across a restart.
     start_time: DateTime<Utc>,
-    /// The sysinfo start time (seconds since epoch) `reconcile_pid` already
-    /// verified `pid` against, carried forward rather than re-derived. Every
-    /// later re-check of this pid (the adopted-instance poller,
-    /// `kill_instance`) verifies against this exact value — not a bare pid
-    /// lookup — since the game can exit and have its pid recycled by an
-    /// unrelated process at any point after this reconcile pass.
+    /// The start time (seconds since epoch) `reconcile_pid` verified `pid`
+    /// against. Later checks (the poller, `kill_instance`) compare against it,
+    /// as the pid can be reused once the game exits.
     verified_start_time: u64,
     verified_process: orphan_pid::ProcessRecord,
     /// The Java binary the process runs, resolved, when the process table
@@ -4719,21 +4598,9 @@ fn process_exe(pid: u32) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Reconcile every instance directory directly under `instances_root`
-/// against the live process table, returning the games that are still
-/// running keyed by shortpath. Free function (not tied to
-/// `ManagerRef`/`InstanceManager`) so it is unit-testable against a plain
-/// temp directory laid out like the real instances root, without needing a
-/// full `App`.
-///
-/// Deliberately the opposite of `ServerManager::clean_up_orphaned_servers`,
-/// which kills what it finds: a pid sysinfo confirms is still alive AND
-/// still looks like java is the user's own game, left running by a session
-/// that ended without it — most often because they closed the launcher. It
-/// is adopted rather than killed, and its pidfile is kept, since that file
-/// stays the only record of the process for as long as it lives. Anything
-/// else (dead pid, or a live pid the process table says is no longer java,
-/// meaning the number was reused) just has its stale pidfile removed.
+/// Returns the games still running under `instances_root`, by shortpath. A
+/// live java pid is the user's game and is adopted, never killed; a dead or
+/// reused pid has its pidfile removed.
 async fn reconcile_running_instances_under(instances_root: &Path) -> HashMap<String, AdoptedGame> {
     reconcile_running_instances_under_observed(instances_root, orphan_pid::observe_process).await
 }
@@ -4756,10 +4623,8 @@ async fn reconcile_running_instances_under_observed(
         }
     };
 
-    // Pass 1: read every instance's pidfile (best-effort, one small file
-    // read each) and collect the recorded pids up front, so the process
-    // table only needs a single targeted refresh for this whole pass
-    // instead of a full system scan per instance.
+    // First read every pidfile, so the process table needs one targeted
+    // refresh instead of a scan per instance.
     let mut recorded: Vec<(String, PathBuf, Option<orphan_pid::ProcessRecord>)> = Vec::new();
     loop {
         let entry = match entries.next_entry().await {
@@ -4774,8 +4639,7 @@ async fn reconcile_running_instances_under_observed(
             }
         };
 
-        // Each entry here is exactly `instances_root.join(shortpath)`, the
-        // same root `InstancePath::get_root()` computes for this instance.
+        // The same root `InstancePath::get_root()` gives this instance.
         let root = entry.path();
         let Some(shortpath) = root.file_name().and_then(|n| n.to_str()) else {
             continue;
@@ -4790,13 +4654,8 @@ async fn reconcile_running_instances_under_observed(
                     root.display(),
                     e
                 );
-                // A pidfile that fails to parse can never be reconciled —
-                // there is no recorded pid to check against the process
-                // table — so it will only fail the same way again on every
-                // future startup unless it is cleaned up here, exactly like
-                // a stale-but-parseable one is by `RemoveStale`/`NotOurs`
-                // below.
-                // Malformed present identity remains recoverable; never downgrade.
+                // A pidfile that fails to parse is kept: it may still name a running
+                // game.
                 None
             }
         };
@@ -4829,8 +4688,8 @@ async fn reconcile_running_instances_under_observed(
             orphan_pid::IdentityStatus::Same => {
                 let verified_process = orphan_pid::verified_record(record, observed, true)
                     .expect("Same verified process");
-                // Persist a conservative legacy upgrade before carrying it into
-                // polling/lifecycle, so later restarts use the same stable token.
+                // Save the upgraded record from an old pidfile before using it, so later
+                // starts check against the same value.
                 if verified_process != record {
                     orphan_pid::write_process_file(&root, PID_FILE_NAME, verified_process).await;
                 }
@@ -4868,15 +4727,13 @@ async fn reconcile_running_instances_under_observed(
 /// Outcome of checking whether an instance may be deleted, given its launch state.
 #[derive(Debug, PartialEq, Eq)]
 enum DeletePrecheck {
-    /// Inactive — safe to delete.
+    /// Inactive, safe to delete.
     Proceed,
-    /// Already being deleted. A double-clicked confirm spawns two delete tasks;
-    /// the second must be a no-op so it doesn't reset the `Deleting` state the
-    /// first task owns (which would open a window for a launch of a
-    /// being-deleted instance) or report a spurious failure.
+    /// Already being deleted. A double-clicked confirm starts two deletes; the
+    /// second does nothing, so it doesn't reset the first one's `Deleting`
+    /// state or report a failure.
     AlreadyInProgress,
-    /// Queued/Preparing/Running — refuse; the instance must be stopped first,
-    /// otherwise the game is killed and its directory removed mid-session.
+    /// Queued, preparing or running: refused until the instance is stopped.
     InUse,
 }
 
@@ -4933,8 +4790,7 @@ mod test {
             delete_precheck(&LaunchState::Inactive { failed_task: None }),
             DeletePrecheck::Proceed
         );
-        // The fix: a delete already in progress is a no-op, not a refusal — so a
-        // double-clicked confirm can't reset the state the first task owns.
+        // A delete already in progress is a no-op, not a refusal.
         assert_eq!(
             delete_precheck(&LaunchState::Deleting),
             DeletePrecheck::AlreadyInProgress
@@ -5672,19 +5528,12 @@ mod test {
         Ok(())
     }
 
-    // --- startup pid reconciliation (instance-specific) ------------------
-    //
-    // The pidfile read/write/remove lifecycle and the `reconcile_pid` /
-    // `is_live_java_process` decision logic themselves are tested generically
-    // in `managers::orphan_pid`. These exercise
-    // `reconcile_running_instances_under` end to end against a plain temp
-    // directory laid out like the real instances root, using the actual
-    // `.gdl_instance.pid` file name.
+    // Startup pid checks for instances. The pidfile handling itself is tested
+    // in `managers::orphan_pid`; these run
+    // `reconcile_running_instances_under` on a plain temp folder.
 
-    /// The start time sysinfo currently reports for `pid`, via a targeted
-    /// refresh — the same lookup the real writer sites do right after
-    /// spawning a process, so tests can write a pidfile that reconciliation
-    /// will actually verify as matching.
+    /// The start time sysinfo reports for `pid`, looked up as the writers do
+    /// after a spawn, so tests can write a pidfile that matches.
     fn live_start_time(pid: u32) -> u64 {
         let mut system = sysinfo::System::new();
         system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(
@@ -5696,7 +5545,7 @@ mod test {
 
     #[tokio::test]
     async fn reconcile_running_instances_retains_a_corrupt_pidfile() {
-        // Malformed ownership remains recoverable; it never grants adoption.
+        // A malformed pidfile is kept and never adopts anything.
         let dir = tempfile::tempdir().unwrap();
         let instance_root = dir.path().join("some-instance");
         tokio::fs::create_dir_all(&instance_root).await.unwrap();
@@ -5775,8 +5624,7 @@ mod test {
             None,
             "a live non-java recorded pid's pidfile must still be removed"
         );
-        // Confirms reconciliation never tried to kill anything here: this
-        // test's own process is still alive to make this assertion at all.
+        // Nothing was killed: this test's own process is still alive.
         assert!(
             sysinfo::System::new_all()
                 .process(sysinfo::Pid::from_u32(own_pid))
@@ -5784,15 +5632,9 @@ mod test {
         );
     }
 
-    /// A live process whose name is `java`, without needing a JRE installed:
-    /// `sysinfo` reports the executable's own name, so copying any
-    /// long-running binary to a file called `java` and running that produces
-    /// a process indistinguishable from a game JVM as far as
-    /// `is_live_java_process` is concerned — which is precisely the input the
-    /// adoption branch turns on.
-    ///
-    /// Unix-only, like the `sleep` it borrows. The branch it covers is
-    /// platform-independent.
+    /// A live process named `java` without a JRE: sysinfo reports the
+    /// executable's name, so a copy of `sleep` called `java` passes
+    /// `is_live_java_process`. Unix only, like `sleep`.
     #[cfg(unix)]
     /// It runs in the game folder of the instance at `root`, as a game does.
     async fn spawn_fake_jvm(
@@ -5823,10 +5665,8 @@ mod test {
             "a live game JVM whose recorded start time matches must be adopted, not killed",
         );
         assert_eq!(game.pid, pid);
-        // The verified start time is carried into `AdoptedGame` rather than
-        // dropped: it is what `RunningInstance::adopted` threads onward so
-        // later re-checks (the poller, `kill_instance`) can tell this same
-        // process apart from whatever the OS hands the pid to next.
+        // The verified start time is carried into `AdoptedGame`, so later checks
+        // can tell this process from whatever gets the pid next.
         assert_eq!(game.verified_start_time, start_time);
         // So is the Java it runs on, so deleting that Java waits for it.
         assert_eq!(
@@ -5845,8 +5685,7 @@ mod test {
                 .is_some(),
             "reconciliation killed the adopted game process"
         );
-        // And the pidfile has to stay: for as long as that process lives it
-        // is the only record of it, and a later startup needs it too.
+        // The pidfile stays: while the process lives it is its only record.
         assert_eq!(
             super::orphan_pid::read_pid_file(&instance_root, super::PID_FILE_NAME)
                 .await
@@ -5859,9 +5698,8 @@ mod test {
     }
 
     /// An instance folder copied by hand while its game runs carries the
-    /// game's marker. The copy was shown running too, and Stop on it ended
-    /// the original's game. The game runs in the original's folder, so only
-    /// the original is adopted, and the copy loses the marker.
+    /// game's pidfile. The game runs in the original's folder, so only the
+    /// original is adopted, and the copy loses the pidfile.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_game_marker_copied_with_its_folder_is_left_to_the_original() {
@@ -5911,7 +5749,7 @@ mod test {
         let mut fake_jvm = spawn_fake_jvm(bin_dir.path(), &instance_root).await;
         let pid = fake_jvm.id().expect("fake jvm must have a pid");
 
-        // A pre-fix single-line pidfile: pid only, no start time to verify.
+        // An old single-line pidfile: pid only, no start time.
         tokio::fs::write(
             super::orphan_pid::pid_file_path(&instance_root, super::PID_FILE_NAME),
             pid.to_string(),
@@ -5949,10 +5787,8 @@ mod test {
         let pid = fake_jvm.id().expect("fake jvm must have a pid");
         let real_start_time = live_start_time(pid);
 
-        // A pidfile recording a start time far from the process's actual one
-        // — as if this pid had been reused by an unrelated process after the
-        // launcher's own JVM (which really did start at `real_start_time`
-        // minus a day) had already exited.
+        // A start time far from the process's real one, as if the pid were reused
+        // after the launcher's game had exited.
         super::orphan_pid::write_pid_file(
             &instance_root,
             super::PID_FILE_NAME,
@@ -5988,7 +5824,7 @@ mod test {
         let instance_root = dir.path().join("some-instance");
         tokio::fs::create_dir_all(&instance_root).await.unwrap();
 
-        // Must not panic/fail when there's simply nothing to reconcile.
+        // Nothing to check: no panic, no failure.
         let adopted = super::reconcile_running_instances_under(dir.path()).await;
 
         assert!(adopted.is_empty());
@@ -6002,8 +5838,7 @@ mod test {
 
     #[tokio::test]
     async fn reconcile_running_instances_under_tolerates_a_missing_directory() {
-        // Pointing at a directory that doesn't exist at all (e.g. a fresh
-        // install with no instances yet) must not panic or hang.
+        // A root that doesn't exist (a fresh install) must not panic or hang.
         let bogus_root = std::path::Path::new("/nonexistent/gdl-test-instances-root");
         let adopted = tokio::time::timeout(
             std::time::Duration::from_secs(1),
@@ -6015,7 +5850,7 @@ mod test {
         assert!(adopted.is_empty());
     }
 
-    // --- duplicate_instance ------------------------------------------------
+    // duplicate_instance
 
     #[tokio::test]
     async fn duplicate_instance_does_not_carry_the_source_pidfile() -> anyhow::Result<()> {
@@ -6049,9 +5884,8 @@ mod test {
                 .get_root()
         };
 
-        // As if the source instance were running: the pidfile lives directly
-        // under the instance root, a sibling of the `instance/` data dir that
-        // `fs_extra::dir::copy` copies wholesale.
+        // As if the source were running: the pidfile sits in the instance root,
+        // which the copy takes whole.
         super::orphan_pid::write_pid_file(&source_root, super::PID_FILE_NAME, 4242, 1_700_000_000)
             .await;
 
@@ -6162,14 +5996,10 @@ mod test {
         Ok(())
     }
 
-    // --- scan_instances ------------------------------------------------
+    // scan_instances
 
-    /// Write a minimal, valid `instance.json` directly to `dir` — the same
-    /// on-disk shape `scan_instances` reads, without going through
-    /// `create_instance` (which needs a resolvable game version) or the DB.
-    /// One entry with such a name used to panic
-    /// the scan, so nothing after it loaded, on every start. Linux only: macOS
-    /// refuses to create such a name.
+    /// An entry with a name that is not text is passed over and the rest of
+    /// the scan still loads. Linux only: macOS refuses to create such a name.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn scan_instances_passes_over_names_that_are_not_text_and_reads_the_rest()
@@ -6228,6 +6058,8 @@ mod test {
         Ok(())
     }
 
+    /// Writes a minimal valid `instance.json` to `dir`, without
+    /// `create_instance` (which needs a game version) or the DB.
     async fn write_test_instance_json(dir: &std::path::Path, name: &str) {
         tokio::fs::create_dir_all(dir).await.unwrap();
         let config = info::Instance {
@@ -6317,7 +6149,7 @@ mod test {
     async fn an_unreadable_version_is_still_a_plain_invalid_configuration() {
         use super::ConfigurationParseErrorType::Data;
 
-        // Not a whole number above one: classified as before.
+        // Not a whole number above one: an ordinary parse error.
         for version in [
             r#""abc""#,
             r#""1.5""#,
@@ -6394,11 +6226,8 @@ mod test {
 
         let app = crate::setup_managers_for_test().await;
 
-        // App startup fires its own scan_instances pass in the background
-        // (unawaited — see managers/mod.rs). Nothing exists on disk for it
-        // to find yet, so it is a no-op, but without waiting for it here it
-        // can land at an arbitrary point during this test's own setup and
-        // race the scans below over the same instances directory.
+        // Startup runs its own scan in the background. It finds nothing, but
+        // without this wait it can land in the middle of this test's setup.
         tokio::time::sleep(Duration::from_millis(100)).await;
 
         let instances_dir = app
@@ -6414,13 +6243,10 @@ mod test {
         // group before anything is broken.
         app.instance_manager().scan_instances().await?;
 
-        // Break group resolution for any directory the DB does not already
-        // know about: exactly what `add_instance` needs to register a *new*
-        // directory. Deterministic and order-independent — unlike a
-        // filesystem permission trick, it fails the same way on every call
-        // regardless of directory iteration order or already-open handles,
-        // and it leaves "instance-a" (already cached, so it never calls
-        // `get_default_group`) completely unaffected.
+        // Break group lookup for any folder the DB doesn't know yet, which
+        // `add_instance` needs for a new folder. Unlike a permission trick this
+        // fails the same way whatever the listing order, and leaves the cached
+        // "instance-a" alone.
         app.settings_manager()
             .set(AppConfigurationPatch {
                 default_instance_group: Some(Some(999_999)),
@@ -6436,9 +6262,8 @@ mod test {
         let start_time = live_start_time(pid);
         super::orphan_pid::write_pid_file(&good_root, super::PID_FILE_NAME, pid, start_time).await;
 
-        // A brand new, never-before-seen directory: uncached, so it is the
-        // one that actually reaches (and fails on) the broken group
-        // resolution above.
+        // A new folder, not cached, so it is the one that hits the broken group
+        // lookup.
         let bad_root = instances_dir.join("instance-b");
         write_test_instance_json(&bad_root, "instance-b").await;
 
@@ -6470,7 +6295,7 @@ mod test {
         Ok(())
     }
 
-    // --- download_icon filename derivation ------------------------------
+    // download_icon file names
 
     #[test]
     fn icon_filename_from_url_strips_the_query_string() {
@@ -6512,9 +6337,8 @@ mod test {
     fn sanitize_icon_filename_never_passes_through_a_bare_dot_segment() {
         use super::sanitize_icon_filename;
 
-        // A `.`/`..` segment carries no name of its own, and `..` doctored
-        // through unchanged would claim (falsely) to be a safe filename
-        // while actually walking out of whatever directory it's joined to.
+        // `.` and `..` carry no name, and `..` would leave the folder it is
+        // joined to.
         assert_eq!(sanitize_icon_filename("."), "icon");
         assert_eq!(sanitize_icon_filename(".."), "icon");
         assert_eq!(sanitize_icon_filename(""), "icon");
@@ -6548,10 +6372,8 @@ mod test {
     fn icon_filename_appends_a_content_type_extension_to_an_extensionless_segment() {
         use super::icon_filename;
 
-        // The regression this closes: a URL segment with no extension of its
-        // own (`.../noext`) must not silently drop the response's real
-        // Content-Type just because *some* segment was found — only "no
-        // segment at all" is supposed to reach for a bare `icon.<ext>`.
+        // A segment without an extension (`.../noext`) still takes the
+        // Content-Type's; only no segment at all gives a bare `icon.<ext>`.
         assert_eq!(
             icon_filename(Some("noext".to_string()), Some("image/png")),
             "noext.png"

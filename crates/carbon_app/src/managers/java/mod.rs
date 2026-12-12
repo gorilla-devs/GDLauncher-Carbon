@@ -127,12 +127,7 @@ impl JavaManager {
 
     pub async fn ensure_profiles_in_db(db: &Db) -> anyhow::Result<()> {
         debug!("Ensuring system java profiles are in db");
-        // Interleaved app logic: iterates the SystemJavaProfileName domain enum
-        // (a carbon_app type) and seeds every profile, so it stays an explicit
-        // closure with `_conn` forms. The upserts run in one writer dispatch,
-        // so no other write interleaves; they run in ONE transaction —
-        // all-or-nothing: a failure rolls the whole group back and readers
-        // never observe an intermediate state. `_conn` forms on the tx guard.
+        // Seeds every system profile in one transaction, so a failure leaves none half written.
         db.write(|mut conn| {
             let tx = conn.transaction()?;
             for profile in SystemJavaProfileName::iter() {
@@ -438,7 +433,7 @@ impl ManagerRef<'_, JavaManager> {
                 Ok(None)
             }
             Err(err) => {
-                // Shutdown/cancel/unknown is not evidence that an installed Java is invalid.
+                // A shutdown, cancel or inconclusive check says nothing about the Java.
                 if self.app.runtime_lifecycle.admission_frozen()
                     || java_checker::validation_inconclusive(&err)
                 {
@@ -465,10 +460,7 @@ impl ManagerRef<'_, JavaManager> {
             .map(|profile| profile.name)
             .collect();
 
-        // Interleaved app logic: unlink the computed set of profiles then flip
-        // the java's validity. Runs in one writer dispatch and ONE transaction
-        // — all-or-nothing: a failure rolls the whole group back and readers
-        // never observe an intermediate state. `_conn` forms on the tx guard.
+        // Unlinks the profiles and marks the Java invalid in one transaction.
         self.app
             .db
             .write(move |mut conn| {
@@ -532,7 +524,7 @@ impl ManagerRef<'_, JavaManager> {
                 match bin_result {
                     Ok(bin_info) => Some(bin_info),
                     Err(err) => {
-                        // Shutdown/cancel/unknown is not evidence that an installed Java is invalid.
+                        // A shutdown, cancel or inconclusive check says nothing about the Java.
                         if self.app.runtime_lifecycle.admission_frozen()
                             || java_checker::validation_inconclusive(&err)
                         {
@@ -762,14 +754,13 @@ impl ManagerRef<'_, JavaManager> {
     }
 }
 
-// Kept separate from manager construction so the database boundary can be
-// exercised without starting discovery, Java processes or background services.
+// Kept apart from manager construction so the database part can be tested without
+// starting discovery, Java processes or background services.
 async fn create_custom_profile(
     db: &carbon_repos::db_exec::Db,
     profile_name: String,
     java_id: Option<String>,
 ) -> anyhow::Result<()> {
-    // make sure profile doesn't start with system profile prefix
     if profile_name.starts_with(SYSTEM_JAVA_PROFILE_NAME_PREFIX) {
         anyhow::bail!(
             "Profile name cannot start with {}",
@@ -789,8 +780,8 @@ async fn create_custom_profile(
     #[cfg(test)]
     PROFILE_LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
-    // The unique name boundary and its valid Java assignment commit together.
-    // The pre-read is only a friendly error; it cannot authorize an upsert.
+    // The name check and the profile's Java are written in one transaction; the read above
+    // only gives a friendlier error.
     db.write(move |mut conn| {
         let tx = conn.transaction()?;
         if java_repo::insert_profile_conn(&tx, &profile_name, &java_id)? != 1 {
@@ -918,7 +909,7 @@ mod test {
     #[tokio::test]
     async fn a_server_without_its_java_tries_to_install_it_and_says_which_java() {
         let app = super::test_support::test_app(vec![]).await;
-        // Forced on now: an old "off" no longer stops the download.
+        // Forced on: an old "off" does not stop the download.
         app.db
             .write(|conn| {
                 let patch = carbon_repos::repos::app_configuration::AppConfigurationPatch {

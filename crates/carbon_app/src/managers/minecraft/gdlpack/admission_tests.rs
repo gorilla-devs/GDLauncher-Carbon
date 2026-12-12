@@ -85,7 +85,7 @@ async fn required_hashes_reach_resolution_and_safe_overrides_remain_supported() 
             assert_eq!(hashes[0].sha512, "ab12");
             assert_eq!(hashes[0].sha1, "cd34");
             assert_eq!(hashes[0].murmur2, 123);
-            // Source replacement after validation must not change extracted content.
+            // Replacing the source file after it was checked does not change what is extracted.
             pack(&p, true, false, b"replaced external override");
             let mut resolution = empty_resolution();
             resolution.modrinth_results.insert(

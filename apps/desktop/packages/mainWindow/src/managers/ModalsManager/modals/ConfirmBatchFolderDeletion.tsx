@@ -38,10 +38,7 @@ import {
 export interface ConfirmBatchFolderDeletionData {
   kind: FolderKind
   folders: (ListGroup | ListServerGroup)[]
-  /**
-   * The action a menu entry named for one folder. Without it the dialog
-   * asks what happens to the instances inside.
-   */
+  /** Set from a folder's menu entry; without it the dialog asks what happens to the instances. */
   mode?: FolderDeletionMode
   onComplete?: () => void
 }
@@ -84,11 +81,9 @@ export async function deleteFolderTargets(
 }
 
 /**
- * Asks before a library folder is removed. A folder's menu entry names what
- * happens to the instances in it, and the dialog then offers only that:
- * removing the folder alone, or deleting the instances with it. A selection
- * of folders names nothing, so the dialog offers both, each button saying
- * what it does. Servers are never deleted through their folder.
+ * Asks before removing library folders. From a folder's menu the action is
+ * already chosen (folder only, or with its instances); a selection offers
+ * both. Servers are never deleted through their folder.
  */
 const ConfirmBatchFolderDeletion = (props: ModalProps) => {
   const [t] = useTransContext()
@@ -97,15 +92,14 @@ const ConfirmBatchFolderDeletion = (props: ModalProps) => {
   const globalStore = useGlobalStore()
 
   let cancelLink: HTMLButtonElement | undefined
-  // Enter or Esc right after opening must leave everything as it was.
+  // Enter or Esc right after opening changes nothing.
   onMount(() => cancelLink?.focus({ preventScroll: true }))
 
   const [isDeleting, setIsDeleting] = createSignal(false)
   const [deletedCount, setDeletedCount] = createSignal(0)
   const [error, setError] = createSignal("")
   const [operationMode, setOperationMode] = createSignal<FolderDeletionMode>()
-  // What the dialog showed when its action first ran. A retry after a
-  // partial failure keeps it, whatever was deleted in the meantime.
+  // The dialog as first confirmed; a retry after a partial failure keeps it.
   const [admittedDialog, setAdmittedDialog] =
     createSignal<FolderDeletionDialog>()
 
@@ -150,7 +144,6 @@ const ConfirmBatchFolderDeletion = (props: ModalProps) => {
   )
   const several = () => folders().length > 1
 
-  // The instances a delete removes, by name.
   const instanceNames = createMemo(() =>
     listedAddonNames(
       (globalStore.instances.data || [])
@@ -187,7 +180,7 @@ const ConfirmBatchFolderDeletion = (props: ModalProps) => {
     const admittedMode = operationMode()
     if (admittedMode !== undefined && admittedMode !== mode) return
     if (admittedDialog() === undefined) setAdmittedDialog(dialog())
-    // Acknowledged targets certify only this modal's first supported operation.
+    // Only the first operation of this modal counts as acknowledged.
     if (
       targetKind === "instance" ||
       (targetKind === "server" && mode === "unlink")
@@ -235,8 +228,7 @@ const ConfirmBatchFolderDeletion = (props: ModalProps) => {
     }
   }
 
-  // The dialog comes back from its progress view after a partial failure,
-  // so the link is looked up again each time it is drawn.
+  // Re-rendered after a partial failure, so the ref is taken on every render.
   const cancelLinkButton = () => (
     <TextLink
       ref={(el) => (cancelLink = el)}
@@ -247,8 +239,7 @@ const ConfirmBatchFolderDeletion = (props: ModalProps) => {
     </TextLink>
   )
 
-  // The labels are read where they are shown, so they follow the setting
-  // and the instance count as those arrive or change.
+  // Labels are read in place, so they follow the setting and instance count.
   const removeButton = (labelKey: () => NamespacedTranslationKey) => (
     <Button
       data-testid="folder-deletion-remove"

@@ -7,6 +7,6 @@ import { createSignal } from "solid-js"
 export const [isChangingRuntimePath, setIsChangingRuntimePath] =
   createSignal(false)
 
-// A completed/uncertain shutdown cannot leave normal UI through a dismiss action.
+// After a completed or uncertain shutdown, dismissing cannot return to the normal UI.
 export const [runtimeRecoveryRequired, setRuntimeRecoveryRequired] =
   createSignal(false)

@@ -18,8 +18,8 @@ import {
   type InstallStep
 } from "@/themes/install"
 
-// The file is untrusted: the core inspects it first, and its text only ever
-// reaches the page as text nodes.
+// The file is untrusted: the core inspects it, and its text only reaches the
+// page as text nodes.
 const ThemeInstall = (props: ModalProps) => {
   const [t] = useTransContext()
   const modals = useModal()
@@ -27,9 +27,9 @@ const ThemeInstall = (props: ModalProps) => {
   const [step, setStep] = createSignal<InstallStep>({ kind: "inspecting" })
   // The id the core installed, which Apply saves.
   const [installedId, setInstalledId] = createSignal("")
-  // A preview that doesn't decode shows no picture rather than an empty box.
+  // A preview that does not decode shows no picture rather than an empty box.
   const [imageFailed, setImageFailed] = createSignal(false)
-  // A new drop replaces this dialog; late answers then leave it alone.
+  // A new drop replaces this dialog; late answers are then ignored.
   let disposed = false
   onCleanup(() => (disposed = true))
 
@@ -97,7 +97,7 @@ const ThemeInstall = (props: ModalProps) => {
         theme: { Set: `user:${installedId()}` }
       })
     } catch {
-      // the global handler reports it; the dialog stays for another try
+      // The global handler reports it; the dialog stays for another try.
       return
     }
     if (!disposed) close()
@@ -133,8 +133,7 @@ const ThemeInstall = (props: ModalProps) => {
               localizedText(p().description ?? "", p().descriptions, language())
             return (
               <div class="flex flex-col gap-4">
-                {/* max-h only bites in a short window, so the buttons stay on
-                    screen with the longest name and description */}
+                {/* max-h only applies in short windows, keeping the buttons on screen */}
                 <Show when={!imageFailed() && previewImage(p())}>
                   {(src) => (
                     <img

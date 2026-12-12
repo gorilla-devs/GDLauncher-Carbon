@@ -4,10 +4,11 @@ import type { Provider } from "electron-updater/out/providers/Provider"
 import { gt } from "semver"
 import { selectUpdateArtifact, type Installation } from "./updateArtifact"
 
-/** Isolated electron-updater 6.8.3 adaptation. Protected fields are not a public
- * API: doCheckForUpdates assigns info/provider before update-available. Reading
- * resolveFiles is side-effect-free. Null/manual checks initialize only the same
- * active client (override wins), then call its metadata-only getLatestVersion. */
+/**
+ * electron-updater 6.8.3 internals, not public API: doCheckForUpdates sets
+ * info/provider before update-available, and resolveFiles has no side
+ * effects. Manual checks use the same active client (override wins).
+ */
 interface PinnedUpdater {
   clientPromise: Promise<Provider<UpdateInfo>> | null
   updateInfoAndProvider: {
@@ -39,15 +40,15 @@ export function activeUpdateMetadata(
         installation
       )
     },
-    /** The latest version on the channel the updater is set to. It reads the
-     *  channel's metadata file and nothing else. */
+    /** The channel's latest version, from its metadata file only. */
     async latest(): Promise<string> {
       return (await (await client()).getLatestVersion()).version
     },
-    /** The channel's latest version, compared with this build before any
-     *  download is looked for: an installation that is up to date has no
-     *  update, even when the channel publishes nothing for its format. A newer
-     *  version without a matching download comes with `downloadUrl: null`. */
+    /**
+     * Compared with this build first, so an up-to-date install has no update
+     * even when the channel has nothing for its format. A newer version
+     * without a matching download has `downloadUrl: null`.
+     */
     async manual(): Promise<
       { noUpdate: true } | (UpdateInfo & { downloadUrl: string | null })
     > {

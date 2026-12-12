@@ -1,24 +1,8 @@
-//! `new_migration` — the migration authoring tool.
-//!
-//! Two phases, keyed on whether the migration directory's `migration.sql`
-//! already holds a written `up`:
-//!
-//! 1. **Scaffold** — `new_migration <name>` with no matching directory creates
-//!    `prisma/migrations/<utc-timestamp>_<name>/migration.sql` from an empty
-//!    template. The developer writes the forward SQL there.
-//! 2. **Generate** — rerun `new_migration <name>` once the `up` is written and
-//!    the tool derives `down.sql` by schema diff, verifies it
-//!    round-trips the prior schema, and prints the `MigrationDef` entry to paste
-//!    into `get_migrations()`.
-//!
-//! Two touchpoints the diff cannot resolve stop generation with a non-zero exit
-//! until the developer resolves them: a **rename** (hand-write the reverse rename
-//! in `down.sql`) and **DML on a pre-existing table** (pass `--dml-reviewed` and
-//! supply an inverse `down.sql`). A hand-written `down.sql` is never overwritten
-//! — it is verified to round-trip instead.
-//!
-//! The runtime never runs this tool; it executes the reviewed, committed,
-//! CI-verified scripts.
+//! `new_migration <name>`: the migration authoring tool. The first run creates
+//! `prisma/migrations/<utc-timestamp>_<name>/migration.sql`; the next, once the
+//! `up` is written, derives and verifies `down.sql` and registers the migration.
+//! A rename or DML on an existing table needs a hand-written `down.sql` (DML
+//! also `--dml-reviewed`), which is verified, never overwritten.
 
 use carbon_repos::compat::{MigrationKind, sha256_hex};
 use carbon_repos::downgen::{
@@ -34,11 +18,10 @@ const BASELINE_PATH: &str = "baseline/baseline.sql";
 const LIB_RS_PATH: &str = "src/lib.rs";
 const CHECKSUMS_TEST_PATH: &str = "tests/migration_checksums_frozen.rs";
 
-/// The exact anchor comment `tests/migration_checksums_frozen.rs` carries
-/// inside its `FROZEN` array. `new_migration` inserts each new migration's
-/// `(name, checksum)` tuple directly above this line, mirroring how
-/// [`MIGRATION_LIST_ANCHOR`](carbon_repos::downgen::MIGRATION_LIST_ANCHOR)
-/// works for `lib.rs`.
+/// The marker comment inside the `FROZEN` array of
+/// `tests/migration_checksums_frozen.rs`. Each new `(name, checksum)` tuple is
+/// inserted directly above it, as
+/// [`MIGRATION_LIST_ANCHOR`](carbon_repos::downgen::MIGRATION_LIST_ANCHOR) works for `lib.rs`.
 const CHECKSUM_LIST_ANCHOR: &str = "// new-migration:anchor — new_migration appends the new (name, checksum) tuple directly above this line";
 
 const TEMPLATE: &str = "-- Write the forward (up) SQL for this migration here, then rerun\n\
@@ -79,7 +62,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Drives the scaffold-or-generate flow; returns the process exit code.
 fn run(migrations_root: &Path, name: &str, dml_reviewed: bool) -> std::io::Result<ExitCode> {
     let dirs = ordered_migration_dirs(migrations_root)?;
 
@@ -138,7 +120,7 @@ fn scaffold(migrations_root: &Path, name: &str) -> std::io::Result<ExitCode> {
 }
 
 /// With a written `up`: verify a hand-written `down.sql` if present, otherwise
-/// generate one (unless a rename/DML touchpoint requires human action first).
+/// generate one, unless a rename or DML needs a human first.
 fn generate_or_verify(
     dir: &Path,
     dir_name: &str,
@@ -227,13 +209,9 @@ fn generate_or_verify(
     }
 }
 
-/// Regenerates the committed fresh-install baseline from `prev`
-/// (every earlier migration's `up`) plus this migration's `up`. `new_migration`
-/// only ever operates on the newest migration in the chain, so `prev + up` is
-/// always the full chain's schema at this point — the exact content
-/// `baseline/baseline.sql` must hold. Called after a down is generated or a
-/// hand-written one verifies, so the committed baseline never lags behind a
-/// successfully authored migration.
+/// Regenerates the committed fresh-install baseline from `prev` plus this
+/// migration's `up`. The tool only works on the newest migration, so that is
+/// the full chain's schema.
 fn regenerate_baseline(prev: &[&str], up: &str) -> std::io::Result<()> {
     let baseline_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(BASELINE_PATH);
     let dump = full_schema_dump(prev, up).map_err(|e| {
@@ -246,10 +224,8 @@ fn regenerate_baseline(prev: &[&str], up: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Builds the `MigrationDef` list-entry text for this migration, with `kind`
-/// and `data_down` **derived** from the up/down, not left as
-/// placeholders: the same values the CI gate enforces are what the tool
-/// inserts, so a correct edit passes by construction.
+/// Builds the `MigrationDef` entry for this migration, with `kind` and
+/// `data_down` derived from the up and down, so the entry passes the CI check.
 fn build_list_entry(dir_name: &str, prev: &[&str], up: &str, down: &str) -> String {
     let (kind_expr, kind_note) = match derive_kind(prev, up) {
         Ok(MigrationKind::Additive) => ("MigrationKind::Additive", String::new()),
@@ -292,20 +268,15 @@ fn build_list_entry(dir_name: &str, prev: &[&str], up: &str, down: &str) -> Stri
     out
 }
 
-/// This checkout's real `src/lib.rs` — the path [`apply_list_entry`] edits
-/// during normal tool runs. Kept as its own function (rather than inlined at
-/// the call sites) so tests can call `apply_list_entry` with a scratch path
-/// instead, never touching the real source file.
+/// This checkout's `src/lib.rs`, the file [`apply_list_entry`] edits. Tests
+/// pass a scratch path instead.
 fn default_lib_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LIB_RS_PATH)
 }
 
 /// Inserts this migration's `MigrationDef` entry into `get_migrations()` in
-/// `lib_path` via [`insert_migration_entry`], replacing the manual copy-paste
-/// step, and prints the inserted text as confirmation. A missing or
-/// duplicated anchor is a hard failure (`FAILURE` exit) with the entry printed
-/// so the developer can place it by hand — the migration's `up`/`down` are
-/// already written and verified at this point, only the list edit is at risk.
+/// `lib_path` and prints it. A missing or duplicated anchor fails with the
+/// entry printed so it can be placed by hand.
 fn apply_list_entry(
     lib_path: &Path,
     dir_name: &str,
@@ -344,29 +315,15 @@ fn apply_list_entry(
     }
 }
 
-/// This checkout's real `tests/migration_checksums_frozen.rs` — the path
-/// [`append_checksum_entry`] edits during normal tool runs. Kept as its own
-/// function, mirroring [`default_lib_path`], so tests can point the appender
-/// at a scratch path instead.
+/// This checkout's `tests/migration_checksums_frozen.rs`, the file
+/// [`append_checksum_entry`] edits. Tests pass a scratch path instead.
 fn default_checksums_test_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(CHECKSUMS_TEST_PATH)
 }
 
 /// Appends this migration's `(name, sha256-of-up)` tuple to the `FROZEN` list
-/// in `checksums_path` (spec L1: the shipped-migration checksum fence),
-/// mirroring how [`apply_list_entry`] inserts into `lib.rs`. Best-effort: a
-/// missing or duplicated anchor is a warning with the tuple printed for a
-/// manual paste, not a hard stop, but never silent — a migration missing from
-/// `FROZEN` already fails `migration_checksums_frozen.rs`'s own count check
-/// loudly, in CI, before it ships, so skipping this step is caught elsewhere
-/// even when it isn't caught here.
-///
-/// Three outcomes, told apart before [`insert_before_anchor`] runs so each
-/// gets its own message: no tuple named `dir_name` existed (fresh insert); one
-/// existed and is byte-identical (true no-op); one existed but the checksum
-/// differs — the up SQL changed since it was written — and is replaced in
-/// place (see `run()`'s newest-in-chain guard for why that can only ever be
-/// this migration's own, still-unshipped tuple).
+/// in `checksums_path`, or replaces a stale one. Best effort: a missing or
+/// duplicated anchor prints the tuple for a manual paste.
 fn append_checksum_entry(
     checksums_path: &Path,
     dir_name: &str,
@@ -406,42 +363,15 @@ fn append_checksum_entry(
     }
 }
 
-/// The exact quoted-name substring identifying a migration's tuple in the
-/// `FROZEN` list — shared by [`append_checksum_entry`]'s own presence check
-/// and [`insert_before_anchor`]'s, so both agree on what "already has an
-/// entry for this migration" means.
+/// The quoted name that identifies a migration's tuple in `FROZEN`, shared
+/// by both presence checks.
 fn tuple_needle(dir_name: &str) -> String {
     format!("\"{dir_name}\"")
 }
 
-/// Inserts `entry` directly above the line containing `anchor` in `src`,
-/// returning the updated source.
-///
-/// Idempotent by content, not merely by name: if a tuple naming `dir_name` is
-/// already present and byte-identical to `entry`, `src` is returned
-/// unchanged — rerunning the tool for an unedited migration never duplicates
-/// anything. If a tuple naming `dir_name` is present but differs (the up SQL
-/// changed since that tuple was written, so its checksum no longer matches),
-/// the stale tuple is replaced in place instead of left behind: leaving it
-/// would pin `FROZEN` to a hash the migration no longer produces, and the
-/// resulting `migration_checksums_frozen` failure would point the developer
-/// at re-deriving a hash the tool could have just fixed. Only ever inserts
-/// fresh, above `anchor`, when no tuple names `dir_name` at all.
-///
-/// INVARIANT: `run()` calls [`require_newest`] before any of this ever runs,
-/// refusing every name except the chain's newest, locally-authored migration.
-/// The replace branch here can therefore only ever rewrite *that* migration's
-/// own tuple — it can never be reached for, and so can never silently
-/// rewrite, a shipped mid-chain migration's frozen checksum.
-///
-/// Fails if `anchor` is missing or appears more than once (no single
-/// unambiguous insertion point), or if a tuple names `dir_name` but is not in
-/// the fixed 4-line shape this tool itself always writes (a hand-edited
-/// `FROZEN` entry) — replacing an unrecognised shape would risk corrupting
-/// unrelated text instead of just the stale tuple.
-///
-/// A smaller, file-agnostic sibling of [`insert_migration_entry`], which is
-/// hard-wired to `lib.rs`'s own anchor constant.
+/// Inserts `entry` directly above the line containing `anchor` in `src`, or
+/// replaces a differing tuple for `dir_name` in place. Fails if `anchor` is not
+/// there once, or the tuple is not in the 4-line shape this tool writes.
 fn insert_before_anchor(
     src: &str,
     anchor: &str,
@@ -488,13 +418,9 @@ fn insert_before_anchor(
     Ok(out)
 }
 
-/// The byte span `[start, end)` of the tuple line-block containing byte offset
-/// `needle_pos` — from the start of its opening `    (` line through the start
-/// of the line following its closing `    ),` line (mirroring
-/// [`insert_before_anchor`]'s own `line_start` semantics for the fresh-insert
-/// path, so both branches build the replacement the same way). Assumes the
-/// fixed 4-line shape [`append_checksum_entry`] always writes; returns `None`
-/// if that exact shape is not found around `needle_pos`.
+/// The byte span `[start, end)` of the tuple containing `needle_pos`, from the
+/// start of its `    (` line to the start of the line after its `    ),` line.
+/// `None` if the 4-line shape [`append_checksum_entry`] writes is not there.
 fn tuple_span(src: &str, needle_pos: usize) -> Option<(usize, usize)> {
     let open_nl = src[..needle_pos].rfind("\n    (\n")?;
     let start = open_nl + 1;
@@ -505,9 +431,7 @@ fn tuple_span(src: &str, needle_pos: usize) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-/// `SUCCESS` only when both steps succeeded — the combined exit code for the
-/// two independent "append an entry" steps ([`apply_list_entry`] and
-/// [`append_checksum_entry`]) that run after a migration's down is verified.
+/// `SUCCESS` only when both entry steps succeeded.
 fn combine(a: ExitCode, b: ExitCode) -> ExitCode {
     if a == ExitCode::SUCCESS && b == ExitCode::SUCCESS {
         ExitCode::SUCCESS
@@ -516,8 +440,8 @@ fn combine(a: ExitCode, b: ExitCode) -> ExitCode {
     }
 }
 
-/// The migration directories under `root`, sorted by name (timestamp prefix =
-/// chronological). Ignores non-directories and files.
+/// The migration directories under `root`, sorted by name (the timestamp
+/// prefix makes that chronological).
 fn ordered_migration_dirs(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if !root.exists() {
@@ -533,20 +457,13 @@ fn ordered_migration_dirs(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
-/// A path's final component as a string slice.
 fn dir_name(path: &Path) -> Option<&str> {
     path.file_name().and_then(|n| n.to_str())
 }
 
-/// This migration's directory: the newest whose name portion — everything after
-/// the leading `<timestamp>_` — equals `name` exactly.
-///
-/// Both halves matter. A suffix match would treat `servers` as naming
-/// `20260223000000_add_servers`, and taking the first hit of an ascending list
-/// would pick the oldest when a name is reused. Either way the tool would then
-/// operate on a historical migration while every caller assumes it holds the
-/// newest: `regenerate_baseline` would rewrite the committed baseline from a
-/// truncated chain, silently dropping every later migration's objects.
+/// This migration's directory: the newest whose name after the leading
+/// `<timestamp>_` equals `name`. A suffix match or the first hit would pick an
+/// older migration, and the baseline would be rebuilt from a cut-off chain.
 fn find_migration_dir(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     dirs.iter()
         .filter(|d| {
@@ -558,17 +475,10 @@ fn find_migration_dir(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
         .cloned()
 }
 
-/// Refuses `dir` unless it is `dirs`' newest entry (`dirs` is already sorted
-/// chronologically by [`ordered_migration_dirs`]). `find_migration_dir` can
-/// match an older directory whenever a *different*, newer migration has since
-/// been added to the chain — the reused-name case it handles is only about
-/// picking the newest among same-named directories, not about the directory
-/// found being the chain's newest overall. Every caller downstream
-/// (`regenerate_baseline`, `apply_list_entry`, `append_checksum_entry`)
-/// assumes it is operating on the newest migration in the chain; running
-/// against an older one would regenerate the committed baseline, the
-/// `get_migrations()` list, and the frozen checksum from a truncated chain,
-/// silently dropping every later migration's objects while reporting success.
+/// Refuses `dir` unless it is the newest entry of `dirs`. Every later step
+/// (`regenerate_baseline`, `apply_list_entry`, `append_checksum_entry`) assumes
+/// the newest migration; an older one would rebuild the baseline, the
+/// migration list and the checksum from a cut-off chain.
 fn require_newest(dirs: &[PathBuf], dir: &Path) -> Result<(), String> {
     match dirs.last() {
         Some(newest) if newest.as_path() == dir => Ok(()),
@@ -585,17 +495,16 @@ fn require_newest(dirs: &[PathBuf], dir: &Path) -> Result<(), String> {
     }
 }
 
-/// True when `sql` holds no statement — only whitespace and `--` comment lines
-/// (the scaffold template counts as empty).
+/// True when `sql` holds only whitespace and `--` comment lines, like the
+/// scaffold template.
 fn is_effectively_empty(sql: &str) -> bool {
     sql.lines()
         .map(str::trim)
         .all(|line| line.is_empty() || line.starts_with("--"))
 }
 
-/// End-to-end smoke test of the tool's list-editing flow, run entirely
-/// against a scratch `lib.rs` copy (`apply_list_entry` never touches the real
-/// path here, so a broken test can't corrupt this checkout's source).
+/// Tests of the list-editing flow, run against scratch copies so the real
+/// source files are never touched.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,20 +587,9 @@ mod tests {
 
     #[test]
     fn run_refuses_a_mid_chain_migration_name_end_to_end() {
-        // A shipped, mid-chain migration name reaching `run()` must be refused
-        // before any generation step — regenerating the baseline or frozen
-        // checksum from a truncated chain would report success while silently
-        // dropping every later migration's objects.
-        //
-        // Only the refusal path is exercised here, deliberately: the success
-        // path of `generate_or_verify` writes through `default_lib_path()` /
-        // `default_checksums_test_path()` / `CARGO_MANIFEST_DIR`-rooted
-        // baseline path straight into this checkout's real source files (the
-        // same reason every other test in this module drives
-        // `apply_list_entry` / `append_checksum_entry` against scratch paths
-        // instead of calling `run()` on a real up). The refusal below returns
-        // out of `run()` before any of that is reached, so it is safe to
-        // exercise `run()` itself here.
+        // A shipped migration in the middle of the chain is refused before any
+        // generation step. Only the refusal is tested: the success path writes
+        // into this checkout's real source files.
         let root = tempfile::tempdir().unwrap();
         let old = root.path().join("20240101000000_add_widget");
         let newest = root.path().join("20260101000000_add_gadget");
@@ -769,7 +667,7 @@ mod tests {
             ExitCode::FAILURE,
             "a missing anchor must fail loudly, not silently skip"
         );
-        // The file is left untouched — no partial/corrupt write.
+        // The file is left untouched.
         assert_eq!(std::fs::read_to_string(&lib_path).unwrap(), no_anchor);
     }
 
@@ -894,12 +792,8 @@ mod tests {
 
     #[test]
     fn append_checksum_entry_updates_a_stale_checksum_for_the_same_name() {
-        // The still-unshipped migration's up SQL is edited between two runs of
-        // the tool (`run()`'s newest-in-chain guard is what makes this safe to
-        // do only for the newest, locally-authored migration — see
-        // `insert_before_anchor`'s doc). Rerunning must replace the stale
-        // tuple, not leave FROZEN pinned to a checksum the migration no longer
-        // produces.
+        // The unshipped migration's up SQL changes between two runs: the stale
+        // tuple is replaced.
         let (_dir, path) = scratch_checksums_test();
         append_checksum_entry(&path, "20260501000000_add_widget", UP).unwrap();
         let stale_checksum = sha256_hex(UP.as_bytes());
@@ -957,7 +851,7 @@ mod tests {
             ExitCode::FAILURE,
             "a missing anchor must be reported as a failure, not silently skipped"
         );
-        // The file is left untouched — no partial/corrupt write.
+        // The file is left untouched.
         assert_eq!(std::fs::read_to_string(&path).unwrap(), no_anchor);
     }
 

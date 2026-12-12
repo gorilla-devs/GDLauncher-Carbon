@@ -2,9 +2,8 @@ import fs from "node:fs/promises"
 import path from "node:path"
 
 /**
- * What the builder wrote into `resources/package-type`, which only a deb or
- * rpm has. "none" is an AppImage or an unpacked ZIP; "unknown" is a package
- * this builder does not make, or a file that cannot be read.
+ * `resources/package-type`, written only into deb and rpm builds. "none":
+ * AppImage or unpacked ZIP; "unknown": another package or unreadable.
  */
 export type LinuxPackageType = "deb" | "rpm" | "none" | "unknown"
 
@@ -26,10 +25,8 @@ export async function linuxPackageType(
 }
 
 /**
- * Whether the Windows installer put this copy where it is: the installer
- * leaves its uninstaller next to the program. A copy unpacked from the ZIP has
- * none, and the installer run for it would install a second copy elsewhere
- * and leave this one as it was.
+ * The installer leaves its uninstaller next to the program. A copy unpacked
+ * from the ZIP has none, and running the installer would add a second copy.
  */
 export async function installedOnWindows(execPath: string): Promise<boolean> {
   const { dir, name } = path.parse(execPath)
@@ -42,15 +39,13 @@ export async function installedOnWindows(execPath: string): Promise<boolean> {
 }
 
 /**
- * Whether electron-updater installs updates for this installation, and
- * whether the system asks for an administrator password when it does: a deb
- * or rpm is installed through the system's package manager, which only root
- * may run.
+ * Whether electron-updater updates this installation, and whether it asks for
+ * an administrator password (deb and rpm go through the package manager).
  */
 export function updateCapability(installation: {
   platform: NodeJS.Platform
   packaged: boolean
-  /** A Windows copy the installer did not install: unpacked from the ZIP. */
+  /** A Windows copy unpacked from the ZIP. */
   portable: boolean
   appImage: boolean
   packageType: LinuxPackageType
@@ -58,7 +53,7 @@ export function updateCapability(installation: {
 }): {
   supportsAutoUpdate: boolean
   updateAsksForPassword: boolean
-  /** A packaged Windows copy that nothing updates. */
+  /** A packaged Windows copy nothing updates. */
   portable: boolean
 } {
   const { platform, packaged, portable, appImage, packageType, root } =

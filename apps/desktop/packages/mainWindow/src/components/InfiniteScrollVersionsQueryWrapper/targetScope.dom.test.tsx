@@ -11,8 +11,7 @@ import Wrapper, { useInfiniteVersionsQuery } from "./index"
 const c = vi.hoisted(() => ({
   params: undefined as any,
   query: vi.fn(),
-  // The addon type the search the page was opened from shows; none outside
-  // a search.
+  // The addon type of the search the page was opened from, if any.
   searched: undefined as string | undefined
 }))
 vi.mock("@solidjs/router", () => ({
@@ -52,8 +51,7 @@ interface Target {
   loader?: string | null
   gameVersion?: string | null
 }
-/** Answers target lookups with `target` and every list request with
- *  `versions` (empty unless given). */
+/** Answers target lookups with `target` and list requests with `versions`. */
 function backend(target: Target, versions: any[] = []) {
   c.query.mockImplementation(([key, input]: any) => {
     if (key === "instance.getInstanceDetails")
@@ -139,7 +137,7 @@ function mount(
   }
 }
 
-it("W02#1 a Quilt instance lists the Fabric builds of a Fabric-only addon", async () => {
+it("a Quilt instance lists the Fabric builds of a Fabric-only addon", async () => {
   backend({ loader: "quilt", gameVersion: "1.20.1" })
   mount({ instanceId: "3" }, { addonType: "mod", loaders: ["fabric"] })
   await settle()
@@ -148,7 +146,7 @@ it("W02#1 a Quilt instance lists the Fabric builds of a Fabric-only addon", asyn
   ])
 })
 
-it("W02#1 a NeoForge 1.20.1 instance lists the Forge builds of a Forge-only CurseForge addon", async () => {
+it("a NeoForge 1.20.1 instance lists the Forge builds of a Forge-only CurseForge addon", async () => {
   backend({ loader: "neoforge", gameVersion: "1.20.1" })
   mount(
     { instanceId: "3" },
@@ -162,7 +160,7 @@ it("W02#1 a NeoForge 1.20.1 instance lists the Forge builds of a Forge-only Curs
   ])
 })
 
-it("W02#1 an instance drops a loader or game version the addon declares nothing for, as 2.0.40 did", async () => {
+it("an instance drops a loader or game version the addon declares nothing for", async () => {
   backend({ loader: "forge", gameVersion: "24w14a" })
   const f = mount(
     { instanceId: "3" },
@@ -176,7 +174,7 @@ it("W02#1 an instance drops a loader or game version the addon declares nothing 
   expect(f.context.targetFilters).toBeUndefined()
 })
 
-it("W02#1 a server keeps its own loader and version, and Show all versions lists the rest", async () => {
+it("a server keeps its own loader and version, and Show all versions lists the rest", async () => {
   backend({ loader: "forge", gameVersion: "1.20.1" })
   const f = mount(
     { serverId: "7" },
@@ -263,7 +261,7 @@ it("a datapack's loaders declared after a modded server resolved re-scope its li
   ).toHaveLength(1)
 })
 
-it("W02#1 support declared after the target resolved re-scopes the same target once", async () => {
+it("support declared after the target resolved re-scopes the same target once", async () => {
   backend({ loader: "quilt", gameVersion: "1.20.1" })
   const f = mount({ instanceId: "3" })
   await settle()
@@ -291,7 +289,7 @@ it("W02#1 support declared after the target resolved re-scopes the same target o
   ).toHaveLength(1)
 })
 
-it("W02#2 the addon's type arriving after the target resolved does not fetch the list again", async () => {
+it("the addon's type arriving after the target resolved does not fetch the list again", async () => {
   for (const params of [{}, { instanceId: "3" }, { serverId: "7" }]) {
     backend({ loader: "fabric", gameVersion: "1.20.1" })
     const f = mount(params)
@@ -308,7 +306,7 @@ it("W02#2 the addon's type arriving after the target resolved does not fetch the
   }
 })
 
-it("W02#4 an instance with no known game version lists every game version instead of an error", async () => {
+it("an instance with no known game version lists every game version instead of an error", async () => {
   backend({ loader: "forge", gameVersion: null })
   const f = mount({ instanceId: "3" }, { addonType: "mod" })
   await settle()
@@ -319,7 +317,7 @@ it("W02#4 an instance with no known game version lists every game version instea
   ])
 })
 
-it("W02#5 a modpack opened with a server or instance selected lists every pack version", async () => {
+it("a modpack opened with a server or instance selected lists every pack version", async () => {
   for (const params of [{ serverId: "7" }, { instanceId: "3" }]) {
     backend({ loader: "forge", gameVersion: "1.20.1" })
     const f = mount(params, { addonType: "modpack" })

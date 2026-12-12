@@ -93,7 +93,7 @@ it("says nothing more when no update waits or when it cannot be cancelled", () =
   open("unpair")
   expect(note()).toBeNull()
   dispose?.()
-  // One that replaced files: the launcher refuses the Unpair and says why.
+  // A setup that replaced files: Unpair is refused with the reason.
   io.pending = { pending: true, can_cancel: false }
   open("unpair")
   expect(note()).toBeNull()

@@ -21,9 +21,10 @@ const TITLE: Record<Phase, Record<FEHookKind, NamespacedTranslationKey>> = {
   }
 }
 
-/** Shell-level: one notice for each run of a pre-launch or post-exit hook.
- * It shows while the script runs and turns into how it ended: gone after a
- * moment when it worked, kept with the script's last line when it failed. */
+/**
+ * One notice per run of a pre-launch or post-exit hook: shown while it runs,
+ * then gone on success or kept with the script's last line on failure.
+ */
 export default function HookRuns() {
   const ctx = rspc.useContext()
   const [t] = useTransContext()

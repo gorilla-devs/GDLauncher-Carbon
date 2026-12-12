@@ -6,15 +6,11 @@ import {
   assertNoMachinePaths
 } from "../../scripts/vitestGuards.mjs"
 
-// `pnpm test:unit` runs every website unit test file once: jsdom with the
-// Solid compiler, so a new test runs without touching this file.
-// Tests under scripts/ use node:test, not vitest: the script runs them with
-// `node --test "scripts/**/*.test.mjs"` after these.
-// package.json declares vitest and jsdom. vite-plugin-solid stays the
-// workspace root copy on purpose: it must run on vitest's Vite 7, and
-// declaring it here would resolve it against this package's Astro toolchain
-// (Vite 5, solid-js 1.8). solid-js is aliased to the root copy for the same
-// reason.
+// `pnpm test:unit` runs every website unit test file once, in jsdom with the
+// Solid compiler. Tests under scripts/ use node:test and run after these with
+// `node --test "scripts/**/*.test.mjs"`. vite-plugin-solid and solid-js come
+// from the workspace root: they must run on vitest's Vite 7, not this
+// package's Astro toolchain (Vite 5, solid-js 1.8).
 const nodeTestFiles = "scripts/**/*.test.mjs"
 
 const root = fileURLToPath(new URL(".", import.meta.url))

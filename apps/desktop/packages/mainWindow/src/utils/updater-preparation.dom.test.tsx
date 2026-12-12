@@ -152,8 +152,8 @@ async function fixture(main = false, delayedFirstResult = false) {
       updater.emit("error", error)
       throw error
     })
-    // A delayed result still has a rejection observer; production's exposed
-    // promise is retained by the controller when that check result arrives.
+    // A delayed result still has a rejection handler; the controller keeps
+    // the real promise once the check result arrives.
     void downloadPromise.catch(() => {})
     const operation = { info, work, result, downloadPromise, active: true }
     operations.push(operation)
@@ -580,8 +580,8 @@ it("retired native callbacks and the same known failure cannot corrupt or hand o
   expect(f.getState()).toBe(state)
   expect(f.presentation().type).toBe("success")
   expect(f.handoff).not.toHaveBeenCalled()
-  // A known native error can be forwarded again by AppUpdater's catch after a
-  // fresh owner was admitted. Only that exact error object is fenced.
+  // AppUpdater's catch can forward a known native error again after a new
+  // install has started. Only that same error object is ignored.
   const known = f.fail(1)
   await flush()
   await f.presentation().action.onClick()

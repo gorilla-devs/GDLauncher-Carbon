@@ -25,13 +25,10 @@ export interface RelaunchAttempt {
   dispose: () => void
 }
 
-/** Subscribe before clicking Restart; an already-closed original is not a
- * valid outgoing main for this operation. The marker must name the exact PID
- * of the main process the test is connected to, `mainPid`, read from inside
- * it (`app.evaluate(() => process.pid)`). That is `outgoing.pid` itself
- * except on Windows, where Playwright starts Electron through a shell
- * (`shell: true` in its electron launcher), so `outgoing` is the shell. The
- * shell waits for Electron, so its exit still marks the outgoing main's exit.
+/** Call before clicking Restart, while the original main still runs. `mainPid`
+ * is read inside the main (`app.evaluate(() => process.pid)`): on Windows
+ * Playwright starts Electron through a shell, so `outgoing` is the shell, which
+ * exits when Electron does.
  */
 export function captureRelaunchAttempt(
   outgoing: OutgoingMainProcess,
@@ -76,12 +73,10 @@ const nativeDeps: RelaunchWaitDeps = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** Fresh main generation in the same owned userData/runtime/run, actual
- * outgoing exit, and matching executable/start identity must all agree.
- * No healthy core is required for a DB_CORRUPT relaunch. Outgoing PID reuse,
- * observed start/executable mismatches, unknown state and helpers are refused.
- * macOS ps start identity has one-second precision: same-second same-binary
- * candidate PID reuse is not distinguishable by that native observation.
+/** Waits until the old main has exited and a new main of the same run, runtime
+ * and userData is running with the identity its marker records. It does not wait
+ * for a healthy core. On macOS `ps` start times have one-second precision, so a
+ * pid reused within the same second by the same binary goes unnoticed.
  */
 export async function waitForRelaunchMain(
   attempt: RelaunchAttempt,
@@ -192,16 +187,12 @@ const nativeStopDeps: StopRelaunchDeps = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/** Stops the main a Restart started, with everything under it: its core and
- * Chromium's helpers. `app.relaunch()` starts it outside Playwright, so
- * nothing else ends it. Left running, it keeps the harness's runtime folder
- * open (its userData lives there), so Windows cannot delete the folder, and
- * after a database reset it stays on the login screen, whose looping
- * background video keeps a GPU-less runner busy for the rest of the job.
+/** Stops the main a Restart started, with its core and Chromium helpers.
+ * `app.relaunch()` starts it outside Playwright, so nothing else ends it, and
+ * left running it holds the runtime folder open on Windows.
  *
- * Only a main the marker attributes to `before`'s run, runtime and userData,
- * from a later generation and another pid, whose live identity still matches
- * the marker, is stopped. Otherwise nothing is touched and null is returned.
+ * Stops only a newer main of `before`'s run whose live identity matches the
+ * marker; otherwise touches nothing and returns null.
  */
 export async function stopRelaunchedMain(
   before: E2EMainStart,

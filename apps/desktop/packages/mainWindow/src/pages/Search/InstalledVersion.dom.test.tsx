@@ -314,7 +314,7 @@ it("actual addon page coordinates selected-version primary/sticky actions with u
   expect(
     root.querySelector('[data-testid="addon-install-button"]')?.textContent
   ).toContain("switch_version")
-  // Sticky is icon-only, but its actual InstallButton state must still have the same known project.
+  // The sticky button shows only an icon, but its InstallButton state must know the same project.
   expect(
     root.querySelectorAll("button .i-hugeicons\\:download-02")
   ).toHaveLength(2)

@@ -35,7 +35,7 @@ export interface Props {
   disabled?: boolean
   label?: string
   id?: string
-  /** The rail's trigger: just the avatar, and the menu opens to the right. */
+  /** The rail's trigger: just the avatar; the menu opens to the right. */
   compact?: boolean
 }
 
@@ -181,10 +181,8 @@ export const AccountsDropdown = (props: Props) => {
         data-gdl="account-menu.popup"
         class="w-80 border-none bg-transparent p-0"
         hideCloseButton
-        // Opened with a pointer, it focuses the menu itself, not its first
-        // button, so a click doesn't leave a focus ring on Manage Accounts.
-        // Opened with the keyboard, it focuses the first item as usual, with
-        // its ring (themes/controls.css).
+        // Opened by pointer, focus the menu itself so no ring shows on Manage
+        // Accounts; by keyboard, the first item as usual.
         onOpenAutoFocus={(e: Event) => {
           if (!openedByPointer) return
           e.preventDefault()

@@ -145,8 +145,8 @@ impl GameLog {
 
             let message_graphemes: Vec<&str> = message.graphemes(true).collect();
 
-            // Literal matching keeps its grapheme/overlap/word rules on the folded
-            // string. Only the returned spans are mapped back to the original text.
+            // Literal matching runs on the folded string; only the returned
+            // spans are mapped back to the original text.
             let mut folded_bytes = 0;
             let mut utf16 = 0;
             let original_spans: Vec<_> = entry
@@ -673,10 +673,9 @@ impl ManagerRef<'_, InstanceManager> {
                 .collect()
         }
 
-        // The gate is held only for this snapshot, taken against root
-        // rename/delete. Looking through the folder of past logs must not
-        // hold up Play, settings or the game's state changes meanwhile. A delete retires this history registration
-        // under the gate, so a load it overtakes adds nothing back.
+        // The instance lock is held only for this snapshot, so reading past
+        // logs never holds up Play or settings. A delete retires this history
+        // registration under the lock, so a load it overtakes adds nothing back.
         let (logs_path, history) = {
             let _instance_guard = self.lock_instance(instance_id).await;
             let instance_lock = self.instances.read().await;
@@ -742,8 +741,8 @@ impl InstanceManager {
         let current_datetime = datetime.unwrap_or_else(chrono::Local::now);
 
         let mut logs = self.game_logs.write().await;
-        // If history won the IO race, promote that record to the new live receiver.
-        // An already-live same-second launch retains the pre-existing filename limitation.
+        // A record the history load added for this file becomes the live one.
+        // Two launches in the same second still share a file name.
         let file_name = log_file_name(&current_datetime);
         let existing = logs
             .iter()
@@ -845,13 +844,9 @@ impl InstanceManager {
     }
 
     /// Ends a game's log: `sender` is what the game's output was written
-    /// through, and `on_disk` says whether all of it is in the session's
-    /// file as well, flushed and closed.
-    ///
-    /// A log that is on disk and that no Logs tab is following is let go
-    /// from memory here. One that is being followed stays until another
-    /// session is opened, so the rows on screen and a search of them keep
-    /// agreeing.
+    /// through, and `on_disk` says whether all of it is in the session's file,
+    /// flushed and closed. A log on disk that no Logs tab follows is let go
+    /// from memory here.
     pub async fn end_log(&self, id: GameLogId, sender: watch::Sender<GameLog>, on_disk: bool) {
         let mut logs = self.game_logs.write().await;
         // This registry holds one receiver; any other is a Logs tab
@@ -1035,7 +1030,7 @@ impl InstanceManager {
                     continue;
                 }
             }
-            // create_log may have registered this same filename while IO was pending.
+            // create_log may have registered this file name meanwhile.
             let mut logs = self.game_logs.write().await;
             // A delete retired this registration while the file was read
             // (it does so before clearing the instance's logs).
@@ -1060,8 +1055,8 @@ impl InstanceManager {
                 changed = true;
             }
         }
-        // Healthy entries are already merged. Keep initialization incomplete so a
-        // later request retries failures without replacing healthy/live receivers.
+        // The readable entries are merged. Leave the registry uninitialized so a
+        // later request retries the failures without replacing what is loaded.
         if let Some(error) = first_error {
             anyhow::bail!(
                 "Failed to load {failures} retained log history entries; first error: {error}"
@@ -1214,9 +1209,9 @@ impl<'a> LogProcessor<'a> {
                 Err(e) => {
                     tracing::warn!({ error = ?e }, "Skipping malformed log event");
 
-                    // Complete bad events and invalid plaintext are consumed by
-                    // the parser. Continue only when recovery made progress;
-                    // genuinely partial XML/UTF-8 is returned as Partial below.
+                    // The parser consumes complete bad events and invalid text.
+                    // Continue only when that made progress; partial XML or
+                    // UTF-8 is returned as Partial below.
                     if self.parser.buffered_len() < buffered_before {
                         continue;
                     }
@@ -1254,13 +1249,8 @@ pub struct InvalidGameLogIdError;
 mod test {
     use super::*;
 
-    /// Regression: a malformed event used to `?`-abort the whole chunk out
-    /// of `process_data`, stranding any good events buffered right behind
-    /// it until more bytes happened to arrive later. The bad event here is
-    /// complete but unparseable (non-numeric timestamp), which
-    /// `carbon_parsing`'s parser already advances the buffer past before
-    /// returning `Err` -- so the good event that follows in the very same
-    /// chunk must surface out of this same `process_data` call.
+    /// A complete but malformed event (non-numeric timestamp) does not hold
+    /// back the good event after it in the same chunk.
     #[tokio::test]
     async fn process_data_surfaces_a_good_event_behind_a_malformed_one_in_one_call() {
         let (tx, rx) = watch::channel(GameLog::new());
@@ -1425,9 +1415,8 @@ mod test {
         }
     }
 
-    /// Before, "error|" on this log gave a hit at every one of its 1.8
-    /// million characters and found the position of each by reading its row
-    /// again from the start; the search did not finish in nine minutes.
+    /// "error|" on a 1.8 million character log gives the same hits as "error",
+    /// and a single letter stops at the hit limit.
     #[tokio::test]
     async fn a_search_of_the_sample_log_is_answered() {
         let path = concat!(
@@ -1716,7 +1705,7 @@ mod tests {
         manager.game_logs.write().await.clear();
         assert!(!manager.load_log_history(id, &blocked).await.unwrap());
         assert!(manager.game_logs.read().await.is_empty());
-        // A fresh core still rediscovers the retained physical session.
+        // A fresh core still finds the session's file.
         let fresh = InstanceManager::new();
         fresh.load_log_history(id, &blocked).await.unwrap();
         assert_eq!(fresh.game_logs.read().await.len(), 1);

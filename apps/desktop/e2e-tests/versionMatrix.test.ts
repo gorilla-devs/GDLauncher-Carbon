@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { decodeMatrix, encodeMatrix, pickMatrix } from "./versionMatrix.js"
 
-// Newest-first, like Mojang's real manifest. Deliberately carries many more
-// releases than the plan pins: six of these become pinned entries, so the
-// random pool must stay large enough that a draw is a real choice rather
-// than a permutation of two candidates.
+// Newest first, like Mojang's manifest. Many more releases than the pinned
+// ones, so the random pool is large enough for a draw to be a real choice.
 const MANIFEST = [
   { id: "1.21.4", type: "release" },
   { id: "24w45a", type: "snapshot" },
@@ -38,10 +36,8 @@ describe("pickMatrix", () => {
   })
 
   it("lets the seed actually drive the draw", () => {
-    // Asserting that two specific seeds differ would be a coin flip, not a
-    // test: any given pair can legitimately collide. The real property is
-    // that the seed is consulted at all, so sample many seeds and require
-    // the draws to spread.
+    // Any two seeds may draw the same, so sample many seeds and require the
+    // draws to spread.
     const drawFor = (seed: number) =>
       pickMatrix(MANIFEST, { seed, randomCount: 2 })
         .filter((e) => e.source === "random")
@@ -67,10 +63,8 @@ describe("pickMatrix", () => {
   })
 
   it("resolves the newest release from the manifest, not a fixed id", () => {
-    // The test above can't tell a real resolution from a hardcoded "1.21.4"
-    // literal, since every other fixture in this file also happens to have
-    // 1.21.4 first. Use a manifest whose newest release is something else
-    // entirely to prove the id is actually read off the manifest.
+    // Every other fixture here has 1.21.4 first, so use one whose newest
+    // release is something else to show the id is read from the manifest.
     const olderManifest = [
       { id: "1.18.2", type: "release" },
       { id: "1.17.1", type: "release" },
@@ -117,11 +111,9 @@ describe("pickMatrix", () => {
       { id: "1.20.1", type: "release" },
       { id: "1.19.2", type: "release" }
     ]
-    // "1.20.1" is both a pinned literal and the newest release, leaving
-    // exactly one release ("1.19.2") in the random pool. An off-by-one that
-    // draws pool.length - 1 entries would silently drop it, so assert the
-    // exact expected shape rather than an inequality that under-drawing
-    // would still satisfy.
+    // "1.20.1" is both pinned and the newest release, leaving one release
+    // ("1.19.2") in the pool. An off-by-one draw would drop it, so assert the
+    // whole shape.
     const matrix = pickMatrix(tiny, { seed: 5, randomCount: 10 })
     expect(matrix).toHaveLength(2)
     expect(matrix).toContainEqual({ id: "1.20.1", source: "pinned" })
@@ -186,7 +178,7 @@ describe("duplicate manifest IDs", () => {
         )
       }
     }
-    // Exact unique-input algorithm control, independent of the duplicate comparison.
+    // The same draw from unique input, checked on its own.
     expect(
       pickMatrix(
         [

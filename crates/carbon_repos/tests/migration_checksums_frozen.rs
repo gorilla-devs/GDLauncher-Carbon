@@ -1,36 +1,12 @@
-//! Freezes the 25 shipped (pre-floor) migrations' names and checksums as
-//! string literals.
-//!
-//! `compat.rs`'s `checksum()` hashes a migration's raw `up_sql` bytes, and
-//! that hash is the only thing `first_divergent` trusts to prove a database's
-//! recorded history matches this binary's. Nothing before this test pinned
-//! those 25 hashes anywhere: CI's other migration coverage (`schema_snapshot`,
-//! `baseline`, `cross_version`) compares *schema*, not bytes, so an incidental
-//! future edit to a shipped `migration.sql` — a reformat, an added comment, a
-//! trailing newline picked up by the repo's `.editorconfig` — changes the hash
-//! without changing the schema. Every other test stays green; every existing
-//! install then computes a checksum that disagrees with the one recorded in
-//! its own `_migrations` table when the migration first applied, which
-//! `compat::MigrationSet::open` reports as `Diverged` — a fatal refusal whose
-//! only effective recovery rung is "Reset Database" (wipes accounts,
-//! settings, everything).
-//!
-//! This test closes that gap the only way that is actually enforceable: by
-//! asserting the exact ordered list of `(name, sha256_hex)` this binary
-//! computes right now, as literals, so any future change to a shipped
-//! migration's bytes fails this test immediately, in this crate, before it
-//! ships.
-//!
-//! Shipped migration.sql files must never be edited once released — see
-//! `prisma/migrations/README.md`. `src/bin/new_migration.rs` appends the new
-//! `(name, checksum)` tuple here automatically when it scaffolds/derives a new
-//! migration (see its doc comment); never edit an existing tuple by hand.
+//! Pins the name and checksum of every shipped migration: a database whose
+//! recorded hash of the raw `up_sql` differs is refused as `Diverged`, so even
+//! a whitespace edit to a shipped `migration.sql` breaks it. `new_migration`
+//! appends new entries; never edit an existing one.
 
 use carbon_repos::get_migrations;
 
-/// `(migration directory name, sha256 hex of its `migration.sql`/`up_sql`)`,
-/// in the exact order `get_migrations()` carries them. Append new entries
-/// directly above the closing bracket; never edit an existing one.
+/// `(migration directory name, sha256 hex of its `up_sql`)`, in the order of
+/// `get_migrations()`.
 const FROZEN: &[(&str, &str)] = &[
     (
         "20240120134904_init",

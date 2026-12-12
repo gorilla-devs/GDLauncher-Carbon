@@ -25,8 +25,8 @@ vi.mock("@/utils/rspcClient", () => ({
       queryClient: control.client,
       client: {
         query: async (_args: any, options: any) => {
-          // Consume the same AbortSignal as the production rspcFetch wrapper. The
-          // inert transport intentionally keeps running to test late completion.
+          // Reads the AbortSignal like rspcFetch does; the fake transport keeps
+          // running so late completions can be tested.
           void options?.signal
           ++control.starts
           const request = control.requests.shift()
@@ -181,8 +181,7 @@ const deviceCode = (value: string) => ({
   }
 })
 async function branchFixture(method: "browser" | "device-code") {
-  // This consumes the same production Match branch as AuthFlow. The outer
-  // phase/step selector mirrors its traced state contract without page startup.
+  // Renders the same Match branch as AuthFlow, with the step selected directly.
   expect(QRCode.toCanvas).toBe(control.qr)
   control.qr.mockClear()
   control.starts = 0
@@ -410,7 +409,7 @@ for (const outcome of ["complete", "profile"] as const) {
       control.query.queryKey ?? ["account.enroll.getStatus"],
       outcome === "complete" ? complete("A") : profile("A")
     )
-    // setQueryData is a real cache publication while begin remains pending.
+    // setQueryData writes the cache while begin is still pending.
     for (const query of control.client
       .getQueryCache()
       .findAll({ queryKey: ["account.enroll.getStatus"] })) {
@@ -594,7 +593,7 @@ for (const outcome of ["complete", "profile"] as const) {
   })
 }
 
-// Uses the installed Query and the existing operation revision owner.
+// Uses the real Query client and the operation revision.
 const terminal = (kind = "generic") => ({
   failed: {
     errorType: kind,

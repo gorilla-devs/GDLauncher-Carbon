@@ -1,28 +1,17 @@
-//! One rule for required dependencies, as in 2.0.40, Prism Launcher and the
-//! Modrinth App:
-//! - an enabled installed copy satisfies the requirement, whatever its version,
-//!   loader tags or file name, and next to any disabled or duplicate copy; so
-//!   does an enabled jar with the mod id of the project or of its disabled copy;
-//! - a disabled-only copy counts as present: the addon is installed next to it
-//!   and the copy stays disabled, as 2.0.40 did. A fresh install also warns
-//!   that the dependency is disabled, naming it; an update says nothing;
-//! - a missing dependency that cannot be resolved is left out with a warning
-//!   naming it, unless only the parent's build for another loader needs it.
-//!   Only the addon the user picked has to resolve;
+//! Required dependencies, resolved as Prism Launcher and the Modrinth App do:
+//! - an enabled installed copy satisfies the requirement, whatever its version
+//!   or file name; so does an enabled jar with the project's mod id;
+//! - a disabled-only copy counts as present and stays disabled; a fresh
+//!   install warns about it, an update does not;
+//! - a missing dependency that cannot be resolved is left out with a warning,
+//!   unless only the parent's build for another loader needs it;
 //! - a Modrinth pin that is not for this game and loader is replaced by the
-//!   same release built for it, else by the newest compatible version, with a
-//!   warning naming both versions when they are different releases;
-//! - when two dependants pin different versions of a missing dependency, only
-//!   one can be installed: the newest of them, with a warning naming it (see
-//!   [`ConflictingPin`]).
+//!   same release built for it, else by the newest compatible version;
+//! - when dependants pin different versions, the newest is installed for all
+//!   (see [`ConflictingPin`]).
 //!
-//! Installed dependencies are never re-fetched, re-selected or re-validated,
-//! and their own dependencies are never walked. Strict selection only applies
-//! to what is actually going to be downloaded.
-//!
-//! An update only adds the requirements its new version introduces; the ones
-//! the replaced version already declared are left as the user has them, as
-//! every 2.0.40 update did (see [`Previous`]).
+//! Installed dependencies are not re-checked or walked; an update only adds
+//! requirements its new version introduces (see [`Previous`]).
 use super::*;
 use crate::domain::instance::info::ModLoaderType;
 use crate::domain::vtask::{DependencyPlatform, SkippedDependencyReason, TaskWarning};
@@ -112,17 +101,13 @@ impl Runs {
     }
 }
 
-/// The build a one-click Download installs, from a project's builds newest
-/// first: one for the instance's game version, made for the instance's own
-/// loader before one for a loader it also loads, and one that names no
-/// loader only when there is neither (see [`loader_fit`]). Among those, the
-/// newest release, else the newest of the most stable channel there is (see
-/// [`best_candidate`]), which is how the dependencies of the same install are
-/// chosen.
+/// The build a one-click Download installs, from builds newest first: one for
+/// the instance's game version and own loader, then one for a loader it also
+/// loads, then an untagged one; among those the most stable and newest (see
+/// [`best_candidate`]).
 ///
-/// `any_loader`: the project is not a mod, or the instance has no loader to
-/// tell builds apart by, so the loader tags are not looked at. `metadata`
-/// gives a build's game versions, its loader tags and its channel.
+/// `any_loader`: loader tags are not looked at. `metadata` gives a build's
+/// game versions, loader tags and channel.
 pub(crate) fn latest_build<'a, T>(
     builds: &'a [T],
     runs: &Runs,
@@ -223,19 +208,16 @@ pub(crate) fn is_loader_tag(tag: &str) -> bool {
 }
 
 /// The candidate a required dependency is downloaded at, from candidates
-/// newest first (instances and servers): one built for the target's loaders
-/// before one that names no loader, never one for other loaders only (see
-/// [`loader_fit`]); among those, the newest at `preferred` stability or
-/// better, else the newest of the most stable channel there is. `fit` is the
-/// candidate's loader fit and channel, or `None` when it is not for the
-/// target's game version.
+/// newest first: a tagged one before an untagged one, never a foreign one;
+/// then the newest at `preferred` stability or better, else the newest of the
+/// most stable channel. `fit` is `None` for another game version.
 pub(crate) fn best_candidate<'a, T>(
     candidates: &'a [T],
     preferred: ModChannel,
     fit: impl Fn(&T) -> Option<(LoaderFit, ModChannel)>,
 ) -> Option<&'a T> {
     let usable = |candidate: &T| fit(candidate).filter(|(fit, _)| *fit != LoaderFit::Foreign);
-    // An untagged file is only a fallback when no file names our loader.
+    // An untagged file is only a fallback when no file names the loader.
     let tagged = candidates
         .iter()
         .any(|candidate| matches!(usable(candidate), Some((LoaderFit::Tagged, _))));
@@ -271,12 +253,9 @@ pub(super) fn target_loaders(target: &DependencyTarget) -> Vec<&'static str> {
 pub(crate) const FABRIC_API: (&str, i32) = ("P7dR8mSH", 306612);
 pub(crate) const QUILTED_FABRIC_API: (&str, i32) = ("qvIfYCYJ", 634179);
 
-/// Modrinth projects whose replaced pins are not reported. Every Fabric API
-/// and Quilted Fabric API build is made for one Minecraft version and named
-/// after it ("0.86.1+1.20.1"), so a mod listed for several releases pins the
-/// build for one of them while it runs with any; the build for this game is
-/// always another release, and warning about it every time teaches users to
-/// ignore the warnings that matter. Only Modrinth dependencies carry pins.
+/// Modrinth projects whose replaced pins are not reported. Each Fabric API
+/// build is named after one Minecraft version ("0.86.1+1.20.1"), so a mod
+/// for several releases pins one build while it runs with any.
 pub(crate) const PIN_FREE_DEPENDENCIES: [&str; 2] = [FABRIC_API.0, QUILTED_FABRIC_API.0];
 
 #[derive(Debug, Clone)]
@@ -372,10 +351,9 @@ async fn installed_file(
     })
 }
 
-/// An enabled jar whose mod id is the dependency's slug, although the scan
-/// could not link it to the project: a CI build, a modpack override or a copy
-/// from the other platform. Mod loaders refuse two jars with one mod id, so
-/// downloading the project next to it would stop the game from starting.
+/// An enabled jar whose mod id is the dependency's slug, though the scan did
+/// not link it to the project (a CI build, a modpack override). Loaders refuse
+/// two jars with one mod id, so the project must not be downloaded beside it.
 async fn installed_mod_id(
     app: &Arc<AppInner>,
     id: InstanceId,
@@ -438,12 +416,9 @@ async fn probe(
         }
     }
     if enabled.is_empty() && !disabled_mod_ids.is_empty() {
-        // The project's copy is disabled next to an enabled jar with the same
-        // mod id that the scan does not link to the project (a build from
-        // GitHub, or a copy linked only to the other platform). The Duplicate
-        // mods resolver leaves exactly this behind. The game loads that jar,
-        // and enabling the disabled copy as well, as the refusal would advise,
-        // would stop it from starting with two mods of one id.
+        // The project's copy is disabled beside an enabled jar with the same
+        // mod id that the scan does not link to the project, as the duplicate
+        // mods resolver leaves things. That jar satisfies the requirement.
         for row in &unclaimed {
             if !mod_id(row).is_some_and(|modid| disabled_mod_ids.contains(&modid)) {
                 continue;
@@ -508,11 +483,9 @@ pub(crate) struct ReplacedIds {
     pub modrinth_version: Option<String>,
 }
 
-/// The installed version an update replaces. Its required dependencies were
-/// already the user's to manage: 2.0.40 never added any on update, and the
-/// user may provide them with a jar the scan cannot link to the project, so
-/// downloading the project again would install the same mod twice. Only the
-/// requirements the new version introduces are resolved.
+/// The installed version an update replaces. Its required dependencies are
+/// the user's to manage (perhaps with a jar the scan cannot link), so only
+/// the requirements the new version introduces are resolved.
 pub(crate) struct Previous {
     version: PreviousVersion,
     declared: tokio::sync::OnceCell<HashSet<String>>,
@@ -735,11 +708,9 @@ pub(crate) fn release_of(version: &modrinth::version::Version) -> Vec<String> {
 /// Mod loaders a multi-loader upload can name.
 const MOD_LOADERS: &[&str] = &["forge", "neoforge", "fabric", "quilt"];
 
-/// One multi-loader upload declares the requirements of every loader's build:
-/// a LambDynamicLights jar for Fabric, Quilt and NeoForge requires Fabric API,
-/// which only its Fabric build loads. A dependency that only exists for the
-/// parent's other loaders is not needed by the instance (and installing it
-/// would add a mod the instance cannot load), so it is left out silently.
+/// One multi-loader upload declares the requirements of every loader's build
+/// (a LambDynamicLights jar for Fabric and NeoForge requires Fabric API). A
+/// dependency only for the parent's other loaders is left out without a warning.
 fn for_another_loader(parent: &[String], dependency: &[String], accepted: &[&str]) -> bool {
     let loaders = |tags: &[String]| -> HashSet<String> {
         tags.iter()
@@ -1034,9 +1005,8 @@ pub(super) struct Request {
     /// `loaders`, CurseForge `gameVersions`).
     pub parent_loaders: Vec<String>,
     /// The version that declares the requirements is a Modrinth data pack
-    /// build. Modrinth lists data pack projects as mods, so only this tells
-    /// that a requirement is met by a data pack build, which the game loads
-    /// with any mod loader and with none.
+    /// build. Modrinth lists data pack projects as mods, so only this says a
+    /// requirement can be met by a data pack build.
     pub datapack_parent: bool,
 }
 
@@ -1357,10 +1327,8 @@ pub(super) async fn modrinth(
                 return Err(skip.because(SkippedDependencyReason::NoCompatibleVersion));
             };
             let loaders = target_loaders(target);
-            // What a data pack build requires is looked for among the data
-            // pack builds first. A requirement without one is a mod, found
-            // as any other; a vanilla instance cannot load any mod, so none
-            // is asked for there.
+            // A data pack build's requirements are looked for among data pack
+            // builds first, then as mods (never on a vanilla instance).
             let mut searches = Vec::new();
             if request.datapack_parent {
                 searches.push(true);

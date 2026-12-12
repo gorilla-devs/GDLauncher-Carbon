@@ -1,21 +1,9 @@
 //! The `instance.json` this build reads and writes.
 //!
-//! Keys this build does not know are written back as they were read, so a
-//! setting a newer build added survives a trip through an older one. Every
-//! struct here that sits in the file as a JSON object ends with
-//!
-//! ```ignore
-//! #[serde(flatten)]
-//! pub unknown: UnknownKeys,
-//! ```
-//!
-//! and has a place in `InstanceUnknownKeys`, filled by `take_from` and put
-//! back by `put_into`. A struct added here needs all three, and a `future_`
-//! key of its own in `WITH_NEWER_KEYS` of the schema tests. A struct that is
-//! an element of a list also needs a rule in `put_into` for which element
-//! written gets the keys of which element read. A struct whose
-//! keys share an object with another one (the platform of a modpack link)
-//! has none of its own: the object it sits in keeps them.
+//! Unknown keys are written back as read, so a newer build's settings survive
+//! an older one. Each struct that is its own JSON object needs a flattened
+//! `pub unknown: UnknownKeys`, a place in `InstanceUnknownKeys` (`take_from`,
+//! `put_into`) and a `future_` key in the schema tests' `WITH_NEWER_KEYS`.
 
 use chrono::{DateTime, Utc};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -292,11 +280,10 @@ pub struct ModSources {
 /// The keys of one JSON object that this build does not know, with their
 /// values, in the order they were read. It is the last field of its struct
 /// and flattened, so the keys are written after the known keys of the same
-/// object, in that order, and a struct without any writes exactly what it
-/// wrote before they were kept.
+/// object.
 ///
 /// It takes no part in comparing: two modloaders that differ only in keys
-/// this build does not know are one modloader, as they were before.
+/// this build does not know are equal.
 #[derive(Clone, Default)]
 pub struct UnknownKeys(Vec<(String, KeptValue)>);
 
@@ -352,7 +339,7 @@ impl<'de> Deserialize<'de> for UnknownKeys {
 /// A JSON value kept as it was read: unlike `serde_json::Value`, whose
 /// objects sort their keys in this build, an object keeps its key order.
 /// Numbers are `serde_json::Number`s: an integer in the i64 or u64 range is
-/// kept exactly, but one outside it is read as a float and written back as
+/// kept as is, but one outside it is read as a float and written back as
 /// that float, a different value; a float may be written with other digits
 /// for the same value (`1e2` as `100.0`).
 #[derive(Clone)]
@@ -476,25 +463,13 @@ impl<'de> Visitor<'de> for KeptValueVisitor {
 }
 
 /// The unknown keys of a whole `instance.json`, by the object they were read
-/// from, kept on the instance in memory so every save writes them back. After
-/// a save they are exactly the ones that save wrote (`make_instance_file`).
-///
-/// An object that is still there when the instance is saved gets its keys
-/// back, whatever its known values became; one that is gone (set to none, or
-/// a custom version in place of a standard one) is written without them, and
-/// they are gone from memory too, so an object added there later starts with
-/// none.
-///
-/// Every element of a list read has a place here, with or without keys of
-/// its own, and is matched to at most one element written:
-/// - a channel to the first channel left of the same kind, so repeated
-///   channels keep the keys of their own place in the list;
-/// - a modloader first to one of the same type and version; a modloader of
-///   that type whose version changed then takes one of that type left without
-///   such a match. An element without keys still counts: it takes its match
-///   and gives nothing to another one. When two modloaders of one type both
-///   change version at once, which became which cannot be known: they are
-///   paired in the order of their version strings, the same on every save.
+/// from, so every save writes them back. An object that is gone at save time
+/// loses its keys. Each list element read is matched to at most one written:
+/// - a channel to the first unmatched channel of the same kind;
+/// - a modloader to one of the same type and version, else to an unmatched
+///   one of that type. An element without keys still takes its match. Two
+///   modloaders of one type that both change version are paired in the
+///   order of their version strings, the same on every save.
 #[derive(Debug, Clone, Default)]
 pub struct InstanceUnknownKeys {
     instance: UnknownKeys,

@@ -8,7 +8,7 @@ import {
 } from "./DeletionNote"
 
 interface Props {
-  /** Where the folder goes; nothing is said about it until it is known. */
+  /** Where the folder goes; nothing is said until it is known. */
   target: DeletionTarget
   /** A running server is stopped first. */
   stopsFirst: boolean
@@ -16,10 +16,7 @@ interface Props {
   several?: boolean
 }
 
-/**
- * What a server delete does beyond removing the tile: stops a running
- * server, and either moves the folder to the Recycle Bin or erases it.
- */
+/** Beyond removing the tile: stops a running server and moves or erases the folder. */
 function ServerDeletionNote(props: Props) {
   return (
     <Show when={props.stopsFirst || props.target}>

@@ -53,7 +53,7 @@ type Hash = Record<
      * closability depends on internal state (e.g. "running" vs "idle" phase).
      */
     preventClose?: boolean | (() => boolean)
-    /** Read when the modal renders, so the title follows a language switch. */
+    /** Read on render, so it follows a language switch. */
     title?: () => string
     noHeader?: boolean
   }
@@ -82,7 +82,7 @@ const getDefaultModals = (t: TypedTFunction) => ({
   deleteJavaProfileConfirm: {
     component: lazy(() => import("./modals/Java/DeleteJavaProfileConfirm"))
   },
-  // Names the instance, so its title comes with its data too.
+  // Names the instance, so its title comes with its data.
   javaIssue: {
     component: lazy(() => import("./modals/Java/JavaIssueModal"))
   },
@@ -148,7 +148,7 @@ const getDefaultModals = (t: TypedTFunction) => ({
   },
   recoveredServerProcess: {
     component: lazy(() => import("./modals/RecoveredServerProcess")),
-    // The dialog sets its own title for the action it confirms.
+    // The dialog replaces this title for the action it confirms.
     title: () => t("modals:_trn_server_clear_record_title")
   },
   forceStopServer: {
@@ -157,7 +157,7 @@ const getDefaultModals = (t: TypedTFunction) => ({
   },
   confirmBatchFolderDeletion: {
     component: lazy(() => import("./modals/ConfirmBatchFolderDeletion")),
-    // The dialog sets its own title for the action it confirms.
+    // The dialog replaces this title for the action it confirms.
     title: () => t("instances:_trn_folder_remove_title")
   },
   confirmBatchMixedDeletion: {
@@ -175,8 +175,8 @@ const getDefaultModals = (t: TypedTFunction) => ({
   runtimeMoveNotice: {
     component: lazy(() => import("./modals/RuntimeMoveNotice")),
     title: () => t("java:_trn_runtime_recovery.moved_title"),
-    // It may be the only list of files newer than their copy: a stray Escape
-    // or backdrop click must not dismiss it, only OK or the close button.
+    // May be the only list of files newer than their copy, so only OK or the
+    // close button dismiss it.
     preventClose: true
   },
   runtimePathUnavailable: {
@@ -185,8 +185,7 @@ const getDefaultModals = (t: TypedTFunction) => ({
   },
   onBoarding: {
     component: lazy(() => import("./modals/OnBoarding")),
-    // Names the dialog for screen readers, without its emoji; with
-    // `noHeader`, it doesn't show.
+    // For screen readers, without the emoji; `noHeader` hides it.
     title: () =>
       t("onboarding:_trn_welcome_gdlauncher_title")
         .replace(/\p{Extended_Pictographic}/gu, "")
@@ -287,7 +286,7 @@ const getDefaultModals = (t: TypedTFunction) => ({
   },
   accountBanned: {
     component: lazy(() => import("./modals/AccountBanned")),
-    // Names the dialog for screen readers; with `noHeader`, it doesn't show.
+    // For screen readers; `noHeader` hides it.
     title: () => t("accounts:_trn_banned_dialog_title"),
     preventClose: true,
     noHeader: true
@@ -307,7 +306,7 @@ const getDefaultModals = (t: TypedTFunction) => ({
   confirmWorldDeletion: {
     component: lazy(() => import("./modals/ConfirmWorldDeletion"))
   },
-  // Its title comes with the question, in the modal's data.
+  // Its title comes with the question.
   confirmChoice: {
     component: lazy(() => import("./modals/ConfirmChoice"))
   },
@@ -340,23 +339,22 @@ interface Modal {
 interface Context {
   openModal: (_modal: Modal, _data?: any) => void
   closeModal: (_name?: ModalName) => void
-  /** Closes every open modal, for when the page under them is being left. */
+  /** Closes every open modal, e.g. when leaving the page under them. */
   closeAllModals: () => void
   hasOpenModals: () => boolean
-  /** The top modal can't be closed right now (its `preventClose`). */
+  /** The top modal's `preventClose` is active. */
   isTopModalLocked: () => boolean
 }
 
 export interface StackEntry {
   name: ModalName
   data: any
-  /** Live `preventClose` read for this modal instance, set by its mounted
-   *  ModalLayout (see `ModalStackEntryContext` below) and cleared on
-   *  unmount. Escape/backdrop OR this together with the static registry's
-   *  `preventClose` — either source can block the close. */
+  /**
+   * Live `preventClose` from the mounted ModalLayout. Either this or the
+   * registry's `preventClose` blocks Escape and backdrop closes.
+   */
   preventCloseAccessor?: () => boolean
-  /** This modal's place in the dialog focus trap, set once its element
-   *  exists. */
+  /** Set once the dialog element exists. */
   focusHandle?: DialogFocusHandle
 }
 
@@ -365,28 +363,23 @@ type Stack = StackEntry[]
 const ModalsContext = createContext<Context>()
 
 export interface ModalStackEntryApi {
-  /** The dialog's name, for its identity hook (`modal.<name>`). */
+  /** For its identity hook (`modal.<name>`). */
   name: string
   registerPreventClose: (_accessor: () => boolean) => void
   unregisterPreventClose: () => void
-  /** Close only this live entry while it is still the current top modal. */
+  /** Closes this entry only while it is the top modal. */
   closeIfCurrentTop: () => boolean
-  /** Remove only this live entry, including while another modal is above it. */
+  /** Closes this entry even with another modal above it. */
   closeOwn: () => boolean
-  /** Closes this modal, wherever it is in the stack. For work that ends
-   *  after another modal may have opened on top. */
+  /** Closes this modal wherever it is in the stack. */
   close: () => void
-  /** The id for ModalLayout's title, which labels the dialog. */
+  /** The id of ModalLayout's title, which labels the dialog. */
   titleId: string
-  /** ModalLayout says whether its header shows the title. */
   setTitleShown: (_shown: boolean) => void
 }
 
-// Lets the ModalLayout rendered for a given stack entry register its own
-// live `preventClose` prop so Escape/backdrop can see it — without this,
-// only the static registry's `preventClose` (keyed by modal name) reached
-// those two close paths, while a modal-instance-local prop only ever guarded
-// ModalLayout's own header close button.
+// Lets a stack entry's ModalLayout register its live `preventClose` prop so
+// Escape and backdrop clicks respect it.
 const ModalStackEntryContext = createContext<ModalStackEntryApi>()
 
 export const useModalStackEntry = () => useContext(ModalStackEntryContext)
@@ -401,21 +394,18 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
   const [modalStack, setModalStack] = createSignal<Stack>([])
   let modalPortalRef: HTMLDivElement | undefined
   const dialogFocus = createDialogFocus(document)
-  // Hiding the overlay waits for its fade; a modal opened meanwhile (close
-  // one, open the next) cancels it, or the new modal would be hidden.
+  // Hiding the overlay waits for its fade; opening a modal meanwhile cancels it.
   let hideOverlayTimer: ReturnType<typeof setTimeout> | undefined
 
   const [_searchParams, setSearchParams] = useSearchParams()
 
-  /** Removes the stack entry `pick` points at, if any. */
   const closeAt = (pick: (_stack: Stack) => number) => {
     setModalStack((currentStack) => {
       const newStack = currentStack.slice()
       const indexToRemove = pick(currentStack)
 
       if (indexToRemove >= 0) {
-        // Before the modal's own cleanup runs, so the trap no longer holds
-        // focus in it when an `onClosed` there moves focus to the opener.
+        // Before the modal's cleanup, so an `onClosed` can move focus to the opener.
         currentStack[indexToRemove].focusHandle?.close()
         newStack.splice(indexToRemove, 1)
 
@@ -464,9 +454,6 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
       name ? stack.findIndex((modal) => modal.name === name) : stack.length - 1
     )
 
-  // Whether the given stack entry currently blocks Escape/backdrop close —
-  // see `resolvePreventClose` for how the registry and the live ModalLayout
-  // accessor are combined.
   const shouldPreventModalClose = (entry: StackEntry) =>
     resolvePreventClose((defaultModals as Hash)[entry.name].preventClose, entry)
 
@@ -477,32 +464,27 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
     const cleanupEula = listenServerEula((data) => {
       manager.openModal({ name: "serverEulaAcceptance" }, data)
     })
-    // Play could not renew the account's sign-in: asked whether to start
-    // the game anyway.
+    // Play could not renew the sign-in: ask whether to start anyway.
     const cleanupSignIn = listenSignInExpired((data) => {
       manager.openModal({ name: "accountExpired" }, { id: data.instance_id })
     })
-    // Asked before a restart or an update install stops a local server or
-    // cancels an install.
+    // Before a restart or update install stops a local server or an install.
     const cleanupShutdownQuestion = listenShutdownQuestion((question) => {
       manager.openModal({ name: "windowCloseWarning" }, question)
     })
-    // Asked before an update check goes back to an older release.
     const cleanupOlderRelease = listenOlderReleaseQuestion((question) => {
       manager.openModal(
         { name: "confirmChoice" },
         olderReleaseChoice(question, t, __APP_VERSION__)
       )
     })
-    // PLAY on a Java that doesn't fit: the crash help dialog asks first.
+    // Play on a Java that does not fit.
     const cleanupJavaMismatch = listenJavaMismatch((data) => {
       manager.openModal({ name: "javaIssue" }, javaMismatchPrompt(data))
     })
 
-    // Escape closes the top modal, mirroring a backdrop click: skipped when the
-    // modal opts out of closing (preventClose), and when `escapeClosesModal`
-    // leaves the Escape to something else (an open popup, a composing text
-    // field, a control that cancelled it).
+    // Escape closes the top modal like a backdrop click, unless it has
+    // preventClose or something else takes the Escape.
     const onKeyDown = (e: KeyboardEvent) => {
       if (!escapeClosesModal(e, document)) {
         return
@@ -587,10 +569,7 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
               const titleId = createUniqueId()
               const [titleShown, setTitleShown] = createSignal(false)
 
-              // Bound to this stack entry's own object (stable for the
-              // entry's lifetime — `<For>` only calls this mapper once per
-              // item), so the mounted ModalLayout's registration can never
-              // land on a different modal instance.
+              // `<For>` runs this once per entry, so registrations stay on it.
               let entryLive = true
               onCleanup(() => {
                 entryLive = false
@@ -620,7 +599,7 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
                 titleId,
                 setTitleShown
               }
-              // `closeAt` closes it first; this covers the provider going.
+              // `closeAt` closes it first; this covers the provider unmounting.
               onCleanup(() => modal.focusHandle?.close())
 
               return (
@@ -638,7 +617,7 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
                       ref={(el) => (modal.focusHandle = dialogFocus.open(el))}
                       role="dialog"
                       aria-modal="true"
-                      // The header's title, or without one the registry's.
+                      // The header's title, else the registry's.
                       aria-labelledby={titleShown() ? titleId : undefined}
                       aria-label={
                         titleShown() ? undefined : title() || undefined
@@ -663,9 +642,7 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
                     />
                   </div>
 
-                  {/* The dim over the ad column's backdrop, in the same colour
-                      as the page's (`modal.backdrop`). The ad is a separate
-                      layer on top of it. */}
+                  {/* Dims the ad column's backdrop like the page's (`modal.backdrop`). */}
                   <div
                     data-gdl="modal.column-backdrop"
                     class="text-lightSlate-50 z-999 bg-darkSlate-900 h-screen origin-center place-items-center opacity-95 transition-opacity duration-100"

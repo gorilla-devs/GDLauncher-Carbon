@@ -4,13 +4,10 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use tracing::warn;
 
-/// Whether a server.properties key or value contains a raw newline. A `\n`
-/// embedded in a value turns one `key=value` pair into two lines once the
-/// file's lines are joined, letting an attacker-controlled value inject an
-/// arbitrary second property line (e.g. a hidden `online-mode=false`
-/// disabling Mojang auth). The API boundary (`update_server_properties`'s
-/// caller) is expected to reject these outright; this is the defensive,
-/// last-line-of-defense check for whatever reaches this file format.
+/// Whether a server.properties key or value contains a raw newline, which
+/// would let a value inject a second property line (a hidden
+/// `online-mode=false`, say). The API rejects these first; this is the last
+/// check before the file is written.
 fn has_control_chars(s: &str) -> bool {
     s.contains('\n') || s.contains('\r')
 }
@@ -109,13 +106,10 @@ fn encode(text: &str, latin1: bool) -> Vec<u8> {
 
 const JAVA_WHITESPACE: [char; 3] = [' ', '\t', '\x0c'];
 
-/// The properties in `content` as `java.util.Properties.load` reads them,
-/// which is how the server reads `server.properties`: `#` and `!` comments,
-/// `=`, `:` or whitespace between key and value, lines continued by a
-/// trailing `\`, and `\` escapes. The server saves a world named `World #2`
-/// as `level-name=World \#2`, and older versions save `Größe` as
-/// `Gr\u00F6\u00DFe`. [`parse_properties`] keeps the text as it is written,
-/// for the Properties tab.
+/// The properties in `content` as `java.util.Properties.load` reads them, as
+/// the server does: `#` and `!` comments, `=`, `:` or whitespace as separator,
+/// `\` continuations and escapes (`level-name=World \#2`, `Größe`).
+/// [`parse_properties`] keeps the text as written, for the Properties tab.
 pub fn java_properties(content: &str) -> BTreeMap<String, String> {
     let content = content.replace("\r\n", "\n");
     let mut lines = content.split(['\n', '\r']);
@@ -214,10 +208,9 @@ fn java_unescape(text: &str) -> String {
 }
 
 /// What the server reads as `value` when GDLauncher writes `key=value` (see
-/// [`update_properties`]), or `None` when a `\` in it is not one of the
-/// escapes the server writes itself (`\#`, `\!`, `\=`, `\:`, `\ `,
-/// `\\`, `\uXXXX`): the server would drop it, so `worlds\survival` would
-/// name `worldssurvival`.
+/// [`update_properties`]), or `None` when a `\` in it is not an escape the
+/// server writes itself (`\#`, `\!`, `\=`, `\:`, `\ `, `\\`, `\uXXXX`): the
+/// server would drop it, so `worlds\survival` would name `worldssurvival`.
 pub fn written_value(value: &str) -> Option<String> {
     let mut rest = value;
     while let Some(index) = rest.find('\\') {
@@ -238,10 +231,8 @@ pub fn written_value(value: &str) -> Option<String> {
     java_properties(&format!("k={value}")).remove("k")
 }
 
-/// Update specific properties in an existing server.properties file. Any key
-/// or value containing `\n`/`\r` is dropped rather than written — the API
-/// boundary is expected to reject these before they ever reach here, so a
-/// dropped entry means that boundary was bypassed.
+/// Update specific properties in an existing server.properties file. A key or
+/// value containing `\n` or `\r` is dropped; the API should have rejected it.
 pub fn update_properties(existing_content: &str, updates: &BTreeMap<String, String>) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mut updated_keys = std::collections::HashSet::new();
@@ -339,8 +330,7 @@ mod tests {
 
         let updated = update_properties(existing, &updates);
 
-        // The malicious value must not have produced a second `online-mode`
-        // line — the original `online-mode=true` must be the only one.
+        // The original `online-mode=true` is the only `online-mode` line.
         let online_mode_lines: Vec<&str> = updated
             .lines()
             .filter(|l| l.trim_start().starts_with("online-mode"))
@@ -348,8 +338,7 @@ mod tests {
         assert_eq!(online_mode_lines, vec!["online-mode=true"]);
         assert!(!updated.contains("online-mode=false"));
 
-        // The whole malicious update is dropped, not partially applied —
-        // motd is left at its previous value.
+        // The whole malicious update is dropped: motd keeps its old value.
         assert!(updated.contains("motd=Hello"));
         assert!(!updated.contains("Hacked"));
     }
@@ -382,22 +371,19 @@ mod tests {
 
     #[test]
     fn update_properties_from_empty_content_sanitizes_new_file_writes() {
-        // `update_server_properties`'s create-new-file branch calls
-        // `update_properties("", pairs)` so a from-scratch write goes through
-        // the same control-char filter as an update to an existing file.
+        // A new file is written through `update_properties("", pairs)`, so it
+        // gets the same control-character filter.
         let mut updates = BTreeMap::new();
         updates.insert("motd".to_string(), "x\nonline-mode=false".to_string());
 
         let updated = update_properties("", &updates);
 
-        // The malicious value is dropped outright rather than partially
-        // applied — the fresh file ends up empty, not holding the sanitized
-        // `motd` plus a second, injected `online-mode` line.
+        // The malicious value is dropped, so the new file is empty.
         assert_eq!(updated, "\n");
         assert!(!updated.contains("online-mode"));
 
-        // A clean value alongside a malicious one still lands as exactly one
-        // sanitized line — the filter drops only the offending pair.
+        // A clean value next to a malicious one is still written; only the
+        // bad pair is dropped.
         let mut mixed = BTreeMap::new();
         mixed.insert("motd".to_string(), "x\nonline-mode=false".to_string());
         mixed.insert("max-players".to_string(), "10".to_string());
@@ -424,14 +410,11 @@ mod tests {
     }
 }
 
-/// Finalize pack properties before publishing the effective port to the DB.
+/// Finalize pack properties before saving the effective port to the DB.
 ///
-/// A `server-port` the server cannot use (blank, not a number, out of range:
-/// a pack's placeholder, or a hand edit) is set to `fallback_port`, the port
-/// GDLauncher shows for the server, rather than failing the install at its
-/// last step; the server would otherwise listen on its default port while
-/// GDLauncher showed another. A file that is not UTF-8 is read and written as
-/// ISO-8859-1, as the server reads it.
+/// A `server-port` the server cannot use (blank, not a number, out of range)
+/// is set to `fallback_port`, the port GDLauncher shows, instead of failing
+/// the install. A file that is not UTF-8 is read and written as ISO-8859-1.
 pub async fn finalize_pack_properties(
     path: &Path,
     requested_port: Option<i32>,
@@ -587,10 +570,9 @@ mod java_properties_tests {
         assert_eq!(java_properties(&text)["level-name"], "Größe");
     }
 
-    /// A blank, placeholder or out-of-range `server-port` (in a pack's own
-    /// file, or edited by hand since the server last ran) is set to the port
-    /// GDLauncher shows instead of failing the install or Repair at its last
-    /// step, and a file that is not UTF-8 keeps its encoding.
+    /// A blank, placeholder or out-of-range `server-port` is set to the port
+    /// GDLauncher shows instead of failing, and a non-UTF-8 file keeps its
+    /// encoding.
     #[tokio::test]
     async fn an_unusable_port_is_set_to_the_fallback_instead_of_failing() {
         for (value, repair) in [

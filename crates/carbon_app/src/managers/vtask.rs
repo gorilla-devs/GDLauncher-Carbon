@@ -21,8 +21,9 @@ use domain::VisualTaskId;
 pub struct VisualTaskManager {
     generation: String,
     tasks: RwLock<HashMap<VisualTaskId, VisualTask>>,
-    // Bounded, process-local evidence for clients polling an accepted attempt.
-    // Eviction means Unavailable, never success. Failures stay in `tasks`.
+    // Outcomes of finished tasks, kept for clients still polling them. Bounded:
+    // an evicted outcome reads as Unavailable, never success. Failures stay in
+    // `tasks`.
     terminal: RwLock<VecDeque<(VisualTaskId, TerminalOutcome)>>,
     // Warnings of succeeded tasks the UI has not shown yet. Bounded like
     // `terminal`; a failed task's warnings are moot and are not kept.
@@ -88,21 +89,17 @@ impl ManagerRef<'_, VisualTaskManager> {
                 app.invalidate(GET_TASK_OUTCOME, Some(id.0.into()));
 
                 // Cap invalidations at ~5/s per task. `notify` is a watch
-                // channel, so updates arriving during this pause collapse onto
-                // one slot: the first update still invalidates immediately, and
-                // whatever the progress settled on is always delivered, because
-                // the next `changed()` returns straight away for anything that
-                // landed while sleeping. Invalidations carry no payload — the
-                // frontend re-reads current state — so dropping the ticks in
-                // between loses nothing. Without this, a fast scan emits one
-                // pair of invalidations per file processed.
+                // channel, so updates during this pause collapse into one: the
+                // first update still invalidates at once and the settled value
+                // is always delivered. The frontend re-reads state, so the
+                // skipped ticks lose nothing.
                 tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             }
 
             let manager = app.task_manager();
             let mut tasks = manager.tasks.write().await;
-            // Failure is terminal and belongs to the attempt, not to whichever
-            // clone happened to report it. Only explicit dismissal removes it.
+            // A failure belongs to the task, not to the clone that reported it,
+            // and stays until dismissed.
             let failed = match tasks.get(&id) {
                 Some(task) => {
                     let mut data = task.data.write().await;
@@ -264,8 +261,8 @@ impl ManagerRef<'_, VisualTaskManager> {
     }
 
     pub async fn get_task_outcome(self, id: VisualTaskId) -> TaskOutcome {
-        // Keep the task read guard until history is read: removal and terminal
-        // recording use the same lock order, so there is no false missing gap.
+        // Hold the task read guard until history is read: removal and terminal
+        // recording take the locks in the same order, so nothing goes missing.
         let tasks = self.tasks.read().await;
         if let Some(task) = tasks.get(&id) {
             let task = task.make_domain_task(id).await;
@@ -661,7 +658,7 @@ impl Subtask {
         });
     }
 
-    /// Native download snapshots retain exact u64 bytes; item units stay u32.
+    /// Download progress keeps u64 byte counts; item counts stay u32.
     pub fn update_download_progress(
         &self,
         progress: &carbon_net::Progress,
@@ -870,10 +867,8 @@ mod test {
         assert_eq!(tasks, app.task_manager().get_tasks().await);
     }
 
-    /// The watcher loop caps invalidations at ~5/s per task, but the first
-    /// update must still invalidate immediately and the value the task settles
-    /// on must always be delivered — otherwise the UI would sit on a stale
-    /// progress figure until something unrelated woke it.
+    /// The watcher caps invalidations at ~5/s per task, but the first update
+    /// still invalidates at once and the settled value is always delivered.
     #[tokio::test]
     async fn progress_invalidations_are_throttled_but_keep_first_and_last() {
         let app = crate::setup_managers_for_test().await;
@@ -885,12 +880,9 @@ mod test {
         task.edit(|data| data.state = TaskState::KnownProgress)
             .await;
 
-        // A burst standing in for a fast scan: one progress update per file,
-        // as fast as the files are processed.
-        // Spaced like a real scan: hashing a file takes milliseconds, which is
-        // slow enough for the watcher to observe every update individually. A
-        // tight loop instead lets the watch channel coalesce the whole burst on
-        // its own, which would exercise nothing.
+        // A burst standing in for a fast scan, spaced like a real one (hashing a
+        // file takes milliseconds) so the watcher sees each update; a tight loop
+        // would let the channel coalesce the burst by itself.
         const N: u32 = 100;
         for i in 1..=N {
             subtask.update_items(i, N);

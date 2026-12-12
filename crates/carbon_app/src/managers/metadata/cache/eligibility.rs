@@ -32,17 +32,10 @@ pub(crate) fn newer(candidate: &RemoteVersion, installed: &RemoteVersion) -> boo
     )
 }
 
-/// The least stable channel an update of a file installed on `installed` may
-/// move it to.
-///
-/// An update never leaves the installed file less stable than it is, unless
-/// the policy itself prefers a less stable channel (a beta-first list, or
-/// stable updates turned off): the first channel that allows updates is the one
-/// the user asked for, so it lowers the floor. This is the Modrinth App's
-/// `least_stable(preferred, installed)`. With the shipped default (stable,
-/// beta, alpha, all allowed) it is simply the installed channel, so a Release
-/// is only ever replaced by a newer Release, as earlier releases of the
-/// launcher and the CurseForge app do. `None` when no channel allows updates.
+/// The least stable channel an update of a file installed on `installed` may move it to:
+/// never less stable than the installed file, unless the first channel that allows updates
+/// is less stable (the Modrinth App's `least_stable(preferred, installed)`). With the default
+/// policy a Release only moves to a newer Release. `None` when no channel allows updates.
 pub(crate) fn channel_floor(installed: ModChannel, sources: &ModSources) -> Option<ModChannel> {
     sources
         .channels
@@ -51,14 +44,10 @@ pub(crate) fn channel_floor(installed: ModChannel, sources: &ModSources) -> Opti
         .map(|preferred| installed.min(preferred.channel))
 }
 
-/// The channel an installed jar is held to, from the label each platform's
-/// metadata cache recorded for it (`None` for a platform that does not list it
-/// or whose label is unreadable).
-///
-/// One jar can carry a different label on each platform, for example Release
-/// on CurseForge and Beta on Modrinth. The most stable label wins, and both
-/// platforms' badges and candidates use it, so a file either platform calls a
-/// Release is only replaced by a newer Release.
+/// The channel an installed jar is held to, from the label each platform's metadata cache
+/// recorded for it (`None` where a platform does not list it or the label is unreadable).
+/// The most stable label wins, so a file either platform calls a Release is only replaced by
+/// a newer Release.
 pub(crate) fn installed_channel(
     labels: impl IntoIterator<Item = Option<ModChannel>>,
 ) -> Option<ModChannel> {
@@ -113,13 +102,10 @@ pub(crate) enum Installed {
         version: RemoteVersion,
         channel: ModChannel,
     },
-    /// The platform no longer serves the installed file (its author or the
-    /// platform's moderation removed it), so the update that replaces a pulled
-    /// build still works. On CurseForge, which numbers files in upload order,
-    /// the files with a higher id replace it. On Modrinth, if the other
-    /// platform still lists the same jar, only files published after that
-    /// listing replace it; otherwise any other version of the project can,
-    /// and `choose_update` takes the newest one at or above the channel floor.
+    /// The platform no longer serves the installed file (removed by its author or moderation).
+    /// On CurseForge, which numbers files in upload order, files with a higher id replace it.
+    /// On Modrinth, files published after the other platform's listing of the same jar replace
+    /// it; without such a listing, `choose_update` takes the newest one at or above the floor.
     Gone {
         id: InstalledId,
         channel: ModChannel,
@@ -210,13 +196,9 @@ pub(crate) fn choose_update(
             )
         });
     if unordered {
-        // Modrinth no longer serves the installed version and no platform
-        // lists the jar, so nothing tells which versions came after it.
-        // Walking stable first here would trade a removed beta for an older
-        // Release from an earlier line, so take the newest file at or above
-        // the floor instead (as the Modrinth App does): a removed Release gets
-        // the newest Release, and a removed beta the newest beta, or a Release
-        // only if that Release is newer still.
+        // Nothing tells which versions came after the removed one, and walking stable first would
+        // trade a removed beta for an older Release. Take the newest file at or above the floor
+        // instead, as the Modrinth App does.
         return versions.into_iter().find(|candidate| {
             sources
                 .channels
@@ -234,8 +216,8 @@ pub(crate) fn choose_update(
     None
 }
 
-/// All policy-relevant target state. Channel preferences are applied on read;
-/// all channels are cached, including negative results, independently per context.
+/// What updates are looked up for. Channel preferences apply on read; every channel is
+/// cached per context, misses included.
 #[derive(Clone, Debug)]
 pub(crate) struct UpdateContext {
     pub game: String,
@@ -278,8 +260,8 @@ pub(crate) fn jar_loaders(modloaders: &str) -> Vec<String> {
 
 impl UpdateContext {
     pub fn base_key(&self) -> String {
-        // The loaders it also loads are part of what a cached answer was
-        // asked for. With none, the key is what it was before they existed.
+        // The loaders it also loads are part of the key. With none, the key is the one caches
+        // written before `also_loads` existed use.
         let mut loaders = [self.loaders.clone(), self.also_loads.clone()].concat();
         loaders.sort();
         loaders.dedup();
@@ -306,12 +288,9 @@ impl UpdateContext {
         loaders.dedup();
         loaders
     }
-    /// The sets of loaders a lookup of the newest `kind` builds asks for,
-    /// each on its own: the entity's own, then the ones it also loads.
-    /// Asked together, the newest build for either would be the only answer,
-    /// and it would hide a newer build for the own loader behind a still
-    /// newer one that a jar built for the own loader is never moved to (see
-    /// [`Self::takes_over`]).
+    /// The sets of loaders a lookup of the newest `kind` builds asks for, each on its own: the
+    /// entity's own, then the ones it also loads. Asked together, a newer build for the other
+    /// loader would hide the newest build for the own one.
     pub fn lookup_loaders(&self, kind: &str) -> Vec<Vec<String>> {
         [self.request_loaders(kind), self.also_request_loaders(kind)]
             .into_iter()
@@ -341,14 +320,10 @@ impl UpdateContext {
         tags.iter()
             .any(|tag| wanted.iter().any(|want| want.eq_ignore_ascii_case(tag)))
     }
-    /// Whether a build with these loader `tags` may replace an installed
-    /// file whose jar is built for `built_for` (see [`jar_loaders`]).
-    ///
-    /// A build for the entity's own loader always may. A build for a loader
-    /// it only also loads may unless the installed jar is built for the own
-    /// loader: a Quilt build is never traded for a Fabric one, and a Fabric
-    /// mod on Quilt follows its Fabric builds. The update badge and the
-    /// Update action both ask this, so they agree.
+    /// Whether a build with these loader `tags` may replace an installed file whose jar is built
+    /// for `built_for` (see [`jar_loaders`]). A build for the own loader always may; one for a
+    /// loader it also loads may unless the jar is built for the own loader (a Quilt build is never
+    /// traded for a Fabric one). The update badge and the Update action both ask this.
     pub fn takes_over(&self, kind: &str, tags: &[String], built_for: &[String]) -> bool {
         let also = self.also_request_loaders(kind);
         if also.is_empty() || self.own_build(tags) {
@@ -375,15 +350,9 @@ impl UpdateContext {
                 _ => false,
             }
     }
-    /// Whether a cached `gamever,loader,channel` path list holds an update the
-    /// policy would install over a file on the `installed` channel.
-    ///
-    /// Applied at read time, so rows cached before the channel floor existed
-    /// (with paths for every newer channel) are judged by the same rule as
-    /// `choose_update` without waiting for a refresh.
-    ///
-    /// `built_for`: what the installed jar is built for (see [`jar_loaders`]
-    /// and [`Self::takes_over`]).
+    /// Whether a cached `gamever,loader,channel` path list holds an update the policy would
+    /// install over a file on the `installed` channel. Applied on read, so older cache rows are
+    /// judged like `choose_update`. `built_for` is what the installed jar is built for.
     pub fn has_path(
         &self,
         kind: &str,
@@ -493,7 +462,7 @@ mod tests {
         let badge =
             |paths: &str| fabric.has_path("datapacks", paths, &sources(), ModChannel::Stable, &[]);
         assert!(badge("1.20.1,datapack,stable"));
-        // A path cached before the rule, for the instance's loader.
+        // A path cached for the instance's loader.
         assert!(!badge("1.20.1,fabric,stable"));
         // A mod of the instance is still asked for its loader.
         assert_eq!(fabric.request_loaders("mods"), ["fabric"]);
@@ -552,7 +521,7 @@ mod tests {
         assert!(quilt.cf_compatible("mods", &names(&["1.20.1", "Fabric"])));
         assert!(quilt.cf_compatible("mods", &names(&["1.20.1", "Quilt"])));
         assert!(!quilt.cf_compatible("mods", &names(&["1.20.1", "Forge"])));
-        // As before: a file that names no loader is not offered.
+        // A file that names no loader is not offered.
         assert!(!quilt.cf_compatible("mods", &names(&["1.20.1"])));
 
         // Only mods: nothing else is built for a mod loader.
@@ -580,8 +549,7 @@ mod tests {
 
     #[test]
     fn cached_answers_are_kept_unless_the_instance_also_loads_another_loader() {
-        // The key of an instance that loads nothing else is the one its
-        // cached answers were stored under before.
+        // An instance that loads nothing else keeps the key its cached answers have.
         assert_eq!(fabric().base_key(), r#"["1.20.1",["fabric"],[]]"#);
         // Asked again once, with the builds it was never asked about.
         assert_eq!(quilt().base_key(), r#"["1.20.1",["fabric","quilt"],[]]"#);

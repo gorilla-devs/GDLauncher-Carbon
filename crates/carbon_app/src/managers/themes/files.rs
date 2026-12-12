@@ -92,19 +92,15 @@ pub fn content_type(rel: &str) -> Option<&'static str> {
 
 /// True for characters that must never reach a message or a dialog from an
 /// untrusted file: control characters, the line and paragraph separators, and
-/// the Unicode format characters (category Cf), which can reorder how text reads
-/// (U+202E and the other bidi controls) or hide inside it (zero-width marks).
+/// the Unicode format characters (category Cf), which can reorder text (U+202E
+/// and the other bidi controls) or hide inside it (zero-width marks).
 ///
-/// The Cf ranges are listed by hand to avoid a dependency, from Unicode 16.0
-/// (the list is the same for 15.1):
+/// The Cf ranges, listed by hand from Unicode 16.0 to avoid a dependency:
 /// U+00AD, U+0600-0605, U+061C, U+06DD, U+070F, U+0890-0891, U+08E2, U+180E,
 /// U+200B-200F, U+2028-2029 (not Cf, but line breaks), U+202A-202E, U+2060-206F,
 /// U+FEFF, U+FFF9-FFFB, U+110BD, U+110CD, U+13430-1343F, U+1BCA0-1BCA3,
-/// U+1D173-1D17A, U+E0001, U+E0020-E007F.
-///
-/// The tag characters (U+E0020-E007F) stay stripped even though emoji
-/// subdivision flags (England, Scotland, Wales) use them; that costs only those
-/// three flags.
+/// U+1D173-1D17A, U+E0001, U+E0020-E007F. The tag characters cost only the
+/// England, Scotland and Wales flags.
 pub fn is_unsafe_text_char(c: char) -> bool {
     c.is_control()
         || matches!(
@@ -261,8 +257,8 @@ fn is_editor_side_file(name: &str) -> bool {
         || name.ends_with("___jb_old___")
 }
 
-/// Case-insensitive file systems (Windows, macOS) silently merge names that differ
-/// only by case, in files and in folders. Takes normalized relative file paths and
+/// Case-insensitive file systems (Windows, macOS) merge names that differ only
+/// by case, in files and in folders. Takes normalized relative file paths and
 /// returns a message naming the first clash.
 pub(crate) fn check_case_collisions<'a>(
     rels: impl IntoIterator<Item = &'a str>,

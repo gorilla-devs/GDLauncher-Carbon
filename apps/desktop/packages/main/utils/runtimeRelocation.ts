@@ -34,9 +34,8 @@ export type RuntimeRelocationResult =
       // The move stopped before it finished and removed what it had copied (see removedPartialCopy).
       copyRemoved?: boolean
       /**
-       * The live core confirmed it holds no move for this launcher: it refused
-       * to start one (the blockers say why) or released it before commit.
-       * Nothing was frozen, cancelled or stopped.
+       * The live core holds no move for this launcher: it refused to start one
+       * (the blockers say why) or released it before commit. Nothing stopped.
        */
       refused?: { blockers: RuntimeBlocker[] }
       // Links or special files inside the data folder that a move would not carry over.
@@ -48,8 +47,8 @@ export type RuntimeRelocationResult =
 export interface RuntimeRelocationOutcome {
   // Technical details for the log.
   warnings: string[]
-  // Copied files kept at their old path (relative to the old folder) because they no longer
-  // match their copy, or could not be checked: the old folder may hold a newer version.
+  // Copied files kept at their old path (relative to the old folder) because they do not
+  // match their copy any more, or could not be checked: the old folder may hold a newer version.
   changed: string[]
   // Copied files that still match their copy but could not be deleted (open in another
   // program, or no permission): the new folder has the same bytes.
@@ -220,7 +219,7 @@ export function removedPartialCopy(error: unknown): boolean {
 }
 export interface RuntimeDestinationContext extends RuntimePathContext {
   platform?: NodeJS.Platform
-  // Injectable mount table for deterministic policy tests; never renderer input.
+  // A mount table for tests; never renderer input.
   mountInfo?: string
 }
 
@@ -242,7 +241,7 @@ const realpathByLinks = promisify(fss.realpath)
  * Where `file` really is, links and mapped drives resolved. Windows cannot
  * ask some drives (RAM disks, some network redirectors) where a folder really
  * is, and the native call fails (EISDIR) there; such a path is then resolved
- * a link at a time, which keeps its drive letter. 2.0.40 used these drives.
+ * a link at a time, which keeps its drive letter.
  */
 async function resolvedPath(file: string): Promise<string> {
   try {
@@ -290,10 +289,8 @@ export function removableMountFor(
 /**
  * The mounted drive under /run/media that holds `target`. /run is a system
  * folder, so only a folder on a drive mounted there may be used, never the
- * folder a drive would be mounted on: it is on the system drive while the
- * drive is unplugged. Elsewhere, /media included, nothing is required: a
- * folder there may be a plain folder, the root of a drive or a folder on one,
- * as in 2.0.40.
+ * mount point itself, which is on the system drive while the drive is
+ * unplugged. Elsewhere, /media included, nothing is required.
  */
 async function removableMountContext(
   target: string,
@@ -339,14 +336,10 @@ function refusedByFilesystem(e: unknown): never {
 }
 
 /**
- * Whether a folder that cannot be written is where a drive is mounted while
- * none is, so the user is told to connect the drive instead. macOS mounts
- * every drive in /Volumes/<name>, and /Volumes belongs to root: a missing
- * folder whose nearest existing folder is /Volumes itself is on a drive that
- * is not connected. udisks on Ubuntu and Debian mounts drives in
- * /media/<user>/<label>, and /media/<user> belongs to root; writing there
- * would put the data folder on the system drive. A folder on a mounted drive,
- * one macOS mounts read-only included, is answered as usual.
+ * Whether a folder that cannot be written is where a drive mounts while none
+ * is mounted, so the user is told to connect the drive. macOS mounts drives in
+ * /Volumes/<name> and udisks in /media/<user>/<label>, both folders of root;
+ * writing there would put the data on the system drive.
  */
 async function unmountedDrive(
   folder: string,
@@ -371,7 +364,7 @@ async function unmountedDrive(
   )
 }
 
-/** Same validation for advisory IPC and the authoritative transaction. Never creates a target. */
+/** The same checks for the renderer's question and for the move itself. Never creates a target. */
 export async function validateRuntimeDestination(
   target: string,
   source: string | null,
@@ -422,8 +415,8 @@ export async function validateRuntimeDestination(
     resolved: true
   })
   const st = await statOrMissing(target).catch(refusedByFilesystem)
-  // A link to a folder is used as that folder, as in 2.0.40; its destination
-  // passed the checks above.
+  // A link to a folder is used as that folder; its destination passed the
+  // checks above.
   const followed = st?.isSymbolicLink()
     ? await fs.stat(target).catch(() => null)
     : st
@@ -465,9 +458,7 @@ export async function validateRuntimeDestination(
   const names = await fs.readdir(target).catch(refusedByFilesystem)
   // Empty, or only what the system keeps in a folder: a move goes there.
   if (names.every(isSystemLeftover)) return "valid"
-  // A launcher's data: used as it is, nothing is moved. 2.0.40 took any
-  // folder with something in it for one, started on an empty library there
-  // and emptied its "temp" folder at every start.
+  // A launcher's data: used as it is, nothing is moved.
   if (await launcherDataIn(target)) return "potentially_valid"
   throw new RuntimeTargetError(
     "has_other_files",
@@ -554,10 +545,9 @@ export async function inventoryRuntimeTree(
   signal?: AbortSignal,
   options: {
     /**
-     * `root` is the data folder in use. The pointer already names it, so a
-     * marker file at its root is stale: 2.0.40 let users switch into a folder
-     * an interrupted move had marked. It is left out of the inventory, so it
-     * is neither copied nor deleted, instead of refusing the move.
+     * `root` is the data folder in use, so a marker file at its root is stale
+     * (2.0.40 could switch into a folder an interrupted move had marked). It is
+     * left out, neither copied nor deleted, instead of refusing the move.
      */
     liveSource?: boolean
     /**
@@ -609,13 +599,13 @@ export async function inventoryRuntimeTree(
   return result
 }
 
-// Windows cannot open directories with this API, so syncFolder skips them there. Atomic
-// rename is still the commit; native power-loss durability is not promised on that platform.
+// Node cannot open folders for a sync on Windows, so they are skipped there; the
+// rename is still the commit.
 async function syncDirectory(directory: string) {
   await syncFolder(fs, directory)
 }
 
-/** Rename is the commit. A postcommit durability warning must never roll back destination data. */
+/** The rename is the commit: a sync warning after it never undoes the change. */
 export async function publishRuntimeOverrideAtomically(
   pointer: string,
   target: string
@@ -680,11 +670,10 @@ export function selectRuntimePath(
 
 /**
  * The user keeps the default data folder this start fell back to, instead of
- * `folder`, which the pointer names but could not be opened (a drive that is
- * gone for good, say). The pointer is removed, so later starts open the
- * default folder without a word, as when no folder was ever chosen. Nothing
- * in `folder` is touched: once it can be reached again, Settings switches
- * back to it. A pointer that no longer names `folder` is left as it is.
+ * `folder`, which the pointer names but could not be opened (a drive gone for
+ * good, say). The pointer is removed; nothing in `folder` is touched, so
+ * Settings can switch back once it is reachable. A pointer that names another
+ * folder is left as it is.
  */
 export async function forgetUnavailableRuntimePath(
   pointer: string,
@@ -737,19 +726,17 @@ async function fingerprint(file: string) {
 
 interface CopiedFile {
   relative: string
-  // The original as it was copied; the copy holds exactly these bytes.
+  // The original as it was copied; the copy holds these bytes.
   st: FileIdentity
   hash: string
 }
 
 /**
- * Whether the original still holds exactly what its verified copy holds, so deleting it
- * loses nothing. Same inode, size and times is the usual answer. A new inode number
- * or change time alone is not a change: deleting another hard link to the file (an earlier
- * one in this move, or the staged copy a database restore keeps) updates the change time,
- * and Linux numbers FAT and exFAT files again when it reloads them. Then the bytes must still
- * match and the file must still be reached through the old folder itself, not through a
- * folder swapped since for a link into the new one.
+ * Whether the original still holds what its verified copy holds, so deleting it
+ * loses nothing. The same inode, size and times usually answer that. A new
+ * inode number or change time alone is not a change (deleting another hard link
+ * updates the change time, and Linux renumbers FAT and exFAT files), so then the
+ * bytes must match and the path must still run through the old folder itself.
  */
 async function unchangedSinceCopy(
   from: string,
@@ -838,7 +825,7 @@ async function sameBytes(
 }
 
 /**
- * Copies one file and checks the copy: it must hold exactly what the original
+ * Copies one file and checks the copy: it must hold what the original
  * holds once copied, and nothing may have written to the original meanwhile.
  * Returns the original's identity and the SHA-256 of the copied bytes.
  */
@@ -942,14 +929,10 @@ async function anchorReachable(made: MadeInTarget) {
 
 /**
  * Removes what an unfinished move made in the new folder: the copies, the
- * folders, the marker, then the folders made to hold the new folder, which
- * are left if something else was put in them. Returns whether the copy is
- * gone. The marker is there the whole time, written again first if the
- * complete copy had lost it, and stays if any of the copy does, so the
- * folder is never taken for a complete one. A full drive may refuse even
- * the marker; the copy is removed all the same, since that is when its space
- * is needed most, and marked if any of it stays. A disconnected drive keeps
- * its copy, so that is not reported as removed either.
+ * folders, the marker, then the folders made to hold the new folder unless
+ * something else is in them. Returns whether the copy is gone. The marker stays
+ * while any of the copy does, so the folder is never taken for a complete one;
+ * a disconnected drive keeps its copy.
  */
 async function removeUnfinishedCopy(
   made: MadeInTarget,
@@ -1019,11 +1002,10 @@ async function pointerNames(
 }
 
 /**
- * Flushes a fresh copy to disk. fs.copyFile keeps the source permissions, so a
- * read-only source (GDL's managed Java ships 0444 files; on Windows, the
- * Read-only attribute) gives a read-only copy, and flushing needs a write handle
- * (Windows FlushFileBuffers requires one). Owner-write is granted only around the
- * sync and the copied mode is put back; a failed restore aborts the move.
+ * Flushes a fresh copy to disk. fs.copyFile keeps the source permissions, and
+ * a read-only copy (managed Java ships 0444 files) cannot be flushed, since
+ * Windows FlushFileBuffers needs a write handle. Owner-write is granted around
+ * the sync and the mode put back; a failed restore aborts the move.
  */
 async function syncCopiedFile(file: string) {
   const mode = (await fs.stat(file)).mode & 0o7777
@@ -1105,9 +1087,9 @@ export interface RuntimeRelocationOptions {
    * would refuse the move, so a refusal comes before the slow folder scan.
    */
   checkCore?: () => Promise<void>
-  // Must atomically freeze core admission, acknowledge shutdown, then observe actual exit.
-  // It refuses while any game, server, install or adopted process is live: deleting the
-  // copied originals relies on no launcher writer being left.
+  // Stops the core and waits for its exit. The core refuses while any game,
+  // server, install or adopted process runs, since deleting the originals
+  // needs every writer gone.
   stopCore: () => Promise<void>
   /**
    * Lets the user's quit or window close end the move while nothing has
@@ -1214,7 +1196,7 @@ export async function relocateRuntime(
     total: entries.length
   })
   const made: MadeInTarget = {
-    // Remember every new name so publication includes its parent-entry barrier.
+    // Every new folder, so its parent folder is synced too.
     newDirectories: [],
     directories: [],
     files: [],
@@ -1226,9 +1208,8 @@ export async function relocateRuntime(
   let warnings: string[]
   // Until the pointer names the new folder, the old one stays in use and
   // untouched. A failure before that removes what this move made in the new
-  // folder, as 2.0.40 did, so its space comes back; anything that cannot be
-  // removed keeps the marker, and validation reports the folder as an
-  // unfinished copy of the old one.
+  // folder, so its space comes back; anything that cannot be removed keeps the
+  // marker, and validation reports an unfinished copy.
   let markerRemoved = false
   try {
     const missing: string[] = []
@@ -1310,7 +1291,8 @@ export async function relocateRuntime(
         if (entry.directory)
           await syncDirectory(path.join(target, entry.relative))
       await syncDirectory(target)
-      // Bottom-up through the nearest pre-existing ancestor, before marker completion.
+      // Sync the parent of each new folder, deepest first, before the marker
+      // is removed.
       for (const directory of made.newDirectories)
         await syncDirectory(path.dirname(directory))
     }
@@ -1335,10 +1317,10 @@ export async function relocateRuntime(
   // from the old folder again: keep all of it.
   if (warnings.length)
     return { warnings, changed: [], notDeleted: [], keptOldFolder: true }
-  // A move, as in 2.0.40: delete each original whose verified copy is now in use. One
-  // that no longer matches its copy stays where it is, as does one that cannot be deleted
-  // (Windows refuses files another program has open; a folder may not allow it), and
-  // both are named to the user, apart, since only the first can hold newer data.
+  // Delete each original whose verified copy is now in use. One that does not
+  // match its copy stays, as does one that cannot be deleted (open in another
+  // program, or no permission); both are named to the user, apart, since only
+  // the first can hold newer data.
   const changed: string[] = []
   const notDeleted: string[] = []
   for (const [index, entry] of copied.entries()) {

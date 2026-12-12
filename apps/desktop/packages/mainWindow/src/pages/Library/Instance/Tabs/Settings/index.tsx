@@ -32,8 +32,7 @@ const Settings = () => {
   const modalsContext = useModal()
   const searchContext = useSearchContext()
   const params = useParams<{ id: string }>()
-  // What each hook's box holds while it is being written, which Test runs;
-  // the saved command until the box is typed in.
+  // Each hook box's unsaved text, which Test runs; the saved command until edited.
   const [preLaunchDraft, setPreLaunchDraft] = createSignal<string>()
   const [postExitDraft, setPostExitDraft] = createSignal<string>()
   const updateInstanceMutation = rspc.createMutation(() => ({

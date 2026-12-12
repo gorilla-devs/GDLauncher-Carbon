@@ -1,6 +1,5 @@
-//! Pins the all-or-nothing semantics multi-statement write groups rely on: a
-//! `WriteTx` that errors (or is dropped) before `commit` leaves no trace, and
-//! a committed one persists every statement.
+//! A `WriteTx` that errors or is dropped before `commit` leaves no trace, and
+//! a committed one keeps every statement.
 
 use carbon_repos::db_error::DbError;
 use carbon_repos::db_exec::{Db, ReadAccess, WriteAccess};

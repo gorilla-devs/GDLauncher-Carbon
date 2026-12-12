@@ -357,7 +357,8 @@ where
     Ok(())
 }
 
-/// Validate a required selected root separately when it differs from its payload.
+/// Checks that the selected source folder exists, for a source whose files
+/// live in another folder.
 pub(super) async fn require_source_directory(from: &Path) -> anyhow::Result<()> {
     let metadata = tokio::fs::metadata(from).await.map_err(|e| {
         anyhow::anyhow!(
@@ -373,7 +374,8 @@ pub(super) async fn require_source_directory(from: &Path) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// Only callers that observed an optional/default payload absent during scanning may use this.
+/// Like [`copy_game_dir`], but a missing source is fine. Only for a folder the
+/// scan found optional.
 pub async fn copy_optional_game_dir<F>(
     from: &Path,
     instance_path: &Path,
@@ -402,10 +404,8 @@ pub fn first_existing_dir(candidates: impl IntoIterator<Item = PathBuf>) -> Opti
 
 /// Keeps the first occurrence of each path and drops the rest.
 ///
-/// Launcher candidate lists name the same directory more than once: `data_dir`
-/// and `config_dir` are the same directory on macOS and Windows, and `data_dir`
-/// is `~/.local/share` on Linux, which several lists also spell out by hand. The
-/// repeats are only visible at runtime, so they cannot be removed at the call site.
+/// Candidate lists can name one directory twice (`data_dir` and `config_dir`
+/// match on macOS and Windows), which only shows at runtime.
 pub fn dedup_paths(candidates: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     candidates
@@ -491,8 +491,7 @@ pub fn json_positive_u32(value: &serde_json::Value, key: &str) -> Option<u32> {
 
 /// Fails with the offending path when a candidate list repeats an entry.
 ///
-/// Which paths coincide depends on the platform, so this only proves the list is
-/// clean on the host it runs on; CI covers Linux, macOS and Windows separately.
+/// Which paths coincide depends on the platform, so this checks the host only.
 #[cfg(test)]
 pub fn assert_paths_unique(candidates: &[PathBuf]) {
     let mut seen = HashSet::new();
@@ -591,10 +590,9 @@ impl ImportedSettings {
         self.skipped.iter().map(|s| s.translation()).collect()
     }
 
-    /// A Java override whose binary is gone would stop every launch, so the
-    /// instance is imported without it and GDLauncher picks Java instead. A
-    /// folder holding Java points at its binary, and a Windows path written
-    /// without `.exe` at the `.exe`, as launch checks the path as written.
+    /// Drops a Java override whose binary is gone, so GDLauncher picks Java.
+    /// A folder holding Java becomes its binary, and a Windows path without
+    /// `.exe` gets the `.exe`, since launch checks the path as written.
     pub fn skip_missing_java_path(&mut self) {
         self.settle_java_path(cfg!(windows));
     }
@@ -649,10 +647,9 @@ impl ImportedSettings {
         }
     }
 
-    /// Source arrays already contain exact tokens. Encode them for the launch
-    /// tokenizer without trimming or splitting their literal contents.
-    /// Blank elements are dropped, as XMCL and the Modrinth App do when they
-    /// launch: Java would take one as the main class and refuse to start.
+    /// Takes arguments already split by the source, encoding each one for the
+    /// launch tokenizer as is. Blank elements are dropped, as XMCL and the
+    /// Modrinth App do: Java would take one as the main class.
     pub(crate) fn absorb_jvm_argv<'a>(&mut self, args: impl IntoIterator<Item = &'a str>) {
         let args: Vec<_> = args
             .into_iter()
@@ -664,8 +661,8 @@ impl ImportedSettings {
             memory_max_mb: self.memory_max_mb,
             ..Default::default()
         };
-        // Managed flags precede extra argv at launch. Moving any heap token
-        // ahead of a retained one would change source precedence, even across calls.
+        // Memory settings come before the extra arguments at launch, so a heap
+        // flag after a kept argument stays literal to keep its order.
         let mut absorb_heap = !self.extra_java_args.as_deref().is_some_and(|existing| {
             crate::managers::minecraft::minecraft::parse_extra_java_args(existing)
                 .iter()
@@ -686,13 +683,12 @@ impl ImportedSettings {
                 }
             }
         }
-        // GDL always passes its own -Xmx first, so a literal -Xms without any
-        // maximum could exceed it and stop Java from starting. The source's
-        // JVM raised its default maximum to fit instead. Keep such a minimum
-        // only as the managed value, which pairs with a maximum if one comes.
+        // GDL passes its own -Xmx first, so a literal -Xms with no maximum
+        // could exceed it and stop Java. Keep such a minimum only as the
+        // memory setting, which pairs with a maximum if one comes.
         let lone_minimum = absorb_heap && proposed.memory_max_mb.is_none_or(|max| max == 0);
-        // Check the actual published pair after last-wins planning: memory()
-        // otherwise omits a lone minimum or clamps values to the maximum/u16.
+        // Check the pair `memory()` would return after last-wins, since it
+        // drops a lone minimum and clamps values.
         absorb_heap &= lone_minimum
             || proposed.memory().is_some_and(|(min, max)| {
                 proposed.memory_max_mb == Some(u32::from(max))
@@ -752,9 +748,8 @@ impl ImportedSettings {
     }
 }
 
-/// Convert an exact JVM heap-size value to the existing managed MiB field.
-/// Bare decimal values are bytes. Other JVM forms are left literal unless the
-/// whole value is recognized and representable without truncation or clamping.
+/// Converts a JVM heap-size value to MiB. A bare number is bytes. `None` when
+/// the value is not recognized or would be truncated or clamped.
 fn parse_jvm_memory_mb(value: &str) -> Option<u32> {
     const MIB: u64 = 1024 * 1024;
     let number_end = value
@@ -1488,7 +1483,7 @@ mod copy_controls {
     }
 }
 
-/// Round-trip the actual persisted schema before using the launch tokenizer.
+/// Round-trips the saved instance config before running the launch tokenizer.
 #[cfg(test)]
 pub(super) fn persisted_config(
     settings: &ImportedSettings,

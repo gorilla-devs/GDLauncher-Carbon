@@ -1,4 +1,4 @@
-//! Bounded local finalization; optional provider work stays in the caller.
+//! Finishes an enrollment locally; optional provider calls stay with the caller.
 use super::{EnrollmentStatus, EnrollmentTask, FinalizeEnrollmentError, api};
 use tokio::sync::RwLock;
 

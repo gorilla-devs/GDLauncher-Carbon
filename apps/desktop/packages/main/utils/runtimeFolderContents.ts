@@ -93,12 +93,11 @@ async function folderCount(folder: string): Promise<number> {
 }
 
 /**
- * What `folder` holds of a launcher's data, or null when nothing in it says
- * it was ever a data folder. Any one of these is enough: the database, an
- * instance, a server, the launcher's Java folder or its log folder. A data
- * folder that lost its database still counts, since the core puts instances
- * and servers back from the files beside them. The folders every launcher
- * names alike (temp, assets, libraries, download) say nothing on their own.
+ * What `folder` holds of a launcher's data, or null when nothing in it says it
+ * was a data folder: no database, instance, server, Java folder or log folder.
+ * A folder without its database still counts, since the core rebuilds instances
+ * and servers from their files. Folders every launcher has (temp, assets,
+ * libraries, download) do not count on their own.
  */
 export async function launcherDataIn(
   folder: string

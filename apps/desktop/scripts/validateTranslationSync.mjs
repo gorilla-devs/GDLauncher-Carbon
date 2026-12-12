@@ -40,8 +40,8 @@ function placeholdersIn(value) {
 
 /**
  * Placeholders English supplies that the translation never uses. The reverse
- * direction is not reported: an extra placeholder renders literally and is
- * obvious on sight, whereas a dropped one silently omits a value.
+ * is not reported: an extra placeholder renders literally and is easy to see,
+ * while a dropped one leaves a value out without any sign.
  */
 function missingPlaceholders(sourceValue, targetValue) {
   const target = new Set(placeholdersIn(targetValue))
@@ -139,10 +139,8 @@ function validateTranslations(languages) {
         }
       }
 
-      // Check interpolation placeholders. A translation that keeps the key but
-      // drops a {{placeholder}} still renders as a grammatical sentence, so
-      // nothing downstream fails — the value the placeholder carried is simply
-      // never shown.
+      // Check interpolation placeholders. A translation that drops one still
+      // reads as a sentence, so nothing else catches the missing value.
       for (const key of sourceKeys) {
         if (!(key in targetData)) continue
         const missing = missingPlaceholders(sourceData[key], targetData[key])

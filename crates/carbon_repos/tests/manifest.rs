@@ -1,13 +1,5 @@
-//! Derived kind + lossiness tests.
-//!
-//! Kind derivation is exercised across every diff shape (additive column/table/
-//! non-unique index vs breaking drop/rebuild/unique-index/trigger/DML), both
-//! directions of the declared-equals-derived gate are checked, the fixed-seed
-//! boundary-value round-trip proves lossless vs lossy downs, and a planted-
-//! failure block asserts the enforcement machinery FAILS a mislabeled kind, an
-//! undeclared lossy drop, and a stale partial declaration — the fence is
-//! fence-tested. A real-schema smoke test seeds the full committed schema in
-//! FK-topological order to prove the generator handles composite keys and FKs.
+//! Tests for the derived migration kind and for down-migration data loss,
+//! including planted failures for a wrong kind and a wrong `data_down`.
 
 use carbon_repos::compat::MigrationKind;
 use carbon_repos::downgen::generate_down;
@@ -61,9 +53,8 @@ fn new_table_with_a_unique_index_is_additive() {
 
 #[test]
 fn new_table_with_restricting_fk_to_existing_table_is_breaking() {
-    // RESTRICT on a new child table rejects the old binary's DELETE against the
-    // pre-existing parent, which is exactly the constraint class `Additive`
-    // promises is absent. The existing schema already uses RESTRICT.
+    // RESTRICT on a new child table rejects the old binary's DELETE of the
+    // existing parent, which `Additive` promises never happens.
     let kind = derive_kind(
         &[BASE],
         "CREATE TABLE \"C\" (id INTEGER PRIMARY KEY, aid INTEGER NOT NULL, \
@@ -88,11 +79,8 @@ fn new_table_with_default_no_action_fk_to_existing_table_is_breaking() {
 
 #[test]
 fn restricting_fk_with_case_variant_parent_is_breaking() {
-    // SQLite identifiers are ASCII-case-insensitive: `PRAGMA foreign_key_list`
-    // reports the parent exactly as written in the REFERENCES clause, which
-    // need not match the referenced table's own declared case. `instance`
-    // here is the same table as `Instance` in `prev`, so a RESTRICT FK
-    // against it must still classify breaking.
+    // SQLite names are case-insensitive, and `PRAGMA foreign_key_list` reports
+    // the parent as written in REFERENCES: `instance` is the table `Instance`.
     let prev = "CREATE TABLE \"Instance\" (id INTEGER PRIMARY KEY);";
     let kind = derive_kind(
         &[prev],
@@ -104,12 +92,8 @@ fn restricting_fk_with_case_variant_parent_is_breaking() {
 
 #[test]
 fn trigger_with_case_variant_table_is_breaking() {
-    // `sqlite_master.tbl_name` for a trigger is the `ON` clause's spelling
-    // verbatim, not resolved to the table's declared case (empirically
-    // confirmed: `ON instance` against `CREATE TABLE "Instance"` stores
-    // tbl_name = "instance"). A new trigger firing on a pre-existing table
-    // must still classify breaking regardless of which case its `ON` clause
-    // used.
+    // `sqlite_master.tbl_name` keeps the trigger's `ON` spelling as written,
+    // so `ON instance` must still match the table `Instance`.
     let prev = "CREATE TABLE \"Instance\" (id INTEGER PRIMARY KEY);";
     let up = "CREATE TRIGGER \"trg_probe\" AFTER INSERT ON instance BEGIN SELECT 1; END;";
     assert_eq!(derive_kind(&[prev], up).unwrap(), MigrationKind::Breaking);
@@ -117,10 +101,9 @@ fn trigger_with_case_variant_table_is_breaking() {
 
 #[test]
 fn restricting_on_update_alone_does_not_make_a_new_table_breaking() {
-    // Only ON DELETE is consulted. ON UPDATE restricts rewrites of the
-    // referenced key, which is always a synthetic primary key nothing updates,
-    // and SQLite reports an omitted clause as NO ACTION — so honouring it would
-    // classify nearly every foreign key as breaking.
+    // Only ON DELETE counts. ON UPDATE guards a synthetic primary key nothing
+    // updates, and SQLite reports an omitted clause as NO ACTION, so honouring
+    // it would make nearly every foreign key breaking.
     let kind = derive_kind(
         &[BASE],
         "CREATE TABLE \"C\" (id INTEGER PRIMARY KEY, aid INTEGER NOT NULL, \
@@ -133,7 +116,6 @@ fn restricting_on_update_alone_does_not_make_a_new_table_breaking() {
 
 #[test]
 fn new_table_with_cascade_fk_to_existing_table_is_additive() {
-    // Preserve the existing CASCADE classification policy.
     for action in ["CASCADE"] {
         let up = format!(
             "CREATE TABLE \"C\" (id INTEGER PRIMARY KEY, aid INTEGER, \
@@ -170,8 +152,8 @@ fn not_null_column_on_existing_table_is_breaking() {
 
 #[test]
 fn unique_index_on_existing_column_is_breaking() {
-    // The canonical spec example: an addition that diffs as additive but can
-    // reject an old binary's duplicate write.
+    // An addition that diffs as additive but can reject an old binary's
+    // duplicate write.
     let kind = derive_kind(
         &[BASE],
         "CREATE UNIQUE INDEX \"idx_a_name\" ON \"A\" (name);",
@@ -182,8 +164,8 @@ fn unique_index_on_existing_column_is_breaking() {
 
 #[test]
 fn unique_column_add_on_existing_table_is_breaking() {
-    // An inline UNIQUE on a new column of a pre-existing table creates an
-    // implicit unique index — breaking despite being a column addition.
+    // A unique index on a new column of an existing table is breaking even
+    // though it is a column addition.
     let up = "ALTER TABLE \"A\" ADD COLUMN slug TEXT;\
               CREATE UNIQUE INDEX \"idx_a_slug\" ON \"A\" (slug);";
     assert_eq!(derive_kind(&[BASE], up).unwrap(), MigrationKind::Breaking);
@@ -246,8 +228,8 @@ fn verify_kind_accepts_matching_declaration() {
 
 #[test]
 fn verify_kind_rejects_additive_labeled_breaking() {
-    // Declared-but-wrong in the "too conservative" direction still fails: the
-    // gate is exact equality, both directions.
+    // Too conservative a label fails too: the declared kind must equal the
+    // derived one.
     let err = verify_kind(
         &[BASE],
         "CREATE TABLE \"C\" (id INTEGER PRIMARY KEY);",
@@ -289,8 +271,7 @@ fn data_down_parses_full_and_partial() {
 
 #[test]
 fn additive_column_add_loses_nothing() {
-    // Add a nullable column; the generated down drops it. No S(n-1) field is
-    // touched, so the round-trip is proven lossless.
+    // The generated down drops the new nullable column; no old field is lost.
     let up = "ALTER TABLE \"A\" ADD COLUMN age INTEGER;";
     let down = generate_down(&[BASE], up).unwrap();
     assert!(seeded_lost_fields(&[BASE], up, &down).unwrap().is_empty());
@@ -306,9 +287,8 @@ fn new_table_migration_loses_nothing() {
 
 #[test]
 fn column_drop_loses_exactly_that_column() {
-    // The up drops A.note via a rebuild; the generated down recreates note
-    // empty, so the seeded values in note do not survive — note is lost, name
-    // and id are not.
+    // The up drops A.note through a rebuild and the down recreates it empty,
+    // so only A.note is lost.
     let up = "CREATE TABLE \"A_new\" (id INTEGER PRIMARY KEY, name TEXT NOT NULL);\
               INSERT INTO \"A_new\" (id, name) SELECT id, name FROM \"A\";\
               DROP TABLE \"A\";\
@@ -338,10 +318,8 @@ fn dml_transform_without_inverse_is_lossy() {
 
 #[test]
 fn dml_transform_with_inverse_down_round_trips_losslessly() {
-    // A transform reversible for every seeded boundary value: up appends a
-    // marker to a TEXT field, down strips it. This survives the empty string
-    // and unicode-nasty strings alike (unlike an integer *2 // 2, which loses
-    // precision at i64::MAX/MIN — the seeder now exercises those extremes).
+    // Up appends a marker to a TEXT field and down strips it, which reverses
+    // every seeded value. (Integer `*2 / 2` would overflow at i64::MAX/MIN.)
     let prev = "CREATE TABLE \"N\" (id INTEGER PRIMARY KEY, v TEXT NOT NULL);";
     let up = "UPDATE \"N\" SET v = v || '<<';";
     let down = "UPDATE \"N\" SET v = substr(v, 1, length(v) - 2);";
@@ -355,9 +333,7 @@ fn dml_transform_with_inverse_down_round_trips_losslessly() {
 
 #[test]
 fn dropped_integer_and_blob_columns_are_both_detected_lost() {
-    // Loss detection must compare every value type, not just text: drop an
-    // INTEGER and a BLOB column via rebuild and confirm both are flagged (the
-    // seeder fills them with boundary ints and 0x00-containing blobs).
+    // Loss detection compares every value type, not just text.
     let prev = "CREATE TABLE \"T\" (id INTEGER PRIMARY KEY, n INTEGER, b BLOB);";
     let up = "CREATE TABLE \"T_new\" (id INTEGER PRIMARY KEY);\
               INSERT INTO \"T_new\" (id) SELECT id FROM \"T\";\
@@ -379,7 +355,7 @@ fn dropped_integer_and_blob_columns_are_both_detected_lost() {
 #[test]
 fn planted_mislabeled_kind_fails() {
     // CENSUS-SELFTEST: manifest.kind-derivation
-    // A genuinely breaking migration declared additive must be caught.
+    // A breaking migration declared additive must be caught.
     let up = "CREATE UNIQUE INDEX \"idx_a_name\" ON \"A\" (name);";
     assert!(
         verify_kind(&[BASE], up, MigrationKind::Additive).is_err(),
@@ -411,8 +387,8 @@ fn planted_undeclared_lossy_drop_fails() {
 #[test]
 fn planted_stale_partial_declaration_fails() {
     // CENSUS-SELFTEST: manifest.data-down-stale-declared
-    // A lossless additive migration declaring a partial loss must be caught as
-    // stale (declared-but-preserved).
+    // A lossless migration that declares a partial loss must be caught as
+    // stale.
     let up = "ALTER TABLE \"A\" ADD COLUMN age INTEGER;";
     let down = generate_down(&[BASE], up).unwrap();
     let err = verify_data_down(&[BASE], up, &down, "partial:A.name").unwrap_err();
@@ -433,10 +409,8 @@ fn planted_stale_partial_declaration_fails() {
 
 #[test]
 fn seeds_and_round_trips_the_real_schema_losslessly_under_a_noop() {
-    // Seeding the full committed 25-migration schema (composite PKs, foreign
-    // keys, blobs, datetimes) in FK-topological order must succeed, and a
-    // no-op up/down must lose nothing — a smoke test for the generator against
-    // the real schema.
+    // Seeding the full schema (composite keys, foreign keys, blobs, datetimes)
+    // must work, and a no-op up/down must lose nothing.
     let (set, _n) = carbon_repos::get_migrations();
     let prev: Vec<&str> = set.migrations.iter().map(|d| d.up_sql).collect();
     let lost = seeded_lost_fields(&prev, "", "").unwrap();
@@ -464,12 +438,8 @@ fn derives_additive_for_a_nullable_add_on_the_real_schema() {
 
 #[test]
 fn every_post_floor_migration_matches_its_declared_metadata() {
-    // Auto-derived ∀n: every migration that carries a stored down (post-floor)
-    // must have its declared kind equal the derived kind and its declared
-    // data_down equal the seeded round-trip's lost-field set. The 25 historical
-    // migrations carry no down and are conservatively Breaking — exempt.
-    // Vacuous today; activates automatically when the first post-floor
-    // migration ships a down.
+    // Every migration with a stored down must declare the derived kind and
+    // `data_down`. Older migrations have no down and are skipped.
     let (set, _n) = carbon_repos::get_migrations();
     for (i, def) in set.migrations.iter().enumerate() {
         let Some(down) = def.down_sql else { continue };
@@ -483,11 +453,8 @@ fn every_post_floor_migration_matches_its_declared_metadata() {
 
 #[test]
 fn a_down_that_lowercases_text_is_reported_lossy() {
-    // The boundary seeder's TEXT choices must include a mixed-case ASCII
-    // string. Every other seeded string is either empty, already lowercase,
-    // or outside the ASCII range `lower()` folds by default, so `lower(v)` is
-    // a true no-op on all of them — only the mixed-case row can expose a down
-    // that silently lowercases (or uppercases) a TEXT column.
+    // Only a mixed-case ASCII seed value can expose a down that changes case:
+    // `lower()` leaves every other seeded string as it is.
     let prev = "CREATE TABLE \"N\" (id INTEGER PRIMARY KEY, v TEXT NOT NULL);";
     let lost = seeded_lost_fields(&[prev], "", "UPDATE \"N\" SET v = lower(v);").unwrap();
     assert!(
@@ -498,14 +465,8 @@ fn a_down_that_lowercases_text_is_reported_lossy() {
 
 #[test]
 fn a_down_that_only_preserves_integer_datetimes_is_reported_lossy_for_text_ones() {
-    // The boundary seeder must seed a TEXT-shaped value into a DATETIME-
-    // declared column's boundary rows, not just integers: `DbDateTime` stores
-    // these as epoch-millis integers, but a legacy TEXT-shaped datetime is a
-    // representation the column's declared type equally admits (spec: the
-    // TEXT-legacy path is disjoint from the INTEGER path). The down below is a
-    // true no-op for every integer boundary value (and for NULL) and touches
-    // only a `typeof = 'text'` value, so it can only be caught if a TEXT row
-    // exists at all.
+    // `DbDateTime` stores epoch-millis integers, but older rows can hold a
+    // TEXT datetime, so the seeder must seed one: this down only changes TEXT.
     let prev = "CREATE TABLE \"D\" (id INTEGER PRIMARY KEY, v DATETIME NOT NULL);";
     let down = "UPDATE \"D\" SET v = CASE WHEN typeof(v) = 'text' THEN 0 ELSE v END;";
     let lost = seeded_lost_fields(&[prev], "", down).unwrap();
@@ -518,14 +479,9 @@ fn a_down_that_only_preserves_integer_datetimes_is_reported_lossy_for_text_ones(
 
 #[test]
 fn seeder_orders_and_links_a_case_variant_parent_reference() {
-    // The FK-topological seeder and its parent-row lookup both key off a
-    // table's canonical (declared) case, but `PRAGMA foreign_key_list`
-    // reports a foreign key's parent exactly as written in the `REFERENCES`
-    // clause. `instance` here is the same table as `Instance`: the seeder
-    // must both order `Instance` before `Child` and thread the real seeded
-    // parent row into `Child.iid` — if either lookup missed on case,
-    // `Child.iid` (NOT NULL) would seed NULL and the insert would fail
-    // outright, surfacing as an `Err` here instead of a lossless round trip.
+    // `PRAGMA foreign_key_list` reports the parent as written in REFERENCES
+    // (`instance`), so the seeder must match it to `Instance` case-insensitively
+    // or the NOT NULL `Child.iid` would seed NULL and fail.
     let prev = "CREATE TABLE \"Instance\" (id INTEGER PRIMARY KEY);\
                 CREATE TABLE \"Child\" (id INTEGER PRIMARY KEY, \
                 iid INTEGER NOT NULL REFERENCES instance(id));";
@@ -538,11 +494,8 @@ fn seeder_orders_and_links_a_case_variant_parent_reference() {
 
 #[test]
 fn a_down_that_loses_rows_is_reported_lossy() {
-    // Row loss, not just column loss: the up rebuilds "B" and the down rebuilds
-    // it back with the right shape but restores only some of the rows. The
-    // schema round-trip cannot see this — it compares DDL over an empty
-    // database — so the seeded comparison is the only thing standing between a
-    // row-dropping down and a `data_down: "full"` declaration.
+    // The down restores the shape of "B" but deletes rows. Only the seeded
+    // comparison sees this; the schema round-trip compares DDL alone.
     let up = "ALTER TABLE \"B\" ADD COLUMN extra TEXT;";
     let down = "ALTER TABLE \"B\" DROP COLUMN extra; DELETE FROM \"B\" WHERE id > 0;";
 

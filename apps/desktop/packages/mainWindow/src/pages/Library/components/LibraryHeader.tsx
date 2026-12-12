@@ -47,7 +47,7 @@ export function LibraryHeader(props: LibraryHeaderProps) {
 
   const settingsMutation = rspc.createMutation(() => ({
     mutationKey: ["settings.setSettings"],
-    // The tile size goes into the cache before it's saved (storeTileSize)
+    // storeTileSize writes the cache before saving.
     onError: () => refetchTileSize(queryClient)
   }))
 
@@ -59,7 +59,7 @@ export function LibraryHeader(props: LibraryHeaderProps) {
   }))
 
   // Server arrange currently only supports sort-by-name, so instance-only
-  // criteria (lastPlayed, mostPlayed, dateCreated) aren't offered in server mode.
+  // criteria (lastPlayed, mostPlayed, dateCreated) are not offered for servers.
   const arrange = (
     criteria: "name" | "lastPlayed" | "mostPlayed" | "dateCreated"
   ) => {
@@ -122,7 +122,7 @@ export function LibraryHeader(props: LibraryHeaderProps) {
 
   const isFoldersView = () => props.viewMode() === "folders"
 
-  // Whether the user picked the tile size (it then wins over the theme's).
+  // Marks the tile size as picked by the user, so it wins over the theme's.
   const setPreferences = createPreferencesMutation({
     onError: () => refetchTileSize(queryClient)
   })
@@ -171,7 +171,7 @@ export function LibraryHeader(props: LibraryHeaderProps) {
     settingsMutation.mutate({ instancesGroupByAsc: { Set: asc } })
   }
 
-  // Puts the theme's default size back, if the theme has one.
+  // Restores the theme's default size, if it has one.
   const resetFilters = () => {
     storeTileSize(
       queryClient,

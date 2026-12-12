@@ -203,10 +203,8 @@ describe("updater settlement", () => {
     expect(value.shutdowns).toBe(1)
     expect(value.installed).toBe(1)
   })
-  // main/index.ts wires prepareShutdown to prepareOwnedShutdown("update"),
-  // which runs this handshake. Whether leftover records from an earlier
-  // session hold it up is the core's answer (api/runtime.rs
-  // an_update_install_commits_despite_leftover_process_records).
+  // main/index.ts runs this handshake via prepareOwnedShutdown("update").
+  // Leftover records from an earlier session are the core's concern.
   it("install asks the core for an 'update' shutdown and installs only after the core exited", async () => {
     const order: string[] = []
     const core = Object.assign(new EventEmitter(), {
@@ -271,7 +269,7 @@ describe("updater settlement", () => {
     ])
   })
 })
-// main/index.ts runs prepareShutdown as ownedShutdown("update"): this flow.
+// main/index.ts runs prepareShutdown as ownedShutdown("update").
 describe("an update install the core cannot stop for", () => {
   function refused(answers: ShutdownChoice[]) {
     const order: string[] = []
@@ -510,8 +508,7 @@ describe("updater failures carry a translatable code", () => {
     await value.wrapper.check("stable")
     expect(value.wrapper.getState().error?.code).toBe("check-failed")
   })
-  // electron-updater reports a release server it cannot reach as an error
-  // event too. Nothing was being downloaded or installed then.
+  // electron-updater also reports an unreachable release server as an error.
   it("an updater error before any update was found is a failed check", () => {
     const value = controller()
     value.events.error(Error("synthetic unreachable release server"))
@@ -529,9 +526,8 @@ describe("updater failures carry a translatable code", () => {
     expect(value.wrapper.getState().error?.code).toBe("download-unavailable")
   })
 })
-// Linux installs without APPIMAGE or a package-type marker (nixpkgs, AUR
-// repackages, unpacked AppImages, self-built zips) have no active
-// electron-updater, so every check reads the channel's metadata instead.
+// Linux installs without APPIMAGE or a package-type marker (nixpkgs, AUR,
+// unpacked builds) have no active updater, so checks read the channel's metadata.
 describe("an installation that cannot update itself", () => {
   const latest = {
     version: "2.0.40",
@@ -567,8 +563,7 @@ describe("an installation that cannot update itself", () => {
     }
   )
   it("a copy the updater must not update is checked from the channel's metadata alone", async () => {
-    // A Windows copy unpacked from the ZIP: the updater would download the
-    // installer for it.
+    // A Windows copy unpacked from the ZIP, which the updater would install over.
     const value = controller(
       async () => ({ updateInfo: { version: "2.0.41" } }),
       async () => ({ version: "2.0.41", files: [], downloadUrl: null }),
@@ -968,11 +963,10 @@ describe("an older release on a lower channel", () => {
   })
 })
 
-// A deb or rpm install: the system's package manager installs the update
-// after asking for an administrator password, while GDLauncher still runs.
+// deb or rpm: the package manager installs after a password prompt while
+// GDLauncher runs.
 describe("an update the system's package manager installs", () => {
-  /** `place` is the package manager: it reports a failure the way the
-   *  updater does, as its error, and says whether the package went in. */
+  /** `place` stands for the package manager: reports failures as the updater does. */
   function packaged(
     place: (fail: (reason: string) => void) => boolean | undefined
   ) {

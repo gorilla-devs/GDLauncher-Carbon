@@ -141,8 +141,8 @@ pub async fn export_gdlauncher(
                 vtask
                     .edit(|data| data.state = TaskState::Indeterminate)
                     .await;
-                // V1 platform links have no destination: imports resolve them into
-                // mods. Other addon kinds must retain their paths in overrides.
+                // Platform links have no destination and are imported into
+                // mods, so other addon kinds keep their paths in overrides.
                 for addon_folder in &["mods"] {
                     let folder_filter = filter.0.get_mut(*addon_folder);
                     if let Some(folder_filter) = folder_filter {
@@ -384,9 +384,8 @@ pub async fn export_gdlauncher(
                     }
                 } => {
                     tracing::info!("ShareInstance: export cancelled, stopping zip task");
-                    // The archive refuses its next write once cancelled, so this
-                    // returns promptly; waiting keeps a cancelled share from
-                    // compressing on in the background while a retry starts.
+                    // Returns promptly once cancelled; waiting keeps a cancelled
+                    // share from compressing on while a retry starts.
                     let _ = ziptask.await;
                     anyhow::bail!("Export cancelled");
                 },

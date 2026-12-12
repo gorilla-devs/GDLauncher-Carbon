@@ -45,8 +45,7 @@ pub async fn set_java_major_default(
         if java.major != i32::from(major) {
             bail!("Java with id {java_id} is not a Java {major}");
         }
-        // Automatic would skip it anyway, so the choice would silently not
-        // apply.
+        // Automatic would skip it anyway, so the choice would not apply.
         if !java.is_valid {
             bail!("Java with id {java_id} doesn't start");
         }
@@ -162,11 +161,9 @@ pub struct RemovedUnusedJavas {
     pub deferred: bool,
 }
 
-/// Deletes the Java `java_id` from Settings › Java: a GDLauncher-installed
-/// one with its files, a user-added one from the list only. While a game or
-/// server that may run on it is starting or running (see [`running_javas`]),
-/// it waits until none is (see `process_pending_removals`), so no running
-/// Java loses its files.
+/// Deletes the Java `java_id` from Settings › Java: a GDLauncher-installed one with its
+/// files, a user-added one from the list only. While a game or server that may run on it
+/// is starting or running (see [`running_javas`]), the delete waits until none is.
 pub async fn delete_java(app: &App, java_id: &str) -> anyhow::Result<()> {
     let manager = app.java_manager();
     // Read before taking removal_lock, since it may wait on the network. Only
@@ -274,12 +271,10 @@ async fn still_unused(
         .collect())
 }
 
-/// Moves what uses `java_id` (profiles, instance path overrides and per-major
-/// defaults) onto the Azul Zulu build `build_id`, which is installed unless a
-/// GDLauncher-installed Azul Java of that version exists. The old Java stays,
-/// and so does what can't use the new build (see `move_java_users`), such as
-/// a Forge 1.16.5 instance that names it. Returns the id of the Java it moved
-/// to.
+/// Moves what uses `java_id` (profiles, instance path overrides and per-major defaults) onto
+/// the Azul Zulu build `build_id`, installing it unless a GDLauncher Azul Java of that version
+/// exists. The old Java stays, as does what can't use the new build (see `move_java_users`).
+/// Returns the id of the Java it moved to.
 pub async fn switch_java_to_fixed(
     app: &App,
     java_id: &str,
@@ -671,10 +666,8 @@ mod tests {
         assert!(!Path::new(&old_path).exists());
     }
 
-    /// A game the last session left running, adopted at startup. Its
-    /// instance may have moved to another Java since it started (an update
-    /// moved it to m21-new), so without the Java its process runs on every
-    /// Java waits.
+    /// A game the last session left running, adopted at startup, whose Java is unknown: its
+    /// instance may have moved since, so every Java waits.
     #[tokio::test]
     async fn delete_java_waits_for_an_adopted_game_whose_java_is_unknown() {
         use crate::managers::instance::run::{LaunchState, RunningInstance};
@@ -818,10 +811,8 @@ mod tests {
         );
     }
 
-    /// On Windows a Java another program runs on cannot be deleted whole:
-    /// Remove (and Update's removal of the old build) used to stop halfway
-    /// and leave a Java that no longer ran but stayed listed. It now
-    /// refuses, and the Java stays whole and listed.
+    /// On Windows a Java another program runs on cannot be deleted whole, so Remove refuses and
+    /// the Java stays whole and listed.
     #[tokio::test]
     async fn a_java_another_program_uses_is_kept_whole() {
         let Fixture { app, .. } = fixture().await;

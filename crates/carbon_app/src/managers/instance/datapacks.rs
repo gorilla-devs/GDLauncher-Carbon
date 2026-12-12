@@ -1,5 +1,5 @@
-//! Instance-level datapacks are staging. Copies into explicitly selected saves
-//! are independent files and are never synchronized by staged addon mutations.
+//! Instance-level datapacks are kept for copying into worlds. A copy in a save
+//! is an independent file: changes to the instance-level pack never reach it.
 use super::{
     InstanceId, InstanceManager,
     installer::publication,
@@ -57,11 +57,9 @@ impl crate::error::FeErrorCode for AlreadyInWorld {
     }
 }
 
-/// Which save folder the user picked: its instance, path and the folder
-/// itself (created time, and device and inode where there are some), so a
-/// save moved away and another put under its name is refused. Not what is
-/// inside: Minecraft rewrites `level.dat` on every save, and playing the
-/// world while the Addons tab stays open must not make it "changed".
+/// Which save folder the user picked: its instance, path, creation time and
+/// (where there are some) device and inode, so another save put under its name
+/// is refused. Not its contents: Minecraft rewrites `level.dat` on every save.
 pub(super) async fn world_identity(
     instance: InstanceId,
     root: &Path,
@@ -101,10 +99,9 @@ pub(super) async fn world_identity(
 }
 
 impl ManagerRef<'_, InstanceManager> {
-    /// The saves a staged datapack can be added to. Read-only, so it lists
-    /// them whatever the instance is doing (preparing, a pending setup, a
-    /// locked pack): only Add to world ([`Self::copy_datapack`]) asks whether
-    /// the instance's files may change now.
+    /// The saves a datapack can be added to. Read-only, so it lists them
+    /// whatever the instance is doing; only [`Self::copy_datapack`] checks
+    /// whether the instance's files may change now.
     pub async fn datapack_worlds(
         self,
         instance_id: InstanceId,
@@ -139,10 +136,9 @@ impl ManagerRef<'_, InstanceManager> {
     }
 
     /// Copies an instance-level data pack into a world. Refused with
-    /// [`AlreadyInWorld`] when the world already has it, unless `replace`
-    /// asks to put the copy in their place: they are set aside, and removed
-    /// as the "Deletion through Recycle Bin" setting asks once the copy is
-    /// in place, or put back when it cannot be. Returns the world's name.
+    /// [`AlreadyInWorld`] when the world already has it, unless `replace` is
+    /// set: the old copies are set aside, then removed per the Recycle Bin
+    /// setting, or put back if the copy fails. Returns the world's name.
     pub async fn copy_datapack(self, request: CopyDatapack) -> anyhow::Result<String> {
         let activity = self.app.runtime_lifecycle.admit_owned(
             "copy staged datapack into selected save",
@@ -310,12 +306,11 @@ impl ManagerRef<'_, InstanceManager> {
         Ok(copies)
     }
 
-    /// Publishes `temporary`, a private file in the instance root, as
-    /// `filename` in the `datapacks` folder of `world`, a save of `instance`
-    /// whose identity the user selected. Refused, leaving the world as it is,
-    /// when the file is no data pack, the save is no longer the selected one,
-    /// its `datapacks` folder is gone or `filename` is taken there. Call with
-    /// the instance gate held. Returns the published file.
+    /// Moves `temporary`, a private file in the instance root, to `filename`
+    /// in the `datapacks` folder of the selected save `world`. Refused, with
+    /// the world unchanged, when the file is no data pack, the save is not the
+    /// selected one, `datapacks` is gone or `filename` is taken. Call with the
+    /// instance lock held. Returns the new file.
     pub(super) async fn publish_into_world(
         self,
         instance: InstanceId,
@@ -333,8 +328,8 @@ impl ManagerRef<'_, InstanceManager> {
         Ok(destination)
     }
 
-    /// The checks of [`Self::publish_into_world`], up to the path the file
-    /// would be published at.
+    /// The checks of [`Self::publish_into_world`], returning the path the
+    /// file would go to.
     pub(super) async fn world_destination(
         self,
         instance: InstanceId,
@@ -694,11 +689,8 @@ mod tests {
         );
     }
 
-    /// The copy keeps the staged datapack's mode. An instance on a drive
-    /// whose files all belong to another account (exFAT, FAT or an SMB share
-    /// mounted without `uid=`) refuses that with EPERM even on a file just
-    /// created there; the datapack still lands, with the mode the drive
-    /// gives it, and no private copy is left in the instance folder.
+    /// On a drive that refuses to set file modes (exFAT, FAT, an SMB share
+    /// without `uid=`), the copy still lands and no temporary file is left.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_world_on_a_drive_that_keeps_its_own_modes_takes_the_datapack() {
@@ -1091,8 +1083,8 @@ mod tests {
             assert_eq!(rows[0].filename, "pack.zip");
         }
 
-        /// The update case the copy fixes: a newer build of the project has
-        /// another file name; the older one in the world gives way to it.
+        /// A newer build of the project has another file name; the older one
+        /// in the world gives way to it.
         #[tokio::test]
         async fn another_version_of_the_project_is_replaced_not_joined() {
             let app = crate::setup_managers_for_test().await;

@@ -67,13 +67,10 @@ const InstanceTile = (props: {
   const isPreparingState = () => getPreparingState(validInstance()?.state)
   const isDeleting = () => isInstanceDeleting(validInstance()?.state)
 
-  // Raw LaunchState tag (e.g. "inactive" | "queued" | "preparing" |
-  // "running" | "deleting"), passed through verbatim for e2e anchors -
-  // the flattened booleans below cannot express "deleting" on their own.
+  // The raw LaunchState tag for e2e selectors; the booleans below cannot
+  // express "deleting".
   const instanceState = () => validInstance()?.state?.state
-  // "Failed" means: currently inactive AND that inactive state carries a
-  // failed task id. `inactiveState()` already returns undefined for every
-  // non-inactive state, so this single check covers both conditions.
+  // Inactive with a failed task id (`inactiveState()` is undefined otherwise).
   const instanceFailed = () =>
     inactiveState() !== undefined && inactiveState() !== null
 
@@ -82,13 +79,11 @@ const InstanceTile = (props: {
   // Task ID can be from either queued or preparing state
   const taskId = () => isQueuedState() || isPreparingState()
 
-  // One query for every tile: the instances set to a Java their Minecraft
-  // version can't run on.
+  // One query for all tiles: instances on a Java their version cannot run.
   const javaMismatches = rspc.createQuery(() => ({
     queryKey: ["instance.getJavaMismatches"]
   }))
-  /** "Minecraft 1.21.4 needs Java 21" when this instance is on the wrong
-   *  Java. */
+  /** "Minecraft 1.21.4 needs Java 21" when on the wrong Java. */
   const javaNeed = () => {
     const mismatch = javaMismatches.data?.find(
       (m) => m.instanceId === props.instance.id

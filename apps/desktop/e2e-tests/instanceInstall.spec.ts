@@ -24,17 +24,11 @@ const MATRIX = decodeMatrix(raw)
 const SEED = process.env.E2E_VERSION_SEED ?? "<unset>"
 
 test.describe("instance install", () => {
-  // `authenticatedApp` is worker-scoped, so it never receives a per-test
-  // `TestInfo` to gate an attachment on (see `attachCoreLogOnFailure`'s
-  // doc comment) — `afterEach` is the one hook Playwright runs per test
-  // that still gets both the worker fixture's value and a real `TestInfo`.
+  // The worker-scoped fixture gets no per-test `TestInfo`; `afterEach` gets both.
   test.afterEach(async ({ authenticatedApp }, testInfo) => {
     await attachCoreLogOnFailure(testInfo, authenticatedApp.harness.runtimePath)
-    // Restores a known-good, interactive library so one entry timing out on
-    // a missing anchor (abandoned by Playwright before its own `finally`
-    // runs — see playwright.config.ts's `actionTimeout` comment) cannot leave
-    // the creation modal stranded over the shared worker-scoped app and
-    // cascade into every remaining matrix entry hanging behind it.
+    // A timed-out entry can leave the creation modal open over the shared
+    // app; close it so the next entries don't hang behind it.
     await ensureLibraryInteractive(authenticatedApp.page)
   })
 
@@ -45,47 +39,27 @@ test.describe("instance install", () => {
       const { page } = authenticatedApp
       const name = `gdl-e2e-${entry.id}`
 
-      // The app is shared with every spec before this one, so the library
-      // is opened here rather than assumed.
+      // The app is shared with earlier specs, so open the library first.
       await goToLibrary(page)
 
-      // See `withCleanup`'s doc comment (`helpers/cleanup.ts`) for why
-      // cleanup must never re-throw over an already-failing body, only over
-      // a passing one.
       await withCleanup(
         async () => {
           await createInstanceViaUi(page, { name, version: entry.id })
           await waitForInstallComplete(page, name)
 
-          // Ready to play. Deliberately not clicked: mocked accounts carry a
-          // mock entitlement that real Minecraft rejects, so launching would
-          // assert on a failure rather than on success.
+          // Not launched: real Minecraft rejects the mock account's entitlement.
           const tile = page.locator(byInstanceName(name))
           await expect(tile).toHaveAttribute("data-instance-state", "inactive")
           await expect(tile).not.toHaveAttribute("data-instance-failed", "true")
 
-          // The play control lives on the tile itself in the library grid
-          // (anchored on BaseTile's play button), so this asserts
-          // without navigating. Do NOT click through to the instance detail
-          // page: the fixture is worker-scoped, and leaving the app on that
-          // route strands every later test in the same worker on a page where
-          // the library header does not exist.
-          //
-          // `toBeVisible()`, not `toBeEnabled()`: the control is a plain `div`
-          // (BaseTile/index.tsx has no `aria-disabled`), and Playwright treats
-          // any non-form element without one as always enabled — that
-          // assertion could never fail. Presence *is* the assertion here: the
-          // `<Show>` this div lives under only mounts it when
-          // `!isLoadingOrWaiting() && !isDeleting && !isInvalid && !failError`
-          // (BaseTile/index.tsx), so its visibility is the real "ready to
-          // play" signal.
+          // Checked on the library tile, so later tests still find the library.
+          // The play control is a plain `div` that BaseTile only mounts when the
+          // instance is ready, so visible (not enabled) is the check.
           await expect(
             tile.locator(byTestId(TEST_IDS.instancePlay))
           ).toBeVisible()
 
-          // The app believes it installed. Now prove the files it says it put
-          // on disk are actually there and correct, independent of anything it
-          // reported through the UI.
+          // Check the files on disk, independent of what the UI reports.
           const cachedVersion = readVersionInfo(
             authenticatedApp.harness.runtimePath,
             entry.id
@@ -102,9 +76,6 @@ test.describe("instance install", () => {
             )
           }
         },
-        // Cleanup corrupts shared worker state, so it must not pass
-        // silently — but it must not bury the failure that caused it
-        // either. Re-throw only when the body itself succeeded.
         async () => {
           await deleteInstanceViaUi(page, name)
         },

@@ -6,33 +6,9 @@ import {
 } from "./helpers/adoptionOwnership.js"
 import { withCleanup } from "./helpers/cleanup.js"
 /**
- * Proves a launcher reopened over a still-running game adopts it.
- *
- * `instanceSurvivesClose.spec.ts` covers the first half — the game outlives
- * the launcher. This covers what the next launch does with it. Both halves
- * are needed together: a startup that stops killing the survivor but does not
- * pick it up leaves a real JVM holding an instance the UI calls Inactive,
- * which invites a second launch of the same instance over the first.
- *
- * Two behaviours, one per test:
- *
- * 1. **Adopted.** The instance reads Running, the Log tab says why there is no
- *    live log, and Stop ends the process and clears the pidfile — all without
- *    this core ever having owned a handle to it.
- * 2. **Released.** With the game killed from outside, the instance returns to
- *    Inactive on its own. This is what makes the liveness poller load-bearing
- *    rather than decorative: nothing else observes an adopted process exiting,
- *    so without it the instance reads Running until the app is restarted —
- *    including after the user simply quits Minecraft, which is the common case
- *    and strictly worse than what adoption replaced.
- *
- * Own harness per test, like `gameLaunch.spec.ts`: each closes and relaunches
- * the app, which would tear the core out from under a shared worker-scoped
- * one.
- *
- * **File name.** Sorts after `dbRecovery`, whose first position is
- * load-bearing: its process cleanup must not run while another spec's app is
- * alive.
+ * A launcher reopened over a still-running game adopts it: Running, Stop
+ * works, and the instance goes Inactive when the game exits on its own.
+ * Must sort after `dbRecovery`, whose process cleanup kills other apps.
  */
 
 import fs from "node:fs"
@@ -66,11 +42,8 @@ const LOADER = "forge"
 /** `PID_FILE_NAME` in `managers/instance/mod.rs`. */
 const PID_FILE_NAME = ".gdl_instance.pid"
 
-/** `ADOPTED_POLL_INTERVAL` in `managers/instance/run/mod.rs` is 5s, so a
- *  release is noticed within one tick of the game exiting. Left far wider than
- *  that on purpose: this waits on a background task competing with a launcher
- *  that has just finished starting up, and a budget sized to the happy path
- *  would only buy flakiness. */
+/** `ADOPTED_POLL_INTERVAL` is 5s; this leaves room for a launcher that has
+ *  just started up. */
 const RELEASE_TIMEOUT = 60_000
 
 interface RunningApp {
@@ -80,11 +53,8 @@ interface RunningApp {
 }
 
 /**
- * Installs a Forge instance, plays it, and quits the launcher out from under
- * the running game — the state both tests start from.
- *
- * Returns the game's pid and its pidfile path, read before the quit while the
- * launcher was still there to produce them.
+ * Installs a Forge instance, plays it, and quits the launcher while the game
+ * runs. Returns the game's pid and its pidfile path, read before the quit.
  */
 async function leaveAGameRunning(
   harness: Harness,
@@ -125,8 +95,7 @@ async function leaveAGameRunning(
         })
         .toBe(true)
 
-      // The compatible first line is the PID. Later lines hold legacy epoch
-      // and optional boot/tick identity, so parse only the numeric prefix.
+      // The first line is the pid; later lines hold start-time data.
       const gamePid = Number(
         fs.readFileSync(pidFile, "utf8").split("\n")[0].trim()
       )
@@ -184,17 +153,14 @@ test.describe("adopting a running game across a launcher restart", () => {
         owner.reopened = reopened
         owner.reopenedExited = false
         const page = reopened.page
-        // No `completeLogin` on a relaunch: the account persisted with the
-        // runtime path, so the auth flow never renders and waiting for it hangs
-        // (the same reason `persistence.spec.ts` skips it after `relaunchApp`).
+        // No `completeLogin`: the account is kept with the runtime path, so the
+        // sign-in screen never shows.
         await dismissStartupModals(page)
 
         const tile = page.locator(byInstanceName(instanceName))
 
         await test.step("the instance reads running", async () => {
-          // The state attribute rather than the play control's icon: the control
-          // is present either way, so its presence alone would pass against an
-          // instance the launcher thinks is Inactive.
+          // The play control shows in either state, so check the state attribute.
           await expect(
             tile,
             "the reopened launcher did not adopt the running game — it reads " +
@@ -215,11 +181,8 @@ test.describe("adopting a running game across a launcher restart", () => {
           ).toBeVisible()
         })
 
-        // Playtime the previous session managed to bank before it was cut off.
-        // Expected to be zero — its launch task banks on a 60s tick and once
-        // more after `child.wait()`, and the core was killed before either —
-        // but read rather than assumed, so this compares against whatever
-        // actually happened.
+        // Playtime the previous session recorded before it was cut off
+        // (normally zero).
         const instanceRoot = path.dirname(left.pidFile)
         const playtimeBeforeStop = (await readInstanceConfig(instanceRoot))
           .secondsPlayed
@@ -250,10 +213,8 @@ test.describe("adopting a running game across a launcher restart", () => {
         })
 
         await test.step("the adopted session's playtime is banked", async () => {
-          // Stopping is the one moment an adopted session's final interval can
-          // be banked exactly: the process was alive right up to the signal.
-          // The poller deliberately drops the equivalent interval when it finds
-          // a process already gone, so this is the path worth pinning down.
+          // Stop records the adopted session's last interval; the poller drops
+          // it when it finds the process already gone.
           await expect
             .poll(
               async () =>
@@ -321,16 +282,14 @@ test.describe("adopting a running game across a launcher restart", () => {
         owner.reopened = reopened
         owner.reopenedExited = false
         const page = reopened.page
-        // See the sibling test: a relaunch onto the same runtime path is already
-        // logged in.
+        // Already signed in on the same runtime path.
         await dismissStartupModals(page)
 
         const tile = page.locator(byInstanceName(instanceName))
         await expect(tile).toHaveAttribute("data-instance-state", "running")
 
-        // Stands in for the user quitting Minecraft: from the launcher's side
-        // the process simply stops existing, which is the only thing the poller
-        // can observe either way.
+        // Stands in for the user quitting Minecraft: the launcher only sees the
+        // process disappear.
         process.kill(gamePid, "SIGKILL")
 
         await expect

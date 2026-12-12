@@ -1,11 +1,9 @@
 import type { AccountStatus } from "@gd/core_module/bindings"
 
-/** How many accounts besides the active one show as faces; the rest are
- *  counted in "+N". */
+/** Accounts shown as faces besides the active one; the rest count in "+N". */
 export const MAX_FACES = 3
 
-/** What the open strip shows: the active account by name, a few others as
- *  faces in list order, and how many more there are. */
+/** The active account, a few others as faces in list order, and how many more. */
 export function stripAccounts<A extends { uuid: string }>(
   accounts: readonly A[],
   activeUuid: string | null | undefined,
@@ -20,8 +18,7 @@ export function stripAccounts<A extends { uuid: string }>(
   }
 }
 
-/** Whether an account needs looking at: a warning while it is expired or
- *  refreshing, an error when it is invalid. */
+/** A warning while expired or refreshing, an error when invalid. */
 export function needsAttention(
   status: AccountStatus
 ): "warning" | "error" | null {

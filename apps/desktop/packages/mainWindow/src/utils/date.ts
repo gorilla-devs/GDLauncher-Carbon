@@ -4,12 +4,9 @@ import {
 } from "date-fns"
 
 /**
- * date-fns v4's `format`/`formatDistanceToNowStrict` throw a RangeError on an
- * invalid Date instead of returning a string. Platform-sourced dates
- * (CurseForge/Modrinth fields) and other nullable timestamps aren't
- * guaranteed to parse, so every call site in the app goes through these
- * wrappers instead of calling date-fns directly, falling back to a
- * placeholder instead of crashing the render tree.
+ * date-fns v4 throws a RangeError on an invalid Date, and platform dates
+ * (CurseForge, Modrinth) may not parse, so the app formats dates through these
+ * wrappers, which fall back to a placeholder.
  */
 function toDate(value: Date | number | string): Date {
   return value instanceof Date ? value : new Date(value)

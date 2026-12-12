@@ -1,4 +1,4 @@
-//! The temporary-child IO boundary is injectable without executing a process.
+//! Supervision of short-lived child processes, with the IO behind a trait so tests need no real process.
 use super::RuntimeActivity;
 use std::{
     io,
@@ -43,17 +43,17 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// Output captured from one stream. Shared with the supervisor so that a
-/// reader aborted after the child's exit (a descendant still holds the pipe)
-/// does not take what it had already read with it.
+/// Output captured from one stream. Shared with the supervisor so a reader
+/// aborted after the child exits (a descendant still holds the pipe) keeps
+/// what it already read.
 type Captured = Arc<Mutex<Vec<u8>>>;
 
 fn take_captured(captured: &Captured) -> Vec<u8> {
     std::mem::take(&mut *captured.lock().unwrap())
 }
 
-/// A reader stopped by our own abort just ended early; anything else it
-/// returned (it may have finished in the meantime) keeps its meaning.
+/// A reader stopped by our own abort just ended early; any other result keeps
+/// its meaning.
 fn after_abort(result: Result<io::Result<()>, tokio::task::JoinError>) -> io::Result<()> {
     match result {
         Err(error) if error.is_cancelled() => Ok(()),
@@ -123,8 +123,8 @@ async fn read(
     Ok(())
 }
 
-/// The caller owns only a cancellation request and receiver. The supervisor owns
-/// the child, readers and lifecycle ACK across caller loss and cleanup timeouts.
+/// The caller holds only a cancellation request and receiver. The supervisor
+/// keeps the child and its readers until exit, even if the caller goes away.
 pub(super) async fn collect(activity: RuntimeActivity, child: impl Child) -> io::Result<Output> {
     collect_observed(activity, child, None).await
 }
@@ -173,8 +173,8 @@ async fn supervise(
         Err(error) => {
             activity.unknown(format!("Temporary child wait failed: {error}"));
             let _ = child.start_kill();
-            // A wait failure cannot release the handle/reservations. Keep its
-            // owner until a later real wait confirms exit, never an accepted kill.
+            // The handle stays reserved until a real wait confirms exit; an
+            // accepted kill is not enough.
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 if child.wait().await.is_ok() {
@@ -193,9 +193,8 @@ async fn supervise(
         }
     };
     // The child is reaped. Only a descendant that inherited its pipes can keep
-    // them open now, and descendants were never owned here: past the budget,
-    // stop reading and settle with the output captured so far. Unknown stays
-    // reserved for a wait that failed or a reap that was never confirmed.
+    // them open, so past the budget stop reading and settle with the output so
+    // far. Unknown is kept for a failed wait or an unconfirmed reap.
     let deadline = tokio::time::sleep(OUTPUT_BUDGET);
     tokio::pin!(deadline);
     while out.is_none() || err.is_none() {
@@ -212,8 +211,8 @@ async fn supervise(
         }
     }
     let output = out.unwrap().and(err.unwrap());
-    // A returned stream error is settled owned IO; preserve the failure while
-    // releasing only after child wait and both reader tasks have returned.
+    // A stream error is still returned, but only after the child and both
+    // readers have finished.
     activity.finish();
     output?;
     let (stdout, stderr) = (take_captured(&out_bytes), take_captured(&err_bytes));
@@ -243,8 +242,8 @@ async fn stop_and_wait(
         Ok(result) => result,
         Err(_) => {
             activity.unknown("Temporary child did not confirm reap within 5 seconds".into());
-            // Keep supervising beyond the reporting budget. The shutdown request
-            // will report Unresolved; neither its timeout nor caller loss releases us.
+            // Keep waiting past the reporting budget: shutdown reports
+            // Unresolved, and neither its timeout nor caller loss stops this.
             child.wait().await
         }
     }
@@ -426,9 +425,9 @@ mod tests {
     }
     #[tokio::test]
     async fn reaped_child_whose_pipes_stay_open_settles_with_the_output_read_so_far() {
-        // A hook that starts `nohup helper &`, or a .bat using `start`: the
-        // hook itself exits and is reaped, but the helper keeps the inherited
-        // pipe open. That must not leave an Unknown activity blocking quit.
+        // A hook that runs `nohup helper &`, or a .bat using `start`: the hook
+        // exits and is reaped while the helper keeps the pipe open. Quit must
+        // not stay blocked on an Unknown activity.
         let (lifecycle, owner, semaphore) = owner_with_permit();
         let (pipe, mut held_writer) = tokio::io::duplex(64);
         tokio::io::AsyncWriteExt::write_all(&mut held_writer, b"hook output\n")

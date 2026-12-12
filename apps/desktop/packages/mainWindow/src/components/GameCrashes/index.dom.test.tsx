@@ -88,7 +88,7 @@ it("says a game crashed once, stays until closed, and opens that instance's log"
     3
   ])
 
-  // The refetch after the acknowledgement may still carry it: not shown twice.
+  // The refetch after acknowledging may still include it: not shown twice.
   setData([crash(3)])
   await flush()
   expect(io.error).toHaveBeenCalledTimes(1)

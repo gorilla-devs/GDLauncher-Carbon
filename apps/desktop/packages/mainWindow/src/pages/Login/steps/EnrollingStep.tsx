@@ -45,8 +45,8 @@ interface EnrollingStepProps {
   step: Extract<AuthStep, { type: "enrolling" }>
 }
 
-// Untyped failures arrive without text (the core logs their cause), so their
-// category picks the translated advice shown instead.
+// Untyped failures carry no text (the core logs the cause), so their
+// category picks the advice shown.
 const UNTYPED_FAILURE_KEYS: Partial<
   Record<EnrollmentErrorType, NamespacedTranslationKey>
 > = {
@@ -55,8 +55,7 @@ const UNTYPED_FAILURE_KEYS: Partial<
   serviceUnavailable: "errors:_trn_error.enrollment_service_unavailable"
 }
 
-// Shared with AuthFlow so branch lifetime can be exercised without starting
-// the complete authentication page and its external dependencies.
+// Exported for AuthFlow, so tests can drive it without the whole page.
 export function EnrollingBranch(props: {
   step: EnrollingStepProps["step"] | null
 }) {
@@ -80,8 +79,7 @@ export function EnrollingStep(props: EnrollingStepProps) {
   const queryCache = queryClient.getQueryCache()
   let ownedQuery: Query | undefined
   let active = true
-  // Keep the no-input RPC key and invalidation prefix. Cache ownership uses
-  // the existing operation revision, rather than a second generation.
+  // The status query's cache is scoped by the operation revision.
   const statusHash = (revision: number) =>
     JSON.stringify(["account.enroll.getStatus", revision])
   const retireStatus = (revision: number) => {
@@ -91,8 +89,7 @@ export function EnrollingStep(props: EnrollingStepProps) {
         query === ownedQuery && query.queryHash === statusHash(revision)
     })
   }
-  // A new observer must not admit a previous controller's cached status, even
-  // when that controller happened to have the same numeric operation revision.
+  // Drop cached status from an earlier controller with the same revision.
   queryClient.removeQueries({
     predicate: (query) => query.queryHash === statusHash(ownedRevision())
   })
@@ -171,10 +168,10 @@ export function EnrollingStep(props: EnrollingStepProps) {
           t("errors:_trn_error.enrollment_failed")
       )
     } else if (terminal()) {
-      // This attempt has finished. Only Retry may create a fresh owner/cache.
+      // This attempt has finished; only Retry starts a new one.
       return
     } else if (error) {
-      // Request/transport failures remain nonterminal and may recover by polling.
+      // Request failures are not final: polling may recover.
       setFailure(extractErrorDisplay(error))
     } else if (
       !error &&
@@ -205,8 +202,7 @@ export function EnrollingStep(props: EnrollingStepProps) {
     try {
       await started
       if (!ownsStatus()) return
-      // Begin has completed: discard any status published while it was pending,
-      // then enable one fresh request for this operation's own cache entry.
+      // Begin finished: drop status cached while it was pending and fetch fresh.
       ownedQuery?.reset()
       setLoading(false)
       setStatusReady(true)
@@ -224,7 +220,7 @@ export function EnrollingStep(props: EnrollingStepProps) {
     return s && typeof s === "object" && "pollingCode" in s
   }
 
-  // A missing deadline is different from a deadline whose remaining time is zero.
+  // Undefined (no deadline) differs from zero time left.
   const expiresAt = () => {
     const s = status()
     if (!s || typeof s === "string") return undefined
@@ -247,8 +243,7 @@ export function EnrollingStep(props: EnrollingStepProps) {
     setCountDown(
       `${msToMinutes(remaining)}:${parseTwoDigitNumber(msToSeconds(remaining))}`
     )
-    // Preserve the existing final subsecond early-expiry window, including
-    // exact/past deadlines when a backgrounded timer skips that window.
+    // Expire within the last second, also when a background timer skipped it.
     if (deadline !== undefined && deadline - now < 1000) setExpired(true)
     const s = status()
     if (
@@ -603,7 +598,7 @@ export function EnrollingStep(props: EnrollingStepProps) {
           </div>
         </Show>
 
-        {/* Loading progress with stages (both methods) - always rendered to prevent layout shift */}
+        {/* Loading stages, always rendered to prevent layout shift. */}
         <div
           class="flex flex-col items-center gap-2 transition-opacity duration-200"
           classList={{

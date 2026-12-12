@@ -50,8 +50,7 @@ vi.mock("..", () => ({
 vi.mock("../ModalLayout", () => ({
   default: (props: any) => <div>{props.children}</div>
 }))
-// The real Button: a loading one is disabled, which is what stops a second
-// Create.
+// The real Button: loading disables it, which blocks a second Create.
 vi.mock("@gd/ui", async () => import("@/test/uiFormsRealButton.fixture"))
 vi.mock("@gd/i18n", () => ({
   Trans: (props: any) => <span>{props.key}</span>,

@@ -45,8 +45,7 @@ const App = (props: Props) => {
 
   onCleanup(props.createInvalidateQuery())
 
-  // While subscribed, main holds a close with a running game open for this
-  // warning; unsubscribing lets the close go ahead instead.
+  // While subscribed, main holds a close during a game for this warning.
   const stopCloseWarning = window.onShowWindowCloseModal((reasons) => {
     if (windowCloseWarningAcquireLock) {
       modalsContext?.openModal(
@@ -94,16 +93,16 @@ const App = (props: Props) => {
     onCleanup(() => unsubscribe?.())
   })
 
-  // Every start from the new data folder after a move names what stayed in the old
-  // one, until the user acknowledges it.
+  // After a data folder move, every start names what stayed in the old folder
+  // until acknowledged.
   onMount(() => {
     void showRuntimeMoveNotice((notice) =>
       modalsContext?.openModal({ name: "runtimeMoveNotice" }, notice)
     )
   })
 
-  // A start that could not open the data folder (its drive not connected, say)
-  // uses the default one and says so, until the folder can be opened again.
+  // A start that could not open the data folder (drive not connected) uses the
+  // default and says so.
   onMount(() => {
     void showUnavailableRuntimePath((value) =>
       modalsContext?.openModal({ name: "runtimePathUnavailable" }, value)
@@ -157,8 +156,7 @@ const App = (props: Props) => {
       <div class="z-10 flex h-auto w-screen">
         <main class="max-w-screen relative grow">{props.children}</main>
       </div>
-      {/* While mounted, main asks here when a quit, restart or update does
-          not finish, instead of in a native dialog. */}
+      {/* While mounted, main asks here instead of in a native dialog. */}
       <ShutdownPrompt />
       {/* The background service stopped by itself: only a restart helps. */}
       <CoreStopped />

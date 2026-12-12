@@ -55,9 +55,10 @@ import {
   visibleMajors
 } from "./managedJavaCatalog"
 
-/** The known-issue icon after a build's version. Its tooltip says what the
- *  issues are. `mouseOnly` in the build list: the build's radio carries the
- *  same text as its description, so the list stays one Tab stop. */
+/**
+ * Known-issue icon with a tooltip. `mouseOnly` in the build list, where the
+ * radio already carries the text, so the list stays one Tab stop.
+ */
 const KnownIssuesIcon = (props: {
   name: string
   issues: string[]
@@ -69,12 +70,11 @@ const KnownIssuesIcon = (props: {
     <Tooltip>
       <TooltipTrigger
         type="button"
-        // Spelt as Kobalte's own prop, so this one replaces it.
+        // Kobalte's own prop name, so this one overrides it.
         tabIndex={props.mouseOnly ? -1 : undefined}
         aria-hidden={props.mouseOnly ? "true" : undefined}
         aria-label={t("java:_trn_a11y_security_flaw", { name: props.name })}
-        // In the build list it sits inside the build's radio label, and a
-        // click on it must not pick that build.
+        // Inside the build's radio label: a click here must not pick the build.
         onClick={(e: MouseEvent) => e.stopPropagation()}
         class="flex h-5 w-5 shrink-0 items-center justify-center rounded outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
       >
@@ -92,17 +92,14 @@ const AddManagedJava = (props: ModalProps) => {
   const modalsContext = useModal()
   const requestedMajor: number | undefined =
     typeof props.data?.major === "number" ? props.data.major : undefined
-  // Forge 1.16.5 needs Java 8 below 8.0.312: the dialog then offers the
-  // newest build under it first.
+  // Forge 1.16.5 needs Java 8 below 8.0.312: offer the newest build under it.
   const requestedBelow: string | undefined =
     typeof props.data?.below === "string" ? props.data.below : undefined
-  // The instance's Minecraft version, to say why.
   const requestedVersion: string | undefined =
     typeof props.data?.minecraftVersion === "string"
       ? props.data.minecraftVersion
       : undefined
-  // Told about an install this dialog started once it succeeds, even after
-  // the dialog has closed.
+  // Called when an install started here succeeds, even after closing.
   const onInstalled: ((javaId: string) => unknown) | undefined =
     typeof props.data?.onInstalled === "function"
       ? props.data.onInstalled
@@ -114,15 +111,13 @@ const AddManagedJava = (props: ModalProps) => {
   const [pickedBuildId, setPickedBuildId] = createSignal<string>()
   const [search, setSearch] = createSignal("")
   const [installingId, setInstallingId] = createSignal<string>()
-  // The build whose install failed; the reason is in the log.
+  // The build whose install failed; the reason is logged.
   const [failedBuildId, setFailedBuildId] = createSignal<string>()
   const [adding, setAdding] = createSignal(false)
   const size = useFormatSize()
-  // The build list is one radio group for the keyboard.
   const buildGroup = createUniqueId()
 
-  // The install outlives the dialog; once closed, its outcome is the
-  // toast's to report.
+  // The install outlives the dialog; once closed, the toast reports it.
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -133,7 +128,7 @@ const AddManagedJava = (props: ModalProps) => {
   }))
   const catalog = rspc.createQuery(() => ({
     queryKey: ["java.getManagedCatalog", vendor()],
-    // The summary line shows the error and a "Try again" link.
+    // The summary line shows the error with "Try again".
     meta: { silentError: true }
   }))
   const minecraftMajorsQuery = rspc.createQuery(() => ({
@@ -147,19 +142,17 @@ const AddManagedJava = (props: ModalProps) => {
   }))
 
   const minecraftMajors = () => minecraftMajorsQuery.data ?? []
-  // The download server is unreachable: the slot says so, unless "Try
-  // again" is under way.
+  // The download server is unreachable (and no retry is running).
   const catalogFailed = () =>
     catalog.isError && !catalog.data && !catalog.isFetching
-  // Whether the last fetch failed, until a catalog arrives. The query alone
-  // can't say: a refetch with no data puts it back to pending, error
-  // cleared, so "Try again" would empty the select under the user.
+  // The query alone cannot tell: a refetch without data resets the error,
+  // which would empty the select during "Try again".
   const [unreachable, setUnreachable] = createSignal(false)
   createEffect(() => {
     if (catalog.data) setUnreachable(false)
     else if (catalog.isError) setUnreachable(true)
   })
-  // The select lists the Javas Minecraft uses meanwhile, retry included.
+  // Meanwhile the select lists the Javas Minecraft uses.
   const catalogOrNone = () =>
     catalogForMajors({ data: catalog.data, failed: unreachable() })
 
@@ -168,8 +161,7 @@ const AddManagedJava = (props: ModalProps) => {
     setPickedBuildId(undefined)
   }
 
-  // Picks the default major on load, and again when a distribution doesn't
-  // have the selected one.
+  // Picks the default major, also when the distribution lacks the selected one.
   createEffect(() => {
     const c = catalogOrNone()
     if (c === null || minecraftMajorsQuery.isPending) return
@@ -206,8 +198,7 @@ const AddManagedJava = (props: ModalProps) => {
       builds(),
       major() === requestedMajor ? requestedBelow : undefined
     )
-  /** Why the build offered first is older than the newest: "Forge 1.16.5
-   *  needs Java 8 older than 8.0.312". Only for the capped Java version. */
+  /** Why the first build is not the newest (only for the capped version). */
   const capNote = () =>
     requestedMajor !== undefined &&
     requestedBelow !== undefined &&
@@ -216,7 +207,7 @@ const AddManagedJava = (props: ModalProps) => {
       ? javaNeedText(requestedVersion, requestedMajor, requestedBelow, t)
       : undefined
   const filteredBuilds = createMemo(() => filterBuilds(builds(), search()))
-  // Azul lists some versions twice: its build name tells them apart.
+  // Azul lists some versions twice; the build name tells them apart.
   const hints = createMemo(() => buildHints(builds(), vendor()))
 
   const installed = () => {
@@ -227,8 +218,7 @@ const AddManagedJava = (props: ModalProps) => {
     )
   }
 
-  // An install of the selected build may already be running, started from an
-  // earlier dialog.
+  // An earlier dialog may already be installing the selected build.
   const progressBuildId = () =>
     installingId() ??
     installs.data?.find((i) => i.buildId === selectedBuild()?.id)?.buildId
@@ -239,8 +229,7 @@ const AddManagedJava = (props: ModalProps) => {
     enabled: progressBuildId() !== undefined,
     refetchInterval: progressBuildId() !== undefined ? 300 : false
   }))
-  /** One reading of the progress, which the bar, its value and the text
-   *  all show, so the bar never trails the text. */
+  /** One reading shared by the bar and the text, so the bar never trails. */
   const progressState = createMemo(() => {
     const view = progressView(progress.data ?? "idle")
     return {
@@ -258,7 +247,6 @@ const AddManagedJava = (props: ModalProps) => {
   const formatDate = (iso: string | null) =>
     formatReleaseDate(iso, getI18next().language)
 
-  /** What the summary line shows after the version. */
   const summaryDetails = (build: FEManagedJavaBuild) =>
     [
       formatDate(build.releaseDate),
@@ -299,7 +287,7 @@ const AddManagedJava = (props: ModalProps) => {
       )
       if (!disposed) modalsContext?.closeModal()
     } catch {
-      // `startManagedJavaInstall` logged the reason.
+      // `startManagedJavaInstall` logged it.
       if (disposed) return
       claimInstallError(build.id)
       setFailedBuildId(build.id)
@@ -308,13 +296,11 @@ const AddManagedJava = (props: ModalProps) => {
       setInstallingId(undefined)
     }
 
-    // Outside the install's `try`: what the opener does next is not the
-    // install, and its failure must not read as one.
+    // Outside the install's `try`, so the opener's failure is not an install failure.
     await tellOpener(javaId)
   }
 
-  /** Tells the opener a Java was added, as an instance's "Download Java
-   *  N" waits to check its Java still fits. */
+  /** "Download Java N" waits for this to check the instance's Java fits. */
   const tellOpener = async (javaId: string) => {
     try {
       await onInstalled?.(javaId)
@@ -326,8 +312,7 @@ const AddManagedJava = (props: ModalProps) => {
     }
   }
 
-  // Offline, a Java already on the computer still gets added: the same flow
-  // as Settings › Java's "Add from a file".
+  // Works offline: same flow as Settings › Java's "Add from a file".
   const addFromFile = async () => {
     if (adding()) return
     setAdding(true)
@@ -355,9 +340,8 @@ const AddManagedJava = (props: ModalProps) => {
       height="h-auto"
       compact
     >
-      {/* Small gaps: Advanced's toggle brings its own space above and
-          below. The top padding keeps the select's focus outline inside
-          the dialog's clipped content area. */}
+      {/* Small gaps since Advanced's toggle has its own spacing; the top
+          padding keeps the select's focus outline unclipped. */}
       <div class="flex flex-col gap-2 pt-1">
         <div class="grid grid-cols-[1fr_18rem] items-center gap-x-4 gap-y-2">
           <h5 class="text-lightSlate-400 m-0 text-sm">
@@ -376,7 +360,7 @@ const AddManagedJava = (props: ModalProps) => {
               </SelectItem>
             )}
           >
-            {/* The dialog starts here, or once the catalog has loaded. */}
+            {/* Focus starts here, once the catalog has loaded. */}
             <SelectTrigger class="w-full" autofocus>
               <SelectValue<number>
                 class="min-w-0 truncate"
@@ -387,8 +371,7 @@ const AddManagedJava = (props: ModalProps) => {
             </SelectTrigger>
             <SelectContent />
           </Select>
-          {/* One slot under the select for what's going on: the
-              download server, the install's progress or failure, or
+          {/* Status: the download server, install progress or failure, or
               the build that installs. */}
           <div class="text-lightSlate-700 col-start-2 flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
             <Switch>
@@ -420,7 +403,7 @@ const AddManagedJava = (props: ModalProps) => {
                   >
                     <Progress
                       value={progressState().percent}
-                      // Moves with the text, rather than easing after it.
+                      // Moves with the text instead of easing after it.
                       barStyle={{ transition: "none" }}
                     />
                   </div>
@@ -521,7 +504,7 @@ const AddManagedJava = (props: ModalProps) => {
             <div
               class="flex max-h-60 flex-col gap-0.5 overflow-y-auto"
               classList={{ "pointer-events-none opacity-50": busy() }}
-              // Nor from the keyboard while a build installs.
+              // Blocks the keyboard too while a build installs.
               inert={busy()}
             >
               <For
@@ -535,8 +518,7 @@ const AddManagedJava = (props: ModalProps) => {
                 }
               >
                 {(build) => {
-                  // The icon's tooltip text, for the keyboard and screen
-                  // readers: hidden, so it stays out of the radio's name.
+                  // The tooltip text for screen readers, kept out of the radio's name.
                   const issuesId = createUniqueId()
                   const hasIssues = () => build.knownIssues.length > 0
                   return (

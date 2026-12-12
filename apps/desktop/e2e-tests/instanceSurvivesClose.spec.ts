@@ -1,41 +1,7 @@
 /**
- * Proves a running game outlives the launcher.
- *
- * Closing the launcher aimed to end the user's session: `main.rs`'s
- * termination handler sent `kill_tx` to every running instance, and the game
- * command carried `kill_on_drop(true)`. The comment stated it as a product
- * decision — *"the game is tied to the launcher's lifecycle just like a
- * server"*. A game is the user's session, not launcher-owned infrastructure,
- * so both are gone; servers keep that behaviour deliberately.
- *
- * **What it took to watch this fail.** Against the code as it stood, this
- * spec *passed* — the kill was a race the game usually won.
- * `shutdown_running` only *sends* on `kill_tx`, and `flush_and_exit` then ran
- * `process::exit` before the run task was ever polled, so the game was
- * commonly orphaned rather than killed (`kill_on_drop` cannot fire either:
- * `exit` runs no destructors). Measured, the core's own log showed the
- * termination signal 154ms after `GAME_LAUNCHED` and no "Instance killed"
- * line at all. Failability was therefore proven against a deliberately
- * deterministic version of the intended behaviour — the same shutdown with a
- * 1.5s sleep before the exit, so the kill lands — and this spec went red on
- * exactly the assertion below. Removing the kill outright is what makes
- * survival deterministic rather than lucky, which is what this now guards.
- *
- * **Why it closes the launcher through the modal.** `main/index.ts`'s
- * `win.on("close")` calls `preventDefault()` while a game is running and
- * raises `WindowCloseWarning` instead, so the window close alone never
- * completes; the modal's own confirm button (`window.closeWindow()`) is the
- * only path that finishes the quit. Driving it is therefore both the honest
- * user path and the only one that works — and it is the only coverage that
- * modal has. The mechanics, and why `app.close()` cannot be awaited around
- * it, live in `quitLauncherMidGame`.
- *
- * Own harness, like `gameLaunch.spec.ts`: it closes the app mid-test, which
- * would tear the core out from under any spec sharing a worker-scoped one.
- *
- * **File name.** Sorts after `dbRecovery`, whose first position is
- * load-bearing: its process cleanup must not run while another spec's app is
- * alive.
+ * A running game outlives the launcher and keeps its pidfile for the next
+ * start; servers stop with the launcher. Must sort after `dbRecovery`, whose
+ * process cleanup kills other apps.
  */
 
 import fs from "node:fs"
@@ -69,32 +35,16 @@ const INSTANCE_NAME = "gdl-e2e-survives-close"
 const MC_VERSION = "1.20.1"
 const LOADER = "forge"
 
-/** `PID_FILE_NAME` in `managers/instance/mod.rs`. Lives at the instance root
- *  rather than inside `instance/`, so a repair that wipes the data dir does
- *  not take it with it. */
+/** `PID_FILE_NAME` in `managers/instance/mod.rs`. It sits at the instance root,
+ *  so a repair that wipes the data folder keeps it. */
 const PID_FILE_NAME = ".gdl_instance.pid"
 
 /**
- * The game as the OS still sees it: alive *and* still carrying its own
- * command line.
+ * Whether the game is alive with its own command line. Stronger than
+ * `isPidAlive`, which also succeeds on a zombie left by a kill.
  *
- * Deliberately stronger than `isPidAlive`. A process that has been killed but
- * whose parent has not yet reaped it stays addressable — `kill(pid, 0)`
- * succeeds on a zombie — and the core exiting right after killing the game is
- * exactly the window in which one exists. A liveness probe alone could
- * therefore read a just-killed game as a surviving one, which is the single
- * way this spec could pass while the behaviour it guards is broken. A zombie
- * has no `/proc/<pid>/cmdline` left to match, so requiring the pid to still
- * carry a command line rules that out — the same attribution
- * `killGameProcesses` uses to decide what it may kill.
- *
- * Matched on the runtime path rather than on `managed_javas`: the launcher
- * only downloads a managed JRE when it cannot find a system one, and a CI
- * runner ships several (the GitHub images carry Temurin 8 through 25), so the
- * game launches as `/usr/lib/jvm/.../bin/java` and no `managed_javas` path
- * ever exists. The runtime path is in the game's arguments either way, and is
- * per-run here, so it identifies the process without assuming which JRE ran
- * it.
+ * Matched on the runtime path, which is in the game's arguments whichever JRE
+ * runs it (CI runners have system JREs, so `managed_javas` may not exist).
  */
 function gameIsRunning(runtimePath: string, pid: number): boolean {
   return pidBelongsToRun(pid, runtimePath)
@@ -166,9 +116,7 @@ test.describe("running game outlives the launcher", () => {
           .toBe(true)
       })
 
-      // The pidfile is two lines, `"{pid}\n{start_time}"` — only the first
-      // is the pid; `.trim()` alone leaves the embedded newline and start
-      // time in the string and `Number(...)` on that is `NaN`.
+      // The first line of the pidfile is the pid.
       gamePid = Number(fs.readFileSync(pidFile, "utf8").split("\n")[0].trim())
       expect(
         Number.isInteger(gamePid) && gamePid > 0,
@@ -182,10 +130,8 @@ test.describe("running game outlives the launcher", () => {
 
       await test.step("close the launcher the way a user does", async () => {
         const quitting = current!
-        // Cleared before the quit, not after: nothing on `current` is usable
-        // once it is in flight, and leaving it set would have teardown call
-        // `app.close()` on an app that is already quitting — the call that
-        // hung this test twice.
+        // Cleared before the quit so teardown doesn't call `app.close()` on an
+        // app that is already quitting, which hangs.
         current = null
         await quitLauncherMidGame(quitting)
       })
@@ -222,10 +168,8 @@ test.describe("running game outlives the launcher", () => {
           killProcessTree(electronPid)
         }
       }
-      // Kill the game explicitly: it now survives the launcher by design, so
-      // nothing else in teardown would end it. `stopHarness` sweeps the same
-      // process as a backstop, but this runs first and by pid, so a failure
-      // that never got as far as reading the runtime path still cleans up.
+      // The game survives the launcher, so kill it here by pid; `stopHarness`
+      // also sweeps it.
       if (gamePid !== undefined && isPidAlive(gamePid)) {
         try {
           process.kill(gamePid, "SIGKILL")

@@ -1,13 +1,11 @@
 /**
- * Pure resolution logic: the model of "which build should the app have
- * picked", kept free of Playwright so it is unit-testable.
- *
- * Two predicates, not one, because install and update resolve differently.
+ * Which build the app should pick, without Playwright so it can be unit
+ * tested. Install and update choose differently, hence two predicates.
  */
 
 export type ModChannel = "alpha" | "beta" | "stable"
 
-/** Matches `ModChannel` in `crates/carbon_platforms` — Alpha = 0, Beta, Stable. */
+/** Matches `ModChannel` in `crates/carbon_platforms`: Alpha = 0, Beta, Stable. */
 const CHANNEL_RANK: Record<ModChannel, number> = {
   alpha: 0,
   beta: 1,
@@ -19,8 +17,7 @@ const CHANNEL_RANK: Record<ModChannel, number> = {
 const DEFAULT_CHANNEL_ORDER: ModChannel[] = ["stable", "beta", "alpha"]
 
 export interface ResolutionCandidate {
-  /** The platform's own version/file id, as a string on both platforms —
-   *  a Modrinth version id, or a CurseForge file id stringified. */
+  /** A Modrinth version id, or a CurseForge file id as a string. */
   id: string
   /** ISO 8601. Modrinth `date_published`, CurseForge `fileDate`. */
   datePublished: string
@@ -31,8 +28,7 @@ export interface ResolutionCandidate {
   loaders: string[]
 }
 
-/** Exported so failure messages and the prove-it-can-fail steps can reach the
- *  same ordering the predicates use, rather than re-deriving it. */
+/** The ordering the predicates use, for failure messages and tests. */
 export function sortNewestFirst(
   candidates: ResolutionCandidate[]
 ): ResolutionCandidate[] {
@@ -42,10 +38,8 @@ export function sortNewestFirst(
 }
 
 /**
- * Throws when more than one candidate shares `sorted[0]`'s publish date.
- * The app picks one of them and nothing determines which, so an assertion
- * against either is a coin flip dressed as an assertion — a named throw is
- * strictly better than a test that passes half the time.
+ * Throws when more than one candidate shares `sorted[0]`'s publish date:
+ * the app picks either, so asserting on one would pass half the time.
  */
 function assertUnambiguous(
   sorted: ResolutionCandidate[],
@@ -64,13 +58,10 @@ function assertUnambiguous(
 }
 
 /**
- * The **install** path's notion of latest: the newest release, and with no
- * release the newest beta, and with neither the newest alpha.
- * `install_latest_modrinth_mod` and `install_latest_curseforge_mod` both
- * choose with `dependency::latest_build`, which is how the dependencies of
- * the same install are chosen. Candidates must already be the ones built for
- * the loader the install would take (the instance's own before one it also
- * loads): this orders, it does not judge compatibility.
+ * What install picks: the newest release, else the newest beta, else the
+ * newest alpha (`dependency::latest_build`, used by
+ * `install_latest_modrinth_mod` and `install_latest_curseforge_mod`).
+ * Candidates must already be filtered to the loader the install would take.
  */
 export function newestInstallCandidate(
   candidates: ResolutionCandidate[]
@@ -97,11 +88,10 @@ export function newestInstallCandidate(
 }
 
 /**
- * The **update** path's notion of latest: `find_mod_update` sorts newest-first
- * and walks the allowed channels in list order, taking the first candidate at
- * or above that channel's level. Under the shipped default the stable pass
- * runs first, so this is the newest *stable* build — falling back to beta and
- * then alpha only when no candidate of the preceding channel exists.
+ * What update picks: `find_mod_update` sorts newest first and walks the
+ * allowed channels in order, taking the first candidate at or above each
+ * channel's level. With the default list that is the newest stable build,
+ * then beta, then alpha.
  */
 export function newestUpdateCandidate(
   candidates: ResolutionCandidate[]
@@ -129,8 +119,8 @@ export function newestUpdateCandidate(
   )
 }
 
-/** Modrinth `version_type` -> channel. Throws rather than defaulting: a
- *  silently-defaulted channel would quietly corrupt `newestUpdateCandidate`. */
+/** Modrinth `version_type` -> channel. Throws on an unknown value rather
+ *  than picking a default. */
 export function modrinthChannel(versionType: string): ModChannel {
   switch (versionType.toLowerCase()) {
     case "release":
@@ -147,18 +137,9 @@ export function modrinthChannel(versionType: string): ModChannel {
 }
 
 /**
- * CurseForge `releaseType` -> channel.
- *
- * A **string** on the wire, despite the Rust `ReleaseType` enum being
- * `#[repr(i32)]` — confirmed live, where all eight sampled Cloth
- * Config files at Minecraft 1.20.1 carried `"releaseType": "stable"`.
- * `"stable"` is the only value this project actually observed; `"beta"` and
- * `"alpha"` are the enum's other two members and are covered by unit tests
- * rather than by live evidence.
- *
- * Rejects a numeric input rather than coercing it: if the wire representation
- * ever reverts to the integer the Rust source implies, that must surface as a
- * named failure, not as a silent mapping to the wrong channel.
+ * CurseForge `releaseType` -> channel. It arrives as a string even though the
+ * Rust `ReleaseType` is `#[repr(i32)]`; a number throws instead of mapping to
+ * a channel.
  */
 export function curseforgeChannel(releaseType: string): ModChannel {
   if (typeof releaseType !== "string") {

@@ -2,10 +2,8 @@
 // inside this crate's own modules and in its `tests/` integration crates.
 extern crate self as carbon_repos;
 
-// Re-exported so the `#[macro_export]`ed `queries!` muncher can name `paste`
-// through `$crate::paste` — integration-test crates that invoke `queries!` see
-// only `carbon_repos`'s own items, not its private dependencies, so the path
-// must route through the crate itself.
+// Re-exported so the exported `queries!` macro can name `paste` as
+// `$crate::paste`: crates that invoke it see only `carbon_repos`'s own items.
 #[doc(hidden)]
 pub use paste;
 
@@ -27,10 +25,9 @@ pub mod repos;
 pub mod schema_dump;
 pub mod slim_copy;
 
-/// Expands to a [`MigrationDef`] for one historical migration directory. The
-/// 25 migrations that predate the compatibility floor carry no stored down and
-/// are recorded conservatively as `Breaking`: they were authored before down
-/// derivation existed, so no older binary ever steps back through them.
+/// Expands to a [`MigrationDef`] for one historical migration directory. These
+/// 25 migrations carry no stored down and count as `Breaking`, so no older
+/// binary steps back through them.
 macro_rules! historical_migration {
     ($name:literal) => {
         MigrationDef {
@@ -90,10 +87,9 @@ pub fn get_migrations() -> (MigrationSet, i32) {
         },
         // The downs of 27-29 run on users' data in an older build. Their rows are
         // scan caches, so each down drops the rows the older schema cannot hold
-        // (datapacks of other worlds, a file name in two folders, two files of
-        // one Modrinth version) and that build rescans, rather than refusing.
-        // `data_down` stays the seeded round trip of the previous schema's
-        // data, which these deletes never touch.
+        // (datapacks of other worlds, a file name in two folders, two files of one
+        // Modrinth version) and that build rescans. `data_down` covers the seeded
+        // data of the previous schema, which these deletes never touch.
         MigrationDef {
             name: "20261004000000_server_addon_location",
             up_sql: include_str!(

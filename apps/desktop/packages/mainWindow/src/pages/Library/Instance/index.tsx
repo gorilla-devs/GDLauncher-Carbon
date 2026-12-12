@@ -222,7 +222,7 @@ const Instance = (props: { children?: any }) => {
 
   const { launch, launching } = useLaunchInstance()
 
-  // Its failure is told by a notice of its own, which names the instance.
+  // Failures get their own notice naming the instance.
   const renameMutation = rspc.createMutation(() => ({
     mutationKey: ["instance.updateInstance"],
     meta: LOCAL_ERROR_TOAST
@@ -314,10 +314,8 @@ const Instance = (props: { children?: any }) => {
     return undefined
   }
 
-  // The heading shows what was typed until the launcher answers. When
-  // nothing is renamed, or the rename is refused, it shows the instance's
-  // name again: left as typed, it would name an instance that is not called
-  // that.
+  // Shows what was typed until the launcher answers, then the real name if
+  // nothing was renamed or the rename was refused.
   const showCurrentName = () => {
     const current = routeData.instanceDetails.data?.name
     if (current === undefined || !nameRef) return
@@ -490,20 +488,8 @@ const Instance = (props: { children?: any }) => {
     }
   ]
 
-  // Leaves the page when the instance this route points at is gone — deleted
-  // from under the user, most often from another surface. See
-  // `useEntityGoneGuard` for why both the NaN-id and isFetching guards
-  // matter (also used by Server/index.tsx).
-  //
-  // Neither guard has been observed firing on a real bounce here.
-  // Instrumenting this effect and every navigation to /library across three
-  // specs, including two that run against a fresh first-ever session,
-  // recorded zero NaN ids, zero navigations from here, and no case where the
-  // instance was genuinely absent; every /library navigation out of an
-  // addon route came from the download button's own `onSuccess`. So these
-  // close a window that is reachable by construction rather than one caught
-  // in the act — worth keeping at this price, but do not cite them as the
-  // cure for a bounce until something actually reproduces one.
+  // Leaves the page when the instance is gone, e.g. deleted elsewhere. See
+  // `useEntityGoneGuard` for the guards.
   useEntityGoneGuard({
     id: instanceId,
     list: () => routeData.instancesUngrouped.data,
@@ -546,14 +532,12 @@ const Instance = (props: { children?: any }) => {
             }}
           >
             <span class="flex cursor-pointer gap-2">
-              {/* The hook is on the element that holds the text, so a
-                  theme's font, colour or gradient reaches it. */}
+              {/* On the text element, so a theme's font and colour reach it. */}
               <h1
                 data-gdl="page-title"
                 ref={nameRef}
                 onInput={(e) => {
-                  // An instance name is plain text; read textContent so pasted
-                  // markup is never captured into (or later rendered from) it.
+                  // Plain text: read textContent so pasted markup is never kept.
                   setNewName(e.currentTarget.textContent ?? "")
                 }}
                 class="border-box z-10 m-0 min-h-10 cursor-text focus:outline-none focus-visible:border-0 focus-visible:outline-none"

@@ -79,8 +79,8 @@ where
         };
 
         // Skip symlink entries: a zip stores the link target as the entry body, so
-        // writing it out as a regular file corrupts the tree and is a zip-slip-
-        // adjacent risk. Mirrors decompress_tar's symlink/hardlink handling.
+        // writing it out as a regular file would corrupt the tree and risk a zip slip.
+        // Same rule as decompress_tar's symlink and hardlink handling.
         if file
             .unix_mode()
             .is_some_and(|mode| mode & 0o170000 == 0o120000)
@@ -211,8 +211,8 @@ where
     Ok(())
 }
 
-/// Synchronous extraction for callers that already own a blocking worker and its
-/// destination lifetime. The async wrapper uses this same format/path/link policy.
+/// Synchronous extraction for callers already on a blocking worker. Same
+/// format, path and link rules as the async wrapper.
 pub fn decompress_blocking(path: &Path, dest_folder: &Path) -> Result<(), CompressionError> {
     let mut file = std::fs::File::open(path)?;
     let file_clone = std::fs::File::open(path)?;

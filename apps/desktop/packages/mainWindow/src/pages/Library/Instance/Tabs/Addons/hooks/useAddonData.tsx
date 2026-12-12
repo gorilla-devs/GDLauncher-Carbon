@@ -7,10 +7,9 @@ import { useAddonTableState } from "@/pages/Library/shared/addons/hooks"
 
 type PlatformFilter = "all" | "curseforge" | "modrinth" | "local"
 
-/** The addon types this tab lists: worlds have their own tab. */
+/** Addon types listed here; worlds have their own tab. */
 export type ListedAddonType = Exclude<AddonType, "worlds">
 
-/** The rows of the instance's addon list this tab shows. */
 const listedRows = (rows: readonly Mod[]) =>
   rows.filter((row) => row.addon_type !== "worlds")
 
@@ -111,7 +110,7 @@ export const useAddonData = () => {
     mutationKey: ["instance.prioritizeInstanceCache"]
   }))
 
-  // Again when the tab moves to another instance: it stays mounted.
+  // The tab stays mounted when the instance changes.
   createEffect(
     on(
       () => params.id,
@@ -132,8 +131,7 @@ export const useAddonData = () => {
       const dataWithOptimisticUpdates = listedRows(allAddons.data).map(
         (addon) => {
           if (currentlyUpdating.has(addon.id)) {
-            // For mods being updated, keep showing them as not having updates
-            // This prevents the button from reappearing during the update
+            // Keep updating mods without an update arrow until they finish.
             return { ...addon, has_update: false }
           }
           return addon
@@ -142,7 +140,7 @@ export const useAddonData = () => {
 
       setAddonsStore(reconcile(dataWithOptimisticUpdates, { key: "id" }))
 
-      // Accepted task completion owns updating state; cache visibility is not success.
+      // Updating state ends with the task, not with the cache.
     }
   })
 
@@ -189,7 +187,7 @@ export const useAddonData = () => {
 
   const rollbackToServerState = () => {
     if (allAddons.data) {
-      // Rolling back another action does not complete admitted update tasks.
+      // Rolling back another action does not end running updates.
       const updating = updatingModIds()
       setAddonsStore(
         reconcile(

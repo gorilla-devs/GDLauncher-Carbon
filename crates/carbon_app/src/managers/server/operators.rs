@@ -14,12 +14,9 @@ const DEFAULT_OPERATOR_LEVEL: i32 = 4;
 impl ManagerRef<'_, ServerManager> {
     /// Makes a player an operator.
     ///
-    /// A stopped server reads the list when it starts, so the entry is
-    /// written at `level`. A running one keeps its operators in memory, gives
-    /// a new one the level of its `op-permission-level` property and has no
-    /// command for any other, so `level` cannot be honoured: the server is
-    /// only told, and this answers once it has saved the player. The list
-    /// read next then shows the level the player has, not the one asked for.
+    /// A stopped server gets the entry written at `level`. A running one gives
+    /// new operators its `op-permission-level` and has no command for another
+    /// level, so it is only told, and this returns once it has saved the player.
     pub async fn add_operator(
         self,
         id: ServerId,
@@ -124,10 +121,8 @@ mod tests {
             .collect()
     }
 
-    /// A running server keeps its operators in memory and gives a new one
-    /// its own level; nothing the launcher writes changes that. The launcher
-    /// only tells it, and answers once the server has saved the operator, so
-    /// the list read next shows the level the player really has.
+    /// A running server gives a new operator its own level; the list read
+    /// afterwards shows the level the server saved.
     #[tokio::test]
     async fn an_operator_added_to_a_running_server_has_the_level_the_server_saved() {
         let env = crate::setup_managers_for_test().await;
@@ -161,9 +156,8 @@ mod tests {
         assert_eq!(untouched, "[]", "the launcher wrote no level of its own");
     }
 
-    /// A server that has not saved the operator in time (it is still
-    /// loading, say) gets the entry written at the level it gives by its own
-    /// properties, never at the one picked.
+    /// A server that does not save the operator in time gets the entry written
+    /// at the level its properties give, never at the one picked.
     #[tokio::test]
     async fn a_running_server_that_saves_nothing_lists_the_operator_at_its_own_level() {
         let env = crate::setup_managers_for_test().await;
@@ -225,8 +219,8 @@ mod tests {
         assert_eq!(ops(&app, id).await, [("Notch".to_string(), 1)]);
     }
 
-    /// Adding a player who is an operator already changes their level; it
-    /// used to list them twice.
+    /// Adding a player who is already an operator changes their level instead
+    /// of listing them twice.
     #[tokio::test]
     async fn an_operator_added_again_to_a_stopped_server_changes_level() {
         let env = crate::setup_managers_for_test().await;

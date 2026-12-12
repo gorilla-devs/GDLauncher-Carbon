@@ -128,22 +128,15 @@ mod app {
             {
                 Ok(loaded_db) => loaded_db,
                 Err(e) => {
-                    // Fatal DB outcomes already emitted their `_STATUS_:` line
-                    // through the funnel; Electron shows the recovery
-                    // ladder from that line. Exit cleanly so the status line is
-                    // the single signal rather than burying it under a panic
-                    // backtrace.
+                    // A fatal database outcome already printed its `_STATUS_:` line, from which Electron shows
+                    // the recovery screen. Exit cleanly so that line is the only signal, not a panic backtrace.
                     if e.downcast_ref::<DatabaseError>()
                         .map(|e| e.is_emitted_db_status())
                         .unwrap_or(false)
                     {
                         error!("Fatal database error; status already emitted, exiting gracefully");
-                        // Exits through `logger::flush_and_exit` rather than a
-                        // bare `std::process::exit`: the latter skips the file
-                        // log's `WorkerGuard` drop entirely, which can lose
-                        // this line (and the one just emitted in
-                        // `load_and_migrate`) under CPU contention — the exact
-                        // diagnostic a failed launch needs most.
+                        // Through `logger::flush_and_exit`, not `std::process::exit`, which skips the file log's
+                        // `WorkerGuard` drop and can lose this line and the status line before it.
                         crate::logger::flush_and_exit(2);
                     }
                     error!("Database migration failed: {}", e);
@@ -266,14 +259,9 @@ mod app {
             app
         }
 
-        /// Brings up instance scanning, server scanning and metadata caching.
-        ///
-        /// Deliberately not called from [`AppInner::new`]: `scan_instances`
-        /// reconciles every on-disk pidfile and removes the ones whose pid is
-        /// not a live JVM, so a constructor that started it would be mutating
-        /// on-disk state behind the caller's back with no way to wait for it.
-        /// The caller decides — the app spawns this so a full scan does not
-        /// hold up startup, tests await it so it is finished before they run.
+        /// Brings up instance scanning, server scanning and metadata caching. Not called from
+        /// [`AppInner::new`]: `scan_instances` removes pidfiles whose pid is not a live JVM, so the
+        /// caller decides when it runs. The app spawns it so startup is not held up; tests await it.
         pub(crate) async fn start_background_tasks(self: &Arc<Self>) {
             let bg_total = std::time::Instant::now();
             let ownership = async {
@@ -295,11 +283,9 @@ mod app {
                 self.runtime_lifecycle.reconciliation_finished(Err(error));
             }
 
-            // Before the instance scan, which can take a while: a user who
-            // quits this first session early and goes back to 2.0.40 still
-            // leaves every server a server.json to come back from after a
-            // reset there. A move of the data folder cannot begin until the
-            // startup check below has finished.
+            // Before the instance scan, which can take a while, so every server has a server.json that
+            // 2.0.40 can read even if this first session is quit early. A move of the data folder
+            // cannot begin until the startup check below has finished.
             let t = std::time::Instant::now();
             self.clone()
                 .server_manager()

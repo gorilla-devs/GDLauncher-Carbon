@@ -388,13 +388,9 @@ fn replace_placeholder(replacer_args: &ReplacerArgs, placeholder: ArgPlaceholder
     }
 }
 
-/// One argument of a version file with its `${placeholders}` filled in.
-///
-/// The `\"` and `\\` escapes of the version file's text are undone before the values go
-/// in, never on the result: a value is passed to Java as it is. Undoing them afterwards
-/// collapsed the leading `\\` of a network share path (`\\server\share`,
-/// `\\?\UNC\server\share`) in the classpath and every folder argument, so no game on a
-/// data folder there could start.
+/// One argument of a version file with its `${placeholders}` filled in. The `\"` and `\\`
+/// escapes of the version file's text are undone before the values go in, never on the
+/// result, so a value (such as a `\\server\share` path) reaches Java as it is.
 fn substitute_launch_argument(
     regex: &Regex,
     replacer_args: &ReplacerArgs,
@@ -455,16 +451,9 @@ fn wraps_in_quotes_if_necessary(arg: impl AsRef<str>) -> String {
     arg.to_string()
 }
 
-/// Split a user-provided extra-Java-args string into individual arguments.
-///
-/// Arguments are separated by whitespace, except whitespace inside a
-/// double-quoted span is preserved. Quotes may appear anywhere in an
-/// argument (so both `"-javaagent:C:\With Spaces\a.jar"` and the more
-/// natural `-javaagent:"C:\With Spaces\a.jar"` work, joining the quoted and
-/// unquoted runs into one token). Within an argument, `\"` is a literal quote
-/// and `\\` a literal backslash; every other character — including lone
-/// backslashes in Windows paths — is taken verbatim. Explicitly quoted empty
-/// tokens are retained; blank command strings contain no tokens.
+/// Split a user-provided extra-Java-args string into arguments on whitespace outside double
+/// quotes. Quotes may appear anywhere in an argument (`-javaagent:"C:\With Spaces\a.jar"`).
+/// `\"` and `\\` are escapes; other backslashes, as in Windows paths, are kept as is.
 pub(crate) fn parse_extra_java_args(input: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current = String::new();
@@ -513,8 +502,8 @@ fn extra_java_launch_args(input: &str) -> Vec<String> {
     args
 }
 
-/// User args are quote-parsed; mitigation args are appended afterwards as their
-/// own argv elements so they win and a stray user quote cannot swallow them.
+/// User args are quote-parsed; mitigation args are appended afterwards as their own argv
+/// elements, so they win and a stray user quote cannot swallow them.
 fn push_java_args(command: &mut Vec<String>, extra_java_args: &str, mitigation_args: &[String]) {
     command.extend(extra_java_launch_args(extra_java_args));
     command.extend(mitigation_args.iter().cloned());
@@ -698,12 +687,9 @@ pub async fn generate_startup_command(
         substitute_arguments(&mut command, jvm_arguments);
     }
 
-    // Extra JVM arguments come from local instance/global settings and imported
-    // installed-instance settings, including legacy GDLauncher and CurseForge.
-    // They share the persisted representation, so launch cannot infer provenance.
-    // Any source-specific sanitization/provenance policy belongs at the import
-    // boundary. Preserve the token grammar and intentional agent arguments used
-    // by profilers, hot-swap tools and authlib-injector.
+    // Extra JVM arguments come from instance and global settings and from imported instances,
+    // all stored the same way, so cleaning by source belongs to the importers. Agent arguments
+    // (profilers, hot-swap tools, authlib-injector) are passed as they are.
     push_java_args(&mut command, extra_java_args, mitigation_args);
 
     if Os::native() == Os::Osx {
@@ -799,12 +785,10 @@ pub async fn launch_minecraft(
         _ => None,
     };
 
-    // On Windows, launch the game with javaw.exe rather than java.exe. The vanilla
-    // launcher uses javaw, and game-capture / injection tools (OBS, Insights, Medal,
-    // ...) key off the javaw.exe process name; the console-subsystem java.exe can
-    // also flash a console window. Redirected stdout/stderr are still delivered to
-    // javaw, so the in-app log viewer is unaffected. Fall back to the original
-    // binary when a sibling javaw.exe isn't present.
+    // On Windows, launch with javaw.exe rather than java.exe, as the vanilla launcher does:
+    // capture and overlay tools (OBS, Insights, Medal) look for the javaw.exe process, and
+    // java.exe can flash a console window. Output is still redirected to the log viewer. Falls
+    // back to the original binary when there is no javaw.exe beside it.
     #[cfg(target_os = "windows")]
     let launch_java_path = {
         let original = std::path::Path::new(&java_component.path);
@@ -847,11 +831,9 @@ pub async fn launch_minecraft(
 
     command_exec.stdout(std::process::Stdio::piped());
     command_exec.stderr(std::process::Stdio::piped());
-    // Deliberately no `kill_on_drop(true)` here: dropping the handle must not
-    // end the user's game. A game outlives the launcher session that started
-    // it, and the pidfile written immediately after this spawn is how the
-    // next core finds it again. Local servers instead have an explicit bounded
-    // captured-generation stop/escalation supervisor.
+    // No `kill_on_drop(true)`: dropping the handle must not end the user's game. A game
+    // outlives the launcher session that started it, and the pidfile written right after this
+    // spawn is how the next core finds it again.
 
     let child = command_exec.args(command_args);
 
@@ -861,8 +843,8 @@ pub async fn launch_minecraft(
     )?)
 }
 
-// The resolved destination is shared across instances. Weak entries can be retired
-// only under this registry lock, so concurrent callers always acquire the same gate.
+// One lock per resolved natives folder, shared across instances. Dead entries are removed
+// only under this registry lock, so callers for the same folder always get the same lock.
 static NATIVE_CACHE_LOCKS: std::sync::LazyLock<
     std::sync::Mutex<HashMap<PathBuf, std::sync::Weak<Mutex<()>>>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
@@ -922,8 +904,8 @@ pub async fn extract_natives(
     };
     let ownership = lock.lock_owned().await;
     let arch_tag = format!("{java_arch:?}");
-    // The worker owns the gate and staging through all blocking IO, even if its
-    // async caller is cancelled. This is in-core coordination, not a cross-core lock.
+    // On a blocking thread holding the lock, so extraction finishes even if the caller is
+    // cancelled. The lock is within this core only.
     tokio::task::spawn_blocking(move || {
         let _ownership = ownership;
         extract_native_cache(&dest, &archives, &arch_tag)
@@ -931,10 +913,9 @@ pub async fn extract_natives(
     .await?
 }
 
-/// The natives folder as its lock key: its resolved path, so two spellings
-/// of one folder share a lock. Some Windows volumes (RAM disks, drives the
-/// Mount Manager does not map) cannot report a final path; there the folder
-/// as configured is the key, and extraction uses it as 2.0.40 did.
+/// The natives folder as its lock key: its resolved path, so two spellings of one folder
+/// share a lock. Some Windows volumes (RAM disks, drives the Mount Manager does not map)
+/// cannot report a final path; there the folder as configured is the key.
 async fn native_cache_key(dest: PathBuf) -> PathBuf {
     match tokio::fs::canonicalize(&dest).await {
         Ok(resolved) => resolved,
@@ -957,8 +938,8 @@ fn selected_native_outputs(
         let mut archive = match zip::ZipArchive::new(std::fs::File::open(path)?) {
             Ok(archive) => archive,
             Err(_) => {
-                // Keep the generic extractor's TAR/TAR.GZ support. These uncommon
-                // native formats have no ZIP directory: inventory private output.
+                // Not a zip: the generic extractor also reads TAR and TAR.GZ. These formats have no
+                // directory to list, so they are unpacked privately to see what they hold.
                 let staging = tempfile::Builder::new()
                     .prefix(".gdl-native-inventory-")
                     .tempdir_in(dest)?;
@@ -1016,7 +997,7 @@ fn native_output_present(path: &Path) -> anyhow::Result<bool> {
     }
 }
 
-// A narrow IO seam; production always uses the real filesystem primitive.
+// A seam tests can hook; outside tests this is `std::fs::hard_link`.
 fn native_hard_link(source: &Path, target: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     {
@@ -1037,8 +1018,8 @@ fn publish_missing_native(source: &Path, target: &Path) -> anyhow::Result<()> {
     if native_output_present(target)? {
         return Ok(());
     }
-    // Same-filesystem staging permits atomic no-clobber installation. A concurrent
-    // publisher wins without us truncating its file (including a loaded DLL).
+    // Staged on the same filesystem, so a hard link puts the file in place without replacing
+    // anything. Another extraction that got there first keeps its file (possibly a loaded DLL).
     match native_hard_link(source, target) {
         Ok(()) => Ok(()),
         Err(e)
@@ -1047,10 +1028,8 @@ fn publish_missing_native(source: &Path, target: &Path) -> anyhow::Result<()> {
             Ok(())
         }
         Err(link_error) => {
-            // Some writable volumes cannot create hard links. Use the shared
-            // no-replace publication of the complete staged file; never copy
-            // directly to the public target. The extraction worker owns
-            // staging, including failed publication.
+            // Some volumes cannot make hard links: move the complete staged file in without replacing
+            // anything, never copy straight to the target.
             match crate::util::publish::move_noclobber(source, target) {
                 Ok(()) => Ok(()),
                 Err(error)
@@ -1093,8 +1072,8 @@ fn extract_native_cache(dest: &Path, archives: &[PathBuf], arch_tag: &str) -> an
             hook();
         }
     }
-    // Preserve the shared extractor's formats, enclosed paths, skipped links,
-    // permissions and version-then-LWJGL last-entry-wins extraction order.
+    // The shared extractor keeps its formats, path checks, skipped links, permissions and
+    // order (version natives, then LWJGL, the last entry winning).
     for path in archives {
         carbon_compression::decompress_blocking(path, staging.path())
             .with_context(|| format!("Failed to extract native archive {}", path.display()))?;
@@ -1107,10 +1086,9 @@ fn extract_native_cache(dest: &Path, archives: &[PathBuf], arch_tag: &str) -> an
         if same_arch {
             publish_missing_native(&staging.path().join(path), &target)?;
         } else {
-            // Keep the existing different/unknown-architecture replacement policy.
-            // The shared version path does not provide cross-architecture live isolation.
-            // A link is replaced, never written through: copying onto it would
-            // overwrite the file it points to, such as a system library.
+            // A native for another or unknown architecture replaces the file in place. A link is
+            // replaced, never written through: copying onto it would overwrite the file it points to,
+            // such as a system library.
             if std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink()) {
                 warn!(
                     "Replacing the linked native {} with the extracted one",
@@ -1134,14 +1112,9 @@ fn extract_native_cache(dest: &Path, archives: &[PathBuf], arch_tag: &str) -> an
     Ok(())
 }
 
-/// Cheap sentinel for "the natives directory still holds real output", not just its
-/// completion marker: at least one file with this platform's native library extension
-/// (`.dll` / `.so` / `.dylib`, via [`std::env::consts::DLL_EXTENSION`]). This doesn't
-/// verify every expected native is present -- that would mean re-deriving the exact
-/// expected file list from each native archive -- but it's enough to catch the
-/// directory having been emptied or partially wiped out from under an intact marker
-/// (the marker itself never has this extension, so its mere presence can't pass this
-/// check).
+/// Whether the natives folder still holds at least one native library (`.dll`, `.so` or
+/// `.dylib`) beside its completion marker. It does not check every expected native, only
+/// that the folder was not emptied under an intact marker.
 #[cfg(test)]
 async fn natives_dir_has_libraries(dest: &Path) -> bool {
     let Ok(mut entries) = tokio::fs::read_dir(dest).await else {
@@ -1298,8 +1271,8 @@ mod tests {
         assert!(extra_java_launch_args(r#""" "  ""#).is_empty());
     }
 
-    /// Pins the launch path itself: Java takes the first argument that is not an
-    /// option as the main class, so a blank one must not come before it.
+    /// Java takes the first argument that is not an option as the main class, so the launch
+    /// command never has a blank one before it.
     #[tokio::test]
     async fn the_startup_command_has_no_blank_argument_before_the_main_class() {
         let dir = tempfile::tempdir().unwrap();
@@ -1475,10 +1448,8 @@ mod tests {
             .await
             .unwrap();
 
-        // Regression check: delete the actual extracted libraries but leave the
-        // completion marker in place -- exactly what an AV quarantine or an uneven
-        // cache wipe leaves behind -- and confirm a second call re-extracts instead
-        // of silently trusting the now-stale marker.
+        // Delete the extracted libraries but leave the completion marker, as an antivirus quarantine
+        // or a partial cache wipe does: a second call extracts again.
         let dest = runtime_path.get_natives().get_versioned(&version.id);
         let native_ext = std::env::consts::DLL_EXTENSION;
         let count_native_files = |dir: &Path| {
@@ -1550,9 +1521,7 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         assert!(!natives_dir_has_libraries(empty.path()).await);
 
-        // Present with only the completion marker -- exactly what an AV quarantine
-        // or an uneven cache wipe leaves behind: the marker survives, the natives
-        // don't.
+        // Only the completion marker, as an antivirus quarantine or a partial cache wipe leaves it.
         let marker_only = tempfile::tempdir().unwrap();
         tokio::fs::write(marker_only.path().join(".gdl_natives_extracted"), b"X86_64")
             .await

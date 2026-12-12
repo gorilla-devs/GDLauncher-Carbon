@@ -19,7 +19,8 @@ export interface RpcResult {
   data?: unknown
 }
 
-/** Prearmed request-object correlation: this transport has no wire request ID. */
+/** Records rspc requests as they start: the transport has no request ID to
+ *  match responses by. */
 export function observeOperations(page: Page) {
   const requests: Request[] = []
   const results = new Map<Request, RpcResult>()
@@ -87,7 +88,7 @@ export function armInstallOperation(
     const url = new URL(request.url())
     url.pathname = "/rspc/vtask.getTaskOutcome"
     url.search = `?input=${encodeURIComponent(JSON.stringify(task))}`
-    // Same owned core/auth transport as the accepted request, never a provider.
+    // Ask the core with the same API token the original request used.
     const token = (await request.allHeaders())["x-api-token"]
     const response = await page.request.get(url.toString(), {
       headers: token ? { "x-api-token": token } : {}

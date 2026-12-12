@@ -85,11 +85,9 @@ export interface SearchResultItem {
   platform?: "curseforge" | "modrinth"
 }
 
-/** Addon types a server variant allows: mods only when a modloader is
- *  installed, datapacks always — servers never expose shaders or resource
- *  packs. Pulled out of `allowedAddonTypes`'s server branch below so
- *  `useServerAddonMutations`'s `gotoSearchPage` can derive its default tab
- *  from the same rule instead of hardcoding a second copy of it. */
+/** Addon types a server allows: mods only with a modloader, data packs
+ *  always (servers take no shaders or resource packs). `gotoSearchPage`
+ *  reads its default tab from this too. */
 export function serverAllowedAddonTypes(
   hasModloader: boolean
 ): FEUnifiedSearchType[] {
@@ -326,8 +324,8 @@ export const getSearchResults = (_opts?: SearchResultsOpts) => {
     }
   }
 
-  // Router values are decoded already. Track only the one-use routed input,
-  // so ordinary edits do not reapply a consumed link.
+  // Router values are decoded already. Track only the link's own input, so
+  // ordinary edits don't apply a used link again.
   createEffect(
     on(
       () => searchParams.q,
@@ -432,8 +430,8 @@ export const getSearchResults = (_opts?: SearchResultsOpts) => {
       enabled:
         isDirectMode() && !isShareMode() && parsedQuery().items.length > 0,
       queryFn: async ({ signal }) => {
-        // File provenance is frontend-scoped query identity, not a mutation
-        // of the project's historical main file or the backend batch schema.
+        // `curseforgeFiles` only keys the query; the backend batch doesn't
+        // take it.
         const { curseforgeFiles, ...batch } = request
         const response = await rspcContext.client.query(
           ["modplatforms.unifiedGetProjectsByIds", batch],
@@ -483,9 +481,9 @@ export const getSearchResults = (_opts?: SearchResultsOpts) => {
               pinned = true
             } catch (error) {
               if (signal.aborted) throw error
-              // A modpack link exists to create that exact pack version, so
-              // without its file there is nothing to offer. For other addons
-              // the pin is only advisory: keep the project row unpinned.
+              // A modpack link exists to create that pack version, so without
+              // its file there is nothing to offer. For other addons the pin
+              // is only a hint: keep the project row unpinned.
               if (project.type !== "modpack") {
                 unavailable = true
                 continue
@@ -801,14 +799,9 @@ export const getSearchResults = (_opts?: SearchResultsOpts) => {
     )
   })
 
-  // Which addon types make sense for whatever the search is adding to.
-  //
-  // Servers only ever consume mods and datapacks — those are the only two
-  // directories `listServerAddons` scans, and the only two an install can
-  // target, so offering shaders or resource packs here would drop them into
-  // the server's mods folder. Modpacks are excluded for instances and servers
-  // alike: picking one from an "add addons" browse creates a whole new
-  // instance/server rather than adding anything to the current one.
+  // Which addon types fit what the search adds to. Servers take only mods and
+  // data packs (the folders `listServerAddons` scans). A modpack is never
+  // offered for a target: picking one creates a new instance or server.
   const allowedAddonTypes = createMemo<FEUnifiedSearchType[]>(() => {
     if (selectedServerId()) {
       // A server with no modloader can still run datapacks, but not mods.

@@ -933,7 +933,7 @@ it("actual createWindow reuses a live window and drops a destroyed handle withou
   expect(await value.createWindow()).toBe(live)
   expect(live.focused).toBe(1)
   expect(ElectronLikeWindow.created).toHaveLength(1)
-  // The handle a throwing 'closed' listener used to leave behind.
+  // The handle a throwing 'closed' listener would leave behind.
   live.destroyed = true
   const next = await value.createWindow()
   expect(next).not.toBe(live)
@@ -1057,7 +1057,7 @@ it("actual close with a local server running or an install in progress is held w
   expect(w.contents.sent).toEqual([
     ["showAppCloseWarning", { game: false, servers: true, installs: true }]
   ])
-  // Once the server stopped and the install ended, X quits as before.
+  // Once the server stopped and the install ended, X quits.
   w.contents.sent.length = 0
   value.lifecycle.shutdownStops(
     '{"revision":2,"servers":false,"installs":false}'
@@ -1908,8 +1908,8 @@ it("actual core exit quits a launcher that a Close Window game left without a wi
   expect(first.destroyed).toBe(true)
   value.windowAllClosed()
   expect(value.appQuits).toBe(0)
-  // core_module panics, or is ended from Task Manager, mid-game. It can no
-  // longer report the game's exit, so nothing would ever reopen the window.
+  // core_module panics, or is ended from Task Manager, mid-game. It cannot
+  // report the game's exit, so nothing would reopen the window.
   child.emit("exit", 1)
   expect(value.appQuits).toBe(1)
 })
@@ -2245,7 +2245,7 @@ it("actual quit request while a move only checks ends it and quits after; one pa
   committed.finish()
   await committed.move
   await tick()
-  // The window stays to show how the move ended, as before.
+  // The window stays to show how the move ended.
   expect(quits).toBe(1)
   expect(prepared).toBe(0)
 })

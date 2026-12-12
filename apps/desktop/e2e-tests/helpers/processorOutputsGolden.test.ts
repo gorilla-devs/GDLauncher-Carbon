@@ -12,33 +12,11 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 /**
- * The single source of truth this port is checked against:
- * `processor_outputs.rs`'s
- * `required_files_matches_committed_golden` test computes the *real* Rust
- * `required_files`'s output for the committed input fixture below and, on
- * `UPDATE_GOLDEN_PROCESSOR_OUTPUTS=1`, writes it to `output.json` in the
- * same directory. This test reads those exact same two files rather than a
- * TS-local copy, so there is exactly one golden fixture in the repo, not
- * two that could quietly drift apart from each other.
- *
- * Why this exists at all: `required_files` is load-bearing production code
- * (`crates/carbon_app/src/managers/instance/run/minecraft.rs` calls it to
- * decide whether Forge/NeoForge processors need to re-run at launch), and
- * `requiredLibraryPaths` here is an independent reimplementation of it for
- * the e2e suite, which has no Rust binding into the Playwright process. Two
- * independent implementations of the same logic can silently disagree
- * without something forcing them to be compared. Before this test existed,
- * nothing did: `processorOutputs.test.ts`'s other tests pin this port
- * against a *frozen copy* of the Rust fixtures, which catches this port
- * diverging from what those fixtures encode, but not the Rust source
- * itself changing behavior later — that fixture copy never gets re-read
- * from Rust, so a real `required_files` behavior change would leave both
- * test files green while the two implementations quietly disagree in
- * production. Reading the Rust-generated file directly closes that gap: a
- * `required_files` change either regenerates `output.json` (and this test
- * goes red until `processorOutputs.ts` is updated to match) or the Rust
- * test itself fails first (nobody regenerated the golden), and either way
- * a human is told.
+ * Checks this port against the real Rust `required_files`:
+ * `required_files_matches_committed_golden` in `processor_outputs.rs` writes
+ * `output.json` for `input.json` when `UPDATE_GOLDEN_PROCESSOR_OUTPUTS=1`, and
+ * this test reads the same two files. A change on the Rust side then fails one
+ * of the two tests until both agree.
  */
 const GOLDEN_DIR = path.resolve(
   __dirname,
@@ -57,28 +35,9 @@ interface GoldenOutputCase {
 }
 
 /**
- * Matches the Rust golden test's own normalization: `Processor.outputs` is
- * a Rust `HashMap`, so multiple entries in one processor's `outputs` map
- * can be visited in a different order each time the Rust side regenerates
- * the golden — sorting here compares the *set* of required files, not
- * incidental ordering from either side.
- *
- * Also normalizes `expectedSha1: null` to `undefined`: Rust's
- * `Option::None` serializes to JSON `null`, which `JSON.parse` reads back
- * as literal `null`, not `undefined` — a real cross-language "absent value"
- * representation difference, not a behavioral disagreement, so it is
- * normalized away here rather than either side changing its own convention
- * (`RequiredLibrary.expectedSha1` stays `undefined`-for-absent, matching
- * every other optional field in this module).
- *
- * And normalizes path separators to `/` on both sides: `requiredLibraryPaths`
- * builds `relativePath` with `path.join` (`processorOutputs.ts`), which is
- * `\`-joined on Windows, while the committed golden always stores `/` (the
- * Rust side's own `to_golden` normalizes `\`→`/` before writing it) — without
- * this, every non-empty case mismatches on `windows-2022` CI even though the
- * two implementations agree. Applied to both `computed` and `expected` so the
- * comparison is correct regardless of which side happens to carry which
- * separator.
+ * Compares as sets: sorts by path (the Rust `outputs` map is a `HashMap`),
+ * reads `expectedSha1: null` as `undefined`, and uses `/` separators, as the
+ * golden does.
  */
 function sortedByPath(required: RequiredLibrary[]): RequiredLibrary[] {
   return [...required]

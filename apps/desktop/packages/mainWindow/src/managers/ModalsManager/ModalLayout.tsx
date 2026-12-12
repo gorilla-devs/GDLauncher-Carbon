@@ -10,12 +10,10 @@ interface Props extends ModalProps {
   children: JSX.Element | Element
   class?: string
   preventClose?: boolean
-  // Runs in place of closing the modal when its header's close button is pressed.
+  // Replaces closing when the header's close button is pressed.
   onClose?: () => void
   noPadding?: boolean
-  /** Starts the content right under the title, for a small dialog whose
-   *  first line follows straight from it: the gap under the title then
-   *  matches the one above the buttons. */
+  /** Content starts right under the title, for small dialogs. */
   compact?: boolean
   overflowHiddenDisabled?: boolean
   background?: JSX.Element
@@ -30,17 +28,13 @@ const ModalLayout = (props: Props) => {
   const modalsContext = useModal()
   const stackEntry = useModalStackEntry()
 
-  // Publishes this instance's live `preventClose` prop onto its stack entry
-  // so the manager's Escape handler and backdrop click can see it too — the
-  // manager also consults the static registry, but a prop-only
-  // `preventClose` (e.g. a Java confirm dialog's while busy) has no registry
-  // entry, so this is the only path that value reaches Escape/backdrop
-  // through.
+  // Registers the live `preventClose` prop so Escape and backdrop clicks see it;
+  // a prop-only value (e.g. a busy Java dialog) has no registry entry.
   onMount(() => {
     stackEntry?.registerPreventClose(() => props.preventClose === true)
   })
 
-  // The dialog is labelled by the title while the header shows it.
+  // Labelled by the title while the header shows it.
   createEffect(() => stackEntry?.setTitleShown(!props.noHeader))
 
   onCleanup(() => {

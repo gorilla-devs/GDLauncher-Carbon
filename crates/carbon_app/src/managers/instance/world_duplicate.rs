@@ -498,15 +498,12 @@ impl ManagerRef<'_, InstanceManager> {
         }
     }
 
-    /// Removes the instance's staging folders beside `saves` when it runs no
-    /// copy: those a crash or a power cut left. A copy registers under the
-    /// gate before it makes its folder and this runs under the same gate,
-    /// so it never sees one being made. In the instance's own data folder
-    /// every staging folder goes, whatever instance id it carries (an
-    /// instance duplicate may have brought one along); beside a `saves`
-    /// linked elsewhere only the instance's own do. A folder whose id names
-    /// an instance copying now stays: another instance's `saves` may link
-    /// here. Nothing else is touched.
+    /// Removes the instance's staging folders beside `saves` that a crash or a
+    /// power cut left. It runs under the gate, where a copy registers before it
+    /// makes its folder, so it never sees one being made. In the instance's own
+    /// data folder every staging folder goes (an instance duplicate may have
+    /// brought another instance's along); beside a `saves` linked elsewhere only
+    /// the instance's own go, and never one of an instance copying now.
     pub(super) async fn sweep_world_copy_staging(self, id: InstanceId) -> anyhow::Result<()> {
         let _operation = self.lock_instance(id).await;
         if self.world_copies.contains_key(&id) {

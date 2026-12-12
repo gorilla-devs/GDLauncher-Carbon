@@ -12,10 +12,9 @@ import type { ShutdownQuestion } from "@/utils/shutdownQuestion"
 export let windowCloseWarningAcquireLock = true
 
 /**
- * Asked before GDLauncher closes while a game runs, and before it quits,
- * restarts or installs an update while that stops a local server or cancels
- * a download or install. Opened without data, or for a game alone, it is the
- * game warning.
+ * Asked before closing while a game runs, and before a quit, restart or
+ * update stops a local server or cancels an install. Without data, or for a
+ * game alone, it is the game warning.
  */
 const WindowCloseWarning = (props: ModalProps) => {
   const navigator = useGDNavigate()
@@ -35,8 +34,7 @@ const WindowCloseWarning = (props: ModalProps) => {
   const stopsWork = () =>
     question().servers === true || question().installs === true
 
-  // A restart or an update waits for the answer. Closing the question any
-  // other way (its X, Escape, the backdrop) answers no.
+  // A restart or update waits for the answer; closing it any other way answers no.
   let answered = false
   const answer = (confirmed: boolean) => {
     if (answered) return
@@ -85,8 +83,7 @@ const WindowCloseWarning = (props: ModalProps) => {
       <Show
         when={stopsWork()}
         fallback={
-          // 4 px of padding inside the scroller, taken back by the margin, so
-          // focus outlines at its edges (the checkbox, the button) show.
+          // Padding taken back by the margin, so focus outlines at the edges show.
           <div class="text-lightSlate-300 -m-1 box-content flex h-full flex-col justify-between overflow-y-auto p-1">
             <div class="flex flex-col gap-8">
               <div class="text-center text-xl font-bold text-yellow-400">
