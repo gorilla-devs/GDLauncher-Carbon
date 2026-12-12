@@ -43,9 +43,10 @@ function AccountExpired(props: ModalProps) {
           <TextLink
             data-testid="account-expired-launch-anyway"
             onClick={() => {
-              // Asked after the memory question and a failed renewal: skip both.
+              // Java and memory were already checked before account renewal.
               launchInstanceMutation.mutate({
                 id: props.data?.id,
+                skipJavaCheck: true,
                 skipMemoryCheck: true,
                 skipAccountCheck: true
               })

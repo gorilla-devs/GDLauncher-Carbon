@@ -57,10 +57,9 @@ it("starts the game on the sign-in as it is, without going through the checks th
       '[data-testid="account-expired-launch-anyway"]'
     )!
     .click()
-  // Without skipAccountCheck Play would wait for a renewal and ask again;
-  // without skipMemoryCheck an answered memory question could return.
   expect(io.mutate).toHaveBeenCalledWith({
     id: 7,
+    skipJavaCheck: true,
     skipMemoryCheck: true,
     skipAccountCheck: true
   })

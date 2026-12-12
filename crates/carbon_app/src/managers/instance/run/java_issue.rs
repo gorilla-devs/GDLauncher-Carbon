@@ -384,8 +384,7 @@ impl ManagerRef<'_, InstanceManager> {
         Ok(())
     }
 
-    /// What a launch asks first when the instance is set to a Java that
-    /// doesn't fit it; `None` when it fits, or is on Automatic.
+    /// Warn before launch for an older Java or a profile with a build limit.
     pub async fn java_mismatch_before_launch(
         self,
         instance_id: InstanceId,
@@ -402,6 +401,12 @@ impl ManagerRef<'_, InstanceManager> {
         else {
             return Ok(None);
         };
+
+        // A newer Java can be intentional. Forge 1.16.5 specifically
+        // requires a build of Java 8 below update 312.
+        if used_major > need.major && need.below.is_none() {
+            return Ok(None);
+        }
 
         Ok(Some(JavaMismatchError {
             instance_id: instance_id.0,
@@ -1059,6 +1064,35 @@ mod tests {
 
         let error = manager.fix_java_issue(id).await.unwrap_err();
         assert_eq!(error.to_string(), "Could not download Java 17");
+    }
+
+    #[tokio::test]
+    async fn a_newer_java_override_can_launch_unless_the_profile_has_a_cap() {
+        use crate::managers::java::test_support::{add_instance, add_other, test_app};
+
+        let app = test_app(vec![]).await;
+        crate::managers::java::minecraft_majors::minecraft_version_profiles(&app.app).await;
+        let manager = app.instance_manager();
+        for (name, release, forge, version, warn) in [
+            ("Newer", "1.20.4", false, "21.0.5", false),
+            ("Legacy", "1.16.5", false, "17.0.13", false),
+            ("ForgeNewer", "1.16.5", true, "21.0.5", true),
+            ("ForgeCapped", "1.16.5", true, "8.0.312", true),
+            ("ForgeFits", "1.16.5", true, "8.0.302", false),
+        ] {
+            let path = format!("/jdk/{name}/bin/java");
+            add_other(&app.app, name, "local", &path, version).await;
+            let id = add_instance(
+                &app.app,
+                name,
+                release,
+                forge,
+                Some(JavaOverride::Path(Some(path))),
+            )
+            .await;
+            let warning = manager.java_mismatch_before_launch(id).await.unwrap();
+            assert_eq!(warning.is_some(), warn, "{name}: {warning:?}");
+        }
     }
 
     /// An instance set to Java 17 for Minecraft 1.21.4, which needs 21: the
