@@ -290,6 +290,11 @@ fn format_of(path: &Path) -> Option<i32> {
 fn write_copy(source: &Connection, target: &Path, taken_at: SystemTime) -> DbResult<()> {
     #[cfg(test)]
     if no_room::refused() {
+        // Simulate a failed copy that leaves the in-memory backup unable
+        // to run VACUUM. Leave the live database writable during upgrades.
+        if source.path() == Some("") {
+            source.pragma_update(None, "query_only", true)?;
+        }
         return Err(io::Error::from(io::ErrorKind::StorageFull).into());
     }
     slim_copy::write_slim_copy(source, target, taken_at)
@@ -469,7 +474,12 @@ fn scrub(path: &Path, uuid: &str, largest: u64) -> DbResult<Scrubbed> {
             "could not write {} again ({error}); writing it over in place",
             path.display()
         );
-        overwrite(&memory, path)?;
+        // A partially written copy can leave SQLite unable to compact the
+        // source connection. Start again from the backup still on disk.
+        drop(memory);
+        let fresh = load(path, largest)?;
+        delete_account_rows(&fresh, uuid)?;
+        overwrite(&fresh, path)?;
     }
     Ok(Scrubbed::Rewritten)
 }
