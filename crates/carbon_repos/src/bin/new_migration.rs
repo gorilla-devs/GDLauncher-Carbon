@@ -25,7 +25,7 @@ const CHECKSUMS_TEST_PATH: &str = "tests/migration_checksums_frozen.rs";
 const CHECKSUM_LIST_ANCHOR: &str = "// new-migration:anchor — new_migration appends the new (name, checksum) tuple directly above this line";
 
 const TEMPLATE: &str = "-- Write the forward (up) SQL for this migration here, then rerun\n\
--- `cargo run -p carbon_repos --bin new_migration -- <name>` to generate down.sql.\n";
+-- `cargo run -p carbon_repos --features tooling --bin new_migration -- <name>` to generate down.sql.\n";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
     }
     let Some(name) = name else {
         eprintln!(
-            "usage: cargo run -p carbon_repos --bin new_migration -- <name> [--dml-reviewed]"
+            "usage: cargo run -p carbon_repos --features tooling --bin new_migration -- <name> [--dml-reviewed]"
         );
         return ExitCode::FAILURE;
     };

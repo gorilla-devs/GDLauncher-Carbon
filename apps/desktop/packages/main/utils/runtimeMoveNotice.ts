@@ -1,6 +1,6 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import { randomUUID } from "node:crypto"
+import { writeFileAtomically } from "./atomicWrite"
 import { LEFT_BEHIND_SHOWN, type RuntimeMoveNotice } from "./runtimeRelocation"
 
 // Next to runtime_path_override in userData, which a move never touches.
@@ -21,21 +21,12 @@ export async function recordRuntimeMoveNotice(
     await fs.unlink(file).catch(() => {})
     return
   }
-  const temporary = path.join(
-    userData,
-    `.${RUNTIME_MOVE_NOTICE_NAME}.${randomUUID()}.tmp`
-  )
   try {
-    await fs.writeFile(temporary, JSON.stringify({ version: 1, ...notice }), {
-      flag: "wx",
-      mode: 0o600
-    })
-    await fs.rename(temporary, file)
+    await writeFileAtomically(file, JSON.stringify({ version: 1, ...notice }))
   } catch (error) {
     console.warn(
       `Could not keep the notice about files left in the old data folder: ${String(error)}`
     )
-    await fs.unlink(temporary).catch(() => {})
   }
 }
 

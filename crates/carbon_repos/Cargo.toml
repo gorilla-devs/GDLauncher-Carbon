@@ -16,11 +16,27 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
+[features]
+# The query checker, migration manifest and down-migration generator: used by
+# tests and by the two developer tools below, never by the app.
+tooling = []
+
+[[bin]]
+name = "new_migration"
+path = "src/bin/new_migration.rs"
+required-features = ["tooling"]
+
+[[bin]]
+name = "compat_probe"
+path = "src/bin/compat_probe.rs"
+required-features = ["tooling"]
+
 [target.'cfg(unix)'.dependencies]
 # The error codes of a folder sync the volume does not support.
 libc = "0.2"
 
 [dev-dependencies]
+carbon_repos = { path = ".", features = ["tooling"] }
 tempfile = { workspace = true }
 tokio = { workspace = true }
 syn = { workspace = true, features = ["full"] }

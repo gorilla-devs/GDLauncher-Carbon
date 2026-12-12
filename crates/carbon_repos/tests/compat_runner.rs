@@ -284,7 +284,6 @@ fn assert_no_snapshot(path: &Path) {
 
 #[test]
 fn corrupt_down_rolls_back_and_leaves_the_database_intact() {
-    // CENSUS-SELFTEST: compat.downgrade-corrupt-down
     let (_d, path) = temp_db();
     let bad_down = MigrationDef {
         name: "27_bad_down",
@@ -328,7 +327,6 @@ fn corrupt_down_rolls_back_and_leaves_the_database_intact() {
 
 #[test]
 fn a_down_that_succeeds_into_the_wrong_schema_is_caught() {
-    // CENSUS-SELFTEST: compat.downgrade-schema-mismatch
     // The down runs cleanly but does not restore the binary's schema; the
     // check rejects it and rolls back.
     let (_d, path) = temp_db();
@@ -369,7 +367,6 @@ fn a_down_that_succeeds_into_the_wrong_schema_is_caught() {
 
 #[test]
 fn tampered_checksum_is_refused_as_diverged() {
-    // CENSUS-SELFTEST: compat.diverged-checksum
     let (_d, path) = temp_db();
     let set = base();
     {
@@ -391,7 +388,6 @@ fn tampered_checksum_is_refused_as_diverged() {
 
 #[test]
 fn missing_metadata_above_own_count_is_backwards_migration() {
-    // CENSUS-SELFTEST: compat.backwards-missing-metadata
     // A version ahead with no metadata row cannot be stepped back through.
     let (_d, path) = temp_db();
     let l25 = base();
@@ -413,7 +409,6 @@ fn missing_metadata_above_own_count_is_backwards_migration() {
 
 #[test]
 fn breaking_ahead_without_a_stored_down_is_refused_and_leaves_no_snapshot() {
-    // CENSUS-SELFTEST: compat.downgrade-breaking-no-down
     // A breaking migration ahead with no stored down cannot be reversed: the
     // open refuses, leaves the database intact and removes its snapshot.
     let (_d, path) = temp_db();

@@ -380,6 +380,7 @@ pub fn pid_file_path(root: &Path, file_name: &str) -> PathBuf {
 /// start time tells a later start whether the pid still names the same process.
 /// Best-effort: a write failure is only logged and never fails the launch. A caller with no
 /// start time (the process already exited) does not call this.
+#[cfg(test)]
 pub async fn write_pid_file(root: &Path, file_name: &str, pid: u32, start_time: u64) {
     let path = pid_file_path(root, file_name);
     let content = format!("{pid}\n{start_time}");
@@ -412,6 +413,7 @@ pub async fn remove_pid_file_strict(root: &Path, file_name: &str) -> std::io::Re
 /// Reads and parses a pidfile. `Ok(None)` means there is none. Any other failure is an `Err`
 /// that the caller logs and treats like no pidfile; it never fails startup. The start time is
 /// `None` for a single-line (pid-only) pidfile from older versions, which is never verified.
+#[cfg(test)]
 pub async fn read_pid_file(root: &Path, file_name: &str) -> Result<Option<(u32, Option<u64>)>> {
     Ok(read_process_file(root, file_name)
         .await?
@@ -420,6 +422,7 @@ pub async fn read_pid_file(root: &Path, file_name: &str) -> Result<Option<(u32, 
 
 /// Outcome of reconciling one recorded pid against the live process table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
 pub enum PidReconcileAction {
     /// No pidfile was present.
     NoPidFile,
@@ -462,6 +465,7 @@ pub fn start_times_match(a: u64, b: u64) -> bool {
 /// `StillRunning` needs a live JVM, a recorded start time and a match within
 /// `START_TIME_TOLERANCE_SECS`. A non-Java process gives `RemoveStale`; a Java process behind
 /// a single-line or mismatched pidfile gives `NotOurs`.
+#[cfg(test)]
 pub fn reconcile_pid(
     recorded: Option<(u32, Option<u64>)>,
     live: Option<LiveProc>,
@@ -501,6 +505,7 @@ pub fn live_proc(system: &System, pid: u32) -> Option<LiveProc> {
 
 /// Whether `pid` is alive and its process name contains "java" (any case). Same refresh
 /// requirement as `live_proc`.
+#[cfg(test)]
 pub fn is_live_java_process(system: &System, pid: u32) -> bool {
     live_proc(system, pid).map(|p| p.is_java).unwrap_or(false)
 }
@@ -509,6 +514,7 @@ pub fn is_live_java_process(system: &System, pid: u32) -> bool {
 /// Java-looking, and started at `expected_start_time`. Same refresh requirement as
 /// `live_proc`. `None` always fails. A Stop click or a liveness poll is a fresh lookup on a
 /// bare pid, so the start time is checked every time, not just at adoption.
+#[cfg(test)]
 pub fn is_verified_live_java_process(
     system: &System,
     pid: u32,

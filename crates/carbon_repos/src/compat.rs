@@ -266,7 +266,6 @@ impl MigrationSet {
 
         // Divergence is checked first: a forked history at a known version
         // taints the whole database.
-        // CENSUS-RULE: compat.diverged-checksum
         if recorded {
             if let Some(version) = self.first_divergent(conn, user_version.min(count))? {
                 return Ok(OpenPlan::Diverged { version });
@@ -283,7 +282,6 @@ impl MigrationSet {
         match recorded_range(conn, count, user_version)? {
             // A version ahead without a metadata row cannot be stepped back
             // through.
-            // CENSUS-RULE: compat.backwards-missing-metadata
             RecordedRange::Unrecorded => Ok(OpenPlan::MissingMetadata),
             RecordedRange::Additive => Ok(OpenPlan::AheadAdditive),
             RecordedRange::Breaking => Ok(OpenPlan::AheadBreaking),
@@ -549,7 +547,6 @@ impl MigrationSet {
         // folder, a full drive) the database is refused untouched, so the
         // startup screen can offer a backup.
         let snapshot_path = snapshot_path_for(db_path);
-        // CENSUS-RULE: compat.downgrade-snapshot-unwritable
         if let Err(e) = write_slim_copy(conn, &snapshot_path, SystemTime::now()) {
             tracing::error!(
                 "down-run refused: the copy before the undo scripts could not be written to {}: {e}",
@@ -578,7 +575,6 @@ impl MigrationSet {
 
         let tx = conn.transaction()?;
         for (version, _kind, down_sql) in ahead {
-            // CENSUS-RULE: compat.downgrade-breaking-no-down
             let Some(sql) = down_sql else {
                 // A breaking migration with no stored down cannot be
                 // reversed.
@@ -588,7 +584,6 @@ impl MigrationSet {
                 drop(tx);
                 return Ok(OpenVerdict::Refuse(RefusalKind::DowngradeFailed));
             };
-            // CENSUS-RULE: compat.downgrade-corrupt-down
             if let Err(e) = tx.execute_batch(sql) {
                 tracing::error!("down-run of migration {version} failed: {e}");
                 drop(tx); // rollback: the whole down-run is atomic
@@ -603,7 +598,6 @@ impl MigrationSet {
 
         // Check against this binary's own schema before committing: the
         // newer build's downs are trusted only after this check.
-        // CENSUS-RULE: compat.downgrade-schema-mismatch
         let actual = dump_schema(&tx)?;
         if actual == reference {
             tx.commit()?;

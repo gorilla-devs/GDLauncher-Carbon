@@ -381,7 +381,6 @@ fn the_same_or_a_lower_channel_with_nothing_pending_writes_nothing() {
 
 #[test]
 fn a_fresh_ahead_or_diverged_database_is_never_backed_up() {
-    // CENSUS-SELFTEST: backup.only-before-going-forward
     type Build = fn(&Path) -> Connection;
     let cases: [(OpenPlan, Build); 5] = [
         (OpenPlan::Fresh, |path| Connection::open(path).unwrap()),
@@ -520,7 +519,6 @@ fn a_fresher_copy_replaces_the_backup_when_the_gap_is_additive() {
 
 #[test]
 fn the_backup_is_kept_when_the_gap_holds_a_breaking_migration() {
-    // CENSUS-SELFTEST: backup.keep-better-existing
     let (_d, path) = temp_db();
     let (conn, plan, this_build) = extended_by_beta(&path, &[ADD_GADGET_BREAKING]);
     let (stable, bytes) = put_dated_stable(&path);
@@ -538,7 +536,6 @@ fn the_backup_is_kept_when_the_gap_holds_a_breaking_migration() {
 
 #[test]
 fn the_backup_is_kept_when_a_migration_in_the_gap_has_no_record() {
-    // CENSUS-SELFTEST: backup.keep-better-existing
     let (_d, path) = temp_db();
     let (conn, plan, this_build) = extended_by_beta(&path, &[ADD_WIDGET, ADD_GADGET]);
     conn.execute("DELETE FROM _migrations WHERE version = ?1", [BASE + 1])
@@ -757,7 +754,6 @@ fn the_newest_backup_the_build_can_open_is_chosen() {
 
 #[test]
 fn a_backup_that_needs_undo_scripts_is_not_chosen() {
-    // CENSUS-SELFTEST: backup.usable-without-undo
     let (_d, path) = temp_db();
     backup_of(&path, Channel::Beta, at(300), breaking_ahead);
     assert_eq!(newest_usable(&base(), &path), None);
@@ -784,7 +780,6 @@ fn an_additive_ahead_backup_counts_as_usable() {
 
 #[test]
 fn a_diverged_backup_is_not_chosen() {
-    // CENSUS-SELFTEST: backup.usable-without-undo
     let (_d, path) = temp_db();
     backup_of(&path, Channel::Stable, at(100), diverged);
 
@@ -877,7 +872,6 @@ fn a_backup_with_no_record_of_when_it_was_taken_is_not_chosen() {
 
 #[test]
 fn nothing_is_offered_while_the_restored_marker_stands() {
-    // CENSUS-SELFTEST: backup.none-after-restore
     let (dir, path) = temp_db();
     backup_of(&path, Channel::Stable, at(100), at_base);
     let marker = dir.path().join(RESTORED_MARKER);

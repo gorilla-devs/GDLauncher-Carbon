@@ -119,6 +119,7 @@ dotenvy = { workspace = true }
 static_vcruntime = { version = "2.0.0" }
 
 [dev-dependencies]
+carbon_repos = { path = "../carbon_repos", features = ["tooling"] }
 assert2 = { workspace = true }
 flowtest = { workspace = true }
 tracing-test = { workspace = true }

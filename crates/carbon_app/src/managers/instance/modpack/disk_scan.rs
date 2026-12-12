@@ -73,7 +73,7 @@ pub async fn scan_disk_state(
 
 /// Where the file of a pack record key is in the instance, refusing a key
 /// that leads outside it. The record is a file anyone can edit.
-fn tracked_path(data_path: &Path, key: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn tracked_path(data_path: &Path, key: &str) -> anyhow::Result<PathBuf> {
     // `strip_prefix`, not `[1..]`: a byte slice panics on a key that starts
     // with a multibyte character.
     let rel = key

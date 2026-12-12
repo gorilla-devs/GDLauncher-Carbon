@@ -441,59 +441,58 @@ const Custom = (
       return
     }
 
-    if (instance !== undefined) {
-      setError("")
+    setError("")
 
-      try {
-        // Store icon in backend before updating instance
-        if (isIconDiff() && iconPath()) {
-          await storeIconForBackend()
-        }
-
-        if (!pairIsValid(pair)) return
-        await updateInstanceMutation.mutateAsync({
-          instance,
-          useLoadedIcon: isIconDiff() ? { Set: Boolean(bgPreview()) } : null,
-          name: isNameDiff() ? { Set: title()!.trim() } : null,
-          version:
-            pair.release !== instanceData()?.mcVersion
-              ? {
-                  Set: pair.release
-                }
-              : null,
-          modloader:
-            pair.kind !== instanceData()?.modloader ||
-            pair.version !== instanceData()?.modloaderVersion ||
-            (pair.release !== instanceData()?.mcVersion && !!pair.kind)
-              ? {
-                  Set: pair.kind
-                    ? ({
-                        type_: pair.kind,
-                        version: pair.version!
-                      } as ModLoader)
-                    : null
-                }
-              : null
-        })
-      } catch (err) {
-        console.error(err)
-        if (!alive) return
-        // Keep the dialog and choices, and show why the core refused (e.g. an
-        // unfinished modpack update).
-        setError(
-          extractErrorDisplay(err).trim() ||
-            t("instances:_trn_custom_update_failed")
-        )
-        return
+    try {
+      // Store icon in backend before updating instance
+      if (isIconDiff() && iconPath()) {
+        await storeIconForBackend()
       }
-      modalsContext?.closeModal()
-      toast.success("Instance successfully updated.")
-      setError("")
-      setCustomTitle("")
-      setBgPreview(null)
-      setMcVersion("")
-      setChosenLoaderVersion("")
+
+      // Checked again: the versions or the edit can change during the await above.
+      if (!pairIsValid(pair)) return
+      await updateInstanceMutation.mutateAsync({
+        instance,
+        useLoadedIcon: isIconDiff() ? { Set: Boolean(bgPreview()) } : null,
+        name: isNameDiff() ? { Set: title()!.trim() } : null,
+        version:
+          pair.release !== instanceData()?.mcVersion
+            ? {
+                Set: pair.release
+              }
+            : null,
+        modloader:
+          pair.kind !== instanceData()?.modloader ||
+          pair.version !== instanceData()?.modloaderVersion ||
+          (pair.release !== instanceData()?.mcVersion && !!pair.kind)
+            ? {
+                Set: pair.kind
+                  ? ({
+                      type_: pair.kind,
+                      version: pair.version!
+                    } as ModLoader)
+                  : null
+              }
+            : null
+      })
+    } catch (err) {
+      console.error(err)
+      if (!alive) return
+      // Keep the dialog and choices, and show why the core refused (e.g. an
+      // unfinished modpack update).
+      setError(
+        extractErrorDisplay(err).trim() ||
+          t("instances:_trn_custom_update_failed")
+      )
+      return
     }
+    modalsContext?.closeModal()
+    toast.success("Instance successfully updated.")
+    setError("")
+    setCustomTitle("")
+    setBgPreview(null)
+    setMcVersion("")
+    setChosenLoaderVersion("")
   }
 
   createEffect(() => {

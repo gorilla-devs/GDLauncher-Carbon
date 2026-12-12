@@ -1,4 +1,4 @@
-use super::provider::{ExitSignal, ServerHandle, ServerProvider, exit_signal, write_pid_file};
+use super::provider::{ExitSignal, ServerHandle, ServerProvider, exit_signal};
 use crate::domain::server::LaunchConfig;
 use crate::managers::orphan_pid;
 use anyhow::{Context, Result};

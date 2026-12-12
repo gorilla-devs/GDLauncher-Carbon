@@ -1,6 +1,6 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import { randomUUID } from "node:crypto"
+import { writeFileAtomically } from "./atomicWrite"
 import type { FEReleaseChannel } from "@gd/core_module/bindings"
 
 // In userData, which a data folder move never touches.
@@ -29,19 +29,13 @@ export async function rememberUpdateChannel(
   userData: string,
   channel: FEReleaseChannel
 ): Promise<void> {
-  const temporary = path.join(
-    userData,
-    `.${UPDATE_CHANNEL_NAME}.${randomUUID()}.tmp`
-  )
   try {
-    await fs.writeFile(temporary, JSON.stringify({ version: 1, channel }), {
-      flag: "wx",
-      mode: 0o600
-    })
-    await fs.rename(temporary, path.join(userData, UPDATE_CHANNEL_NAME))
+    await writeFileAtomically(
+      path.join(userData, UPDATE_CHANNEL_NAME),
+      JSON.stringify({ version: 1, channel })
+    )
   } catch (error) {
     console.warn(`Could not keep the update channel: ${String(error)}`)
-    await fs.unlink(temporary).catch(() => {})
   }
 }
 

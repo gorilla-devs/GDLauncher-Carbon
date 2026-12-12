@@ -51,7 +51,7 @@ Foreign keys are off while a down runs, so delete dependent rows explicitly.
 Do not create a directory here by hand. Use the generator:
 
 ```bash
-cargo run -p carbon_repos --bin new_migration -- <name>
+cargo run -p carbon_repos --features tooling --bin new_migration -- <name>
 ```
 
 Run once to scaffold `prisma/migrations/<timestamp>_<name>/migration.sql`,

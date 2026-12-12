@@ -124,7 +124,7 @@ Now open a new terminal and run the actual app
 
 To generate a new migration please run
 
-`cargo run -p carbon_repos --bin new_migration -- {migration_name}`
+`cargo run -p carbon_repos --features tooling --bin new_migration -- {migration_name}`
 
 Replace `{migration_name}` with the name of the migration you want to create. Run it once to scaffold the migration directory, write the forward SQL in the generated `migration.sql`, then run it again to derive the down migration and print the entry to add to `get_migrations()`.
 

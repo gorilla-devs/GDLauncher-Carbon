@@ -598,6 +598,7 @@ name = "carbon_repos"
 version = "0.1.0"
 dependencies = [
  "carbon_macro",
+ "carbon_repos",
  "chrono",
  "hex",
  "libc",

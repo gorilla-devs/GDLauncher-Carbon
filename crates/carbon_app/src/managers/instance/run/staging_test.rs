@@ -1835,18 +1835,10 @@ fn already_promoted_inference_requires_apply_started_not_just_an_old_packinfo() 
     // packinfo.json exists, but the apply for this change has not started.
     // The old file is no proof this apply finished. Deciding by
     // `packinfo_exists` alone would say it did.
-    let apply_started = false;
-    let packinfo_exists = true;
-    let pre_fix_would_treat_as_promoted = packinfo_exists; // `packinfo_exists` alone
-    let fixed = super::staging_apply_already_promoted(apply_started, packinfo_exists);
-    assert_ne!(
-        pre_fix_would_treat_as_promoted, fixed,
-        "the fixed discriminator must disagree with the pre-fix bare-packinfo_exists one for \
-         exactly this input (old packinfo present, apply not started) — that divergence is the \
-         whole point of the fix; the pre-fix condition would have wrongly taken the fast path \
-         and marked the change complete having applied nothing"
+    assert!(
+        !super::staging_apply_already_promoted(false, true),
+        "an old packinfo.json without a started apply must not count as promoted"
     );
-    assert!(!fixed);
 
     // Marker present but no packinfo at all: `apply_started` alone is not
     // enough either.

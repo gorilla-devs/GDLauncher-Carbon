@@ -3417,32 +3417,13 @@ async fn execute_bound_plan(
         publications.published(published);
     }
     for entry in &mut outcomes {
-        // `strip_prefix` rather than `[1..]`: char-boundary-safe (an empty
-        // key or one starting with a multibyte character would panic on a
-        // byte-index slice), and it gives `None` instead of a garbage
-        // substring for a key that doesn't actually start with '/'.
         let rel = entry
             .path
             .strip_prefix('/')
             .ok_or_else(|| anyhow!("packinfo key '{}' must start with '/'", entry.path))?;
-        // Checked again rather than trusted from `parse_packinfo`: `Path::join`
-        // keeps a `..` segment, and `starts_with` below compares components
-        // without resolving it, so "mods/../../evil" would pass that check.
-        if packinfo::has_dotdot_segment(&entry.path) {
-            bail!("packinfo key '{}' contains a '..' path segment", entry.path);
-        }
-        let live = instance_root.join("instance").join(rel);
+        // Refuses a key that leads outside the instance, before any destructive step.
+        let live = disk_scan::tracked_path(&data_path, &entry.path)?;
         let staged = staging_dir.join("instance").join(rel);
-        // `parse_packinfo` already rejects a doubled leading '/', but
-        // `Path::join` with an absolute argument replaces the base, so
-        // "//tmp/esc" would point the removal below outside the instance.
-        // Checked before any destructive step.
-        if !live.starts_with(&data_path) {
-            bail!(
-                "packinfo key '{}' escapes the instance data dir",
-                entry.path
-            );
-        }
         let twin = disabled_sibling(&live);
         if disk_scan::resolves_into_saves(&data_path, &live)
             && (live.exists() || twin.exists() || entry.action != PlanAction::Create)

@@ -406,12 +406,15 @@ const overrideBaseApi = argumentOrE2EEnv(
   "--gdl_override_base_api",
   "GDL_OVERRIDE_BASE_API"
 )
-const e2eAuthBase = argumentOrE2EEnv("--gdl_e2e_auth_base", "GDL_E2E_AUTH_BASE")
-const e2eEntitlementKey = validateArgument("--gdl_e2e_entitlement_key")
-// Read only in e2e builds. Unlike the flags above, which the core ignores
-// unless built with the `e2e` feature, this one gives electron-updater a new
-// feed URL: in a released build anyone who can edit the launcher's shortcut
-// could redirect updates, and on Linux the checksum comes from that same feed.
+// The e2e flags are read only in e2e builds. The update feed matters most: in a
+// released build anyone who can edit the launcher's shortcut could redirect
+// updates with it, and on Linux the checksum comes from that same feed.
+const e2eAuthBase = __E2E_BUILD__
+  ? argumentOrE2EEnv("--gdl_e2e_auth_base", "GDL_E2E_AUTH_BASE")
+  : null
+const e2eEntitlementKey = __E2E_BUILD__
+  ? validateArgument("--gdl_e2e_entitlement_key")
+  : null
 const e2eUpdateFeed = __E2E_BUILD__
   ? argumentOrE2EEnv("--gdl_e2e_update_feed", "GDL_E2E_UPDATE_FEED")
   : null
@@ -584,8 +587,10 @@ const loadCoreModule: CoreModule = async () => {
       // For the e2e harness: `relaunchApp` reads it through
       // `ElectronApplication.evaluate` to wait until the core it closed has
       // exited before relaunching onto the same database.
-      ;(globalThis as Record<string, unknown>).__gdlCoreProcessId =
-        coreModule.pid ?? null
+      if (__E2E_BUILD__) {
+        ;(globalThis as Record<string, unknown>).__gdlCoreProcessId =
+          coreModule.pid ?? null
+      }
       console.log("Core module spawned successfully")
     } catch (err: unknown) {
       console.error(`[CORE] Spawn error: ${String(err)}`)

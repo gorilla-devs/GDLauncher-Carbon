@@ -220,7 +220,6 @@ pub fn back_up_before(
 
     // A database this build would step back or refuse is never copied: the
     // copy would replace a good backup with one no lower build can use.
-    // CENSUS-RULE: backup.only-before-going-forward
     let crosses_up = *plan == OpenPlan::Current && from < Channel::of_version(&this_build.version);
     if !plan.changes_format_forward() && !crosses_up {
         return BackupOutcome::NotNeeded;
@@ -231,7 +230,6 @@ pub fn back_up_before(
     // open it as it is. When that build could not (a migration in between is
     // breaking or unrecorded, or it cannot be told), a copy now would hold a
     // format its own channel cannot use, so the backup it already has stays.
-    // CENSUS-RULE: backup.keep-better-existing
     if let Some(last) = &last {
         let last_could_open = last_opener_could_open(conn, last).unwrap_or(false);
         if !last_could_open && is_backup(&target) {
@@ -336,7 +334,6 @@ pub struct UsableBackup {
 /// say when it was taken: every copy this code writes does, so such a file
 /// was put there by something else, and it would be offered with no date.
 pub fn newest_usable(set: &MigrationSet, db_path: &Path) -> Option<UsableBackup> {
-    // CENSUS-RULE: backup.none-after-restore
     if db_path.with_file_name(RESTORED_MARKER).exists() {
         return None;
     }
@@ -361,7 +358,6 @@ fn opens_without_undo(set: &MigrationSet, path: &Path) -> bool {
     let Ok(conn) = Connection::open_with_flags(path, flags) else {
         return false;
     };
-    // CENSUS-RULE: backup.usable-without-undo
     set.plan(&conn).is_ok_and(|plan| plan.opens_without_undo())
 }
 
@@ -431,7 +427,6 @@ fn remove_account_within(db_path: &Path, uuid: &str, largest: u64) -> Vec<(PathB
                         "could not remove the account {uuid} from {}, removing the file: {error}",
                         path.display()
                     );
-                    // CENSUS-RULE: backup.removal-deletes-unrewritable
                     match std::fs::remove_file(&path) {
                         Ok(()) => Scrubbed::Deleted,
                         Err(error) if error.kind() == io::ErrorKind::NotFound => Scrubbed::Deleted,
@@ -454,7 +449,6 @@ fn remove_account_within(db_path: &Path, uuid: &str, largest: u64) -> Vec<(PathB
 /// Any error means the file could not be read or rewritten.
 fn scrub(path: &Path, uuid: &str, largest: u64) -> DbResult<Scrubbed> {
     let memory = load(path, largest)?;
-    // CENSUS-RULE: backup.removal-leaves-others-alone
     if !holds_account(&memory, uuid)? {
         return Ok(Scrubbed::Unchanged);
     }
@@ -468,7 +462,6 @@ fn scrub(path: &Path, uuid: &str, largest: u64) -> DbResult<Scrubbed> {
         .into());
     };
     delete_account_rows(&memory, uuid)?;
-    // CENSUS-RULE: backup.removal-rewrites-holder
     if let Err(error) = write_copy(&memory, path, taken_at) {
         // A new copy needs room for one more file beside it. Without that
         // room the backup is written over in place, which needs none.

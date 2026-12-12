@@ -2277,8 +2277,8 @@ describe("the move's result on the extracted IPC callback", () => {
     const f = await fixture()
     await fs.writeFile(path.join(f.source, "servers.dat"), "servers")
     keepOpen(path.join(f.source, "servers.dat"))
-    const writeFile = fs.writeFile.bind(fs)
-    vi.spyOn(fs, "writeFile").mockImplementation((async (
+    const open = fs.open.bind(fs)
+    vi.spyOn(fs, "open").mockImplementation((async (
       file: any,
       ...args: any[]
     ) => {
@@ -2286,7 +2286,7 @@ describe("the move's result on the extracted IPC callback", () => {
         throw Object.assign(new Error("ENOSPC: no space left on device"), {
           code: "ENOSPC"
         })
-      return (writeFile as any)(file, ...args)
+      return (open as any)(file, ...args)
     }) as any)
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     expect(await f.rawMove(null, f.target)).toEqual({ type: "relaunching" })

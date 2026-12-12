@@ -433,7 +433,6 @@ fn undo_scripts_are_announced_and_snapshot_is_slim() {
 
 #[test]
 fn a_copy_before_undo_scripts_that_cannot_be_written_refuses_and_offers_the_backup() {
-    // CENSUS-SELFTEST: compat.downgrade-snapshot-unwritable
     for with_backup in [true, false] {
         let (_d, path) = temp_db();
         {

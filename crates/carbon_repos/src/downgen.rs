@@ -383,7 +383,6 @@ pub fn verify_round_trip(prev_ups: &[&str], up: &str, down: &str) -> Result<(), 
     after.execute_batch(down)?;
     let actual = dump_schema(&after)?;
 
-    // CENSUS-RULE: downgen.round-trip
     if actual == expected {
         Ok(())
     } else {
@@ -584,7 +583,6 @@ pub fn analyze_up(prev_ups: &[&str], up: &str) -> DbResult<UpAnalysis> {
 /// authorizer reports it. Writes to tables the migration creates (a rebuild's
 /// temp table) are not reported.
 pub fn detect_dml_on_existing_tables(prev_ups: &[&str], up: &str) -> DbResult<Vec<String>> {
-    // CENSUS-RULE: downgen.dml-flag
     let conn = build(prev_ups)?;
     let existing: BTreeSet<String> = read_schema(&conn)?.tables.into_keys().collect();
 
@@ -653,7 +651,6 @@ pub fn detect_dml_on_existing_tables(prev_ups: &[&str], up: &str) -> DbResult<Ve
 /// - a table in both schemas both gains and loses a column, or
 /// - a dropped table has the same ordered columns as an added one.
 pub fn detect_rename(prev_ups: &[&str], up: &str) -> DbResult<bool> {
-    // CENSUS-RULE: downgen.rename-flag
     if contains_rename_column(up) {
         return Ok(true);
     }

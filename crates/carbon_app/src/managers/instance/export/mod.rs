@@ -547,9 +547,6 @@ impl ManagerRef<'_, InstanceExportManager> {
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         let handle = tokio::spawn(async move {
-            let phases_count = 4;
-            let mut current_phase = 0;
-
             // Calculate phase weights as floats
             let first_phase_weight = 25.0; // 25% for export
             let second_phase_weight = 25.0; // 25% for checksum
@@ -607,8 +604,6 @@ impl ManagerRef<'_, InstanceExportManager> {
             };
 
             // Second phase: Calculate the checksum
-            current_phase += 1;
-
             // Check the finished file against the limit again before upload.
             let content_length = tokio::fs::metadata(&initial_tmpfile).await?.len();
             if content_length > MAX_SHARE_SIZE_BYTES {
@@ -625,7 +620,6 @@ impl ManagerRef<'_, InstanceExportManager> {
                 use sha2::{Digest, Sha256};
                 let mut file = tokio::fs::File::open(&initial_tmpfile).await?;
                 let mut hasher = Sha256::new();
-                let mut buffer = vec![0; 1024 * 1024]; // 1MB buffer
 
                 // Get the total file size for progress calculation
                 let total_size = content_length;
@@ -672,8 +666,6 @@ impl ManagerRef<'_, InstanceExportManager> {
             };
 
             // Third phase: Get the presigned upload URL
-            current_phase += 1;
-
             let presigned_response = app
                 .account_manager()
                 .get_presigned_upload_url(
@@ -700,8 +692,6 @@ impl ManagerRef<'_, InstanceExportManager> {
             }
 
             // Fourth phase: Upload the file
-            current_phase += 1;
-
             let file = tokio::fs::File::open(&initial_tmpfile).await?;
 
             let (upload_tx, mut upload_rx) = tokio::sync::mpsc::channel::<i32>(1);

@@ -94,9 +94,6 @@ fn pool_routing_lint_passes_for_all_registered_queries() {
 
 #[test]
 fn checker_catches_planted_structural_failures() {
-    // CENSUS-SELFTEST: checker.prepare
-    // CENSUS-SELFTEST: checker.declared-param-present
-    // CENSUS-SELFTEST: checker.undeclared-param
     let (_d, conn) = migrated_db();
     let planted = [
         // Unknown table → does not prepare.
@@ -186,7 +183,6 @@ fn checker_does_not_flag_question_mark_in_a_line_comment() {
 
 #[test]
 fn checker_flags_a_positional_param_in_a_single_param_query() {
-    // CENSUS-SELFTEST: checker.positional-param
     // The generated wrappers bind by name only, so a positional placeholder
     // is never bound and reads as NULL.
     let (_d, conn) = migrated_db();
@@ -220,7 +216,6 @@ fn checker_flags_a_positional_param_in_a_single_param_query() {
 
 #[test]
 fn checker_flags_real_positional_param_in_multiparam_query() {
-    // CENSUS-SELFTEST: checker.positional-param
     let (_d, conn) = migrated_db();
     let planted = [QueryCheck {
         name: "positional_multiparam",
@@ -241,7 +236,6 @@ fn checker_flags_real_positional_param_in_multiparam_query() {
 
 #[test]
 fn checker_flags_declared_column_missing_from_result_set() {
-    // CENSUS-SELFTEST: checker.result-column-present
     // A `columns` entry the query never selects would fail the row decode.
     use carbon_repos::from_row::{ColumnSpec, TypeClass};
     const COLS: &[ColumnSpec] = &[ColumnSpec {
@@ -269,7 +263,6 @@ fn checker_flags_declared_column_missing_from_result_set() {
 
 #[test]
 fn duplicate_result_column_rule_catches_an_unaliased_join_collision() {
-    // CENSUS-SELFTEST: checker.duplicate-result-column
     // Two result columns named `id`: rusqlite's by-name decode always reads
     // the left one, so the right one can never be read.
     use carbon_repos::from_row::{ColumnSpec, TypeClass};
@@ -336,7 +329,6 @@ fn duplicate_result_column_rule_catches_an_unaliased_join_collision() {
 
 #[test]
 fn manifest_freshness_lint_catches_planted_failure() {
-    // CENSUS-SELFTEST: checker.freshness
     // An UPDATE on a freshness table that never sets lastUpdatedAt.
     let (_d, conn) = migrated_db();
     let planted = [QueryCheck {
@@ -405,7 +397,6 @@ mod planted_rows {
 
 #[test]
 fn nullability_lint_catches_nullable_source_declared_non_null() {
-    // CENSUS-SELFTEST: checker.nullability-nullable-source
     let (_d, conn) = migrated_db();
     let v = check_nullability(&conn, planted_rows::QUERIES);
     assert!(
@@ -417,7 +408,6 @@ fn nullability_lint_catches_nullable_source_declared_non_null() {
 
 #[test]
 fn nullability_lint_catches_unmarked_expression_column() {
-    // CENSUS-SELFTEST: checker.nullability-expression-origin
     let (_d, conn) = migrated_db();
     let v = check_nullability(&conn, planted_rows::QUERIES);
     assert!(
@@ -429,7 +419,6 @@ fn nullability_lint_catches_unmarked_expression_column() {
 
 #[test]
 fn nullability_lint_catches_a_not_null_column_widened_by_an_unambiguous_left_join() {
-    // CENSUS-SELFTEST: checker.nullability-outer-join-widening
     let (_d, conn) = migrated_db();
     conn.execute_batch(
         "CREATE TABLE OjParent (id INTEGER PRIMARY KEY);
@@ -543,7 +532,6 @@ fn nullability_lint_does_not_flag_inner_joins_or_self_joins() {
 
 #[test]
 fn nullability_lint_treats_a_comma_and_left_joined_table_as_ambiguous() {
-    // CENSUS-SELFTEST: checker.nullability-outer-join-widening
     // `OjComma` appears twice, once in a comma join and once in the LEFT
     // JOIN, which is as ambiguous as a self-join.
     let (_d, conn) = migrated_db();
@@ -582,7 +570,6 @@ fn nullability_lint_treats_a_comma_and_left_joined_table_as_ambiguous() {
 
 #[test]
 fn query_plan_lint_catches_planted_full_scan() {
-    // CENSUS-SELFTEST: checker.query-plan-full-scan
     // ModMetadata has no index on `name`, so this WHERE full-scans.
     let (_d, conn) = migrated_db();
     let planted = [QueryCheck {
@@ -603,7 +590,6 @@ fn query_plan_lint_catches_planted_full_scan() {
 
 #[test]
 fn query_plan_lint_catches_a_full_scan_behind_a_table_alias() {
-    // CENSUS-SELFTEST: checker.query-plan-full-scan
     // The query plan names the alias, not the table, so an aliased scan must
     // still be matched to its table.
     let (_d, conn) = migrated_db();
@@ -629,7 +615,6 @@ fn query_plan_lint_catches_a_full_scan_behind_a_table_alias() {
 
 #[test]
 fn insert_datetime_lint_catches_planted_failures() {
-    // CENSUS-SELFTEST: checker.insert-datetime-explicit
     let (_d, conn) = migrated_db();
     let planted = [
         // Omits the DATETIME `lastUpdatedAt` column from its list.
@@ -701,7 +686,6 @@ fn insert_datetime_lint_catches_planted_failures() {
 
 #[test]
 fn classification_lint_catches_planted_read_that_actually_writes() {
-    // CENSUS-SELFTEST: checker.read-class-no-writes
     let (_d, conn) = migrated_db();
 
     // A DELETE marked `class: Read`, as a `WITH` prefix could make the
@@ -755,7 +739,6 @@ fn classification_lint_catches_planted_read_that_actually_writes() {
 
 #[test]
 fn pool_routing_lint_catches_a_write_declared_through_a_read_routing_arm() {
-    // CENSUS-SELFTEST: checker.routing-matches-class
     // `UPDATE ... RETURNING x` returns a row, so it fits the `i64` arm, but
     // that arm routes to the read-only pool, where it fails with
     // SQLITE_READONLY.
@@ -842,14 +825,13 @@ fn all_handwritten_repo_sql_is_registered() {
     let v = carbon_repos::checker::check_handwritten_sql(&files);
     assert!(
         v.is_empty(),
-        "hand-written SQL census violations:\n{}",
+        "hand-written SQL check violations:\n{}",
         v.join("\n")
     );
 }
 
-/// CENSUS-SELFTEST: checker.handwritten-sql-registered
 #[test]
-fn handwritten_sql_census_catches_planted_failures() {
+fn handwritten_sql_check_catches_planted_failures() {
     use carbon_repos::checker::check_handwritten_sql;
     let inline = (
         "a.rs".to_string(),
@@ -891,7 +873,6 @@ fn handwritten_sql_census_catches_planted_failures() {
     );
 }
 
-/// CENSUS-SELFTEST: checker.sql-ascii-leading
 #[test]
 fn ascii_leading_rule_catches_unicode_whitespace_prefix() {
     let (_d, conn) = migrated_db();

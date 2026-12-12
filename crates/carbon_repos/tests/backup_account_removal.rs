@@ -297,7 +297,6 @@ fn live_files(db_path: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn the_account_and_references_to_it_are_gone_from_every_backup() {
-    // CENSUS-SELFTEST: backup.removal-rewrites-holder
     let (_dir, db) = temp_db();
     let conn = latest(&db);
     add_account(&conn, REMOVED);
@@ -390,7 +389,6 @@ fn the_removed_tokens_are_not_in_the_file_bytes() {
 
 #[test]
 fn a_backup_without_the_account_is_left_alone() {
-    // CENSUS-SELFTEST: backup.removal-leaves-others-alone
     let (_dir, db) = temp_db();
     let conn = latest(&db);
     add_account(&conn, KEPT);
@@ -412,7 +410,6 @@ fn a_backup_without_the_account_is_left_alone() {
 
 #[test]
 fn a_backup_that_cannot_be_rewritten_is_deleted() {
-    // CENSUS-SELFTEST: backup.removal-deletes-unrewritable
     let (_dir, db) = temp_db();
     let conn = latest(&db);
     add_account(&conn, REMOVED);

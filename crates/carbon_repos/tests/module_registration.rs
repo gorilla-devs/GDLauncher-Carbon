@@ -207,7 +207,7 @@ fn checker_rule_scan_flags_a_rule_missing_from_a_caller() {
 }
 
 #[test]
-fn root_module_census_handles_rust_syntax() {
+fn root_module_scan_handles_rust_syntax() {
     for declaration in [
         "pub mod missing;",
         "pub mod missing; // trailing comment",
@@ -232,7 +232,7 @@ fn root_module_census_handles_rust_syntax() {
     }
 }
 #[test]
-fn aggregation_census_is_structural_and_scoped() {
+fn aggregation_scan_is_structural_and_scoped() {
     let source = r#"
         // pub mod comment;
         pub mod actual; // trailing

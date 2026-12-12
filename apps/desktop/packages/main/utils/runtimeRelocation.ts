@@ -4,7 +4,7 @@ import childProcess from "node:child_process"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
-import { createHash, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import {
   assertSafeRuntimeTarget,
   isPathInside,
@@ -20,7 +20,8 @@ import {
   type RuntimeDataFound
 } from "./runtimeFolderContents"
 import type { RuntimeBlocker } from "./coreShutdown"
-import { syncDirectory as syncFolder } from "./databaseRestore"
+import { syncDirectory } from "./databaseRestore"
+import { writeFileAtomically } from "./atomicWrite"
 
 export type RuntimeRelocationResult =
   // Main restarts on its own once the new folder is selected, whatever the window does.
@@ -599,42 +600,19 @@ export async function inventoryRuntimeTree(
   return result
 }
 
-// Node cannot open folders for a sync on Windows, so they are skipped there; the
-// rename is still the commit.
-async function syncDirectory(directory: string) {
-  await syncFolder(fs, directory)
-}
-
 /** The rename is the commit: a sync warning after it never undoes the change. */
 export async function publishRuntimeOverrideAtomically(
   pointer: string,
   target: string
 ): Promise<string[]> {
-  const temporary = path.join(
-    path.dirname(pointer),
-    `.${path.basename(pointer)}.${randomUUID()}.tmp`
-  )
-  let committed = false
+  await writeFileAtomically(pointer, target, { sync: true })
   try {
-    const file = await fs.open(temporary, "wx", 0o600)
-    try {
-      await file.writeFile(target, "utf8")
-      await file.sync()
-    } finally {
-      await file.close()
-    }
-    await fs.rename(temporary, pointer)
-    committed = true
-    try {
-      await syncDirectory(path.dirname(pointer))
-      return []
-    } catch (e) {
-      return [
-        `Runtime pointer committed; directory sync failed, source retained: ${String(e)}`
-      ]
-    }
-  } finally {
-    if (!committed) await fs.unlink(temporary).catch(() => {})
+    await syncDirectory(fs, path.dirname(pointer))
+    return []
+  } catch (e) {
+    return [
+      `Runtime pointer committed; directory sync failed, source retained: ${String(e)}`
+    ]
   }
 }
 
@@ -686,7 +664,7 @@ export async function forgetUnavailableRuntimePath(
     if (gone(e)) return
     throw e
   }
-  await syncDirectory(path.dirname(pointer)).catch(() => {})
+  await syncDirectory(fs, path.dirname(pointer)).catch(() => {})
 }
 
 type FileIdentity = Pick<
@@ -948,7 +926,7 @@ async function removeUnfinishedCopy(
     if (made.marker || !(files.length || made.directories.length)) return
     try {
       await markUnfinished(target, source, made)
-      await syncDirectory(target)
+      await syncDirectory(fs, target)
     } catch {
       // Removed below all the same; an empty marker left by a failed write
       // still keeps the folder from being taken for a complete one.
@@ -1289,17 +1267,17 @@ export async function relocateRuntime(
     if (!flushedWhole) {
       for (const entry of [...entries].reverse())
         if (entry.directory)
-          await syncDirectory(path.join(target, entry.relative))
-      await syncDirectory(target)
+          await syncDirectory(fs, path.join(target, entry.relative))
+      await syncDirectory(fs, target)
       // Sync the parent of each new folder, deepest first, before the marker
       // is removed.
       for (const directory of made.newDirectories)
-        await syncDirectory(path.dirname(directory))
+        await syncDirectory(fs, path.dirname(directory))
     }
     await fs.unlink(marker)
     made.marker = false
     markerRemoved = true
-    await syncDirectory(target)
+    await syncDirectory(fs, target)
     warnings = await publishRuntimeOverrideAtomically(pointer, target)
   } catch (e) {
     // The pointer is only ever replaced whole; should it name the new folder

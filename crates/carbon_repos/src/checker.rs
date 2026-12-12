@@ -25,7 +25,6 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
         // Leading whitespace must be ASCII: `is_write_sql`, which picks the
         // pool, skips only ASCII whitespace and treats anything else as a
         // write.
-        // CENSUS-RULE: checker.sql-ascii-leading
         let ascii_trimmed = q.sql.trim_start_matches([' ', '\t', '\n', '\r']);
         if ascii_trimmed.len() != q.sql.trim_start().len() {
             violations.push(format!(
@@ -34,7 +33,6 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
             ));
         }
         // Syntax, tables, columns and params must exist.
-        // CENSUS-RULE: checker.prepare
         let st = match conn.prepare(q.sql) {
             Ok(st) => st,
             Err(e) => {
@@ -51,13 +49,11 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
             }
         }
         for p in q.params {
-            // CENSUS-RULE: checker.declared-param-present
             if !actual.iter().any(|a| a == p) {
                 violations.push(format!("{}: declared param {p} not present in SQL", q.name));
             }
         }
         for a in &actual {
-            // CENSUS-RULE: checker.undeclared-param
             if !q.params.iter().any(|p| p == a) {
                 violations.push(format!(
                     "{}: SQL param {a} is not declared in the registry",
@@ -68,7 +64,6 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
         // Every param must be named. String literals are skipped so a `?` in
         // text is not a placeholder. The generated wrappers bind by name, so a
         // positional slot would stay unbound and read as NULL.
-        // CENSUS-RULE: checker.positional-param
         if sql_has_positional_param(q.sql) {
             violations.push(format!("{}: query uses positional '?'", q.name));
         }
@@ -77,7 +72,6 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
             let actual_cols: Vec<String> =
                 st.column_names().iter().map(|s| s.to_string()).collect();
             for spec in cols {
-                // CENSUS-RULE: checker.result-column-present
                 if !actual_cols.iter().any(|a| a == spec.name) {
                     violations.push(format!(
                         "{}: column '{}' missing from result set {actual_cols:?}",
@@ -91,7 +85,6 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
             let mut seen: Vec<String> = Vec::new();
             for name in &actual_cols {
                 let lower = name.to_ascii_lowercase();
-                // CENSUS-RULE: checker.duplicate-result-column
                 if seen.contains(&lower) {
                     violations.push(format!(
                         "{}: result set has a duplicate column name '{name}' (columns: \
@@ -312,7 +305,6 @@ pub fn check_manifests(conn: &Connection, queries: &[QueryCheck]) -> Vec<String>
                 .filter(|(t, _)| t == table)
                 .map(|(_, c)| c.as_str())
                 .collect();
-            // CENSUS-RULE: checker.freshness
             if !updated_cols.is_empty() && !updated_cols.iter().any(|c| c == fresh_col) {
                 violations.push(format!(
                     "{}: writes {} but does not set freshness column '{}'",
@@ -339,7 +331,6 @@ pub fn check_classification(conn: &Connection, queries: &[QueryCheck]) -> Vec<St
             Ok(m) => m,
             Err(_) => continue,
         };
-        // CENSUS-RULE: checker.read-class-no-writes
         if !manifest.is_empty() {
             violations.push(format!(
                 "{}: classified Read but the engine reports writes ({}) — the wrapper would route it to the read-only pool",
@@ -362,7 +353,6 @@ pub fn check_pool_routing(queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
         let expected = q.class == QueryClass::Write;
-        // CENSUS-RULE: checker.routing-matches-class
         if q.routes_write != expected {
             violations.push(format!(
                 "{}: classified {:?} but routes_write is {} — a write declared through a \
@@ -404,14 +394,12 @@ pub fn check_nullability(conn: &Connection, queries: &[QueryCheck]) -> Vec<Strin
             };
             match st.column_metadata(idx) {
                 Ok(Some((_, table_name, _, _, _, not_null, _, _))) => {
-                    // CENSUS-RULE: checker.nullability-nullable-source
                     if !not_null && !spec.nullable {
                         violations.push(format!(
                             "{}: column '{}' maps a nullable source column but is declared non-null (use Option or #[nullable(true)])",
                             q.name, spec.name
                         ));
                     }
-                    // CENSUS-RULE: checker.nullability-outer-join-widening
                     if !spec.nullable
                         && left_join_tables
                             .contains(&table_name.to_string_lossy().to_ascii_uppercase())
@@ -428,7 +416,6 @@ pub fn check_nullability(conn: &Connection, queries: &[QueryCheck]) -> Vec<Strin
                     }
                 }
                 Ok(None) => {
-                    // CENSUS-RULE: checker.nullability-expression-origin
                     if !spec.nullable {
                         violations.push(format!(
                             "{}: column '{}' is a SQL expression with no resolvable origin; declare it Option or add an explicit #[nullable(...)] override",
@@ -615,7 +602,6 @@ pub fn check_query_plans(conn: &Connection, queries: &[QueryCheck]) -> Vec<Strin
 
         for detail in &details {
             for (table, names) in &guarded_names {
-                // CENSUS-RULE: checker.query-plan-full-scan
                 if names.iter().any(|n| plan_full_scans_table(detail, n)) {
                     violations.push(format!(
                         "{}: query plan full-scans guarded table '{}' ({}); add an index/PK filter or allowlist it",
@@ -862,7 +848,6 @@ pub fn check_insert_datetime_columns(conn: &Connection, queries: &[QueryCheck]) 
         if !first_word.eq_ignore_ascii_case("INSERT") {
             continue;
         }
-        // CENSUS-RULE: checker.insert-datetime-explicit
         let Some((table, columns)) = parse_insert_target(q.sql) else {
             violations.push(format!(
                 "{}: INSERT has no explicit column list (`INSERT INTO <table> VALUES …`) — \
@@ -898,7 +883,7 @@ pub fn check_insert_datetime_columns(conn: &Connection, queries: &[QueryCheck]) 
     violations
 }
 
-/// CENSUS-RULE: checker.handwritten-sql-registered — every hand-written SQL
+/// Every hand-written SQL
 /// statement in a repos module takes its SQL from an UPPER_SNAKE const that a
 /// `QueryCheck` in the same file also references (`sql: CONST`), so the checker
 /// validates the string that runs. Literals and `format!` are violations.

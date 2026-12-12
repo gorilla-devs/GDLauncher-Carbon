@@ -10,6 +10,7 @@ import {
   RESTORED_MARKER
 } from "./databaseFiles"
 import type { DatabaseBackup } from "./coreOutput"
+import { writeFileAtomically } from "./atomicWrite"
 
 export type RestoreOutcome =
   | { ok: true; recoveryPath: string }
@@ -290,20 +291,11 @@ async function writeRestoredMarker(
   root: string,
   record: { backup: string; takenAt: number; at: number }
 ) {
-  const scratch = path.join(root, `${RESTORED_MARKER}.${randomUUID()}.tmp`)
-  try {
-    const handle = await files.open(scratch, "wx", 0o600)
-    try {
-      await handle.writeFile(JSON.stringify(record))
-      await handle.sync()
-    } finally {
-      await handle.close()
-    }
-    await files.rename(scratch, path.join(root, RESTORED_MARKER))
-  } catch (error) {
-    await files.unlink(scratch).catch(() => {})
-    throw error
-  }
+  await writeFileAtomically(
+    path.join(root, RESTORED_MARKER),
+    JSON.stringify(record),
+    { sync: true, scratchPrefix: RESTORED_MARKER, files }
+  )
 }
 /** Takes back the record of a restore that did not happen. */
 async function removeRestoredMarker(files: typeof fs, root: string) {

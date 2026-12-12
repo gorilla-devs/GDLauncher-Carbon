@@ -10,15 +10,18 @@ pub use paste;
 use compat::{MigrationDef, MigrationKind, MigrationSet};
 
 pub mod backup;
+#[cfg(any(test, feature = "tooling"))]
 pub mod checker;
 pub mod compat;
 pub mod database_open;
 pub mod db_error;
 pub mod db_exec;
 pub mod dbtypes;
+#[cfg(any(test, feature = "tooling"))]
 pub mod downgen;
 pub mod fk;
 pub mod from_row;
+#[cfg(any(test, feature = "tooling"))]
 pub mod manifest;
 pub mod registry;
 pub mod repos;

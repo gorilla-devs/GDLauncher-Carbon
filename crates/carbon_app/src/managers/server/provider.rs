@@ -99,6 +99,7 @@ impl ExitSignal {
     }
 
     /// Same as [`Self::wait_confirmed`]; sender loss is an error.
+    #[cfg(test)]
     pub async fn wait(&mut self) -> anyhow::Result<()> {
         self.wait_confirmed().await
     }
@@ -165,12 +166,14 @@ pub(crate) async fn retire_recovered_marker(
 ) -> Result<()> {
     orphan_pid::remove_process_file_if_matches_strict(server_root, PID_FILE_NAME, captured).await
 }
+#[cfg(test)]
 pub async fn write_pid_file(server_root: &Path, pid: u32, start_time: u64) {
     orphan_pid::write_pid_file(server_root, PID_FILE_NAME, pid, start_time).await;
 }
 
 /// Remove a server's pidfile. Best-effort: a missing file is not an error,
 /// and any other failure is only logged.
+#[cfg(test)]
 pub async fn remove_pid_file(server_root: &Path) {
     orphan_pid::remove_pid_file(server_root, PID_FILE_NAME).await;
 }
@@ -178,6 +181,7 @@ pub async fn remove_pid_file(server_root: &Path) {
 /// Read a server's pidfile. `Ok(None)` means there is none. Other failures come
 /// back as `Err` for the caller to log and treat as no pidfile. The inner
 /// `Option<u64>` is the start time, `None` for an old pid-only file.
+#[cfg(test)]
 pub async fn read_pid_file(server_root: &Path) -> Result<Option<(u32, Option<u64>)>> {
     orphan_pid::read_pid_file(server_root, PID_FILE_NAME).await
 }
