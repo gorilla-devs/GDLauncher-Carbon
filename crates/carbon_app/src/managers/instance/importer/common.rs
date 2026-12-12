@@ -545,12 +545,10 @@ impl SkippedSetting {
 }
 
 /// Launch runs the path as written, so a bare command (Prism's default `java`)
-/// is found the way launch would find it: on `PATH`. Windows also starts a path
-/// written without `.exe`.
+/// is found the way launch would find it: on `PATH`.
 fn java_command_is_found(path: &str) -> bool {
     if path.contains(['/', '\\']) {
-        return Path::new(path).is_file()
-            || (cfg!(windows) && Path::new(&format!("{path}.exe")).is_file());
+        return Path::new(path).is_file();
     }
     let names = [path.to_string(), format!("{path}.exe")];
     std::env::var_os("PATH").is_some_and(|dirs| {
@@ -595,12 +593,22 @@ impl ImportedSettings {
 
     /// A Java override whose binary is gone would stop every launch, so the
     /// instance is imported without it and GDLauncher picks Java instead. A
-    /// folder holding Java points at its binary, as launch needs the binary.
+    /// folder holding Java points at its binary, and a Windows path written
+    /// without `.exe` at the `.exe`, as launch checks the path as written.
     pub fn skip_missing_java_path(&mut self) {
+        self.settle_java_path(cfg!(windows));
+    }
+
+    fn settle_java_path(&mut self, windows: bool) {
         let Some(path) = self.java_path.as_deref() else {
             return;
         };
         if java_command_is_found(path) {
+            return;
+        }
+        let exe = format!("{path}.exe");
+        if windows && path.contains(['/', '\\']) && Path::new(&exe).is_file() {
+            self.java_path = Some(exe);
             return;
         }
         if let Some(binary) = java_binary_in_folder(Path::new(path)) {
@@ -882,16 +890,54 @@ mod java_path_tests {
         assert!(settings.skipped.is_empty());
     }
 
-    /// Windows starts `C:\...\bin\javaw` as `javaw.exe`.
-    #[cfg(windows)]
+    /// Prism and MultiMC can hold `C:\...\bin\java`, which Windows starts as
+    /// `java.exe`; launch checks the path as written, so it gets its `.exe`.
     #[test]
-    fn a_windows_path_without_exe_is_kept() {
+    fn a_windows_path_without_exe_becomes_the_exe() {
         let t = tempfile::tempdir().unwrap();
-        std::fs::write(t.path().join("javaw.exe"), b"").unwrap();
-        let declared = t.path().join("javaw").display().to_string();
-        let settings = skipped(&declared);
-        assert_eq!(settings.java_path.as_deref(), Some(declared.as_str()));
-        assert!(settings.skipped.is_empty());
+        for name in ["java", "javaw"] {
+            let exe = t.path().join(format!("{name}.exe"));
+            std::fs::write(&exe, b"").unwrap();
+            let mut settings = ImportedSettings {
+                java_path: Some(t.path().join(name).display().to_string()),
+                ..Default::default()
+            };
+            settings.settle_java_path(true);
+            assert_eq!(settings.java_path.as_deref(), exe.to_str());
+            assert!(settings.skipped.is_empty());
+        }
+    }
+
+    /// Only Windows starts a path by its `.exe`, so elsewhere it stays missing.
+    #[test]
+    fn a_path_without_exe_is_missing_off_windows() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("java.exe"), b"").unwrap();
+        let mut settings = ImportedSettings {
+            java_path: Some(t.path().join("java").display().to_string()),
+            ..Default::default()
+        };
+        settings.settle_java_path(false);
+        assert_eq!(settings.java_path, None);
+        assert_eq!(settings.skipped, [SkippedSetting::MissingJavaPath]);
+    }
+
+    /// A path that is there as written stays as written, `.exe` beside it or not.
+    #[test]
+    fn a_path_that_is_there_is_kept_even_with_an_exe_beside_it() {
+        let t = tempfile::tempdir().unwrap();
+        let binary = t.path().join("java");
+        std::fs::write(&binary, b"").unwrap();
+        std::fs::write(t.path().join("java.exe"), b"").unwrap();
+        for windows in [true, false] {
+            let mut settings = ImportedSettings {
+                java_path: Some(binary.display().to_string()),
+                ..Default::default()
+            };
+            settings.settle_java_path(windows);
+            assert_eq!(settings.java_path.as_deref(), binary.to_str());
+            assert!(settings.skipped.is_empty());
+        }
     }
 
     /// Launch looks a bare command up on PATH, so that is what decides.
