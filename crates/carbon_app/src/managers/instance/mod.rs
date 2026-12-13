@@ -3323,6 +3323,10 @@ impl<'s> ManagerRef<'s, InstanceManager> {
         config
             .game_configuration
             .set_version(prepared.game_configuration.version);
+        // The heap the pack recommends, unless the user chose one meanwhile.
+        if config.game_configuration.memory.is_none() {
+            config.game_configuration.memory = prepared.game_configuration.memory;
+        }
         self.persist_config(instance_id, &shortpath, config).await
     }
 

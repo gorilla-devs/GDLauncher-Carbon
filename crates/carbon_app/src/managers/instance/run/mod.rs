@@ -105,6 +105,24 @@ fn memory_shortfall(
     })
 }
 
+/// The instance's own heap for a pack that recommends `recommended` MB:
+/// the launcher-wide start amount with the pack's maximum, when the free
+/// memory holds it the way a launch is checked. None, which keeps the
+/// launcher-wide setting, when it does not fit, the free memory is unknown,
+/// or it is what that setting gives anyway.
+pub(crate) fn pack_heap(
+    recommended: Option<u32>,
+    global: (u16, u16),
+    available_bytes: u64,
+) -> Option<(u16, u16)> {
+    let max = u16::try_from(recommended?)
+        .ok()
+        .filter(|max| *max >= MIN_XMX_MB as u16)?;
+    let fits =
+        available_bytes > 0 && memory_shortfall(InstanceId(0), max, available_bytes).is_none();
+    (fits && max != global.1).then(|| start_within_max((global.0, max)))
+}
+
 impl crate::error::FeErrorCode for InsufficientMemoryError {
     fn error_code(&self) -> &'static str {
         "INSUFFICIENT_MEMORY"
@@ -217,6 +235,20 @@ impl ManagerRef<'_, InstanceManager> {
                 .await
                 .map(|c| global_heap_mb(c.xms, c.xmx)),
         }
+    }
+
+    /// See [`pack_heap`].
+    pub(super) async fn pack_heap(self, recommended: Option<u32>) -> Option<(u16, u16)> {
+        recommended?;
+        let global = match self.app.settings_manager().get_settings().await {
+            Ok(settings) => global_heap_mb(settings.xms, settings.xmx),
+            Err(error) => {
+                tracing::warn!(?error, "no launcher-wide memory to compare a pack's with");
+                return None;
+            }
+        };
+        let available = self.app.system_info_manager().get_available_ram().await;
+        pack_heap(recommended, global, available)
     }
 
     /// Fails with [`InsufficientMemoryError`] when the instance's heap and
@@ -2690,6 +2722,66 @@ async fn process_logs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_packs_recommended_heap_is_used_when_it_fits_the_free_memory() {
+        let mb = 1024 * 1024;
+        let global = (1024, 4096);
+
+        assert_eq!(
+            pack_heap(Some(8192), global, 16000 * mb),
+            Some((1024, 8192))
+        );
+        // 8192 + 1500 MB for the JVM is more than 9000 MB free.
+        assert_eq!(pack_heap(Some(8192), global, 9000 * mb), None);
+        assert_eq!(
+            pack_heap(Some(8192), global, 0),
+            None,
+            "free memory unknown"
+        );
+        assert_eq!(
+            pack_heap(Some(4096), global, 16000 * mb),
+            None,
+            "same as global"
+        );
+        assert_eq!(pack_heap(Some(0), global, 16000 * mb), None);
+        assert_eq!(pack_heap(None, global, 16000 * mb), None);
+        assert_eq!(pack_heap(Some(100_000), global, 200_000 * mb), None);
+        // A start amount above the pack's maximum comes down to it.
+        assert_eq!(
+            pack_heap(Some(3072), (4096, 6144), 16000 * mb),
+            Some((3072, 3072))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_packs_recommended_heap_is_measured_against_the_machines_free_memory() {
+        let app = crate::setup_managers_for_test().await;
+        let mb = 1024 * 1024;
+        *app.system_info_manager()
+            .available_ram_for_test
+            .lock()
+            .unwrap() = Some(64_000 * mb);
+        let (_, global_max) = app
+            .settings_manager()
+            .get_settings()
+            .await
+            .map(|c| global_heap_mb(c.xms, c.xmx))
+            .unwrap();
+        let recommended = u32::from(global_max) + 2048;
+
+        let heap = app.instance_manager().pack_heap(Some(recommended)).await;
+        assert_eq!(heap.map(|(_, max)| u32::from(max)), Some(recommended));
+
+        *app.system_info_manager()
+            .available_ram_for_test
+            .lock()
+            .unwrap() = Some(1000 * mb);
+        assert_eq!(
+            app.instance_manager().pack_heap(Some(recommended)).await,
+            None
+        );
+    }
 
     #[test]
     fn memory_shortfall_counts_the_jvms_overhead() {

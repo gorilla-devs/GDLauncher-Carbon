@@ -314,6 +314,7 @@ impl InstanceImporter for CurseforgeImporter {
                     })
                     .into_iter()
                     .collect(),
+                recommended_ram: None,
             },
             dummy_string,
         )

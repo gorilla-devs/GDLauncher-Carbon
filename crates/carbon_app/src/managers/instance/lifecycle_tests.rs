@@ -3556,6 +3556,91 @@ fn cf_archive(root: &Path) -> anyhow::Result<()> {
     zip.finish()?;
     Ok(())
 }
+/// The memory an instance has after installing a CurseForge pack that
+/// recommends 10240 MB, with `free_mb` of memory free.
+async fn memory_after_a_pack_recommends_some(
+    free_mb: u64,
+    own: Option<(u16, u16)>,
+) -> anyhow::Result<Option<(u16, u16)>> {
+    use std::io::Write;
+    let app = crate::setup_managers_for_test().await;
+    *app.system_info_manager()
+        .available_ram_for_test
+        .lock()
+        .unwrap() = Some(free_mb * 1024 * 1024);
+    let (id, root) = fixture(&app, "recommended-memory").await?;
+    if own.is_some() {
+        let mut settings = update(id);
+        settings.memory = Some(own);
+        app.instance_manager().update_instance(settings).await?;
+    }
+    tokio::fs::remove_file(root.join(".setup/setup-session.json")).await?;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(root.join(".setup/curseforge"))?);
+    zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())?;
+    zip.write_all(&serde_json::to_vec(&serde_json::json!({
+        "minecraft":{"version":"1.20.1","modLoaders":[],"recommendedRam":10240},
+        "manifestType":"minecraftModpack","manifestVersion":1,
+        "name":"synthetic CF","version":"A","author":"fixture","overrides":"overrides","files":[]
+    }))?)?;
+    zip.finish()?;
+    let _metadata = crate::managers::minecraft::curseforge::preparation_fixture::set(
+        root.join(".setup/curseforge"),
+        cf_metadata(),
+    );
+    let (shortpath, config) = app.instance_manager().current_config(id).await?;
+    let task = crate::managers::vtask::VisualTask::new(
+        crate::api::translation::Translation::InstanceTaskPrepare {
+            name: "fixture".into(),
+        },
+    );
+    let mut owner = None;
+    let (subtasks, _, options) = run::modpack::process_modpack(
+        app.clone(),
+        id,
+        true,
+        config,
+        shortpath.clone(),
+        &task,
+        true,
+        &mut owner,
+    )
+    .await?;
+    run::modpack::process_modpack_staging(
+        app.clone(),
+        id,
+        shortpath,
+        &subtasks,
+        options,
+        owner.as_ref(),
+    )
+    .await?;
+    Ok(disk_config(&root).await?.game_configuration.memory)
+}
+
+#[tokio::test]
+async fn a_curseforge_pack_gives_its_instance_the_memory_it_recommends() -> anyhow::Result<()> {
+    let memory = memory_after_a_pack_recommends_some(64_000, None).await?;
+    assert_eq!(memory.map(|(_, max)| max), Some(10240));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_recommendation_the_free_memory_cannot_hold_keeps_the_global_memory() -> anyhow::Result<()>
+{
+    assert_eq!(
+        memory_after_a_pack_recommends_some(8_000, None).await?,
+        None
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_instances_own_memory_is_kept_over_its_packs() -> anyhow::Result<()> {
+    let own = Some((1024, 3072));
+    assert_eq!(memory_after_a_pack_recommends_some(64_000, own).await?, own);
+    Ok(())
+}
+
 fn cf_metadata() -> serde_json::Value {
     use sha2::Digest;
     let bytes = b"original downloadable";

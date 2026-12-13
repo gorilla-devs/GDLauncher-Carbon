@@ -295,6 +295,7 @@ pub async fn resolve_standard_version(
                 primary: true,
             })
             .collect(),
+        recommended_ram: None,
     };
 
     match convert_cf_version_to_standard_version(app.clone(), cf_version, dummy_string).await {

@@ -489,6 +489,7 @@ pub fn convert_standard_version_to_cf_version(
     let cf_version = carbon_platforms::curseforge::manifest::Minecraft {
         version: standard_version.release,
         mod_loaders,
+        recommended_ram: None,
     };
 
     Ok(cf_version)

@@ -727,6 +727,7 @@ async fn prepare_modpack(
 
         let mut skipped_mods = Vec::new();
         let mut extracted: Vec<PathBuf> = Vec::new();
+        let mut recommended_ram = None;
 
         // Prepaers the list of modpack downloadable files and the manifest, as
         // well as extract the overrides in it
@@ -787,6 +788,7 @@ async fn prepare_modpack(
                     }
                 }
 
+                recommended_ram = modpack_info.manifest.minecraft.recommended_ram;
                 let curseforge_version = modpack_info.manifest.minecraft;
 
                 let dummy_string = daedalus::BRANDING
@@ -1003,6 +1005,15 @@ async fn prepare_modpack(
                     release: v.release.clone(),
                     modloaders: v.modloaders.clone(),
                 })));
+
+            // An instance on the launcher-wide memory takes the heap its pack
+            // recommends as its own, when the free memory holds it.
+            if repair_options.is_none() && config.game_configuration.memory.is_none() {
+                if let Some(heap) = app.instance_manager().pack_heap(recommended_ram).await {
+                    tracing::info!(?heap, "the pack's recommended memory is the instance's");
+                    config.game_configuration.memory = Some(heap);
+                }
+            }
         }
 
         // Only generate staging-packinfo if we actually processed a modpack
