@@ -91,6 +91,9 @@ function originVerdictText(
   })
 }
 
+const sectionAction =
+  "text-primary-300 hover:text-primary-200 focus-visible:outline-primary-500 inline-flex min-h-6 max-w-full cursor-pointer items-center gap-1.5 rounded border-0 bg-transparent p-0 text-left text-xs font-medium hover:underline focus-visible:outline disabled:cursor-wait disabled:opacity-70"
+
 const RepairModpack = (props: ModalProps) => {
   const [t] = useTransContext()
   const modalsContext = useModal()
@@ -467,9 +470,10 @@ const RepairModpack = (props: ModalProps) => {
   })
   const canReEnable = () =>
     reEnable() || (preview.data?.with_re_enable.counts.re_enabled ?? 0) > 0
+  const hasEntries = () => (selectedVariant()?.entries.length ?? 0) > 0
   const hasAdvanced = () =>
     canReEnable() ||
-    selectedVariant()?.entries.length ||
+    hasEntries() ||
     preview.data?.duplicates.length ||
     preview.data?.untracked.length
 
@@ -748,49 +752,56 @@ const RepairModpack = (props: ModalProps) => {
                       />
                       {t("instances:_trn_repair_advanced")}
                     </summary>
-                    <div class="flex flex-col gap-4 pt-3">
-                      <Show when={canReEnable()}>
-                        <Checkbox
-                          checked={reEnable()}
-                          onChange={(checked) => setReEnable(checked)}
-                        >
-                          <span
-                            class="text-lightSlate-300 text-sm"
-                            data-testid="repair-reenable-checkbox"
-                          >
-                            {t("instances:_trn_repair_reenable_label")}
-                          </span>
-                        </Checkbox>
-                      </Show>
-
-                      <Show when={(selectedVariant()?.entries.length ?? 0) > 0}>
-                        <div class="flex flex-col gap-2">
-                          <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-                            <button
-                              type="button"
-                              class="text-primary-400 hover:text-primary-300 cursor-pointer border-0 bg-transparent p-0 text-sm font-medium"
-                              data-testid="repair-preview-expand"
-                              aria-expanded={expanded()}
-                              onClick={() => setExpanded((e) => !e)}
-                            >
-                              {expanded()
-                                ? t("instances:_trn_repair_hide_details")
-                                : t("instances:_trn_repair_show_details")}
-                            </button>
+                    <div class="bg-darkSlate-800 divide-darkSlate-600 mt-2 divide-y divide-solid rounded-lg px-4">
+                      <Show when={hasEntries() || canReEnable()}>
+                        <section class="flex flex-col gap-2 py-3">
+                          <div>
+                            <div class="flex flex-wrap items-center justify-between gap-x-3">
+                              <h3 class="text-lightSlate-50 m-0 text-sm font-bold">
+                                {t("instances:_trn_repair_pack_files")}
+                              </h3>
+                              <Show when={hasEntries()}>
+                                <button
+                                  type="button"
+                                  class={sectionAction}
+                                  data-testid="repair-preview-expand"
+                                  aria-expanded={expanded()}
+                                  onClick={() => setExpanded((e) => !e)}
+                                >
+                                  {expanded()
+                                    ? t("instances:_trn_repair_hide_details")
+                                    : t("instances:_trn_repair_show_details")}
+                                </button>
+                              </Show>
+                            </div>
                             <Show
                               when={countRows().length && counts()?.unchanged}
                             >
                               {(count) => (
-                                <span class="text-lightSlate-400 text-xs">
+                                <p class="text-lightSlate-300 m-0 text-xs">
                                   {t("instances:_trn_repair_counts_unchanged", {
                                     count: count()
                                   })}
-                                </span>
+                                </p>
                               )}
                             </Show>
                           </div>
+                          <Show when={canReEnable()}>
+                            <Checkbox
+                              checked={reEnable()}
+                              onChange={(checked) => setReEnable(checked)}
+                            >
+                              <span
+                                class="text-lightSlate-300 text-sm"
+                                data-testid="repair-reenable-checkbox"
+                              >
+                                {t("instances:_trn_repair_reenable_label")}
+                              </span>
+                            </Checkbox>
+                          </Show>
+
                           <Show when={expanded()}>
-                            <div class="bg-darkSlate-800 flex max-h-60 flex-col gap-1 overflow-y-auto rounded-md p-2">
+                            <div class="bg-darkSlate-900 flex max-h-60 flex-col gap-1 overflow-y-auto rounded-md p-2">
                               <For each={selectedVariant()?.entries}>
                                 {(entry) => (
                                   <div
@@ -808,17 +819,17 @@ const RepairModpack = (props: ModalProps) => {
                               </For>
                             </div>
                           </Show>
-                        </div>
+                        </section>
                       </Show>
 
                       <Show when={(preview.data?.duplicates.length ?? 0) > 0}>
-                        <div class="flex flex-col gap-2">
-                          <p class="text-lightSlate-50 m-0 text-sm font-bold">
+                        <section class="flex flex-col gap-2 py-3">
+                          <h3 class="text-lightSlate-50 m-0 text-sm font-bold">
                             {t("instances:_trn_repair_duplicates_title")}
-                          </p>
+                          </h3>
                           <For each={preview.data?.duplicates}>
                             {(group) => (
-                              <div class="bg-darkSlate-800 flex flex-col gap-1 rounded-md p-2">
+                              <div class="bg-darkSlate-900 flex flex-col gap-1 rounded-md p-2">
                                 <span class="text-lightSlate-100 text-xs font-bold">
                                   {group.modid}
                                 </span>
@@ -843,66 +854,65 @@ const RepairModpack = (props: ModalProps) => {
                               </div>
                             )}
                           </For>
-                        </div>
+                        </section>
                       </Show>
-
                       <Show when={(preview.data?.untracked.length ?? 0) > 0}>
-                        <div class="flex flex-col gap-2">
-                          <p class="text-lightSlate-50 m-0 text-sm font-bold">
-                            {t("instances:_trn_repair_untracked_title")}
-                          </p>
-                          <p class="text-lightSlate-400 m-0 text-xs">
-                            {t("instances:_trn_repair_untracked_hint")}
-                          </p>
-
-                          <div class="flex flex-wrap items-center gap-2">
-                            <Show when={isModrinthPack()}>
-                              <Button
-                                type="secondary"
-                                size="small"
-                                data-testid="repair-check-origin"
-                                disabled={checkingOrigin()}
-                                aria-busy={checkingOrigin()}
-                                onClick={checkOrigin}
-                              >
-                                <Show
-                                  when={checkingOrigin()}
-                                  fallback={
-                                    <div class="i-hugeicons:search-01 shrink-0" />
-                                  }
+                        <section class="flex flex-col gap-2 py-3">
+                          <div>
+                            <div class="flex flex-wrap items-center justify-between gap-x-3">
+                              <h3 class="text-lightSlate-50 m-0 text-sm font-bold">
+                                {t("instances:_trn_repair_untracked_title")}
+                              </h3>
+                              <Show when={isModrinthPack()}>
+                                <button
+                                  type="button"
+                                  class={sectionAction}
+                                  data-testid="repair-check-origin"
+                                  disabled={checkingOrigin()}
+                                  aria-busy={checkingOrigin()}
+                                  onClick={checkOrigin}
                                 >
-                                  <Spinner class="h-4 w-4 shrink-0" />
-                                </Show>
-                                {t("instances:_trn_repair_check_origin")}
-                              </Button>
-                            </Show>
-                            <Show when={provenPaths().length > 0}>
-                              <Button
-                                type="secondary"
-                                size="small"
-                                data-testid="repair-select-proven"
-                                onClick={() =>
-                                  setTicked(
-                                    new Map(
-                                      provenPaths().map((selection) => [
-                                        selection.path,
-                                        freezeSelection(selection)
-                                      ])
-                                    )
-                                  )
-                                }
-                              >
-                                <div class="i-hugeicons:checkmark-circle-02" />
-                                {t("instances:_trn_repair_select_proven")}
-                              </Button>
-                            </Show>
+                                  <Show
+                                    when={checkingOrigin()}
+                                    fallback={
+                                      <div class="i-hugeicons:search-01 shrink-0" />
+                                    }
+                                  >
+                                    <Spinner class="h-4 w-4 shrink-0" />
+                                  </Show>
+                                  {t("instances:_trn_repair_check_origin")}
+                                </button>
+                              </Show>
+                            </div>
+                            <p class="text-lightSlate-300 m-0 text-xs">
+                              {t("instances:_trn_repair_untracked_hint")}
+                            </p>
                           </div>
-
-                          <div class="flex flex-col gap-1">
+                          <Show when={provenPaths().length > 0}>
+                            <button
+                              type="button"
+                              class={sectionAction}
+                              data-testid="repair-select-proven"
+                              onClick={() =>
+                                setTicked(
+                                  new Map(
+                                    provenPaths().map((selection) => [
+                                      selection.path,
+                                      freezeSelection(selection)
+                                    ])
+                                  )
+                                )
+                              }
+                            >
+                              <div class="i-hugeicons:checkmark-circle-02" />
+                              {t("instances:_trn_repair_select_proven")}
+                            </button>
+                          </Show>
+                          <div class="flex flex-col">
                             <For each={preview.data?.untracked}>
                               {(file) => (
                                 <div
-                                  class="flex items-start gap-3 py-1.5"
+                                  class="flex items-start gap-2.5 py-1.5"
                                   data-testid="repair-untracked-row"
                                 >
                                   <div class="flex h-5 w-5 shrink-0 items-center justify-center">
@@ -924,13 +934,12 @@ const RepairModpack = (props: ModalProps) => {
                                   </div>
                                   <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                                     <span
-                                      class="text-lightSlate-50 min-w-0 text-sm"
+                                      class="text-lightSlate-100 min-w-0 text-sm"
                                       title={file.path}
                                     >
                                       {file.path}
                                     </span>
                                     <span class="text-lightSlate-400 flex flex-wrap items-center gap-x-2 text-xs">
-                                      <span>{formatBytes(file.size)}</span>
                                       <Show
                                         when={file.label === "DisabledPackFile"}
                                       >
@@ -947,11 +956,14 @@ const RepairModpack = (props: ModalProps) => {
                                       </Show>
                                     </span>
                                   </div>
+                                  <span class="text-lightSlate-400 shrink-0 text-xs tabular-nums leading-5">
+                                    {formatBytes(file.size)}
+                                  </span>
                                 </div>
                               )}
                             </For>
                           </div>
-                        </div>
+                        </section>
                       </Show>
                     </div>
                   </details>

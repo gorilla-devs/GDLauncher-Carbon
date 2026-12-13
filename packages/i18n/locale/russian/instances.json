@@ -227,6 +227,7 @@
   "_trn_instance_settings.change_modpack_version": "Изменить версию модпака",
   "_trn_instance_settings.repair": "Восстановить",
   "_trn_repair_question": "Восстановить {{name}}?",
+  "_trn_repair_pack_files": "Файлы сборки",
   "_trn_repair_advanced": "Дополнительно",
   "_trn_repair_counts_removed": "Устаревших файлов сборки к удалению: {{count}}",
   "_trn_repair_removals": "Файлов к удалению: {{count}}",

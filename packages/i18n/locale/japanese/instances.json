@@ -227,6 +227,7 @@
   "_trn_instance_settings.change_modpack_version": "Modパックのバージョンを変更",
   "_trn_instance_settings.repair": "修復",
   "_trn_repair_question": "{{name}} を修復しますか？",
+  "_trn_repair_pack_files": "Modパックのファイル",
   "_trn_repair_advanced": "詳細設定",
   "_trn_repair_counts_removed": "削除予定の古い Modパックファイル数: {{count}}",
   "_trn_repair_removals": "削除するファイル数：{{count}}",

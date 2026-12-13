@@ -227,6 +227,7 @@
   "_trn_instance_settings.change_modpack_version": "更改整合包版本",
   "_trn_instance_settings.repair": "修复",
   "_trn_repair_question": "修复 {{name}}？",
+  "_trn_repair_pack_files": "整合包文件",
   "_trn_repair_advanced": "高级选项",
   "_trn_repair_counts_removed": "将删除的过时整合包文件数: {{count}}",
   "_trn_repair_removals": "将删除的文件数：{{count}}",

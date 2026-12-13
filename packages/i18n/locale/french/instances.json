@@ -227,6 +227,7 @@
   "_trn_instance_settings.change_modpack_version": "Changer la version du modpack",
   "_trn_instance_settings.repair": "Réparer",
   "_trn_repair_question": "Réparer {{name}} ?",
+  "_trn_repair_pack_files": "Fichiers du modpack",
   "_trn_repair_advanced": "Options avancées",
   "_trn_repair_counts_removed": "Fichiers obsolètes du modpack à supprimer: {{count}}",
   "_trn_repair_removals": "Fichiers à supprimer : {{count}}",

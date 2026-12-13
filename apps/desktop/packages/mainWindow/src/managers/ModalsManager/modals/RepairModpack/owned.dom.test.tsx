@@ -245,6 +245,14 @@ function mount(isServer = false) {
 }
 const start = (root: HTMLElement) =>
   root.querySelector<HTMLButtonElement>('[data-testid="repair-check-origin"]')!
+// Exercise the handler's own guard even if the native button lets a click through.
+function repeatOriginCheck(root: HTMLElement) {
+  const button = start(root)
+  expect(button.disabled).toBe(true)
+  button.disabled = false
+  button.click()
+  button.disabled = true
+}
 const confirm = (root: HTMLElement) =>
   root.querySelector<HTMLButtonElement>(
     '[data-testid="repair-modpack-confirm"]'
@@ -438,7 +446,7 @@ it("Unavailable cannot retire accepted work or dispatch a duplicate origin check
   await settle()
   setOutcome({ type: "Unavailable" })
   expect(start(root).disabled).toBe(true)
-  void (start(root) as any).invoke()
+  repeatOriginCheck(root)
   expect(c.origin).toHaveBeenCalledTimes(1)
   expect(root.textContent).toContain("repair_origin_unavailable")
 })
@@ -463,7 +471,7 @@ it("pending dismissal direct repeat is inert and replacement ABA revokes continu
   await settle()
   setOutcome(failure)
   start(root).click()
-  void (start(root) as any).invoke()
+  repeatOriginCheck(root)
   await settle()
   expect(c.dismiss).toHaveBeenCalledTimes(1)
   setOwner({ id: 8, name: "B", isServer: false })
@@ -520,6 +528,41 @@ it("delayed Retry cannot refetch a replaced instance or unresolved current setup
   await settle()
   expect(c.previewRefetch).not.toHaveBeenCalled()
   expect(c.mutate).not.toHaveBeenCalled()
+})
+it("groups pack controls, duplicates and optional removals under separate headings", () => {
+  const state = ready()
+  setPreview({
+    ...state,
+    data: {
+      ...state.data,
+      duplicates: [
+        { modid: "example", files: [{ path: file.path, pack_owned: false }] }
+      ]
+    }
+  })
+  const root = mount()
+  root.querySelector("summary")!.click()
+  const [pack, duplicates, additional] = Array.from(
+    root.querySelectorAll("details section")
+  )
+  expect(pack.querySelector("h3")?.textContent).toContain(
+    "_trn_repair_pack_files"
+  )
+  expect(
+    pack.querySelector('[data-testid="repair-reenable-checkbox"]')
+  ).toBeTruthy()
+  expect(duplicates.querySelector("h3")?.textContent).toContain(
+    "_trn_repair_duplicates_title"
+  )
+  expect(duplicates.textContent).toContain("example")
+  expect(additional.querySelector("h3")?.textContent).toContain(
+    "_trn_repair_untracked_title"
+  )
+  expect(additional.contains(start(root))).toBe(true)
+  expect(
+    additional.querySelector('[data-testid="repair-untracked-row"]')
+      ?.textContent
+  ).toContain(file.path)
 })
 it("keeps automatic removals visible and hides irrelevant options", () => {
   const state = ready()
