@@ -415,10 +415,52 @@ it("has_packinfo false remains supported current success and server remains prev
   confirm(other).click()
   expect(c.mutate).toHaveBeenCalledWith("server.reinstallServer", 7)
 })
+it("explains the check and distinguishes a possible leftover from an unknown file", () => {
+  const state = ready()
+  const selection = {
+    path: file.path,
+    sha512: "a".repeat(128),
+    proven: true,
+    context: { platform: "modrinth", project_id: "pack-A", version_id: "v1" }
+  }
+  setPreview({
+    ...state,
+    data: {
+      ...state.data,
+      untracked: [
+        {
+          ...file,
+          selection,
+          origin: { ShippedIn: { version_id: "v2", version_name: "Pack 2" } }
+        },
+        { ...file, path: "mods/extra.jar", origin: "Unknown" },
+        { ...file, path: "mods/current.jar", origin: "CurrentVersion" },
+        { ...file, path: "mods/unchecked.jar", origin: "Incomplete" }
+      ]
+    }
+  })
+  const root = mount()
+  const description = start(root).getAttribute("aria-describedby")
+  expect(document.getElementById(description!)?.textContent).toContain(
+    "_trn_repair_origin_hint"
+  )
+  const rows = root.querySelectorAll('[data-testid="repair-untracked-row"]')
+  expect(rows[0].textContent).toContain("_trn_repair_origin_shipped_in(Pack 2)")
+  expect(rows[1].textContent).toContain("_trn_repair_origin_unknown")
+  expect(rows[2].textContent).toContain("_trn_repair_origin_current")
+  expect(rows[3].textContent).toContain("_trn_repair_origin_incomplete")
+  expect(root.querySelector('[data-testid="repair-removals"]')).toBeNull()
+  root
+    .querySelector<HTMLButtonElement>('[data-testid="repair-select-proven"]')!
+    .click()
+  expect(root.querySelector('[data-testid="repair-removals"]')).toBeTruthy()
+  expect(c.mutate).not.toHaveBeenCalled()
+})
 it("CurseForge availability guard stays hidden", () => {
   setDetails({ data: { modpack: { modpack: { type: "curseforge" } } } })
   const root = mount()
   expect(start(root)).toBeNull()
+  expect(root.textContent).not.toContain("_trn_repair_origin_hint")
   expect(confirm(root).disabled).toBe(false)
 })
 

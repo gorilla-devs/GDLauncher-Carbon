@@ -2,6 +2,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  createUniqueId,
   For,
   Show,
   onCleanup,
@@ -114,6 +115,7 @@ const RepairModpack = (props: ModalProps) => {
     }
   )
   const [expanded, setExpanded] = createSignal(false)
+  const originHintId = createUniqueId()
   const [originTaskId, setOriginTaskId] = createSignal<number | null>(null)
   const [originStarting, setOriginStarting] = createSignal(false)
   const [originError, setOriginError] = createSignal<string>()
@@ -852,6 +854,7 @@ const RepairModpack = (props: ModalProps) => {
                                 type="button"
                                 class={sectionAction}
                                 data-testid="repair-check-origin"
+                                aria-describedby={originHintId}
                                 disabled={checkingOrigin()}
                                 aria-busy={checkingOrigin()}
                                 onClick={checkOrigin}
@@ -863,6 +866,14 @@ const RepairModpack = (props: ModalProps) => {
                               </button>
                             </Show>
                           </div>
+                          <Show when={isModrinthPack()}>
+                            <p
+                              id={originHintId}
+                              class="text-lightSlate-300 m-0 text-xs leading-relaxed"
+                            >
+                              {t("instances:_trn_repair_origin_hint")}
+                            </p>
+                          </Show>
                           <Show when={provenPaths().length > 0}>
                             <button
                               type="button"
