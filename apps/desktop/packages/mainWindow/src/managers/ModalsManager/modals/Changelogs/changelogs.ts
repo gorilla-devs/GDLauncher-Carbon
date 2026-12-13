@@ -37,12 +37,7 @@ const changelogs: Changelog = {
     {
       title: "Explore the Overworld, Nether and End",
       description:
-        "Drag to pan, zoom in or fill the tab with the map. Switch dimensions and look for the world spawn and your last saved position."
-    },
-    {
-      title: "Maps for older saves",
-      description:
-        "The map reads terrain from Minecraft 1.2 onward. Some modded blocks and unsupported chunks may appear gray or blank."
+        "Drag to pan, zoom in or fill the tab with the map. Switch dimensions and look for the world spawn and your last saved position. Saves from Minecraft 1.2 onward work, modded worlds included."
     },
     {
       title: "Rename a world",
@@ -95,9 +90,9 @@ const changelogs: Changelog = {
         "Files used by the current pack are protected. GDLauncher checks your selection again before removing anything."
     },
     {
-      title: "Review edits after an update",
+      title: "Choose which of your edits to keep",
       description:
-        "When you and the pack author changed the same file, GDLauncher keeps your copy. Revisit the list in instance settings to use the pack’s version for selected files."
+        "When an update changes a file you edited, GDLauncher keeps your copy as before. Instance settings now list these files, so you can switch any of them to the pack’s version."
     },
     {
       title: "Import directly from more launchers",
@@ -121,11 +116,6 @@ const changelogs: Changelog = {
       title: "Choose a default for each Java version",
       description:
         "Automatic uses GDLauncher-managed Java by default. Pick a specific installation to use your system Java. Existing manual system profile choices carry over where possible."
-    },
-    {
-      title: "Browse Java builds",
-      description:
-        "Search by version and distribution, follow download and extraction progress or select a Java executable with the file picker."
     },
     {
       title: "Automatic updates for managed Java",
@@ -205,9 +195,9 @@ const changelogs: Changelog = {
   ],
   improved: [
     {
-      title: "Faster return visits",
+      title: "Browse Java builds",
       description:
-        "GDLauncher caches rendered map areas locally, loads the visible area first and checks for terrain changes after you quit the game."
+        "Adding Java now lets you search by version and distribution and follow download and extraction progress."
     },
     {
       title: "Get a new version of a downloaded world",
@@ -215,19 +205,9 @@ const changelogs: Changelog = {
         "Update installs a separate save so you can keep playing the original."
     },
     {
-      title: "World lists refresh while you pick a destination",
-      description:
-        "If a pack changes on disk, GDLauncher asks you to check the list again before replacing it."
-    },
-    {
       title: "Pick up an interrupted install",
       description:
         "Press Play to continue, even after upgrading from 2.0.40. GDLauncher reuses completed downloads and offers to cancel or replace an unfinished change in Repair when it’s safe."
-    },
-    {
-      title: "Less work for Repair",
-      description:
-        "The initial check focuses on files the pack owns. Repair reuses its scan and checks possible leftovers only when you ask."
     },
     {
       title: "Clearer failure messages",
@@ -272,7 +252,7 @@ const changelogs: Changelog = {
     {
       title: "Hold Stop to end a game",
       description:
-        "The button fills as you hold it. Releasing early cancels the action, and releasing after a stop won’t start the game again."
+        "Stop now needs a short hold, so a stray click no longer closes your game. The button fills as you hold it, and letting go early cancels."
     },
     {
       title: "Reconnect to running games",
@@ -297,12 +277,7 @@ const changelogs: Changelog = {
     {
       title: "Follow custom commands",
       description:
-        "Notifications show when pre-launch and post-exit commands run and how they finish. Failed commands identify missing programs."
-    },
-    {
-      title: "Test a global command on any instance",
-      description:
-        "Press Test, then search for the instance you want. Each test gets its own result."
+        "Notifications show when pre-launch and post-exit commands run and how they finish. Failed commands identify missing programs. Test a global command on any instance before you rely on it."
     },
     {
       title: "More compatible mod choices",
@@ -340,9 +315,9 @@ const changelogs: Changelog = {
         "GDLauncher scans in batches, skips unreadable files and picks up files added during a scan on the next refresh."
     },
     {
-      title: "Give worlds time to save",
+      title: "Quitting stops your local servers safely",
       description:
-        "Stop, Quit, Restart and Install Now wait for the server to finish saving. If you need to force a stop, GDLauncher asks you to confirm."
+        "Quit, Restart and Install Now stop running local servers instead of leaving them running, and wait for them to finish saving. Forcing a stop asks you to confirm."
     },
     {
       title: "Recover from a failed server repair",
@@ -362,12 +337,12 @@ const changelogs: Changelog = {
     {
       title: "More messages in your language",
       description:
-        "Translations now cover more of search, add-on installation, dependency warnings, shader setup, Repair, data folder moves and world management."
+        "Translations now cover more of search, add-on installation, dependency warnings, shader setup and data folder moves."
     },
     {
       title: "Switch accounts from the top bar",
       description:
-        "The account list opens over the other controls, keeping the search box in place and giving long account names more room."
+        "Your accounts now open from the top bar instead of a dropdown, with more room for long account names."
     },
     {
       title: "More consistent dialogs",
@@ -376,13 +351,12 @@ const changelogs: Changelog = {
     },
     {
       title: "A clearer notification area",
-      description:
-        "Large database warnings move into the notification list. Crash, task and install notices work with side navigation too."
+      description: "Large database warnings move into the notification list."
     },
     {
       title: "Better fit on small screens",
       description:
-        "The launcher respects short displays. Search remains usable in narrow windows, and Repair and Share keep their actions in reach when Advanced is open."
+        "The launcher respects short displays, and search remains usable in narrow windows."
     },
     {
       title: "Clearer folder deletion choices",
@@ -445,9 +419,7 @@ const changelogs: Changelog = {
         "Busy caches tell you what’s using them. Finish the game, download or export before clearing its cache."
     },
     {
-      title: "Database upgrades for older installations",
-      description:
-        "GDLauncher can convert databases from early 2.0 releases on first start. The new SQLite code lets the launcher read data while it saves changes."
+      title: "The launcher reads its data while it saves changes"
     },
     {
       title: "Confirm a move to an older release",
@@ -467,7 +439,7 @@ const changelogs: Changelog = {
     {
       title: "Faster startup when offline",
       description:
-        "The launcher can open while online services are unavailable, including on first launch when animations can’t be downloaded. Offline Play spends less time retrying connections."
+        "The launcher can open while online services are unavailable, including on first launch when animations can’t be downloaded."
     },
     {
       title: "Windows ZIP builds get a manual update link",
@@ -482,9 +454,6 @@ const changelogs: Changelog = {
   ],
   fixed: [
     {
-      title: "New saves appear even when you open Worlds while playing"
-    },
-    {
       title: "Deleting a world now removes its files after confirmation",
       description:
         "Rename, Duplicate and Delete are unavailable while the game is starting or running."
@@ -492,12 +461,7 @@ const changelogs: Changelog = {
     {
       title:
         "Modrinth projects with both a mod and a data pack install the right file",
-      description:
-        "Data pack search also works for vanilla instances and when you paste a project link or ID."
-    },
-    {
-      title:
-        "Data packs with a byte order mark at the start of pack.mcmeta are recognized"
+      description: "Data pack search also works for vanilla instances."
     },
     {
       title: "Disabled mods stay disabled across pack changes",
@@ -510,11 +474,6 @@ const changelogs: Changelog = {
         "Pack changes protect saves even when folder names differ in case. A damaged download stops the update before it replaces the installed version."
     },
     {
-      title: "Unpairing handles unfinished changes",
-      description:
-        "Unpair cancels a pending update or repair before it starts replacing files. Once files have changed, finish setup before unlinking the pack."
-    },
-    {
       title: "A damaged pack file list no longer locks you out",
       description:
         "You can still play an installed pack and use Repair to rebuild its file list before changing versions."
@@ -524,31 +483,13 @@ const changelogs: Changelog = {
         "Changing versions no longer closes the version list when it refreshes"
     },
     {
-      title:
-        "Imported Modrinth packs keep enabled optional files through updates and Repair",
-      description:
-        "Modrinth installs also apply files intended only for the client."
+      title: "Modrinth installs apply files intended only for the client"
     },
     {
       title: "CurseForge Quilt packs install and import again"
     },
     {
-      title: "Failed setup requests appear on the instance immediately",
-      description:
-        "A failed Play, Repair or version change could leave the tile showing Queued."
-    },
-    {
-      title:
-        "Legacy Fabric instances from Prism Launcher and ATLauncher launch correctly"
-    },
-    {
-      title:
-        "Prism and MultiMC imports handle Windows Java paths without .exe and commands containing encoded URLs"
-    },
-    {
-      title: "Imported instances can include linked game folders",
-      description:
-        "Archive imports skip links that could pull in unrelated files."
+      title: "Imported instances can include linked game folders"
     },
     {
       title: "Exports to another drive clean up their temporary files",
@@ -566,23 +507,12 @@ const changelogs: Changelog = {
         "A slow response no longer ends the wait early. Reporting a share while signed out opens the account prompt."
     },
     {
-      title:
-        "A newer Java override no longer triggers the same warning on every launch"
-    },
-    {
-      title: "Play anyway works offline",
-      description:
-        "The expired account and Java prompts could send you back and forth without starting Minecraft."
-    },
-    {
       title: "Missing or broken managed Java installations download again",
       description:
         "Selecting a built-in profile also installs its Java when needed."
     },
     {
-      title: "Low global memory settings no longer prevent launch",
-      description:
-        "Games also tolerate unsupported options added by Java advisories."
+      title: "Low global memory settings no longer prevent launch"
     },
     {
       title:
@@ -599,19 +529,9 @@ const changelogs: Changelog = {
       description: "Previously linked native libraries can also stay in place."
     },
     {
-      title: "Stopping a copied instance won’t stop the original",
+      title: "Modrinth add-ons show their updates",
       description:
-        "GDLauncher checks which folder a running game or server belongs to, even if you copied its folder by hand."
-    },
-    {
-      title: "Game tracking survives Linux clock changes",
-      description:
-        "Duplicating an instance no longer copies the running game’s process record."
-    },
-    {
-      title: "Updates follow the release channel you selected",
-      description:
-        "Modrinth updates use the platform’s recommended file for your setup."
+        "Updates use Modrinth’s recommended file for your setup and follow the release channel you selected."
     },
     {
       title: "Shader setup remembers your chosen version",
@@ -627,9 +547,8 @@ const changelogs: Changelog = {
       title: "CurseForge file links install only on compatible targets"
     },
     {
-      title: "Add-ons install and update across drives",
-      description:
-        "Very long filenames, mixed-case extensions and files you copied in by hand are handled more reliably."
+      title:
+        "Server add-ons with upper-case extensions such as .JAR install correctly"
     },
     {
       title: "Deleting one copy leaves the other alone",
@@ -647,7 +566,7 @@ const changelogs: Changelog = {
         "Add-on descriptions, changelogs and icons also get stricter checks before they appear."
     },
     {
-      title: "Auto-restart respects a normal shutdown",
+      title: "Servers restart automatically after a crash",
       description:
         "Stopping from inside Minecraft, RCON or a data pack leaves the server off. A manual start resets the crash counter."
     },
@@ -691,11 +610,6 @@ const changelogs: Changelog = {
     },
     {
       title: "Keyboard navigation shows checkbox focus and selection controls"
-    },
-    {
-      title:
-        "Transparent themes no longer show the previous page after a transition",
-      description: "Search filters also have their own background."
     },
     {
       title:
@@ -749,15 +663,6 @@ const changelogs: Changelog = {
       title: "Folder links no longer lead cache cleanup into unrelated files",
       description:
         "Archive extraction and downloaded filenames also get stricter checks to keep files in their intended folders."
-    },
-    {
-      title: "Removing an account is less likely to delete the database backup",
-      description:
-        "If disk space runs low while removing account details from the backup, GDLauncher can retry with less space."
-    },
-    {
-      title:
-        "Large modpack overrides are no longer limited by the sharing upload size"
     },
     {
       title: "A failed metadata request no longer spoils later downloads",
