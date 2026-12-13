@@ -937,6 +937,43 @@ async fn undetected_modloader(
     Ok((Some(loader), Some(version)))
 }
 
+/// The heap (MB) a server pack starts its server with: the last `-Xmx` in
+/// `user_jvm_args.txt`, which the loader's run script reads, else in the
+/// `variables.txt` of ServerPackCreator packs.
+pub(super) fn pack_xmx(data_path: &Path) -> Option<u32> {
+    ["user_jvm_args.txt", "variables.txt"]
+        .into_iter()
+        .find_map(|name| xmx_in(&std::fs::read_to_string(data_path.join(name)).ok()?))
+}
+
+/// The last `-Xmx` among the uncommented lines of `text`, in MB.
+fn xmx_in(text: &str) -> Option<u32> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .flat_map(|line| line.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '=')))
+        .filter_map(|token| heap_mb(token.strip_prefix("-Xmx")?))
+        .last()
+}
+
+/// A Java heap size (`8G`, `6144m`, bytes with no unit) in whole MB.
+fn heap_mb(size: &str) -> Option<u32> {
+    let split = size
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(size.len());
+    let (digits, unit) = size.split_at(split);
+    let amount: u64 = digits.parse().ok()?;
+    let mb = match unit.to_ascii_lowercase().as_str() {
+        "" => amount / (1024 * 1024),
+        "k" => amount / 1024,
+        "m" => amount,
+        "g" => amount.checked_mul(1024)?,
+        "t" => amount.checked_mul(1024 * 1024)?,
+        _ => return None,
+    };
+    u32::try_from(mb).ok().filter(|mb| *mb > 0)
+}
+
 /// Downloads the modpack a server pack was built from and returns its
 /// `manifest.json`.
 async fn download_client_manifest(
@@ -988,6 +1025,46 @@ async fn download_client_manifest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_packs_heap_is_read_from_its_start_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(pack_xmx(dir.path()), None);
+
+        std::fs::write(
+            dir.path().join("variables.txt"),
+            "MINECRAFT_VERSION=1.21.1\nJAVA_ARGS=\"-Xms4G -Xmx6G -XX:+UseG1GC\"\n",
+        )
+        .unwrap();
+        assert_eq!(pack_xmx(dir.path()), Some(6144));
+
+        // The file the loader's own run script reads wins, its last -Xmx as
+        // with Java, and a commented line counts for nothing.
+        std::fs::write(
+            dir.path().join("user_jvm_args.txt"),
+            "# -Xmx4G\n-Xmx8G\n-Xms2G -Xmx10240M\n",
+        )
+        .unwrap();
+        assert_eq!(pack_xmx(dir.path()), Some(10240));
+    }
+
+    #[test]
+    fn a_heap_size_is_read_in_the_units_java_takes() {
+        for (args, mb) in [
+            ("-Xmx8G", Some(8192)),
+            ("-Xmx8g", Some(8192)),
+            ("-Xmx6144m", Some(6144)),
+            ("-Xmx2097152k", Some(2048)),
+            ("-Xmx4294967296", Some(4096)),
+            ("-Xmx1T", Some(1024 * 1024)),
+            ("-Xmx", None),
+            ("-Xmx0G", None),
+            ("-Xmxlots", None),
+            ("-Xms4G", None),
+        ] {
+            assert_eq!(xmx_in(args), mb, "{args}");
+        }
+    }
 
     #[test]
     fn server_pack_eula_is_never_extracted_verbatim() {

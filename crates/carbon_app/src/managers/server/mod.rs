@@ -2301,6 +2301,16 @@ impl ManagerRef<'_, ServerManager> {
                     t_install_modloader.complete_opaque();
                 }
 
+                // Repair keeps the heap the server has.
+                let pack_xmx = if repair {
+                    None
+                } else {
+                    let data_path = server_path.get_data_path();
+                    tokio::task::spawn_blocking(move || modpack::pack_xmx(&data_path))
+                        .await
+                        .ok()
+                        .flatten()
+                };
                 let properties_path = server_path.get_server_properties_path();
                 app.server_manager()
                     .store_pack_result(
@@ -2312,7 +2322,11 @@ impl ManagerRef<'_, ServerManager> {
                         ).await,
                         repair.then_some(&server_path),
                     )
-                    .await
+                    .await?;
+                if let Some(xmx) = pack_xmx {
+                    app.server_manager().take_pack_heap(server_id, xmx).await;
+                }
+                Ok(())
             }
             .await;
 
@@ -2537,6 +2551,43 @@ impl ManagerRef<'_, ServerManager> {
         anyhow::ensure!(updated == 1, "Server disappeared during installation");
         self.sync_server_record(server_id).await;
         port.map(|_| ())
+    }
+
+    /// The heap of `xmx` MB a new server's pack asks for becomes the
+    /// server's, when the free memory holds it (see `pack_heap`). Not worth
+    /// failing an install over, so a problem is only logged.
+    pub(super) async fn take_pack_heap(self, server_id: ServerId, xmx: u32) {
+        let current = match server_repo::get_server(&self.app.db, server_id.0).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return,
+            Err(error) => {
+                warn!(?error, "could not read the server to give it its pack's memory");
+                return;
+            }
+        };
+        let own = |mb: i32| mb.clamp(0, i32::from(u16::MAX)) as u16;
+        let available = self.app.system_info_manager().get_available_ram().await;
+        let Some((xms, xmx)) = crate::managers::instance::run::pack_heap(
+            Some(xmx),
+            (own(current.xms), own(current.xmx)),
+            available,
+        ) else {
+            return;
+        };
+        let update = ServerSettingsUpdate {
+            server_id,
+            name: None,
+            xmx: Some(i32::from(xmx)),
+            xms: Some(i32::from(xms)),
+            extra_java_args: None,
+            auto_restart: None,
+        };
+        if let Err(error) = persist_server_settings(&self.app.db, update).await {
+            warn!(?error, "could not give the server its pack's memory");
+            return;
+        }
+        info!(xms, xmx, "the pack's memory is the server's");
+        self.sync_server_record(server_id).await;
     }
 
     pub async fn delete_server(self, id: ServerId) -> anyhow::Result<()> {

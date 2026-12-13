@@ -649,6 +649,48 @@ async fn a_finished_modpack_install_rewrites_the_record_with_the_pack_settings()
     );
 }
 
+/// A new server takes the heap its pack's start files ask for when the free
+/// memory holds it, and keeps its own otherwise.
+#[tokio::test]
+async fn a_new_server_takes_the_heap_its_pack_asks_for_when_it_fits() {
+    let env = crate::setup_managers_for_test().await;
+    let app = env.app.clone();
+    let (id, root) = insert(
+        &app,
+        "pack_heap",
+        Some(("modrinth", "1KVo5zza", "abcdEFGH")),
+    )
+    .await;
+    start(&app).await;
+    let heap = |row: carbon_repos::repos::server::ServerRow| (row.xms, row.xmx);
+    let row = || async {
+        server_repo::get_server(&app.db, id.0)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let mb = 1024 * 1024;
+
+    *app.system_info_manager()
+        .available_ram_for_test
+        .lock()
+        .unwrap() = Some(4000 * mb);
+    app.server_manager().take_pack_heap(id, 8192).await;
+    assert_eq!(
+        heap(row().await),
+        (1024, 2048),
+        "8192 MB does not fit in 4000 MB"
+    );
+
+    *app.system_info_manager()
+        .available_ram_for_test
+        .lock()
+        .unwrap() = Some(32_000 * mb);
+    app.server_manager().take_pack_heap(id, 8192).await;
+    assert_eq!(heap(row().await), (1024, 8192));
+    assert_eq!(record_on_disk(&root).await.unwrap().xmx, 8192);
+}
+
 /// A pack whose properties step fails, a read-only `server.properties` for
 /// one, is still installed: the row and the record name its game version
 /// and loader, not the ones it replaced, and keep the old port.
