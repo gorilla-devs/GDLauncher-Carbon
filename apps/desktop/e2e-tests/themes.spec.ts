@@ -1584,56 +1584,47 @@ test.describe("Themes", () => {
       .toBe(true)
   }
 
-  /** The search box's right edge in every frame for a while, started before
-   *  `act`. On a wide bar the whole box moves; on a bar too narrow for it,
-   *  the box keeps its left edge and narrows. Either way it is the right
-   *  edge that makes room for the strip. */
-  const searchBoxFrames = async (page: Page, act: () => Promise<void>) => {
-    const frames = page.evaluate(
-      () =>
-        new Promise<number[]>((resolve) => {
-          const box = document.querySelector('[data-gdl~="nav.search.box"]')!
-          const xs: number[] = []
-          const start = performance.now()
-          const tick = () => {
-            xs.push(Math.round(box.getBoundingClientRect().right))
-            if (performance.now() - start < 600) requestAnimationFrame(tick)
-            else resolve(xs)
-          }
-          requestAnimationFrame(tick)
-        })
-    )
-    await act()
-    return frames
-  }
-
-  // The strip grows out of the account button and the bar reflows with it:
-  // the search box glides to its new place and back, or on a small window
-  // narrows and widens again, never jumps.
-  test("the search box glides as the account strip opens and closes", async ({
+  // The account strip overlays the bar. Check the whole transition so a
+  // temporary shift that returns to the starting position is caught too.
+  test("the search box stays put as the account strip opens and closes", async ({
     authenticatedApp
   }) => {
     const { page } = authenticatedApp
     await goToLibrary(page)
-    const trigger = page.locator(byHook("account-menu.trigger"))
-    const glided = (xs: number[]) => {
-      const first = xs[0]
-      const last = xs[xs.length - 1]
-      const between = new Set(
-        xs.filter((x) => x > Math.min(first, last) && x < Math.max(first, last))
-      )
-      return { moved: first !== last, between: between.size }
+    const search = page.locator(byHook("nav.search.box"))
+    const strip = page.locator(byHook("account-menu.strip"))
+    await expect(search).toBeVisible()
+    await expect(strip).toHaveCount(0)
+
+    const measurement = await search.evaluateHandle((box) => {
+      const bounds = () => {
+        const { x, y, width, height } = box.getBoundingClientRect()
+        return [x, y, width, height].map(Math.round).join(", ")
+      }
+      const positions = new Set([bounds()])
+      let frame: number
+      const sample = () => {
+        positions.add(bounds())
+        frame = requestAnimationFrame(sample)
+      }
+      sample()
+      return () => {
+        cancelAnimationFrame(frame)
+        positions.add(bounds())
+        return [...positions]
+      }
+    })
+    try {
+      await page.locator(byHook("account-menu.trigger")).click()
+      await expect(strip).toBeVisible()
+      await stripSettled(page)
+      await page.keyboard.press("Escape")
+      await expect(strip).toHaveCount(0)
+    } finally {
+      const positions = await measurement.evaluate((stop) => stop())
+      await measurement.dispose()
+      expect.soft(positions, "search box x, y, width, height").toHaveLength(1)
     }
-    const opening = glided(await searchBoxFrames(page, () => trigger.click()))
-    expect(opening.moved, "the search box makes room").toBe(true)
-    expect(opening.between, "positions in between").toBeGreaterThanOrEqual(4)
-    await stripSettled(page)
-    const closing = glided(
-      await searchBoxFrames(page, () => page.keyboard.press("Escape"))
-    )
-    expect(closing.moved, "the search box comes back").toBe(true)
-    expect(closing.between, "positions in between").toBeGreaterThanOrEqual(4)
-    await expect(page.locator(byHook("account-menu.strip"))).toHaveCount(0)
   })
 
   // Opened with the mouse, the account strip leaves no focus ring; opened
