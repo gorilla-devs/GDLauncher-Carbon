@@ -491,7 +491,9 @@ const ConfirmChangeRuntimePath = (props: ModalProps) => {
                         <For each={blockerRows(blockers())}>
                           {(row) => (
                             <li>
-                              <Trans key={labelFor(row.kind)} />
+                              <span class="whitespace-pre-line">
+                                <Trans key={labelFor(row.kind)} />
+                              </span>
                               <Show when={row.detail}>
                                 <div
                                   class="text-lightSlate-400 break-all text-xs"

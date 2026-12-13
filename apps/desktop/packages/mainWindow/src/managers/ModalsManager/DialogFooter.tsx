@@ -12,7 +12,7 @@ export const DialogFooter = (props: {
 }) => (
   <div
     data-gdl="modal.footer"
-    class={`flex flex-wrap-reverse items-center justify-end gap-x-6 gap-y-3${
+    class={`flex shrink-0 flex-wrap-reverse items-center justify-end gap-x-6 gap-y-3${
       props.class ? ` ${props.class}` : ""
     }`}
   >

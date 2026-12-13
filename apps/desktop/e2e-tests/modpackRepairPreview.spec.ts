@@ -34,10 +34,10 @@ import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 /** The counts block has one line per non-zero bucket (`countRows`) and no row
  *  ids, so a count is read by matching its sentence
  *  (`packages/i18n/locale/english/instances.json`). */
-const MODIFIED_PHRASE = /(\d+) files you modified will be reset/
-const DELETED_PHRASE = /(\d+) files you deleted will be restored/
-const DISABLED_KEPT_PHRASE = /(\d+) disabled mods kept disabled/
-const RE_ENABLED_PHRASE = /(\d+) disabled mods will be re-enabled/
+const MODIFIED_PHRASE = /(\d+) modified files? will be reset/
+const DELETED_PHRASE = /(\d+) missing files? will be restored/
+const DISABLED_KEPT_PHRASE = /(\d+) mods? will stay disabled/
+const RE_ENABLED_PHRASE = /(\d+) mods? will be re-enabled/
 
 function extractCount(countsText: string, phrase: RegExp): number {
   const match = countsText.match(phrase)
@@ -169,11 +169,33 @@ test.describe("modpack repair preview", () => {
 
         await page.click(byTestId(TEST_IDS.repairPreviewExpand))
 
+        const content = page.locator(byTestId(TEST_IDS.repairContent))
+        const confirm = page.locator(byTestId(TEST_IDS.repairModpackConfirm))
+        const originalSize = await page.evaluate(() => ({
+          width: window.innerWidth,
+          height: window.innerHeight
+        }))
+        try {
+          await page.setViewportSize({ width: 830, height: 520 })
+          await expect(confirm).toBeInViewport({ ratio: 1 })
+          const dimensions = await content.evaluate((el) => {
+            el.scrollTop = el.scrollHeight
+            return {
+              scrolled: el.scrollTop > 0,
+              fits: el.scrollWidth <= el.clientWidth
+            }
+          })
+          expect(dimensions).toEqual({ scrolled: true, fits: true })
+          await expect(confirm).toBeInViewport({ ratio: 1 })
+        } finally {
+          await page.setViewportSize(originalSize)
+        }
+
         const expectedVerdicts: [string, string][] = [
-          [deletedKey, "restored (was missing)"],
-          [corruptKey, "restored (was modified)"],
-          [editKey, "restored (was modified)"],
-          [disabledKey, "disabled — kept disabled"]
+          [deletedKey, "will restore missing file"],
+          [corruptKey, "will reset changes"],
+          [editKey, "will reset changes"],
+          [disabledKey, "will stay disabled"]
         ]
         for (const [filePath, verdict] of expectedVerdicts) {
           const row = repairEntryRow(page, filePath)

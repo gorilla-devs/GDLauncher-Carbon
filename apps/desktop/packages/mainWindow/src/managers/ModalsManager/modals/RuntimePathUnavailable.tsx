@@ -43,8 +43,8 @@ const RuntimePathUnavailable = (props: ModalProps) => {
               <p class="break-words">
                 <Trans key="java:_trn_runtime_recovery.unavailable_gone" />
               </p>
-              <div class="flex w-full justify-between gap-2">
-                <div class="flex gap-2">
+              <div class="dialog-actions flex w-full flex-wrap justify-between gap-2">
+                <div class="flex flex-wrap gap-2">
                   <Button
                     type="secondary"
                     disabled={restarting()}
@@ -93,7 +93,7 @@ const RuntimePathUnavailable = (props: ModalProps) => {
               />
             </p>
           </Show>
-          <div class="flex w-full justify-between gap-2">
+          <div class="dialog-actions flex w-full flex-wrap justify-between gap-2">
             <Button
               type="secondary"
               disabled={keeping()}

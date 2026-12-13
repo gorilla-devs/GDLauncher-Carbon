@@ -17,7 +17,7 @@
   "_trn_mods_updater.success_datapacks": "Selected addons updated. Data packs in worlds keep their version; update them in the Worlds tab.",
   "_trn_mods_updater.not_started_one": "{{count}} addon was not updated",
   "_trn_mods_updater.not_started_other": "{{count}} addons were not updated",
-  "_trn_mods_updater.not_started_description": "Closing the updater stops the updates that have not started yet. Updates already running will still finish. These addons still show an update, so you can start it again.",
+  "_trn_mods_updater.not_started_description": "Closing stops queued updates. Active updates will finish. You can restart skipped updates later.",
   "_trn_shader_loader_setup_title": "Set up shaders",
   "_trn_shader_loader_body_iris": "This shaderpack needs Iris to run. Auto setup will install or enable compatible Iris, along with Sodium.",
   "_trn_shader_loader_body_oculus": "This shaderpack needs Oculus to run. Auto setup will install or enable compatible Oculus, along with Embeddium.",

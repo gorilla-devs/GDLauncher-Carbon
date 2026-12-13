@@ -61,7 +61,6 @@ function InsufficientMemory(props: ModalProps) {
 
         <DialogFooter>
           <TextLink
-            class="whitespace-nowrap"
             data-testid="insufficient-memory-play-anyway"
             onClick={async () => {
               // Persist the dismissal first if requested. The next launch
@@ -85,7 +84,6 @@ function InsufficientMemory(props: ModalProps) {
           </TextLink>
           <Button
             ref={primary}
-            class="whitespace-nowrap"
             onClick={() => {
               navigate(`/library/${instanceId()}/settings`)
               modalsContext?.closeModal()

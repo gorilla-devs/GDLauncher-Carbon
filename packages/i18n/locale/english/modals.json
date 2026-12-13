@@ -58,7 +58,7 @@
   "_trn_mod_details.murmur2_unsigned": "Murmur2 (Unsigned)",
   "_trn_beta_prompt_title": "Help Us Improve GDLauncher",
   "_trn_beta_prompt_body": "Would you like to join our beta program?",
-  "_trn_beta_prompt_description": "Beta users get early access to new features and help us identify issues before they reach everyone. You may encounter occasional bugs, but your feedback helps make GDLauncher better for everyone.",
+  "_trn_beta_prompt_description": "Try new features early and report problems before release. Beta versions may contain bugs.",
   "_trn_beta_prompt_switch": "Switch to beta",
   "_trn_beta_prompt_later": "Maybe later",
   "_trn_beta_prompt_never": "Don't ask again",

@@ -391,13 +391,7 @@ const RepairModpack = (props: ModalProps) => {
       )
     }
   }
-  const originPercentage = createMemo(() => {
-    const outcome = originTask.data
-    const task = outcome?.type === "Running" ? outcome.value : undefined
-    return task?.progress.type === "Known"
-      ? Math.round(task.progress.value * 100)
-      : undefined
-  })
+  const checkingOrigin = () => originStarting() || originTaskId() !== null
 
   // A refetch keeps the last status, but the core rejects a stale
   // `expected_pending`, so it cannot be used to repair.
@@ -497,384 +491,399 @@ const RepairModpack = (props: ModalProps) => {
     <ModalLayout
       noHeader={props.noHeader}
       title={props?.title}
-      width="w-110"
-      // The instance preview can grow long, so it scrolls; the server text is short.
-      height={isServer() ? undefined : "h-[640px] max-h-[85vh]"}
-      scrollable={isServer() ? undefined : "overflow-y-auto overflow-x-hidden"}
+      width="w-130"
+      height="h-auto"
+      compact
+      noPadding
+      scrollable="flex flex-col overflow-hidden"
     >
-      <div class="flex flex-col gap-5">
-        <div class="text-lightSlate-50">
-          <Trans
-            key="instances:_trn_repair_question"
-            options={{ name: props.data?.name }}
-          >
-            {""}
-            <span class="font-bold" />
-            {""}
-          </Trans>
-        </div>
+      <div
+        class="repair-content min-h-0 overflow-y-auto px-5 pb-4 pt-1"
+        data-testid="repair-content"
+      >
+        <div class="flex flex-col gap-4">
+          <div class="text-lightSlate-50">
+            <Trans
+              key="instances:_trn_repair_question"
+              options={{ name: props.data?.name }}
+            >
+              {""}
+              <span class="font-bold" />
+              {""}
+            </Trans>
+          </div>
 
-        <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
-          {t(
-            isServer()
-              ? "instances:_trn_repair_intro_server"
-              : "instances:_trn_repair_intro_instance"
-          )}
-        </p>
-
-        {/* No preview means no re-enable option or file list to point at. */}
-        <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
-          {t(
-            isServer()
-              ? "instances:_trn_repair_replaced_server"
-              : previewWithheld() || installing()
-                ? "instances:_trn_repair_replaced_instance_withheld"
-                : "instances:_trn_repair_replaced_instance"
-          )}
-        </p>
-
-        <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
-          {t(
-            isServer()
-              ? "instances:_trn_repair_kept_server"
-              : installing()
-                ? "instances:_trn_repair_kept_instance_busy"
-                : previewWithheld()
-                  ? "instances:_trn_repair_kept_instance_withheld"
-                  : "instances:_trn_repair_kept_instance"
-          )}
-        </p>
-
-        <Show when={pending()}>
-          <div class="flex flex-col gap-3" data-testid="repair-pending-setup">
-            <p class="text-lightSlate-50 m-0 font-bold">
-              {t(
-                busy()
-                  ? "instances:_trn_repair_pending_busy_title"
-                  : "instances:_trn_repair_pending_title"
-              )}
-            </p>
-            <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
-              {busy() ? t("instances:_trn_repair_pending_busy") : pendingText()}
-            </p>
+          <div class="text-lightSlate-300 flex flex-col gap-2 text-sm leading-relaxed">
             <Show
-              when={
-                !busy() &&
-                (pendingSetup.data?.can_resume || pendingSetup.data?.can_cancel)
+              when={isServer()}
+              fallback={
+                <p class="m-0">
+                  {t("instances:_trn_repair_intro_instance")}{" "}
+                  <Show when={previewWithheld() || installing()}>
+                    {t("instances:_trn_repair_replaced_instance_withheld")}{" "}
+                  </Show>
+                  {t(
+                    installing()
+                      ? "instances:_trn_repair_kept_instance_busy"
+                      : previewWithheld()
+                        ? "instances:_trn_repair_kept_instance_withheld"
+                        : "instances:_trn_repair_kept_instance"
+                  )}
+                </p>
               }
             >
-              <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
-                {t(
-                  pendingSetup.data?.can_cancel
-                    ? "instances:_trn_repair_pending_alternatives"
-                    : "instances:_trn_repair_pending_resume_hint"
-                )}
-              </p>
-              <div class="flex flex-wrap gap-2">
-                <Show when={pendingSetup.data?.can_resume}>
-                  <Button
-                    type="secondary"
-                    data-testid="repair-resume-setup"
-                    disabled={resumeSetup.isPending || cancelPending.isPending}
-                    loading={resumeSetup.isPending}
-                    onClick={() => {
-                      if (!pendingSetup.data?.can_resume) return
-                      resumeSetup.mutate(instanceId())
-                    }}
-                  >
-                    {t("instances:_trn_repair_pending_resume")}
-                  </Button>
-                </Show>
-                <Show when={pendingSetup.data?.can_cancel}>
-                  <Button
-                    type="secondary"
-                    data-testid="repair-cancel-pending"
-                    disabled={cancelPending.isPending || resumeSetup.isPending}
-                    loading={cancelPending.isPending}
-                    onClick={() => {
-                      const operation = pendingSetup.data?.operation
-                      if (operation && pendingSetup.data?.can_cancel) {
-                        cancelPending.mutate({
-                          instance: instanceId(),
-                          expected_operation: operation
-                        })
-                      }
-                    }}
-                  >
-                    {t("instances:_trn_repair_pending_cancel")}
-                  </Button>
-                </Show>
-              </div>
+              <p class="m-0">{t("instances:_trn_repair_intro_server")}</p>
+              <p class="m-0">{t("instances:_trn_repair_replaced_server")}</p>
+              <p class="m-0">{t("instances:_trn_repair_kept_server")}</p>
             </Show>
           </div>
-        </Show>
-        <Show when={!isServer() && pendingSetup.isError}>
-          <p class="m-0 text-red-400">
-            {t("instances:_trn_repair_pending_status_failed")}
-          </p>
-          <Button onClick={retryPreview}>{t("general:_trn_retry")}</Button>
-        </Show>
-        <Show
-          when={
-            !isServer() &&
-            pendingSetup.isSuccess &&
-            !previewWithheld() &&
-            !installing()
-          }
-        >
-          <div class="border-darkSlate-600 flex flex-col gap-4 border-0 border-t border-solid pt-4">
-            <Show
-              when={!preview.isLoading}
-              fallback={
-                <div class="flex items-center justify-center py-6">
-                  <Spinner />
-                </div>
-              }
-            >
-              <div
-                class="flex flex-col gap-1 transition-opacity"
-                classList={{ "opacity-60": preview.isFetching }}
-                data-testid="repair-preview-counts"
-              >
-                <For each={countRows()}>
-                  {([key, count]) => (
-                    <div class="text-lightSlate-300 text-sm">
-                      {t(key, { count })}
-                    </div>
-                  )}
-                </For>
-              </div>
 
-              <Show when={preview.data?.has_packinfo === false}>
-                <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
-                  {t("instances:_trn_repair_no_record")}
-                </p>
-              </Show>
-
-              <Show when={preview.isError}>
-                <p class="m-0 text-red-400">
-                  {t("instances:_trn_repair_preview_failed")}
-                </p>
-                <Button onClick={retryPreview}>
-                  {t("general:_trn_retry")}
-                </Button>
-              </Show>
-              <Show when={originError()}>
-                {(message) => <p class="m-0 text-red-400">{message()}</p>}
-              </Show>
+          <Show when={pending()}>
+            <div class="flex flex-col gap-3" data-testid="repair-pending-setup">
+              <p class="text-lightSlate-50 m-0 font-bold">
+                {t(
+                  busy()
+                    ? "instances:_trn_repair_pending_busy_title"
+                    : "instances:_trn_repair_pending_title"
+                )}
+              </p>
+              <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
+                {busy()
+                  ? t("instances:_trn_repair_pending_busy")
+                  : pendingText()}
+              </p>
               <Show
                 when={
-                  originTaskId() !== null &&
-                  (originTask.isError ||
-                    originTask.data?.type === "Unavailable")
+                  !busy() &&
+                  (pendingSetup.data?.can_resume ||
+                    pendingSetup.data?.can_cancel)
                 }
               >
-                <p class="m-0 text-red-400">
-                  {t("instances:_trn_repair_origin_read_failed")}
+                <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
+                  {t(
+                    pendingSetup.data?.can_cancel
+                      ? "instances:_trn_repair_pending_alternatives"
+                      : "instances:_trn_repair_pending_resume_hint"
+                  )}
                 </p>
-                <Button
-                  data-testid="repair-origin-refresh"
-                  onClick={async () => {
-                    if (!currentOrigin() || originTaskId() === null) return
-                    try {
-                      await originTask.refetch()
-                    } catch {
-                      /* The attempt is still running. */
-                    }
-                  }}
-                >
-                  {t("general:_trn_retry")}
-                </Button>
-              </Show>
-              <Checkbox
-                checked={reEnable()}
-                onChange={(checked) => setReEnable(checked)}
-              >
-                <span
-                  class="text-lightSlate-300 text-sm"
-                  data-testid="repair-reenable-checkbox"
-                >
-                  {t("instances:_trn_repair_reenable_label")}
-                </span>
-              </Checkbox>
-
-              <Show when={(selectedVariant()?.entries.length ?? 0) > 0}>
-                <div class="flex flex-col gap-2">
-                  <Button
-                    type="text"
-                    data-testid="repair-preview-expand"
-                    onClick={() => setExpanded((e) => !e)}
-                  >
-                    {expanded()
-                      ? t("instances:_trn_repair_hide_details")
-                      : t("instances:_trn_repair_show_details")}
-                  </Button>
-                  <Show when={expanded()}>
-                    <div class="bg-darkSlate-800 flex max-h-60 flex-col gap-1 overflow-y-auto rounded-md p-2">
-                      <For each={selectedVariant()?.entries}>
-                        {(entry) => (
-                          <div
-                            class="text-lightSlate-300 flex items-center justify-between gap-2 text-xs"
-                            data-testid="repair-preview-entry"
-                          >
-                            <span class="truncate" title={entry.path}>
-                              {entry.path}
-                            </span>
-                            <span class="text-lightSlate-500 shrink-0">
-                              {repairReasonLabel(t, entry.reason)}
-                            </span>
-                          </div>
-                        )}
-                      </For>
-                    </div>
+                <div class="flex flex-wrap gap-2">
+                  <Show when={pendingSetup.data?.can_resume}>
+                    <Button
+                      type="secondary"
+                      data-testid="repair-resume-setup"
+                      disabled={
+                        resumeSetup.isPending || cancelPending.isPending
+                      }
+                      loading={resumeSetup.isPending}
+                      onClick={() => {
+                        if (!pendingSetup.data?.can_resume) return
+                        resumeSetup.mutate(instanceId())
+                      }}
+                    >
+                      {t("instances:_trn_repair_pending_resume")}
+                    </Button>
+                  </Show>
+                  <Show when={pendingSetup.data?.can_cancel}>
+                    <Button
+                      type="secondary"
+                      data-testid="repair-cancel-pending"
+                      disabled={
+                        cancelPending.isPending || resumeSetup.isPending
+                      }
+                      loading={cancelPending.isPending}
+                      onClick={() => {
+                        const operation = pendingSetup.data?.operation
+                        if (operation && pendingSetup.data?.can_cancel) {
+                          cancelPending.mutate({
+                            instance: instanceId(),
+                            expected_operation: operation
+                          })
+                        }
+                      }}
+                    >
+                      {t("instances:_trn_repair_pending_cancel")}
+                    </Button>
                   </Show>
                 </div>
               </Show>
+            </div>
+          </Show>
+          <Show when={!isServer() && pendingSetup.isError}>
+            <p class="m-0 text-red-400">
+              {t("instances:_trn_repair_pending_status_failed")}
+            </p>
+            <Button onClick={retryPreview}>{t("general:_trn_retry")}</Button>
+          </Show>
+          <Show
+            when={
+              !isServer() &&
+              pendingSetup.isSuccess &&
+              !previewWithheld() &&
+              !installing()
+            }
+          >
+            <div class="border-darkSlate-600 flex flex-col gap-4 border-0 border-t border-solid pt-4">
+              <Show
+                when={!preview.isLoading}
+                fallback={
+                  <div class="flex items-center justify-center py-6">
+                    <Spinner />
+                  </div>
+                }
+              >
+                <div
+                  class="flex flex-col gap-1 transition-opacity"
+                  classList={{ "opacity-60": preview.isFetching }}
+                  data-testid="repair-preview-counts"
+                >
+                  <For each={countRows()}>
+                    {([key, count]) => (
+                      <div class="text-lightSlate-300 text-sm">
+                        {t(key, { count })}
+                      </div>
+                    )}
+                  </For>
+                </div>
 
-              <Show when={(preview.data?.duplicates.length ?? 0) > 0}>
-                <div class="flex flex-col gap-2">
-                  <p class="text-lightSlate-50 m-0 text-sm font-bold">
-                    {t("instances:_trn_repair_duplicates_title")}
+                <Show when={preview.data?.has_packinfo === false}>
+                  <p class="text-lightSlate-300 m-0 text-sm leading-relaxed">
+                    {t("instances:_trn_repair_no_record")}
                   </p>
-                  <For each={preview.data?.duplicates}>
-                    {(group) => (
-                      <div class="bg-darkSlate-800 flex flex-col gap-1 rounded-md p-2">
-                        <span class="text-lightSlate-100 text-xs font-bold">
-                          {group.modid}
-                        </span>
-                        <For each={group.files}>
-                          {(side) => (
-                            <div class="text-lightSlate-300 flex items-center justify-between gap-2 text-xs">
-                              <span class="truncate" title={side.path}>
-                                {side.path}
+                </Show>
+
+                <Show when={preview.isError}>
+                  <p class="m-0 text-red-400">
+                    {t("instances:_trn_repair_preview_failed")}
+                  </p>
+                  <Button onClick={retryPreview}>
+                    {t("general:_trn_retry")}
+                  </Button>
+                </Show>
+                <Show when={originError()}>
+                  {(message) => <p class="m-0 text-red-400">{message()}</p>}
+                </Show>
+                <Show
+                  when={
+                    originTaskId() !== null &&
+                    (originTask.isError ||
+                      originTask.data?.type === "Unavailable")
+                  }
+                >
+                  <p class="m-0 text-red-400">
+                    {t("instances:_trn_repair_origin_read_failed")}
+                  </p>
+                  <Button
+                    data-testid="repair-origin-refresh"
+                    onClick={async () => {
+                      if (!currentOrigin() || originTaskId() === null) return
+                      try {
+                        await originTask.refetch()
+                      } catch {
+                        /* The attempt is still running. */
+                      }
+                    }}
+                  >
+                    {t("general:_trn_retry")}
+                  </Button>
+                </Show>
+                <Checkbox
+                  checked={reEnable()}
+                  onChange={(checked) => setReEnable(checked)}
+                >
+                  <span
+                    class="text-lightSlate-300 text-sm"
+                    data-testid="repair-reenable-checkbox"
+                  >
+                    {t("instances:_trn_repair_reenable_label")}
+                  </span>
+                </Checkbox>
+
+                <Show when={(selectedVariant()?.entries.length ?? 0) > 0}>
+                  <div class="flex flex-col gap-2">
+                    <Button
+                      type="text"
+                      data-testid="repair-preview-expand"
+                      onClick={() => setExpanded((e) => !e)}
+                    >
+                      {expanded()
+                        ? t("instances:_trn_repair_hide_details")
+                        : t("instances:_trn_repair_show_details")}
+                    </Button>
+                    <Show when={expanded()}>
+                      <div class="bg-darkSlate-800 flex max-h-60 flex-col gap-1 overflow-y-auto rounded-md p-2">
+                        <For each={selectedVariant()?.entries}>
+                          {(entry) => (
+                            <div
+                              class="text-lightSlate-300 grid shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,35%)] items-start gap-3 py-1 text-xs"
+                              data-testid="repair-preview-entry"
+                            >
+                              <span class="min-w-0" title={entry.path}>
+                                {entry.path}
                               </span>
-                              <span class="text-lightSlate-500 shrink-0">
-                                {side.pack_owned
-                                  ? t(
-                                      "instances:_trn_repair_duplicate_pack_owned"
-                                    )
-                                  : t(
-                                      "instances:_trn_repair_duplicate_untracked"
-                                    )}
+                              <span class="text-lightSlate-400 text-right">
+                                {repairReasonLabel(t, entry.reason)}
                               </span>
                             </div>
                           )}
                         </For>
                       </div>
-                    )}
-                  </For>
-                </div>
-              </Show>
-
-              <Show when={(preview.data?.untracked.length ?? 0) > 0}>
-                <div class="flex flex-col gap-2">
-                  <p class="text-lightSlate-50 m-0 text-sm font-bold">
-                    {t("instances:_trn_repair_untracked_title")}
-                  </p>
-                  <p class="text-lightSlate-400 m-0 text-xs">
-                    {t("instances:_trn_repair_untracked_hint")}
-                  </p>
-
-                  <div class="flex flex-wrap items-center gap-2">
-                    <Show when={isModrinthPack()}>
-                      <Button
-                        type="secondary"
-                        size="small"
-                        data-testid="repair-check-origin"
-                        loading={originStarting() || originTaskId() !== null}
-                        percentage={originPercentage()}
-                        onClick={checkOrigin}
-                      >
-                        <div class="i-hugeicons:search-01" />
-                        {t("instances:_trn_repair_check_origin")}
-                      </Button>
-                    </Show>
-                    <Show when={provenPaths().length > 0}>
-                      <Button
-                        type="secondary"
-                        size="small"
-                        data-testid="repair-select-proven"
-                        onClick={() =>
-                          setTicked(
-                            new Map(
-                              provenPaths().map((selection) => [
-                                selection.path,
-                                freezeSelection(selection)
-                              ])
-                            )
-                          )
-                        }
-                      >
-                        <div class="i-hugeicons:checkmark-circle-02" />
-                        {t("instances:_trn_repair_select_proven")}
-                      </Button>
                     </Show>
                   </div>
+                </Show>
 
-                  <div class="flex max-h-48 flex-col gap-1 overflow-y-auto">
-                    <For each={preview.data?.untracked}>
-                      {(file) => (
-                        <div
-                          class="flex items-start gap-3 py-1.5"
-                          data-testid="repair-untracked-row"
-                        >
-                          <div class="flex h-5 w-5 shrink-0 items-center justify-center">
-                            <Show
-                              when={
-                                file.deletable &&
-                                file.selection !== null &&
-                                file.origin !== "CurrentVersion"
-                              }
-                            >
-                              <div data-testid="repair-untracked-checkbox">
-                                <Checkbox
-                                  ariaLabel={file.path}
-                                  checked={ticked().has(file.path)}
-                                  onChange={() => toggleTicked(file)}
-                                />
-                              </div>
-                            </Show>
-                          </div>
-                          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span
-                              class="text-lightSlate-50 truncate text-sm"
-                              title={file.path}
-                            >
-                              {file.path}
-                            </span>
-                            <span class="text-lightSlate-400 flex flex-wrap items-center gap-x-2 text-xs">
-                              <span>{formatBytes(file.size)}</span>
-                              <Show when={file.label === "DisabledPackFile"}>
-                                <span>
-                                  {t(
-                                    "instances:_trn_repair_untracked_disabled_pack_file"
-                                  )}
+                <Show when={(preview.data?.duplicates.length ?? 0) > 0}>
+                  <div class="flex flex-col gap-2">
+                    <p class="text-lightSlate-50 m-0 text-sm font-bold">
+                      {t("instances:_trn_repair_duplicates_title")}
+                    </p>
+                    <For each={preview.data?.duplicates}>
+                      {(group) => (
+                        <div class="bg-darkSlate-800 flex flex-col gap-1 rounded-md p-2">
+                          <span class="text-lightSlate-100 text-xs font-bold">
+                            {group.modid}
+                          </span>
+                          <For each={group.files}>
+                            {(side) => (
+                              <div class="text-lightSlate-300 grid shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,35%)] items-start gap-3 py-1 text-xs">
+                                <span class="min-w-0" title={side.path}>
+                                  {side.path}
                                 </span>
-                              </Show>
-                              <Show when={originVerdictText(t, file.origin)}>
-                                {(text) => <span>{text()}</span>}
-                              </Show>
-                            </span>
-                          </div>
+                                <span class="text-lightSlate-400 text-right">
+                                  {side.pack_owned
+                                    ? t(
+                                        "instances:_trn_repair_duplicate_pack_owned"
+                                      )
+                                    : t(
+                                        "instances:_trn_repair_duplicate_untracked"
+                                      )}
+                                </span>
+                              </div>
+                            )}
+                          </For>
                         </div>
                       )}
                     </For>
                   </div>
-                </div>
+                </Show>
+
+                <Show when={(preview.data?.untracked.length ?? 0) > 0}>
+                  <div class="flex flex-col gap-2">
+                    <p class="text-lightSlate-50 m-0 text-sm font-bold">
+                      {t("instances:_trn_repair_untracked_title")}
+                    </p>
+                    <p class="text-lightSlate-400 m-0 text-xs">
+                      {t("instances:_trn_repair_untracked_hint")}
+                    </p>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Show when={isModrinthPack()}>
+                        <Button
+                          type="secondary"
+                          size="small"
+                          data-testid="repair-check-origin"
+                          disabled={checkingOrigin()}
+                          aria-busy={checkingOrigin()}
+                          onClick={checkOrigin}
+                        >
+                          <Show
+                            when={checkingOrigin()}
+                            fallback={
+                              <div class="i-hugeicons:search-01 shrink-0" />
+                            }
+                          >
+                            <Spinner class="h-4 w-4 shrink-0" />
+                          </Show>
+                          {t("instances:_trn_repair_check_origin")}
+                        </Button>
+                      </Show>
+                      <Show when={provenPaths().length > 0}>
+                        <Button
+                          type="secondary"
+                          size="small"
+                          data-testid="repair-select-proven"
+                          onClick={() =>
+                            setTicked(
+                              new Map(
+                                provenPaths().map((selection) => [
+                                  selection.path,
+                                  freezeSelection(selection)
+                                ])
+                              )
+                            )
+                          }
+                        >
+                          <div class="i-hugeicons:checkmark-circle-02" />
+                          {t("instances:_trn_repair_select_proven")}
+                        </Button>
+                      </Show>
+                    </div>
+
+                    <div class="flex flex-col gap-1">
+                      <For each={preview.data?.untracked}>
+                        {(file) => (
+                          <div
+                            class="flex items-start gap-3 py-1.5"
+                            data-testid="repair-untracked-row"
+                          >
+                            <div class="flex h-5 w-5 shrink-0 items-center justify-center">
+                              <Show
+                                when={
+                                  file.deletable &&
+                                  file.selection !== null &&
+                                  file.origin !== "CurrentVersion"
+                                }
+                              >
+                                <div data-testid="repair-untracked-checkbox">
+                                  <Checkbox
+                                    ariaLabel={file.path}
+                                    checked={ticked().has(file.path)}
+                                    onChange={() => toggleTicked(file)}
+                                  />
+                                </div>
+                              </Show>
+                            </div>
+                            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span
+                                class="text-lightSlate-50 min-w-0 text-sm"
+                                title={file.path}
+                              >
+                                {file.path}
+                              </span>
+                              <span class="text-lightSlate-400 flex flex-wrap items-center gap-x-2 text-xs">
+                                <span>{formatBytes(file.size)}</span>
+                                <Show when={file.label === "DisabledPackFile"}>
+                                  <span>
+                                    {t(
+                                      "instances:_trn_repair_untracked_disabled_pack_file"
+                                    )}
+                                  </span>
+                                </Show>
+                                <Show when={originVerdictText(t, file.origin)}>
+                                  {(text) => <span>{text()}</span>}
+                                </Show>
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </Show>
               </Show>
-            </Show>
-          </div>
-        </Show>
+            </div>
+          </Show>
 
-        <Show when={busy() && !pending()}>
-          <p
-            class="text-lightSlate-300 m-0 text-sm leading-relaxed"
-            data-testid="repair-busy"
-          >
-            {t("instances:_trn_repair_busy")}
-          </p>
-        </Show>
-
+          <Show when={busy() && !pending()}>
+            <p
+              class="text-lightSlate-300 m-0 text-sm leading-relaxed"
+              data-testid="repair-busy"
+            >
+              {t("instances:_trn_repair_busy")}
+            </p>
+          </Show>
+        </div>
+      </div>
+      <div class="border-darkSlate-600 shrink-0 border-0 border-t border-solid px-5 py-4">
         <ConfirmActions
           busy={false}
           confirmTestId="repair-modpack-confirm"

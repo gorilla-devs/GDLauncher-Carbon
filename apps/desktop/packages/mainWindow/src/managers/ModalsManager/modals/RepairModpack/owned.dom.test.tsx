@@ -296,6 +296,8 @@ it("pending/read absence and Known progress keep accepted origin attempt busy", 
     value: { progress: { type: "Known", value: 0.4 } }
   })
   expect(start(root).disabled).toBe(true)
+  expect(start(root).getAttribute("aria-busy")).toBe("true")
+  expect(start(root).textContent).toContain("_trn_repair_check_origin")
   expect(confirm(root).disabled).toBe(false)
 })
 it("succeeded outcome refreshes current preview and enables next check", async () => {
@@ -941,7 +943,7 @@ it("without a preview, never points at options or files below", () => {
   const shown = mount()
   const visible = shown.textContent ?? ""
   expect(visible).not.toContain("_withheld")
-  expect(visible).toContain("_trn_repair_replaced_instance")
+  expect(visible).toContain("_trn_repair_intro_instance")
   expect(visible).toContain("_trn_repair_kept_instance")
 })
 

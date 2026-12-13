@@ -94,7 +94,7 @@ const KeptPackFiles = (props: ModalProps) => {
           </Trans>
         </div>
 
-        <div class="text-lightSlate-500 flex h-6 items-center justify-between text-xs">
+        <div class="text-lightSlate-500 flex min-h-6 flex-wrap items-center justify-between gap-2 text-xs">
           <Show
             when={choosing()}
             fallback={
@@ -200,7 +200,7 @@ const KeptPackFiles = (props: ModalProps) => {
           </span>
         </Show>
 
-        <div class="flex w-full justify-between">
+        <div class="dialog-actions flex w-full flex-wrap justify-between gap-3">
           <Button type="secondary" onClick={() => modalsContext?.closeModal()}>
             {t("general:_trn_close")}
           </Button>

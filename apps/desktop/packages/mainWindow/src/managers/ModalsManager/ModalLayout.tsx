@@ -22,6 +22,10 @@ interface Props extends ModalProps {
   scrollable?: string
 }
 
+/**
+ * Lead with the decision and its consequences. Keep data-loss warnings visible
+ * and put long file lists or technical details behind a disclosure.
+ */
 const ModalLayout = (props: Props) => {
   const c = children(() => props.children)
   const [t] = useTransContext()
@@ -50,9 +54,7 @@ const ModalLayout = (props: Props) => {
         "w-full": !props.width
       }}
       style={{
-        "max-width": props.width
-          ? `calc(100vw - ${adSize.width + 40}px)`
-          : undefined
+        "max-width": `calc(100vw - ${adSize.width + 40}px)`
       }}
       onClick={(e) => {
         e.stopPropagation()
@@ -64,9 +66,13 @@ const ModalLayout = (props: Props) => {
             ? `modal ${identityHook("modal", stackEntry.name)}`
             : "modal"
         }
-        class={`bg-darkSlate-700 relative isolate flex h-full origin-center flex-col rounded-2xl duration-100 ease-spring ${
+        class={`bg-darkSlate-700 relative isolate flex h-full min-w-0 origin-center flex-col rounded-2xl duration-100 ease-spring ${
           props.class ?? ""
         }`}
+        style={{
+          "max-height": "calc(100vh - 40px)",
+          "overflow-wrap": "anywhere"
+        }}
         classList={{
           "overflow-hidden": !props.overflowHiddenDisabled
         }}
@@ -75,12 +81,12 @@ const ModalLayout = (props: Props) => {
         <Show when={!props.noHeader}>
           <div
             data-gdl="modal.header"
-            class="box-border flex items-center justify-between px-5 pt-3 pb-4"
+            class="box-border flex shrink-0 items-center justify-between gap-3 px-5 pt-3 pb-4"
           >
             <h2
               id={stackEntry?.titleId}
               data-gdl="modal.title"
-              class="text-lg font-bold text-lightSlate-50"
+              class="min-w-0 text-lg font-bold text-lightSlate-50"
             >
               {props.title}
             </h2>
@@ -104,8 +110,8 @@ const ModalLayout = (props: Props) => {
         <div
           data-gdl="modal.body"
           class={`box-border ${
-            props.scrollable ? props.scrollable : "overflow-hidden"
-          } z-10 h-full`}
+            props.scrollable ?? "overflow-auto"
+          } z-10 h-full min-h-0 min-w-0`}
           classList={{
             "pt-5": !props.compact,
             "px-5 pb-6": !props.noPadding

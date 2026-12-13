@@ -605,7 +605,7 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
               return (
                 <div class="absolute inset-0 flex h-screen w-screen">
                   <div
-                    class="z-999 relative flex h-full grow items-center justify-center"
+                    class="z-999 relative flex h-full min-w-0 grow items-center justify-center"
                     style={MODAL_ROW_CLIP}
                     onMouseDown={() => {
                       if (!shouldPreventModalClose(modal)) {
@@ -625,7 +625,7 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
                       tabindex="-1"
                       style={{ "z-index": `${index() + 1}` }}
                       onMouseDown={(e) => e.stopPropagation()}
-                      class="animate-modalEnter outline-none"
+                      class="animate-modalEnter min-w-0 max-w-full outline-none"
                     >
                       <ModalStackEntryContext.Provider value={stackEntryApi}>
                         <Dynamic
@@ -645,7 +645,7 @@ export const ModalProvider = (props: { children: JSX.Element }) => {
                   {/* Dims the ad column's backdrop like the page's (`modal.backdrop`). */}
                   <div
                     data-gdl="modal.column-backdrop"
-                    class="text-lightSlate-50 z-999 bg-darkSlate-900 h-screen origin-center place-items-center opacity-95 transition-opacity duration-100"
+                    class="shrink-0 text-lightSlate-50 z-999 bg-darkSlate-900 h-screen origin-center place-items-center opacity-95 transition-opacity duration-100"
                     style={{
                       width: `${adSize.width}px`
                     }}

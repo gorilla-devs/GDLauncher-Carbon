@@ -154,3 +154,24 @@
     max(var(--offset), env(safe-area-inset-left)) + var(--gdl-rail-width, 0px)
   );
 }
+
+/* Let fixed-width dialog content fit beside the ad panel. */
+:where([data-gdl~="modal.body"]) > :where(div, form, section) {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+/* Long action labels can wrap onto a second line. */
+:where([data-gdl~="modal.footer"], .dialog-actions, .repair-content)
+  [data-gdl~="button"] {
+  max-width: 100%;
+  height: auto;
+  min-height: 2.75rem;
+  padding-block: 0.5rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:where(.repair-content) [data-gdl~="button"]:where(.h-9) {
+  min-height: 2.25rem;
+}

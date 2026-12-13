@@ -287,7 +287,7 @@ it("closing the updater says how many updates never started", async () => {
   expect(toast.warning).toHaveBeenCalledTimes(1)
   expect(toast.warning).toHaveBeenCalledWith("2 addons were not updated", {
     description:
-      "Closing the updater stops the updates that have not started yet. Updates already running will still finish. These addons still show an update, so you can start it again."
+      "Closing stops queued updates. Active updates will finish. You can restart skipped updates later."
   })
   // Nothing else starts, nothing is read again and nothing claims success.
   const reads = c.read.mock.calls.length

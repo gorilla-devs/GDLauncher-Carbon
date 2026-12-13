@@ -138,7 +138,7 @@ const ModsUpdater = (props: ModalProps) => {
     <ModalLayout noHeader={props.noHeader} title={props?.title}>
       <div class="w-160 flex min-h-60 flex-col overflow-hidden">
         <div class="flex items-center text-xl">
-          <div class="w-140">
+          <div class="w-140 max-w-full">
             <Trans
               key="content:_trn_mods_updater.updating_mods_count"
               options={{

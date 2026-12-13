@@ -146,7 +146,6 @@ const JavaIssueModal = (props: ModalProps) => {
         {/* When both do not fit on one row, the button wraps above the link. */}
         <DialogFooter>
           <TextLink
-            class="whitespace-nowrap"
             disabled={beforeLaunch() && busy()}
             onClick={() => (beforeLaunch() ? playAnyway() : close())}
           >
@@ -156,7 +155,6 @@ const JavaIssueModal = (props: ModalProps) => {
           </TextLink>
           <Button
             ref={primary}
-            class="whitespace-nowrap"
             loading={busy()}
             onClick={play}
             style={

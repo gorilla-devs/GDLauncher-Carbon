@@ -1080,17 +1080,12 @@ it("never tells the user to end a PID that may belong to a program other than Ja
   // Ending a process is advised only for Java that is not the user's own;
   // Minecraft should be closed normally so it saves.
   expect(label).not.toContain("End the process")
-  expect(label).toMatch(/If it is Minecraft, close the game normally/)
-  expect(label).toMatch(
-    /If the process with the PID shown below is Java \(java, java\.exe or javaw\.exe\) and you are not running a Minecraft server or another Java program yourself, end it/
+  expect(label).toContain("Close Minecraft normally")
+  expect(label).toContain(
+    "Only end the listed PID if it’s Java (java, java.exe or javaw.exe) from the old session and you’re running no other Java apps or servers"
   )
-  // Linux has its own tool.
-  expect(label).toMatch(
-    /Task Manager, in Activity Monitor or in System Monitor/
-  )
-  expect(label).toMatch(
-    /Otherwise do not end anything: restart your computer instead/
-  )
+  expect(label).toContain("Task Manager, Activity Monitor or System Monitor")
+  expect(label).toContain("If unsure, restart your computer instead")
 })
 it("a server left by an earlier session points to its page, which can stop it or clear its record", async () => {
   const f = await fixture()

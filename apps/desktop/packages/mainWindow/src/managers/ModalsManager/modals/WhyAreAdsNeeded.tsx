@@ -44,7 +44,7 @@ const WhyAreAdsNeeded = (props: ModalProps) => {
               <div class="i-hugeicons:code text-primary-500 text-base" />
               <Trans key="ads:_trn_paragraph-2" />
             </h3>
-            <div class="grid grid-cols-3 gap-6">
+            <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-6">
               {/* Card 1 - Minecraft Updates */}
               <div class="bg-darkSlate-800 border-darkSlate-600 group flex flex-col items-center gap-3 rounded-lg border p-4 transition-all duration-300 hover:border-emerald-500/30">
                 <HeroIcon
@@ -95,7 +95,7 @@ const WhyAreAdsNeeded = (props: ModalProps) => {
               <div class="i-hugeicons:dollar-circle text-primary-500 text-base" />
               <Trans key="ads:_trn_paragraph-3" />
             </h3>
-            <div class="grid grid-cols-3 gap-6">
+            <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-6">
               {/* Card 1 - Team Support */}
               <div class="bg-darkSlate-800 border-darkSlate-600 group flex flex-col items-center gap-3 rounded-lg border p-4 transition-all duration-300 hover:border-purple-500/30">
                 <HeroIcon
@@ -160,7 +160,7 @@ const WhyAreAdsNeeded = (props: ModalProps) => {
               </div>
 
               {/* Labels */}
-              <div class="grid grid-cols-2 gap-4">
+              <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-4">
                 <div class="flex items-start gap-3">
                   <div class="bg-primary-500/20 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg p-1.5">
                     <img
@@ -201,7 +201,7 @@ const WhyAreAdsNeeded = (props: ModalProps) => {
 
           {/* Ad-Free Options Section */}
           <div class="bg-darkSlate-700 border-darkSlate-600 rounded-lg border p-6">
-            <div class="grid grid-cols-2 gap-6">
+            <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-6">
               {/* Subscription Option */}
               <div class="bg-primary-500/5 border-primary-500/20 flex items-start gap-4 rounded-lg border p-4">
                 <div class="bg-primary-500/20 flex h-12 w-12 shrink-0 items-center justify-center rounded-lg">
