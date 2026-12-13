@@ -564,6 +564,19 @@ it("groups pack controls, duplicates and optional removals under separate headin
       ?.textContent
   ).toContain(file.path)
 })
+it("reports a clean pack without listing the number of unchanged files", () => {
+  const state = ready()
+  setPreview({
+    ...state,
+    data: {
+      ...state.data,
+      without_re_enable: { counts: { unchanged: 31 }, entries: [] }
+    }
+  })
+  const root = mount()
+  expect(root.textContent).toContain("_trn_repair_no_changes")
+  expect(root.textContent).not.toContain("_trn_repair_counts_unchanged")
+})
 it("keeps automatic removals visible and hides irrelevant options", () => {
   const state = ready()
   setPreview({
@@ -597,6 +610,12 @@ it("normal cleanup and re-enable preserve frozen displayed selections", () => {
   const summary = root.querySelector("summary")!
   summary.click()
   expect(root.querySelector("details")!.open).toBe(true)
+  expect(
+    root
+      .querySelector('[data-testid="repair-untracked-checkbox"]')
+      ?.closest("section")
+      ?.querySelector("h3")?.textContent
+  ).toContain("_trn_repair_select_removals")
   root
     .querySelector<HTMLElement>('[data-testid="repair-untracked-checkbox"]')!
     .querySelector<HTMLInputElement>("input")!
