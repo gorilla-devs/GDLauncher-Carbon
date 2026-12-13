@@ -59,9 +59,10 @@ const BuiltinThemeTile = (props: Props) => {
       }}
     >
       <div
-        class="bg-darkSlate-500 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full p-2 opacity-0 shadow-md transition-opacity duration-300 ease-spring"
+        class="bg-darkSlate-500 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full p-2 shadow-md transition-opacity duration-300 ease-spring"
         classList={{
-          "opacity-100": locked() || props.savedKey === theme
+          "opacity-100": locked() || props.savedKey === theme,
+          "opacity-0": !locked() && props.savedKey !== theme
         }}
       >
         <div

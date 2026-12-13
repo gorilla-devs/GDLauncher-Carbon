@@ -100,6 +100,10 @@ const CopiableEntity = (props: {
 const Mod = (props: Props) => {
   const [isHoveringInfoCard, setIsHoveringInfoCard] = createSignal(false)
   const [isHoveringOptionsCard, setIsHoveringOptionsCard] = createSignal(false)
+  const revealed = () =>
+    !!props.selectMods[props.mod.id] ||
+    isHoveringInfoCard() ||
+    isHoveringOptionsCard()
   const [updateModTaskId, setUpdateModTaskId] = createSignal<number | null>(
     null
   )
@@ -285,12 +289,10 @@ const Mod = (props: Props) => {
       <div class="flex w-full items-center justify-between gap-4">
         <div class="flex items-center justify-between gap-4">
           <div
-            class="opacity-0 transition-opacity duration-100 ease-spring group-hover:opacity-100 has-[:focus-visible]:opacity-100"
+            class="transition-opacity duration-100 ease-spring group-hover:opacity-100 has-[:focus-visible]:opacity-100"
             classList={{
-              "opacity-100":
-                props.selectMods[props.mod.id] ||
-                isHoveringInfoCard() ||
-                isHoveringOptionsCard()
+              "opacity-100": revealed(),
+              "opacity-0": !revealed()
             }}
           >
             <div onClick={(event) => event.stopPropagation()}>

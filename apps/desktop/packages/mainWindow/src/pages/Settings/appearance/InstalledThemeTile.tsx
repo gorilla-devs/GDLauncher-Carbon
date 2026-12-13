@@ -97,8 +97,8 @@ const InstalledThemeTile = (props: Props) => {
         }}
       >
         <div
-          class="bg-darkSlate-500 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full p-2 opacity-0 shadow-md transition-opacity duration-300 ease-spring"
-          classList={{ "opacity-100": m().active }}
+          class="bg-darkSlate-500 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full p-2 shadow-md transition-opacity duration-300 ease-spring"
+          classList={{ "opacity-100": m().active, "opacity-0": !m().active }}
         >
           <div class="i-hugeicons:tick-02 h-6 w-6" />
         </div>

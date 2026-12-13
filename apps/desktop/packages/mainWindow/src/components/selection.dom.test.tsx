@@ -226,6 +226,34 @@ it("actual legacy mod row click and checkbox boolean intent each toggle once", (
   expect(selected["mod-A"]).toBe(true)
   expect(c.mutate).not.toHaveBeenCalled()
 })
+it("a ticked legacy mod row keeps its checkbox shown", () => {
+  const [selected, setSelected] = createStore<Record<string, boolean>>({
+    "mod-A": true
+  })
+  const root = mount(() => (
+    <Mod
+      mod={
+        {
+          id: "mod-A",
+          filename: "example.jar",
+          enabled: true,
+          metadata: null,
+          curseforge: null,
+          modrinth: null,
+          has_update: false
+        } as any
+      }
+      selectMods={selected}
+      setSelectedMods={setSelected}
+      isInstanceLocked={false}
+    />
+  ))
+  // UnoCSS orders opacity-0 and opacity-100 by what else the app uses, so
+  // the shown state must not rely on one overriding the other.
+  const reveal = control(root).closest(".transition-opacity")!
+  expect(reveal.classList.contains("opacity-100")).toBe(true)
+  expect(reveal.classList.contains("opacity-0")).toBe(false)
+})
 it("actual table header indeterminate and cell selection preserve one callback/disabled row", () => {
   const [selected, setSelected] = createSignal(false),
     [allowed, setAllowed] = createSignal(true),

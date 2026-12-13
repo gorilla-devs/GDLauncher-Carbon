@@ -509,12 +509,12 @@ const BaseTile = (props: BaseTileProps) => {
               >
                 <div
                   data-gdl={tilePlayHooks(!!props.isRunning, !!props.isBusy)}
-                  class="z-5 absolute right-3 top-3 h-10 items-center justify-center gap-2 overflow-hidden rounded-xl px-4 transition-all duration-200 ease-spring translate-x-3 opacity-0"
+                  class="z-5 absolute right-3 top-3 h-10 items-center justify-center gap-2 overflow-hidden rounded-xl px-4 transition-all duration-200 ease-spring translate-x-3"
                   role={stopIsHeld() ? "button" : undefined}
                   tabIndex={stopIsHeld() ? 0 : undefined}
                   data-testid="tile-play-control"
                   classList={{
-                    "flex bg-primary-500 hover:bg-primary-400":
+                    "flex bg-primary-500 hover:bg-primary-400 opacity-0":
                       !props.isRunning && !props.isBusy,
                     hidden: props.isRunning || props.isBusy,
                     "flex bg-red-500 translate-x-0 opacity-100":

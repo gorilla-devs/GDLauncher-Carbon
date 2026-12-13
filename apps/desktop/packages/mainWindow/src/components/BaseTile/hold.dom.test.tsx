@@ -145,3 +145,11 @@ it("a tile that does not ask for it stops on one click, as a server's does", () 
   tile.control.click()
   expect(tile.play).toHaveBeenCalledTimes(1)
 })
+
+// UnoCSS orders opacity-0 and opacity-100 by what else the app uses, so the
+// shown state must not rely on one overriding the other.
+it("the Stop of a running tile is shown", () => {
+  const tile = mount({ isRunning: true })
+  expect(tile.control.classList.contains("opacity-100")).toBe(true)
+  expect(tile.control.classList.contains("opacity-0")).toBe(false)
+})
