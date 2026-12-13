@@ -2,17 +2,21 @@ import { ModalProps } from "../../"
 import ModalLayout from "../../ModalLayout"
 
 import { Trans } from "@gd/i18n"
-import { For, Show, createSignal, onMount } from "solid-js"
-import changelogs, { ChangelogEntry } from "./changelogs"
+import { For, Show, createMemo, createSignal, onMount } from "solid-js"
+import changelogs, {
+  type CategoryType,
+  type ChangelogEntry
+} from "./changelogs"
 import { Button, Badge } from "@gd/ui"
 import { rspc } from "@/utils/rspcClient"
 
-type CategoryType = "new" | "improved" | "fixed"
+const changes = changelogs.sections.flatMap((section) => section.changes)
+const count = (type: CategoryType) =>
+  changes.filter((change) => change.type === type).length
 
 interface FeatureCardProps {
   entry: ChangelogEntry
   type: CategoryType
-  index: number
 }
 
 const FeatureCard = (props: FeatureCardProps) => {
@@ -43,22 +47,17 @@ const FeatureCard = (props: FeatureCardProps) => {
   }
 
   return (
-    <div
-      class={`${getColor().bg} ${getColor().border} group relative overflow-hidden rounded-xl border p-4 transition-all duration-300 hover:scale-[1.01] hover:shadow-lg`}
-      style={{
-        animation: `fadeInUp 0.4s ease-out ${props.index * 0.05}s both`
-      }}
-    >
+    <div class={`${getColor().bg} ${getColor().border} rounded-xl border p-4`}>
       <div class="flex items-start gap-3">
         <div
-          class={`${getColor().icon} ${getColor().text} mt-1 shrink-0 h-5 w-5`}
+          class={`${getColor().icon} ${getColor().text} mt-1 h-5 w-5 shrink-0`}
         />
-        <div class="flex-1">
-          <h3 class="text-lightSlate-50 m-0 mb-2 text-base font-semibold">
+        <div class="min-w-0 flex-1 break-words">
+          <h3 class="text-lightSlate-50 m-0 text-base font-semibold">
             {props.entry.title}
           </h3>
           <Show when={props.entry.description}>
-            <p class="text-lightSlate-500 m-0 text-sm leading-6">
+            <p class="text-lightSlate-300 m-0 mt-1 text-sm leading-6">
               {props.entry.description}
             </p>
           </Show>
@@ -111,7 +110,7 @@ const HeroFeatureCard = (props: HeroFeatureCardProps) => {
   )
 
   const MediaSection = () => (
-    <div class="relative overflow-hidden rounded-xl p-6 flex items-center">
+    <div class="relative flex items-center overflow-hidden rounded-xl p-6">
       <div class="relative aspect-[4/3] w-full">
         <Show when={!mediaLoaded()}>
           <div class="bg-darkSlate-700 absolute inset-0 animate-pulse rounded-lg" />
@@ -152,7 +151,7 @@ const HeroFeatureCard = (props: HeroFeatureCardProps) => {
 
   return (
     <div
-      class="bg-gradient-to-br from-primary-500/20 to-primary-600/5 relative overflow-hidden rounded-2xl border border-primary-500/20"
+      class="from-primary-500/20 to-primary-600/5 border-primary-500/20 relative overflow-hidden rounded-2xl border bg-gradient-to-br"
       style={{
         animation: `fadeInScale 0.5s ease-out ${props.index * 0.15}s both`
       }}
@@ -162,11 +161,11 @@ const HeroFeatureCard = (props: HeroFeatureCardProps) => {
         fallback={
           <div class="relative z-10 p-6">
             <ContentSection />
-            <div class="i-hugeicons:sparkles text-primary-400 absolute -right-8 -top-8 opacity-10 h-32 w-32" />
+            <div class="i-hugeicons:sparkles text-primary-400 absolute -right-8 -top-8 h-32 w-32 opacity-10" />
           </div>
         }
       >
-        <div class="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="relative z-10 grid grid-cols-1 gap-6 md:grid-cols-2">
           <Show
             when={!props.reverse}
             fallback={
@@ -229,13 +228,14 @@ const CategoryFilter = (props: CategoryFilterProps) => {
       class={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all duration-200 ${
         props.active ? config.activeColor : config.inactiveColor
       }`}
+      aria-pressed={props.active}
       onClick={props.onToggle}
     >
       <div class={`${config.icon} h-4 w-4`} />
       <span>{config.label}</span>
       <Badge
         variant={props.active ? "default" : "secondary"}
-        class="ml-1 min-w-[1.5rem] text-xs"
+        class="ml-1 min-w-6 text-xs"
       >
         {props.count}
       </Badge>
@@ -271,31 +271,6 @@ const Changelogs = (props: ModalProps) => {
     })
   }
 
-  // Get filtered features based on active filters
-  const getFilteredFeatures = () => {
-    const features: { entry: ChangelogEntry; type: CategoryType }[] = []
-
-    if (activeFilters().has("new")) {
-      changelogs.new.forEach((entry) => {
-        features.push({ entry, type: "new" })
-      })
-    }
-
-    if (activeFilters().has("improved")) {
-      changelogs.improved.forEach((entry) => {
-        features.push({ entry, type: "improved" })
-      })
-    }
-
-    if (activeFilters().has("fixed")) {
-      changelogs.fixed.forEach((entry) => {
-        features.push({ entry, type: "fixed" })
-      })
-    }
-
-    return features
-  }
-
   return (
     <ModalLayout
       noHeader={props.noHeader}
@@ -306,17 +281,6 @@ const Changelogs = (props: ModalProps) => {
     >
       <style>
         {`
-          @keyframes fadeInUp {
-            from {
-              opacity: 0;
-              transform: translateY(20px);
-            }
-            to {
-              opacity: 1;
-              transform: translateY(0);
-            }
-          }
-
           @keyframes fadeInScale {
             from {
               opacity: 0;
@@ -375,35 +339,57 @@ const Changelogs = (props: ModalProps) => {
             <CategoryFilter
               type="new"
               active={activeFilters().has("new")}
-              count={changelogs.new.length}
+              count={count("new")}
               onToggle={() => toggleFilter("new")}
             />
             <CategoryFilter
               type="improved"
               active={activeFilters().has("improved")}
-              count={changelogs.improved.length}
+              count={count("improved")}
               onToggle={() => toggleFilter("improved")}
             />
             <CategoryFilter
               type="fixed"
               active={activeFilters().has("fixed")}
-              count={changelogs.fixed.length}
+              count={count("fixed")}
               onToggle={() => toggleFilter("fixed")}
             />
           </div>
 
-          {/* Feature Cards */}
-          <div class="mb-6 flex flex-col gap-3">
-            <For each={getFilteredFeatures()}>
-              {(feature, index) => (
-                <FeatureCard
-                  entry={feature.entry}
-                  type={feature.type}
-                  index={index()}
-                />
-              )}
-            </For>
-          </div>
+          <Show when={activeFilters().size === 0}>
+            <p class="text-lightSlate-400">
+              <Trans key="news:_trn_changelogs.no_changes" />
+            </p>
+          </Show>
+          <For each={changelogs.sections}>
+            {(section) => {
+              const visible = createMemo(() =>
+                section.changes.filter((change) =>
+                  activeFilters().has(change.type)
+                )
+              )
+              return (
+                <details
+                  hidden={visible().length === 0}
+                  class="border-darkSlate-600 border-b"
+                >
+                  <summary class="text-lightSlate-50 hover:bg-darkSlate-700 cursor-pointer rounded-lg px-3 py-4 font-semibold">
+                    {section.title}
+                    <span class="text-lightSlate-400 ml-2 text-sm font-normal">
+                      ({visible().length})
+                    </span>
+                  </summary>
+                  <div class="flex flex-col gap-2 pb-4">
+                    <For each={visible()}>
+                      {(change) => (
+                        <FeatureCard entry={change} type={change.type} />
+                      )}
+                    </For>
+                  </div>
+                </details>
+              )
+            }}
+          </For>
 
           {/* Community & Support CTAs */}
           <div class="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2">
