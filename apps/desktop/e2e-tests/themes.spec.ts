@@ -1748,9 +1748,17 @@ test.describe("Themes", () => {
       )
       await expect(faces).toHaveCount(3)
       await expect(page.locator(byHook("account-menu.more"))).toHaveText("+1")
-      // The bar gives the strip its whole width: its last button is inside it,
-      // and it is inside the window.
+      // A short display puts the ad beside the bar, leaving as little as
+      // 800px for navigation even on a 1024px screen.
+      const narrow = await page.addStyleTag({
+        content: '[data-gdl="nav"] { max-width: 800px }'
+      })
+      await stripSettled(page)
+      const searchBox = (await page
+        .locator(byHook("nav.search.box"))
+        .boundingBox())!
       const stripBox = (await strip.boundingBox())!
+      expect(stripBox.x).toBeGreaterThanOrEqual(searchBox.x + searchBox.width)
       const closeBox = (await page
         .locator(byHook("account-menu.close"))
         .boundingBox())!
@@ -1764,6 +1772,8 @@ test.describe("Themes", () => {
         page.locator(byHook("account-menu.account.attention"))
       ).toHaveCount(1)
 
+      await narrow.evaluate((el) => el.parentNode?.removeChild(el))
+      await stripSettled(page)
       const before = {
         strip: await strip.boundingBox(),
         search: await page.locator(byHook("nav.search.box")).boundingBox(),

@@ -28,6 +28,7 @@ const AppNavbar = () => {
   const { isLogin, selectedValue } = useNavState()
   const metrics = () =>
     layout().nav === "compact" ? NAV_METRICS.compact : NAV_METRICS.standard
+  let searchBox!: HTMLDivElement
   // The open account strip covers the update, notifications, Settings and News
   // buttons, which fade but keep their place, so nothing else moves.
   const [stripOpen, setStripOpen] = createSignal(false)
@@ -99,7 +100,10 @@ const AppNavbar = () => {
           data-gdl="nav.search"
           class="flex w-full min-w-0 items-center justify-center gap-4"
         >
-          <EnhancedSearchBar size={metrics().search} />
+          <EnhancedSearchBar
+            size={metrics().search}
+            boxRef={(el) => (searchBox = el)}
+          />
         </div>
         <div
           data-gdl="nav.actions"
@@ -163,6 +167,7 @@ const AppNavbar = () => {
           >
             <Show when={globalStore.accounts.data}>
               <AccountStrip
+                searchBox={searchBox}
                 dense={layout().nav === "compact"}
                 onOpenChange={setStripOpen}
               />

@@ -48,7 +48,10 @@ const SearchSyntaxTips = () => (
 )
 
 /** `size`: the box height in px (default 40). */
-export function EnhancedSearchBar(props: { size?: number }) {
+export function EnhancedSearchBar(props: {
+  size?: number
+  boxRef?: (el: HTMLDivElement) => void
+}) {
   const searchResults = useSearchContext()
   const navigator = useGDNavigate()
   const isSearchPage = useMatch(() => "/search/*")
@@ -91,6 +94,7 @@ export function EnhancedSearchBar(props: { size?: number }) {
       placement="bottom"
     >
       <div
+        ref={props.boxRef}
         data-gdl="nav.search.box"
         class="bg-darkSlate-700 outline-2 outline outline-offset-2 outline-transparent has-[:focus-visible]:outline-darkSlate-500 hover:outline-darkSlate-600 hover:has-[:focus-visible]:outline-darkSlate-500 flex max-w-[min(600px,100%)] items-center overflow-hidden rounded-md duration-300"
         style={{

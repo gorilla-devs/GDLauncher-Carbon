@@ -56,18 +56,19 @@ const StatusIcon = (props: { status: AccountStatus }) => (
 // No outline utility: the focus ring comes from themes/controls.css. One
 // utility per kind per button, since UnoCSS sorts utilities its own way.
 const BASE =
-  "flex h-7 shrink-0 cursor-pointer items-center rounded-md border-0 px-1.5 transition-colors hover:bg-darkSlate-600 hover:text-lightSlate-50"
-const ITEM = `${BASE} gap-2 bg-transparent text-sm text-lightSlate-500`
-const SMALL_ITEM = `${BASE} gap-2 bg-transparent text-xs text-lightSlate-500`
+  "flex h-7 cursor-pointer items-center rounded-md border-0 px-1.5 transition-colors hover:bg-darkSlate-600 hover:text-lightSlate-50"
+const ITEM = `${BASE} shrink-0 gap-2 bg-transparent text-sm text-lightSlate-500`
+const SMALL_ITEM = `${BASE} min-w-0 gap-2 bg-transparent text-xs text-lightSlate-500`
 // Its fill is in themes/controls.css: the reset clears button backgrounds.
-const ACTIVE = `${BASE} gap-2 text-sm text-lightSlate-50`
-const FACE = `${BASE} group relative bg-transparent text-sm text-lightSlate-500`
+const ACTIVE = `${BASE} min-w-0 gap-2 text-sm text-lightSlate-50`
+const FACE = `${BASE} shrink-0 group relative bg-transparent text-sm text-lightSlate-500`
 
 /**
  * The top bar's account button. It opens a strip inside the bar, since the ad
  * column below is a native view no menu can draw over.
  */
 export const AccountStrip = (props: {
+  searchBox: HTMLDivElement
   /** The 48 px compact top bar. */
   dense?: boolean
   /** So the bar can make room. */
@@ -103,6 +104,27 @@ export const AccountStrip = (props: {
     observer.observe(el)
     onCleanup(() => observer.disconnect())
   }
+  // Leave room for the search focus ring, even when the ad sits beside the bar.
+  const [available, setAvailable] = createSignal(0)
+  const maxWidth = () => (available() ? `${available()}px` : undefined)
+  createEffect(() => {
+    if (!phases.mounted() || !root) return
+    const search = props.searchBox
+    const trigger = root
+    const update = () => {
+      const room =
+        trigger.getBoundingClientRect().right -
+        search.getBoundingClientRect().right
+      setAvailable(Math.floor(room) - 8)
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(search)
+    observer.observe(trigger)
+    const nav = trigger.closest("nav")
+    if (nav) observer.observe(nav)
+    onCleanup(() => observer.disconnect())
+  })
   const stripWidth = () => {
     const width = phases.shown() ? contentWidth() : buttonWidth()
     return width > 0 ? `${width}px` : undefined
@@ -250,6 +272,7 @@ export const AccountStrip = (props: {
           class="bg-darkSlate-700 absolute right-0 top-1/2 z-10 -translate-y-1/2 overflow-clip rounded-lg outline-none"
           style={{
             width: stripWidth(),
+            "max-width": maxWidth(),
             height: `${props.dense ? 36 : 40}px`,
             opacity: phases.shown() ? 1 : 0,
             transition: transition(
@@ -265,7 +288,11 @@ export const AccountStrip = (props: {
               measure(el, setContentWidth)
             }}
             class="absolute inset-y-0 right-0 flex w-max items-center gap-1 px-1.5"
+            classList={{
+              "account-strip-tight": available() < 440
+            }}
             style={{
+              "max-width": maxWidth(),
               // Fades and slides in with the growth, and out as it shrinks.
               opacity: phases.shown() ? 1 : 0,
               transform: phases.shown() ? "none" : "translateX(16px)",
@@ -289,7 +316,7 @@ export const AccountStrip = (props: {
                   <img
                     src={headUrl(active())}
                     alt=""
-                    class="h-6 w-6 rounded-md"
+                    class="h-6 w-6 shrink-0 rounded-md"
                   />
                   <span
                     data-gdl="account-menu.account.name"
@@ -368,7 +395,7 @@ export const AccountStrip = (props: {
               class={SMALL_ITEM}
               onClick={() => go(SETTINGS)}
             >
-              <img src={logoUrl} alt="" class="h-5 w-5" />
+              <img src={logoUrl} alt="" class="h-5 w-5 shrink-0" />
               <Switch
                 fallback={
                   <span class="max-w-30 truncate">

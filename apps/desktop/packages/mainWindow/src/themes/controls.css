@@ -175,3 +175,8 @@
 :where(.repair-content) [data-gdl~="button"]:where(.h-9) {
   min-height: 2.25rem;
 }
+
+.account-strip-tight > button {
+  padding-inline: 2px;
+  column-gap: 4px;
+}
