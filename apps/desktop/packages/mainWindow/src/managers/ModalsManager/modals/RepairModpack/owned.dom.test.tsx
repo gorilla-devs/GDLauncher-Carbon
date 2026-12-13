@@ -58,7 +58,7 @@ vi.mock("@/managers/ModalsManager", () => ({
   useModal: () => ({ closeModal: c.close })
 }))
 vi.mock("@/managers/ModalsManager/ModalLayout", () => ({
-  default: (p: any) => <div>{p.children}</div>
+  default: (p: any) => <div data-width={p.width}>{p.children}</div>
 }))
 vi.mock("@solidjs/router", () => ({
   useLocation: () => ({ pathname: "/library/7/settings" })
@@ -257,6 +257,18 @@ const confirm = (root: HTMLElement) =>
   root.querySelector<HTMLButtonElement>(
     '[data-testid="repair-modpack-confirm"]'
   )!
+const advancedToggle = (root: HTMLElement) =>
+  root.querySelector<HTMLButtonElement>(
+    '[data-testid="repair-advanced-toggle"]'
+  )
+const advancedPanel = (root: HTMLElement) =>
+  root.querySelector<HTMLElement>('[data-testid="repair-advanced"]')!
+const tabButton = (root: HTMLElement, key: string) =>
+  root.querySelector<HTMLButtonElement>(`[data-testid="repair-tab-${key}"]`)
+const rowFor = (root: HTMLElement, testId: string, path: string) =>
+  Array.from(root.querySelectorAll(`[data-testid="${testId}"]`)).find((row) =>
+    row.querySelector(`[title="${path}"]`)
+  )
 const failure = {
   type: "Failed",
   value: {
@@ -444,11 +456,12 @@ it("explains the check and distinguishes a possible leftover from an unknown fil
   expect(document.getElementById(description!)?.textContent).toContain(
     "_trn_repair_origin_hint"
   )
-  const rows = root.querySelectorAll('[data-testid="repair-untracked-row"]')
-  expect(rows[0].textContent).toContain("_trn_repair_origin_shipped_in(Pack 2)")
-  expect(rows[1].textContent).toContain("_trn_repair_origin_unknown")
-  expect(rows[2].textContent).toContain("_trn_repair_origin_current")
-  expect(rows[3].textContent).toContain("_trn_repair_origin_incomplete")
+  const row = (path: string) =>
+    rowFor(root, "repair-untracked-row", path)?.textContent
+  expect(row(file.path)).toContain("_trn_repair_origin_shipped_in(Pack 2)")
+  expect(row("mods/extra.jar")).toContain("_trn_repair_origin_unknown")
+  expect(row("mods/current.jar")).toContain("_trn_repair_origin_current")
+  expect(row("mods/unchecked.jar")).toContain("_trn_repair_origin_incomplete")
   expect(root.querySelector('[data-testid="repair-removals"]')).toBeNull()
   root
     .querySelector<HTMLButtonElement>('[data-testid="repair-select-proven"]')!
@@ -571,40 +584,114 @@ it("delayed Retry cannot refetch a replaced instance or unresolved current setup
   expect(c.previewRefetch).not.toHaveBeenCalled()
   expect(c.mutate).not.toHaveBeenCalled()
 })
-it("groups pack controls, duplicates and optional removals under separate headings", () => {
+it("Advanced widens the dialog into tabs for the groups that have files", () => {
   const state = ready()
   setPreview({
     ...state,
     data: {
       ...state.data,
+      without_re_enable: {
+        ...variant,
+        entries: [
+          { path: "/config/pack/a.toml", reason: "RepairOverwrote" },
+          { path: "/mods/kept.jar", reason: "DisabledByUser" },
+          { path: "/mods/same.jar", reason: "Unchanged" }
+        ]
+      },
       duplicates: [
         { modid: "example", files: [{ path: file.path, pack_owned: false }] }
       ]
     }
   })
   const root = mount()
-  root.querySelector("summary")!.click()
-  const [pack, duplicates, additional] = Array.from(
-    root.querySelectorAll("details section")
+  expect(advancedPanel(root).hidden).toBe(true)
+  expect(root.querySelector("[data-width]")!.getAttribute("data-width")).toBe(
+    "w-115"
   )
-  expect(pack.querySelector("h3")?.textContent).toContain(
-    "_trn_repair_pack_files"
+
+  advancedToggle(root)!.click()
+
+  expect(advancedPanel(root).hidden).toBe(false)
+  expect(advancedToggle(root)).toBeNull()
+  expect(root.querySelector("[data-width]")!.getAttribute("data-width")).toBe(
+    "w-190"
   )
+  const tabs = Array.from(root.querySelectorAll('[role="tab"]')).map(
+    (tab) => tab.textContent
+  )
+  expect(tabs).toEqual([
+    "instances:_trn_repair_tab_changes1",
+    "instances:_trn_repair_tab_kept1",
+    "instances:_trn_repair_untracked_title1",
+    "instances:_trn_repair_tab_duplicates1",
+    "instances:_trn_repair_tab_all3"
+  ])
+  expect(tabButton(root, "changes")!.getAttribute("aria-selected")).toBe("true")
+  const changed = rowFor(root, "repair-preview-entry", "/config/pack/a.toml")!
+  expect(changed.textContent).toContain("_trn_repair_reason_overwrote")
+  expect(changed.closest('[role="tabpanel"]')!.hasAttribute("hidden")).toBe(
+    false
+  )
+  const kept = rowFor(root, "repair-preview-entry", "/mods/kept.jar")!
+  expect(kept.closest('[role="tabpanel"]')!.hasAttribute("hidden")).toBe(true)
+
+  tabButton(root, "kept")!.click()
+  expect(kept.closest('[role="tabpanel"]')!.hasAttribute("hidden")).toBe(false)
+  expect(changed.closest('[role="tabpanel"]')!.hasAttribute("hidden")).toBe(
+    true
+  )
+
+  tabButton(root, "duplicates")!.click()
+  expect(advancedPanel(root).textContent).toContain("example")
+})
+it("lists every pack file only once All files is opened, its folders closed", () => {
+  const state = ready()
+  setPreview({
+    ...state,
+    data: {
+      ...state.data,
+      without_re_enable: {
+        ...variant,
+        entries: [
+          { path: "/mods/same.jar", reason: "Unchanged" },
+          { path: "/config/a.toml", reason: "RepairRestored" }
+        ]
+      }
+    }
+  })
+  const root = mount()
+  advancedToggle(root)!.click()
+  expect(rowFor(root, "repair-preview-entry", "/mods/same.jar")).toBeUndefined()
+
+  tabButton(root, "all")!.click()
+  const folders = Array.from(
+    advancedPanel(root).querySelectorAll<HTMLButtonElement>(
+      '[role="tabpanel"]:not([hidden]) button[aria-expanded]'
+    )
+  )
+  expect(folders.map((folder) => folder.getAttribute("aria-expanded"))).toEqual(
+    ["false", "false"]
+  )
+  folders.find((folder) => folder.textContent === "mods")!.click()
   expect(
-    pack.querySelector('[data-testid="repair-reenable-checkbox"]')
-  ).toBeTruthy()
-  expect(duplicates.querySelector("h3")?.textContent).toContain(
-    "_trn_repair_duplicates_title"
-  )
-  expect(duplicates.textContent).toContain("example")
-  expect(additional.querySelector("h3")?.textContent).toContain(
-    "_trn_repair_untracked_title"
-  )
-  expect(additional.contains(start(root))).toBe(true)
-  expect(
-    additional.querySelector('[data-testid="repair-untracked-row"]')
-      ?.textContent
-  ).toContain(file.path)
+    rowFor(root, "repair-preview-entry", "/mods/same.jar")?.textContent
+  ).toContain("_trn_repair_reason_unchanged")
+})
+it("with Advanced open, the summary takes one line of short counts", () => {
+  const root = mount()
+  const counts = () =>
+    root.querySelector('[data-testid="repair-preview-counts"]')!.textContent
+  expect(counts()).toContain("_trn_repair_counts_modified")
+  expect(counts()).toContain("_trn_repair_kept_instance")
+  advancedToggle(root)!.click()
+  expect(counts()).toContain("_trn_repair_short_modified")
+  expect(counts()).not.toContain("_trn_repair_counts_modified")
+  expect(counts()).toContain("_trn_repair_kept_instance_short")
+  root
+    .querySelector<HTMLButtonElement>('[data-testid="repair-advanced-close"]')!
+    .click()
+  expect(advancedPanel(root).hidden).toBe(true)
+  expect(counts()).toContain("_trn_repair_counts_modified")
 })
 it("reports a clean pack without listing the number of unchanged files", () => {
   const state = ready()
@@ -636,7 +723,7 @@ it("keeps automatic removals visible and hides irrelevant options", () => {
   expect(
     root.querySelector('[data-testid="repair-reenable-checkbox"]')
   ).toBeNull()
-  expect(root.querySelector("details")!.open).toBe(false)
+  expect(advancedPanel(root).hidden).toBe(true)
 })
 it("normal cleanup and re-enable preserve frozen displayed selections", () => {
   const selection = {
@@ -649,15 +736,15 @@ it("normal cleanup and re-enable preserve frozen displayed selections", () => {
   state.data.untracked = [{ ...file, selection } as any]
   setPreview(state)
   const root = mount()
-  const summary = root.querySelector("summary")!
-  summary.click()
-  expect(root.querySelector("details")!.open).toBe(true)
+  advancedToggle(root)!.click()
+  expect(advancedPanel(root).hidden).toBe(false)
+  tabButton(root, "additional")!.click()
   expect(
     root
       .querySelector('[data-testid="repair-untracked-checkbox"]')
-      ?.closest("section")
-      ?.querySelector("h3")?.textContent
-  ).toContain("_trn_repair_select_removals")
+      ?.closest('[role="tabpanel"]')
+      ?.hasAttribute("hidden")
+  ).toBe(false)
   root
     .querySelector<HTMLElement>('[data-testid="repair-untracked-checkbox"]')!
     .querySelector<HTMLInputElement>("input")!
@@ -667,10 +754,14 @@ it("normal cleanup and re-enable preserve frozen displayed selections", () => {
     .closest('[data-gdl~="checkbox"]')!
     .querySelector<HTMLInputElement>("input")!
     .click()
-  summary.click()
-  expect(root.querySelector("details")!.open).toBe(false)
+  root
+    .querySelector<HTMLButtonElement>('[data-testid="repair-advanced-close"]')!
+    .click()
+  expect(advancedPanel(root).hidden).toBe(true)
   expect(
-    root.querySelector('[data-testid="repair-removals"]')?.closest("details")
+    root
+      .querySelector('[data-testid="repair-removals"]')
+      ?.closest('[data-testid="repair-advanced"]')
   ).toBeNull()
   confirm(root).click()
   expect(c.mutate).toHaveBeenCalledWith("instance.repairModpack", {

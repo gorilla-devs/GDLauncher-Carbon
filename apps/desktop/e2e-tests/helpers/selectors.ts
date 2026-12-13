@@ -176,11 +176,14 @@ export const TEST_IDS = Object.freeze({
   repairAdvanced: "repair-advanced",
   repairContent: "repair-content",
   repairPreviewCounts: "repair-preview-counts",
-  /** Shows or hides the per-file list below the counts. The list isn't
-   *  mounted until this is clicked. */
-  repairPreviewExpand: "repair-preview-expand",
-  /** One row in the expanded file list, which lists every tracked path.
-   *  Narrow it by the path span's `title`, which holds the full path. */
+  /** Opens Advanced: the dialog widens into tabs of pack files. A file's
+   *  row sits in its tab's panel, mounted (and hidden) before it opens. */
+  repairAdvancedToggle: "repair-advanced-toggle",
+  /** Closes Advanced, back to the summary in full sentences. */
+  repairAdvancedClose: "repair-advanced-close",
+  /** One file row in Advanced's Changes or Kept tab. Narrow it by the name
+   *  span's `title`, which holds the full path; its verdict is the element
+   *  with `data-file-note`. */
   repairPreviewEntry: "repair-preview-entry",
   /** The label of the re-enable-disabled-mods checkbox (the `Checkbox` itself
    *  forwards no props, hazard 1). Pressing the label toggles it. */

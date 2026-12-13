@@ -168,11 +168,9 @@ test.describe("modpack repair preview", () => {
         ).toBe(1)
 
         const advanced = page.locator(byTestId(TEST_IDS.repairAdvanced))
-        await expect(
-          page.locator(byTestId(TEST_IDS.repairPreviewExpand))
-        ).toBeHidden()
-        await advanced.locator("summary").click()
-        await page.click(byTestId(TEST_IDS.repairPreviewExpand))
+        await expect(advanced).toBeHidden()
+        await page.click(byTestId(TEST_IDS.repairAdvancedToggle))
+        await expect(advanced).toBeVisible()
 
         const content = page.locator(byTestId(TEST_IDS.repairContent))
         const confirm = page.locator(byTestId(TEST_IDS.repairModpackConfirm))
@@ -207,10 +205,10 @@ test.describe("modpack repair preview", () => {
           await expect(
             row,
             `no repair-preview-entry row rendered for "${filePath}" after ` +
-              "expanding the list"
+              "opening Advanced"
           ).toHaveCount(1)
           await expect(
-            row.locator("span").nth(1),
+            row.locator("[data-file-note]"),
             `"${filePath}"'s preview row did not show the expected verdict`
           ).toHaveText(verdict)
         }
@@ -370,11 +368,12 @@ test.describe("modpack repair preview", () => {
 
         // The checkbox has no native input: a click on its label toggles it.
         const advanced = page.locator(byTestId(TEST_IDS.repairAdvanced))
-        await expect(
-          page.locator(byTestId(TEST_IDS.repairReenableCheckbox))
-        ).toBeHidden()
-        await advanced.locator("summary").click()
+        await expect(advanced).toBeHidden()
+        await page.click(byTestId(TEST_IDS.repairAdvancedToggle))
         await page.click(byTestId(TEST_IDS.repairReenableCheckbox))
+        // Open, Advanced shortens the counts: closed, they read in full.
+        await page.click(byTestId(TEST_IDS.repairAdvancedClose))
+        await expect(advanced).toBeHidden()
 
         await expect(
           counts,
