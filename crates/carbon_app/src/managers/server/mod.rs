@@ -2561,7 +2561,10 @@ impl ManagerRef<'_, ServerManager> {
             Ok(Some(row)) => row,
             Ok(None) => return,
             Err(error) => {
-                warn!(?error, "could not read the server to give it its pack's memory");
+                warn!(
+                    ?error,
+                    "could not read the server to give it its pack's memory"
+                );
                 return;
             }
         };
