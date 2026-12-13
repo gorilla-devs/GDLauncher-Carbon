@@ -66,6 +66,9 @@ pub(super) struct Unreadable;
 /// What each numeric id of the world is, asked only of a chunk that holds numeric ids.
 pub(super) type IdsOf<'a> = &'a dyn Fn() -> Option<&'a LegacyIds>;
 
+/// How a block shows on the map, by its name.
+pub(super) type LooksOf<'a> = &'a dyn Fn(&str) -> Look;
+
 /// As `surface`, telling a chunk that could not be read from one the game has not finished,
 /// which is empty and no error.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -74,14 +77,16 @@ pub(super) fn surface_checked(
     roof: Roof,
     legacy: Option<&LegacyIds>,
 ) -> Result<Surface, Unreadable> {
-    surface_asking(chunk_nbt, roof, &|| legacy)
+    surface_asking(chunk_nbt, roof, &|| legacy, &look_of)
 }
 
-/// As `surface_checked`, asking `legacy` for the world's numeric ids only when they are needed.
+/// As `surface_checked`, asking `legacy` for the world's numeric ids only when they are needed,
+/// and `looks` how each named block shows.
 pub(super) fn surface_asking(
     chunk_nbt: &[u8],
     roof: Roof,
     legacy: IdsOf<'_>,
+    looks: LooksOf<'_>,
 ) -> Result<Surface, Unreadable> {
     let root = nbt::read_keeping(chunk_nbt, &keep, LIMITS).map_err(|_| Unreadable)?;
     // Each chunk is read by its own shape: a region upgraded in part holds both.
@@ -92,7 +97,7 @@ pub(super) fn surface_asking(
         let Tag::List { items, .. } = sections else {
             return Err(Unreadable);
         };
-        Column::new(items, Section::read)
+        Column::new(items, |section| Section::read(section, looks))
     } else if let Some(level) = root.tag.get("Level") {
         // A chunk of 1.12.2 and earlier has no status: it is read as finished.
         if !finished(level.get("Status"), FINISHED_LEVEL)? {
@@ -111,7 +116,7 @@ pub(super) fn surface_asking(
                 return Err(IllFormed);
             }
             match this {
-                LevelShape::Palette => Section::read_level(section),
+                LevelShape::Palette => Section::read_level(section, looks),
                 LevelShape::NumericIds => {
                     Section::read_numeric(section, legacy().unwrap_or(&LegacyIds::WITHOUT_LIST))
                 }
@@ -225,7 +230,7 @@ enum Packing {
 }
 
 /// A palette of 1 to 4096 entries, so an index has at most 12 bits.
-fn palette(items: &[Tag]) -> Option<Vec<Block>> {
+fn palette(items: &[Tag], looks: LooksOf<'_>) -> Option<Vec<Block>> {
     if items.is_empty() || items.len() > SECTION_BLOCKS {
         return None;
     }
@@ -234,7 +239,7 @@ fn palette(items: &[Tag]) -> Option<Vec<Block>> {
         .map(|entry| {
             let name = nbt::decode_string(palette_name(entry)?)?;
             Some(Block {
-                look: look_of(&name),
+                look: looks(&name),
                 bedrock: name == "minecraft:bedrock",
             })
         })
@@ -327,20 +332,21 @@ fn numeric_block(id: u16, data: u8, legacy: &LegacyIds) -> Block {
 impl Section {
     /// One section of 1.18 and later. Data longer than its palette needs is read as the game
     /// would; shorter is ill-formed.
-    fn read(section: &Tag) -> SectionRead {
+    fn read(section: &Tag, looks: LooksOf<'_>) -> SectionRead {
         match section.get("block_states") {
             None => Ok(None),
-            Some(states @ Tag::Compound(_)) => {
-                Section::decode(states.get("palette"), states.get("data"), |_, _| {
-                    Some(Packing::Padded)
-                })
-            }
+            Some(states @ Tag::Compound(_)) => Section::decode(
+                states.get("palette"),
+                states.get("data"),
+                |_, _| Some(Packing::Padded),
+                looks,
+            ),
             Some(_) => Err(IllFormed),
         }
     }
 
     /// One section of 1.13 to 1.17, whose packing the length of its longs tells.
-    fn read_level(section: &Tag) -> SectionRead {
+    fn read_level(section: &Tag, looks: LooksOf<'_>) -> SectionRead {
         Section::decode(
             section.get("Palette"),
             section.get("BlockStates"),
@@ -355,6 +361,7 @@ impl Section {
                     None
                 }
             },
+            looks,
         )
     }
 
@@ -400,10 +407,11 @@ impl Section {
         palette: Option<&Tag>,
         data: Option<&Tag>,
         packing: impl Fn(usize, usize) -> Option<Packing>,
+        looks: LooksOf<'_>,
     ) -> SectionRead {
         let palette = match (palette, data) {
             (None, None) => return Ok(None),
-            (Some(Tag::List { items, .. }), _) => self::palette(items).ok_or(IllFormed)?,
+            (Some(Tag::List { items, .. }), _) => self::palette(items, looks).ok_or(IllFormed)?,
             _ => return Err(IllFormed),
         };
         let data = match data {

@@ -146,6 +146,7 @@ pub struct InstanceManager {
     world_map_painting: Arc<world_map::budget::PaintingBudget>,
     /// What each world's `level.dat` says of its numeric block ids, for the map.
     world_map_legacy: Arc<world_map::legacy::LegacyCache>,
+    world_map_mods: Arc<world_map::mod_looks::ModLooksCache>,
     /// Keeps the map out of an instance's worlds while one is moved or removed (see
     /// `world_map_files`).
     world_map_files: DashMap<InstanceId, Arc<tokio::sync::RwLock<()>>>,
@@ -362,6 +363,7 @@ impl InstanceManager {
                 world_map::budget::PAINTING_BYTES,
             )),
             world_map_legacy: Default::default(),
+            world_map_mods: Default::default(),
             world_map_files: Default::default(),
             #[cfg(test)]
             world_map_read_pause: Default::default(),

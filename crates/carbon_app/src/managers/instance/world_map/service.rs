@@ -27,6 +27,7 @@ use super::budget::PaintingBudget;
 use super::chunk::Roof;
 use super::facts::{RegionAt, dimension_folder, has_ceiling, region_at, region_file, short_hex};
 use super::legacy::LegacyCache;
+use super::mod_looks::{ModLooksCache, mods_stamp};
 use super::paint::{PIECE, Painted, fold, paint_region, png};
 use super::region::{MAX_REGION_BYTES, MAX_ROW_BYTES, Region};
 use super::store::{PieceKey, Store};
@@ -114,19 +115,21 @@ impl ManagerRef<'_, InstanceManager> {
             Err(error) => return Err(error),
         };
         let (scale, x, z) = (request.scale, request.x, request.z);
+        let mods = self.map_mods_folder(instance).await?;
         let found = {
-            let (world, dimension) = (world.clone(), request.dimension.clone());
+            let (world, dimension, mods) = (world.clone(), request.dimension.clone(), mods.clone());
             spawn_blocking(move || {
                 // Let go when the listing ends, not when the request is given up.
                 let _open = open;
                 // Lists the whole world, so asked once per request.
                 let folder = dimension_folder(&world, &dimension)?;
-                let regions = regions_beneath(&folder, scale, x, z)?;
-                Some((folder, regions))
+                let looks = mods_stamp(&mods);
+                let regions = regions_beneath(&folder, scale, x, z, &looks)?;
+                Some((folder, regions, looks))
             })
             .await?
         };
-        let Some((folder, regions)) = found else {
+        let Some((folder, regions, looks)) = found else {
             return Ok(None);
         };
         let given_up = Arc::new(AtomicBool::new(false));
@@ -135,6 +138,9 @@ impl ManagerRef<'_, InstanceManager> {
             store: self.world_map_store(),
             painting: self.world_map_painting.clone(),
             legacy: self.world_map_legacy.clone(),
+            mod_looks: self.world_map_mods.clone(),
+            mods,
+            looks,
             files,
             instance,
             roof: if has_ceiling(&request.dimension) {
@@ -221,12 +227,13 @@ fn regions_beneath(
     scale: u8,
     x: i32,
     z: i32,
+    looks: &str,
 ) -> Option<HashMap<(i32, i32), RegionAt>> {
     let (xs, zs) = regions_under(scale, x, z)?;
     let mut regions = HashMap::new();
     for z in zs {
         for x in xs.clone() {
-            if let Some(region) = region_at(folder, x, z) {
+            if let Some(region) = region_at(folder, x, z, looks) {
                 regions.insert((x, z), region);
             }
         }
@@ -268,6 +275,10 @@ struct Painter {
     store: Arc<Store>,
     painting: Arc<PaintingBudget>,
     legacy: Arc<LegacyCache>,
+    mod_looks: Arc<ModLooksCache>,
+    /// The instance's mods folder, and the stamp of its jars the revisions were taken with.
+    mods: PathBuf,
+    looks: String,
     /// Held shared around every read of the world's files (see `world_map_files`).
     files: Arc<RwLock<()>>,
     instance: InstanceId,
@@ -445,9 +456,18 @@ impl Painter {
                 .as_ref()
                 .as_ref()
         };
-        let Some(mut painted) =
-            paint_region(&region, north.as_ref(), self.roof, &legacy, &cancelled)
-        else {
+        // The jars a painting opens stay open until it ends.
+        let mod_looks = self.mod_looks.get(&self.mods, &self.looks);
+        let session = mod_looks.session();
+        let looks = |name: &str| session.look(name);
+        let Some(mut painted) = paint_region(
+            &region,
+            north.as_ref(),
+            self.roof,
+            &legacy,
+            &looks,
+            &cancelled,
+        ) else {
             return Err(anyhow!("the map piece was given up"));
         };
         if closed.get() {
@@ -648,7 +668,7 @@ pub(crate) mod tests {
     use super::super::super::mods::tests::addon_fixture;
     use super::super::super::world_level::{gzipped, level_dat_bytes};
     use super::super::chunk::tests::{FULL, chunk_1_18, fill, numeric_chunk, numeric_section};
-    use super::super::colors::UNKNOWN;
+    use super::super::colors::{Look, UNKNOWN};
     use super::super::legacy::tests::{level_dat_1_12, vanilla_level_dat};
     use super::super::paint::PIECE;
     use super::super::region::test::{region_bytes, zlib};
@@ -819,6 +839,51 @@ pub(crate) mod tests {
     ) -> tokio::task::JoinHandle<anyhow::Result<Option<Piece>>> {
         let app = app.clone();
         tokio::spawn(async move { app.instance_manager().world_map_piece(request).await })
+    }
+
+    #[tokio::test]
+    async fn a_mod_block_takes_its_jars_colour_and_is_painted_again_when_the_mods_change() {
+        use super::super::mod_looks::tests::{jar, png, text};
+
+        let app = crate::setup_managers_for_test().await;
+        let (id, world) = world(&app, "map-mod-blocks").await;
+        put_region(&world, 0, 0, &[ground(0, 0, "autumn:red_maple_leaves")]);
+        let mods = world.parent().unwrap().parent().unwrap().join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        // The game's flat shade of a column level with the one to its north.
+        let flat = |rgb: [u8; 3]| rgb.map(|c| (u16::from(c) * 220 / 255) as u8);
+        let pixel = |png: &[u8]| {
+            let [r, g, b, _] = decoded(png).get_pixel(0, 1).0;
+            [r, g, b]
+        };
+
+        // Without its jar the block is guessed from its name.
+        let guessed = whole(&app, request(id, 0, 0, 0)).await.expect("a piece");
+        let Look::Color(leaves) = super::super::colors::look_of("minecraft:oak_leaves") else {
+            panic!("oak leaves have a colour");
+        };
+        assert_eq!(pixel(&guessed.png), flat(leaves));
+
+        jar(
+            &mods,
+            "autumn.jar",
+            &[
+                (
+                    "assets/autumn/blockstates/red_maple_leaves.json",
+                    text(r#"{"variants":{"":{"model":"autumn:block/red_maple_leaves"}}}"#),
+                ),
+                (
+                    "assets/autumn/models/block/red_maple_leaves.json",
+                    text(r#"{"textures":{"all":"autumn:block/red_maple_leaves"}}"#),
+                ),
+                (
+                    "assets/autumn/textures/block/red_maple_leaves.png",
+                    png([200, 40, 20], 16, 256),
+                ),
+            ],
+        );
+        let from_jar = whole(&app, request(id, 0, 0, 0)).await.expect("a piece");
+        assert_eq!(pixel(&from_jar.png), flat([200, 40, 20]));
     }
 
     #[tokio::test]

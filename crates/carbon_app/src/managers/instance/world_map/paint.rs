@@ -4,7 +4,7 @@
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
 
-use super::chunk::{IdsOf, Roof, Top, surface_asking};
+use super::chunk::{IdsOf, LooksOf, Roof, Top, surface_asking};
 use super::region::Region;
 
 /// The side of a piece in pixels, at every scale.
@@ -25,13 +25,14 @@ pub(super) struct Painted {
 }
 
 /// One region at one pixel per block, pixel `(x, z)` being the region's block `(x, z)`;
-/// `north` is the region whose last row lies north of its first. `None` when `cancelled`
-/// says so, which is asked before each chunk.
+/// `north` is the region whose last row lies north of its first; `looks` says how each block
+/// shows. `None` when `cancelled` says so, which is asked before each chunk.
 pub(super) fn paint_region(
     region: &Region,
     north: Option<&Region>,
     roof: Roof,
     legacy: IdsOf<'_>,
+    looks: LooksOf<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Painted> {
     let mut tops: Vec<Option<Top>> = vec![None; SIDE * SIDE];
@@ -47,7 +48,8 @@ pub(super) fn paint_region(
             }
             // A listed chunk that cannot be found is damaged or not written yet.
             let read = region.chunk(cx, cz);
-            let Some(Ok(surface)) = read.map(|nbt| surface_asking(&nbt, roof, legacy)) else {
+            let Some(Ok(surface)) = read.map(|nbt| surface_asking(&nbt, roof, legacy, looks))
+            else {
                 complete = false;
                 continue;
             };
@@ -67,7 +69,7 @@ pub(super) fn paint_region(
             }
             let Some(Ok(surface)) = north
                 .chunk(cx, 31)
-                .map(|nbt| surface_asking(&nbt, roof, legacy))
+                .map(|nbt| surface_asking(&nbt, roof, legacy, looks))
             else {
                 continue;
             };
@@ -199,7 +201,7 @@ mod tests {
     }
 
     fn paint(region: &Region, north: Option<&Region>) -> Painted {
-        paint_region(region, north, Roof::Open, &|| None, &never).expect("not cancelled")
+        paint_region(region, north, Roof::Open, &|| None, &look_of, &never).expect("not cancelled")
     }
 
     /// Checks every pixel of a piece: `expected` gives the pixels of the chunk at `(cx, cz)`
@@ -516,7 +518,14 @@ mod tests {
             polls.set(polls.get() + 1);
             polls.get() > 1
         };
-        let painted = paint_region(&region, None, Roof::Open, &|| None, &after_first_chunk);
+        let painted = paint_region(
+            &region,
+            None,
+            Roof::Open,
+            &|| None,
+            &look_of,
+            &after_first_chunk,
+        );
         assert!(painted.is_none());
         assert_eq!(polls.get(), 2, "it stops at once");
     }

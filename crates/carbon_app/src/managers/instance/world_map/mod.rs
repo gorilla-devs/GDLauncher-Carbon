@@ -3,6 +3,7 @@ mod chunk;
 mod colors;
 pub(crate) mod facts;
 pub(crate) mod legacy;
+pub(crate) mod mod_looks;
 mod paint;
 mod region;
 pub(crate) mod service;

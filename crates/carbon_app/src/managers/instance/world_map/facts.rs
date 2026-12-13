@@ -15,6 +15,7 @@ use super::super::{
     InstanceId, InstanceManager, installer::publication, mods::validate_addon_basename,
     world_level::inflate_level_dat, world_refusal::WorldRefusal,
 };
+use super::mod_looks::mods_stamp;
 use crate::domain::instance::AddonType;
 use crate::managers::ManagerRef;
 use crate::util::nbt::{self, Keep, Limits, Tag};
@@ -119,25 +120,33 @@ impl ManagerRef<'_, InstanceManager> {
         Ok(folder)
     }
 
+    /// The instance's mods folder, whose jars say how their blocks show; it need not exist.
+    pub(super) async fn map_mods_folder(self, id: InstanceId) -> anyhow::Result<PathBuf> {
+        let path = publication::current_path(self.app, id).await?;
+        Ok(AddonType::Mods.get_folder_path(&path))
+    }
+
     /// The map facts of the world; while its files are being moved or removed, read once
     /// the operation ends.
     pub async fn world_map(self, id: InstanceId, world: String) -> anyhow::Result<WorldMap> {
         let open = self.world_map_files(id).read_owned().await;
         let folder = self.map_world_folder(id, &world).await?;
+        let mods = self.map_mods_folder(id).await?;
         // A world explored far holds thousands of regions to list. The files stay open to the
         // listing until it ends, not until the query is given up.
         Ok(tokio::task::spawn_blocking(move || {
             let _open = open;
-            facts_of(&folder)
+            facts_of(&folder, &mods_stamp(&mods))
         })
         .await?)
     }
 }
 
-fn facts_of(world: &Path) -> WorldMap {
+/// The facts of `world`, whose blocks show as the mods `looks` stamps say.
+fn facts_of(world: &Path, looks: &str) -> WorldMap {
     let dimensions: Vec<MapDimension> = listed_folders(world)
         .into_iter()
-        .filter_map(|(id, folder)| dimension(id, &folder))
+        .filter_map(|(id, folder)| dimension(id, &folder, looks))
         .collect();
     let level = read_level(world);
     let (spawn, player) = match &level {
@@ -363,13 +372,13 @@ pub(super) struct RegionAt {
 
 /// The region at `(x, z)` in `folder` as the listing gives it, asked of that file and the one
 /// to its north alone; `None` when the listing would leave the region out.
-pub(super) fn region_at(folder: &Path, x: i32, z: i32) -> Option<RegionAt> {
+pub(super) fn region_at(folder: &Path, x: i32, z: i32, looks: &str) -> Option<RegionAt> {
     let own = stamp(&region_file(folder, x, z)).filter(|own| own.size >= MIN_REGION_SIZE)?;
     let north = z
         .checked_sub(1)
         .and_then(|north| stamp(&region_file(folder, x, north)));
     Some(RegionAt {
-        revision: region_revision(&own, north.as_ref()),
+        revision: region_revision(&own, north.as_ref(), looks),
         size: own.size,
         north_size: north.map(|north| north.size),
     })
@@ -391,7 +400,7 @@ fn has_region(folder: &Path) -> bool {
     region_entries(folder).any(|(_, stamp)| stamp.size >= MIN_REGION_SIZE)
 }
 
-fn dimension(id: String, folder: &Path) -> Option<MapDimension> {
+fn dimension(id: String, folder: &Path, looks: &str) -> Option<MapDimension> {
     let files = region_files(folder);
     let mut regions: Vec<MapRegion> = files
         .iter()
@@ -402,7 +411,7 @@ fn dimension(id: String, folder: &Path) -> Option<MapDimension> {
             MapRegion {
                 x,
                 z,
-                revision: region_revision(stamp, north),
+                revision: region_revision(stamp, north, looks),
             }
         })
         .collect();
@@ -427,10 +436,12 @@ pub(super) fn has_ceiling(id: &str) -> bool {
     id == NETHER
 }
 
-/// The revision of a region from its own stamp and that of `r.<x>.<z-1>.mca`, the region to
-/// its north; a north file too small to hold a chunk counts as absent.
-pub(super) fn region_revision(own: &Stamp, north: Option<&Stamp>) -> String {
+/// The revision of a region from its own stamp, that of `r.<x>.<z-1>.mca`, the region to its
+/// north, and `looks`, the stamp of the mods that say how blocks show; a north file too small
+/// to hold a chunk counts as absent.
+pub(super) fn region_revision(own: &Stamp, north: Option<&Stamp>, looks: &str) -> String {
     let mut digest = Sha256::new();
+    digest.update(format!("{looks}|"));
     digest.update(format!("{}:{}|", own.size, own.modified));
     match north.filter(|north| north.size >= MIN_REGION_SIZE) {
         Some(north) => digest.update(format!("{}:{}", north.size, north.modified)),
@@ -651,6 +662,11 @@ mod tests {
         let path = world.join(folder).join(format!("r.{x}.{z}.mca"));
         put_file(&path, 8192);
         path
+    }
+
+    /// The facts of `world` in an instance without mods.
+    fn facts_of(world: &Path) -> WorldMap {
+        super::facts_of(world, "")
     }
 
     fn ids(map: &WorldMap) -> Vec<&str> {
@@ -1115,6 +1131,16 @@ mod tests {
         for id in unlisted {
             assert_eq!(dimension_folder(world.path(), &id), None, "{id}");
         }
+    }
+
+    #[test]
+    fn a_regions_revision_changes_with_the_mods() {
+        let world = plain_world();
+        put_region(world.path(), "region", 0, 0);
+        let revision_with =
+            |looks| revision(&super::facts_of(world.path(), looks), OVERWORLD, 0, 0);
+        assert_eq!(revision_with("mods-a"), revision_with("mods-a"));
+        assert_ne!(revision_with("mods-a"), revision_with("mods-b"));
     }
 
     #[test]
