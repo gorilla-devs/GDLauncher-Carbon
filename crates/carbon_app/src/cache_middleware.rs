@@ -160,6 +160,15 @@ impl Middleware for CacheMiddleware {
             return Ok(response);
         }
 
+        // A body too large to keep is never read here: the caller streams it with its length,
+        // as it arrives, instead of waiting for all of it in memory.
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_CACHEABLE_BODY_BYTES as u64)
+        {
+            return Ok(response);
+        }
+
         let mut expires = None::<DateTime<Utc>>;
 
         if let Some(cache_control) = headers
@@ -394,6 +403,61 @@ mod test {
 
         assert!(!request_cached(&app, port).await);
         assert!(request_cached(&app, port).await);
+    }
+
+    // A server pack is hundreds of MB from a CDN that sends an ETag. It must
+    // reach the caller as a stream, with its length, while the body is still
+    // arriving, or the download shows no progress until it has finished.
+    #[tokio::test]
+    async fn test_body_over_cap_streams_with_its_length() {
+        let app = crate::setup_managers_for_test().await;
+
+        const SIZE: usize = 2 * 1024 * 1024;
+        let (release, held) = tokio::sync::oneshot::channel::<()>();
+        let held = std::sync::Arc::new(tokio::sync::Mutex::new(Some(held)));
+
+        let tcp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = tcp_listener.local_addr().unwrap().port();
+        let server = Router::new().route(
+            "/",
+            get(move || {
+                let held = held.clone();
+                async move {
+                    let rest = held.lock().await.take().unwrap();
+                    let body = async_stream::stream! {
+                        yield Ok::<_, std::io::Error>(vec![b'x'; 1024]);
+                        let _ = rest.await;
+                        yield Ok(vec![b'x'; SIZE - 1024]);
+                    };
+                    (
+                        [
+                            (header::ETAG, "\"server-pack\"".to_string()),
+                            (header::CONTENT_LENGTH, SIZE.to_string()),
+                        ],
+                        axum::body::Body::from_stream(body),
+                    )
+                }
+            }),
+        );
+        tokio::spawn(async {
+            axum::serve(tcp_listener, server.into_make_service())
+                .await
+                .unwrap();
+        });
+
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            app.reqwest_client
+                .get(format!("http://127.0.0.1:{port}/"))
+                .send(),
+        )
+        .await
+        .expect("the response waited for the whole body")
+        .unwrap();
+        assert_eq!(response.content_length(), Some(SIZE as u64));
+
+        release.send(()).unwrap();
+        assert_eq!(response.bytes().await.unwrap().len(), SIZE);
     }
 
     #[tokio::test]
