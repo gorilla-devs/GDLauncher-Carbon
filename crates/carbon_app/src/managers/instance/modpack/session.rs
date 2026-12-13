@@ -1,6 +1,6 @@
 //! The setup record (`.setup`'s session file), the one durable record of a
 //! pending setup. The instance gate still serializes setups.
-use super::{RepairMarkerFile, packinfo};
+use super::{RepairMarkerFile, SetupFailure, packinfo};
 use crate::domain::instance::{InstanceId, info};
 use crate::managers::instance::schema;
 use anyhow::{Context, bail};
@@ -335,17 +335,28 @@ impl Session {
         Ok(())
     }
 
-    pub fn owner(&self) -> anyhow::Result<Owner> {
-        Ok(Owner {
-            instance_id: self.instance_id.context(
-                "setup has private, unbound provenance; preserve and reconstruct original inputs",
-            )?,
+    pub(crate) fn bound_owner(&self) -> Option<Owner> {
+        Some(Owner {
+            instance_id: self.instance_id?,
             operation: self.operation.clone(),
         })
     }
+
+    pub fn owner(&self) -> anyhow::Result<Owner> {
+        self.bound_owner().ok_or_else(|| {
+            SetupFailure::Recovery
+                .report("setup has private, unbound provenance; preserve and reconstruct original inputs")
+                .into()
+        })
+    }
+
     pub fn check_owner(&self, owner: &Owner) -> anyhow::Result<()> {
         if self.owner()? != *owner {
-            bail!("setup belongs to a different instance/operation; preserved for recovery");
+            bail!(
+                SetupFailure::Changed.report(
+                    "setup belongs to a different instance/operation; preserved for recovery"
+                )
+            );
         }
         Ok(())
     }
@@ -364,12 +375,16 @@ impl Session {
             Err(e) => return Err(e.into()),
         };
         if !metadata.is_file() || metadata.file_type().is_symlink() {
-            bail!("setup session is not a plain file");
+            bail!(SetupFailure::Recovery.report("setup session is not a plain file"));
         }
-        let session: Self = serde_json::from_slice(&tokio::fs::read(&path).await?)
-            .context("unsupported or malformed setup session; preserved for recovery")?;
+        let session: Self =
+            serde_json::from_slice(&tokio::fs::read(&path).await?).map_err(|error| {
+                SetupFailure::Recovery.report(format_args!("{}: {error}", path.display()))
+            })?;
         if session.schema_version != 1 || uuid::Uuid::parse_str(&session.operation).is_err() {
-            bail!("unsupported setup session; preserved for recovery");
+            bail!(
+                SetupFailure::Recovery.report("unsupported setup session; preserved for recovery")
+            );
         }
         schema::parse_instance_config(&session.installed_config)?;
         if let Some(config) = &session.pending_config {
@@ -379,23 +394,23 @@ impl Session {
             let info = packinfo::parse_packinfo(&target.packinfo)?;
             let expected = binding(&info, session.original_options.as_ref())?;
             if expected != (target.digest.clone(), target.options_digest.clone()) {
-                bail!("setup target binding is invalid");
+                bail!(SetupFailure::Recovery.report("setup target binding is invalid"));
             }
             for (key, spelling) in &target.sources {
                 if !info.files.contains_key(key)
                     || super::normalize_pack_path(spelling).as_ref() != Some(spelling)
                     || spelling.strip_suffix(".disabled").unwrap_or(spelling) != key
                 {
-                    bail!("invalid original source binding");
+                    bail!(SetupFailure::Recovery.report("invalid original source binding"));
                 }
             }
         }
         Ok(Some(session))
     }
     pub async fn require(root: &Path, owner: &Owner) -> anyhow::Result<Self> {
-        let session = Self::load(root)
-            .await?
-            .context("owned setup session disappeared; preserved for recovery")?;
+        let session = Self::load(root).await?.ok_or_else(|| {
+            SetupFailure::Changed.report("owned setup session disappeared; preserved for recovery")
+        })?;
         session.check_owner(owner)?;
         Ok(session)
     }
@@ -420,9 +435,9 @@ impl Session {
     pub async fn bind_private(mut self, root: &Path, id: InstanceId) -> anyhow::Result<Self> {
         let saved = Self::load(root)
             .await?
-            .context("private setup provenance disappeared")?;
+            .ok_or_else(|| SetupFailure::Changed.report("private setup provenance disappeared"))?;
         if saved.instance_id.is_some() || saved.operation != self.operation {
-            bail!("private setup provenance changed");
+            bail!(SetupFailure::Changed.report("private setup provenance changed"));
         }
         self.instance_id = Some(id.0);
         atomic_json(&root.join(".setup").join(RECORD), &self, false).await?;
@@ -447,7 +462,9 @@ impl Session {
                 .unwrap_or(&spelling)
                 .to_owned();
             if !target.files.contains_key(&key) {
-                bail!("original staged source {spelling} is not part of the complete target");
+                bail!(SetupFailure::PackFiles.report(format_args!(
+                    "original staged source {spelling} is not part of the complete target"
+                )));
             }
             // Preparation keeps only the bare spelling of a file a pack ships both
             // ways (see `drop_shadowed_disabled_twins`), so a second one here appeared
@@ -462,7 +479,9 @@ impl Session {
         }
         for key in target.files.keys() {
             if !sources.contains_key(key) && !skipped.contains(key) {
-                bail!("complete target has no original input for {key}");
+                bail!(SetupFailure::PackFiles.report(format_args!(
+                    "complete target has no original input for {key}"
+                )));
             }
         }
         let (digest, options_digest) = binding(target, self.original_options.as_ref())?;
@@ -485,10 +504,9 @@ impl Session {
     /// published count as published; a changed source is reported, not fatal,
     /// on a resumed apply. Every other source must still exist.
     pub async fn verify_sources(&self, staged: &Path, live: &Path) -> anyhow::Result<SourceCheck> {
-        let bound = self
-            .target
-            .as_ref()
-            .context("pack setup lacks complete original target")?;
+        let bound = self.target.as_ref().ok_or_else(|| {
+            SetupFailure::Recovery.report("pack setup lacks complete original target")
+        })?;
         let target = packinfo::parse_packinfo(&bound.packinfo)?;
         // Play fails the same way every time, so name the way out.
         let way_out = self.staged_way_out();
@@ -841,7 +859,7 @@ impl Session {
     /// instance's own preparation).
     pub async fn qualify_copy(&self, root: &Path, instance: InstanceId) -> anyhow::Result<Self> {
         let mut qualified = self.clone();
-        qualified.adopted_from = self.owner().ok();
+        qualified.adopted_from = self.bound_owner();
         if self.instance_id.is_some() {
             qualified.operation = uuid::Uuid::new_v4().to_string();
         }

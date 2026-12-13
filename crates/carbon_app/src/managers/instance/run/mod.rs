@@ -1,5 +1,5 @@
 use super::log::{CappedLogFile, LogProcessor};
-use super::modpack::PackVersionFile;
+use super::modpack::{PackVersionFile, SetupFailure};
 use super::{Instance, InstanceId, InstanceManager, InstanceType, InvalidInstanceIdError};
 use crate::managers::settings::MIN_XMX_MB;
 use crate::{
@@ -531,12 +531,14 @@ impl ManagerRef<'_, InstanceManager> {
                         // A Repair replaces whatever setup is pending, which
                         // `repair_modpack_owned` identified under this same gate
                         // as the one the user chose to discard.
-                        let replaced = replaces.as_ref().context("pending setup changed before repair")?;
+                        let replaced = replaces.as_ref().ok_or_else(|| {
+                            SetupFailure::Changed.report("pending setup changed before repair")
+                        })?;
                         let current = match Session::load(&root).await {
                             Ok(Some(previous)) => previous.operation,
                             _ => "legacy".to_owned(),
                         };
-                        if current != replaced.label { bail!("pending setup changed before repair"); }
+                        if current != replaced.label { bail!(SetupFailure::Changed.report("pending setup changed before repair")); }
                         // Most keep only their records; one that may have changed
                         // installed content keeps everything. Either goes once a
                         // later setup finishes (see `Replaced::keep_payload`,
@@ -549,12 +551,12 @@ impl ManagerRef<'_, InstanceManager> {
                         let version_change = producer == Producer::Settings;
                         match Session::load(&root).await? {
                             None if version_change && setups::legacy_pack_applied(&root).await? => ("legacy".to_owned(), false, true),
-                            None => bail!("unbound setup cannot be reset"),
+                            None => bail!(SetupFailure::Recovery.report("unbound setup cannot be reset")),
                             Some(previous) => {
                                 let copied_pack = version_change && previous.copied_pack_installed(&root, instance_id).await?;
                                 // `update_instance_owned` made any other record it may
                                 // replace this instance's own first.
-                                if !copied_pack && previous.binds_to(instance_id) { bail!("foreign setup cannot be reset"); }
+                                if !copied_pack && previous.binds_to(instance_id) { bail!(SetupFailure::OtherInstance.report("foreign setup cannot be reset")); }
                                 // A setup that only waits for its game version install holds
                                 // nothing to protect, and `config` may already carry the
                                 // replacing request's new version.
@@ -567,7 +569,7 @@ impl ManagerRef<'_, InstanceManager> {
                         }
                     });
                 } else if replaces.is_some() {
-                    bail!("pending setup changed before repair");
+                    bail!(SetupFailure::Changed.report("pending setup changed before repair"));
                 }
                 // The replacement is written in full beside the pending setup,
                 // which is retired only then (see `begin_replacement`).
@@ -712,7 +714,7 @@ impl ManagerRef<'_, InstanceManager> {
         let mut session_owner = match setup_result {
             Ok(owner) => owner,
             Err(error) => {
-                let message = format!("{error:#}");
+                let failure = crate::error::flattened(&error);
                 task.fail(error).await;
                 self.instances
                     .write()
@@ -729,7 +731,7 @@ impl ManagerRef<'_, InstanceManager> {
                 self.app.invalidate(GET_ALL_INSTANCES, None);
                 self.app
                     .invalidate(INSTANCE_DETAILS, Some((*instance_id).into()));
-                return Err(anyhow!(message));
+                return Err(failure);
             }
         };
 
@@ -1012,7 +1014,7 @@ impl ManagerRef<'_, InstanceManager> {
                             let _operation = manager.lock_instance(instance_id).await;
                             let owner = session_owner
                                 .as_ref()
-                                .context("unbound setup cannot be disposed")?;
+                                .ok_or_else(|| SetupFailure::Recovery.report("unbound setup cannot be disposed"))?;
                             // This setup and every one it replaced are settled now:
                             // they go, with the recovery copies nothing needs.
                             super::modpack::session::dispose(&instance_root, owner).await?;

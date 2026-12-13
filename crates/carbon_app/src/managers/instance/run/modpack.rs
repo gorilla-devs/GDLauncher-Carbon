@@ -13,8 +13,8 @@ use crate::managers::instance::log::{
 };
 use crate::managers::instance::modpack::session::{self, Kind, Owner, Phase, Producer, Session};
 use crate::managers::instance::modpack::{
-    PackVersionFile, RepairMarkerFile, apply_plan, disk_scan, kept_files, normalize_cleanup_path,
-    packinfo, same_mod, walk_untracked_files,
+    PackVersionFile, RepairMarkerFile, SetupFailure, apply_plan, disk_scan, kept_files,
+    normalize_cleanup_path, packinfo, same_mod, walk_untracked_files,
 };
 use crate::managers::java::java_checker::{JavaChecker, RealJavaChecker};
 use crate::managers::java::managed::Step;
@@ -257,9 +257,9 @@ async fn prepare_modpack(
     if let Some(session) = &setup_session {
         let owner = session.owner()?;
         if owner.instance_id != instance_id.0 {
-            bail!(
+            bail!(SetupFailure::OtherInstance.report(
                 "foreign setup remains preserved; reconstruct its original inputs before adoption"
-            );
+            ));
         }
         if let Some(expected) = session_owner.as_ref() {
             session.check_owner(expected)?;
@@ -372,17 +372,22 @@ async fn prepare_modpack(
         };
     if let Some(session) = &setup_session {
         if session.original_options != repair_options {
-            bail!("repair options changed after setup admission");
+            bail!(
+                SetupFailure::RepairChanged.report("repair options changed after setup admission")
+            );
         }
         if session.requested_pack != requested_pack {
-            bail!("requested pack changed after setup admission");
+            bail!(SetupFailure::Changed.report("requested pack changed after setup admission"));
         }
         repair_options = session.original_options.clone();
     }
 
     if let Some(copied) = &copied_session {
         if copied.original_options != repair_options || copied.requested_pack != requested_pack {
-            bail!("copied setup options/target differ from their original admission");
+            bail!(
+                SetupFailure::Changed
+                    .report("copied setup options/target differ from their original admission")
+            );
         }
     }
     // What the platform prep functions may skip downloading. A repair judges
@@ -511,9 +516,7 @@ async fn prepare_modpack(
             .count()
             > 1
         {
-            bail!(
-                "multiple original pack archives make setup provenance ambiguous; all inputs retained"
-            );
+            bail!(SetupFailure::PackFiles.report("multiple original pack archives make setup provenance ambiguous; all inputs retained"));
         }
 
         let cffile_path = setup_path.join("curseforge");
@@ -1095,9 +1098,7 @@ async fn prepare_modpack(
                     continue;
                 }
                 let Some(hashes) = skip_oracle.as_ref().and_then(|o| o.files.get(skipped)) else {
-                    bail!(
-                        "skip-optimised path {skipped} has no oracle entry — refusing to write an incomplete packinfo"
-                    );
+                    bail!(SetupFailure::PackFiles.report(format_args!("skip-optimised path {skipped} has no oracle entry — refusing to write an incomplete packinfo")));
                 };
                 packinfo.files.insert(skipped.clone(), hashes.clone());
             }
@@ -1116,7 +1117,7 @@ async fn prepare_modpack(
                     session.instance_id = Some(instance_id.0);
                     session.requested_pack = requested_pack.clone();
                     if let Some(copied) = &copied_session {
-                        session.adopted_from = copied.owner().ok();
+                        session.adopted_from = copied.bound_owner();
                         session.installed_config = copied.installed_config.clone();
                     }
                     session
@@ -1141,7 +1142,10 @@ async fn prepare_modpack(
                         .await?,
                     );
                     if actual != proof.sha512 {
-                        bail!("original archive changed during reconstruction");
+                        bail!(
+                            SetupFailure::PackFiles
+                                .report("original archive changed during reconstruction")
+                        );
                     }
                 }
                 if session
@@ -1149,7 +1153,9 @@ async fn prepare_modpack(
                     .as_ref()
                     .is_some_and(|old| old.name != proof.name || old.sha512 != proof.sha512)
                 {
-                    bail!("original archive changed after admission");
+                    bail!(
+                        SetupFailure::PackFiles.report("original archive changed after admission")
+                    );
                 }
             }
             if let Some(copied) = &copied_session {
@@ -1157,18 +1163,28 @@ async fn prepare_modpack(
                     if archive_proof.as_ref().is_none_or(|proof| {
                         proof.name != original.name || proof.sha512 != original.sha512
                     }) {
-                        bail!("copied original archive no longer matches source provenance");
+                        bail!(
+                            SetupFailure::PackFiles.report(
+                                "copied original archive no longer matches source provenance"
+                            )
+                        );
                     }
                 }
                 if let Some(original) = &copied.target {
                     if session::binding(&packinfo, repair_options.as_ref())?.0 != original.digest {
-                        bail!("reconstructed copy differs from complete original target");
+                        bail!(
+                            SetupFailure::PackFiles
+                                .report("reconstructed copy differs from complete original target")
+                        );
                     }
                 }
             }
             if let Some(original) = &session.target {
                 if session::binding(&packinfo, repair_options.as_ref())?.0 != original.digest {
-                    bail!("reconstructed inputs differ from admitted complete target");
+                    bail!(
+                        SetupFailure::PackFiles
+                            .report("reconstructed inputs differ from admitted complete target")
+                    );
                 }
             }
             session.archive = archive_proof;
@@ -1200,11 +1216,14 @@ async fn prepare_modpack(
                 .pause("setup_staging_saved", instance_id)
                 .await;
             if let Some(copied) = &copied_session {
-                let saved = Session::load(&instance_root)
-                    .await?
-                    .context("copy/private provenance disappeared")?;
+                let saved = Session::load(&instance_root).await?.ok_or_else(|| {
+                    SetupFailure::Changed.report("copy/private provenance disappeared")
+                })?;
                 if saved.operation != copied.operation || saved.instance_id != copied.instance_id {
-                    bail!("copy/private provenance changed during qualification");
+                    bail!(
+                        SetupFailure::Changed
+                            .report("copy/private provenance changed during qualification")
+                    );
                 }
                 session::atomic_json(&setup_path.join(session::RECORD), &session, false).await?;
             } else if Session::load(&instance_root).await?.is_some() {
@@ -1324,12 +1343,13 @@ pub async fn process_modpack_staging(
     let operation = manager.lock_instance(instance_id).await;
     let (current_shortpath, _) = manager.current_config(instance_id).await?;
     if current_shortpath != instance_shortpath {
-        bail!("instance root changed during preparation");
+        bail!(SetupFailure::Changed.report("instance root changed during preparation"));
     }
-    let owner = session_owner.context("setup is not admitted for apply")?;
+    let owner = session_owner
+        .ok_or_else(|| SetupFailure::Recovery.report("setup is not admitted for apply"))?;
     let mut session = Session::require(&instance_root, owner).await?;
     if session.original_options != repair_options {
-        bail!("setup original options changed");
+        bail!(SetupFailure::Changed.report("setup original options changed"));
     }
     if session.kind != Kind::Pack {
         session.phase = Phase::Committed;
@@ -1353,7 +1373,7 @@ pub async fn process_modpack_staging(
     let bound = session
         .target
         .as_ref()
-        .context("complete target has not been resolved")?;
+        .ok_or_else(|| SetupFailure::Recovery.report("complete target has not been resolved"))?;
     let bound_target = packinfo::parse_packinfo(&bound.packinfo)?;
     let bound_digest = bound.digest.clone();
 
@@ -1363,7 +1383,10 @@ pub async fn process_modpack_staging(
         let staging_packinfo = setup_path.join("staging-packinfo.json");
 
         if !staging_packinfo.try_exists()? {
-            bail!("owned pack staging inventory is missing; preserve original inputs");
+            bail!(
+                SetupFailure::PackFiles
+                    .report("owned pack staging inventory is missing; preserve original inputs")
+            );
         }
 
         let packinfo_path = instance_root.join("packinfo.json");
@@ -1388,7 +1411,10 @@ pub async fn process_modpack_staging(
         let target_packinfo =
             packinfo::parse_packinfo(&tokio::fs::read_to_string(&tmp_packinfo_path).await?)?;
         if session::binding(&target_packinfo, repair_options.as_ref())?.0 != bound_digest {
-            bail!("temporary target differs from admitted complete target");
+            bail!(
+                SetupFailure::Recovery
+                    .report("temporary target differs from admitted complete target")
+            );
         }
 
         // Staged set: files physically present under .setup/staging/instance,
@@ -1466,9 +1492,7 @@ pub async fn process_modpack_staging(
             .iter()
             .any(|entry| entry.reason == apply_plan::PlanReason::DisabledReplaceResumed)
         {
-            bail!(
-                "legacy disabled replacement needs pristine archive reconstruction; matching live hashes are not ownership"
-            );
+            bail!(SetupFailure::PackFiles.report("legacy disabled replacement needs pristine archive reconstruction; matching live hashes are not ownership"));
         }
 
         disk_scan::protect_resolved_saves(
@@ -1647,12 +1671,12 @@ async fn finish_preparation_records(
     let owner = session.owner()?;
     let saved = Session::require(root, &owner).await?;
     if saved.phase != Phase::Resolved {
-        bail!("setup phase changed during preparation publication");
+        bail!(SetupFailure::Changed.report("setup phase changed during preparation publication"));
     }
     let target = saved
         .target
         .as_ref()
-        .context("resolved setup lacks complete target")?;
+        .ok_or_else(|| SetupFailure::Recovery.report("resolved setup lacks complete target"))?;
     let mut inventory: Vec<_> = target
         .sources
         .values()
@@ -1678,10 +1702,10 @@ async fn finish_preparation_records(
             Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
                 tokio::fs::read(&path).await? == bytes
             }
-            Ok(_) => bail!(
+            Ok(_) => bail!(SetupFailure::Recovery.report(format_args!(
                 "preparation record is not a plain file; preserved: {}",
                 path.display()
-            ),
+            ))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(error.into()),
         };
@@ -1705,10 +1729,10 @@ async fn replace_preparation_record(
     match tokio::fs::symlink_metadata(path).await {
         Ok(metadata) => {
             if !metadata.is_file() || metadata.file_type().is_symlink() {
-                bail!(
+                bail!(SetupFailure::Recovery.report(format_args!(
                     "preparation record is not a plain file; preserved: {}",
                     path.display()
-                );
+                )));
             }
             let prior = setup.join(format!(
                 "prior-record-{}-{}",
@@ -1742,13 +1766,13 @@ async fn finish_session_commit(
     let target = session
         .target
         .as_ref()
-        .context("applied session has no complete target")?;
+        .ok_or_else(|| SetupFailure::Recovery.report("applied session has no complete target"))?;
     let tmp = root.join("tmp-packinfo.json");
     let promoted = root.join("packinfo.json");
     if tmp.try_exists()? {
         let info = packinfo::parse_packinfo(&tokio::fs::read_to_string(&tmp).await?)?;
         if session::binding(&info, session.original_options.as_ref())?.0 != target.digest {
-            bail!("pending promotion does not match setup target");
+            bail!(SetupFailure::Recovery.report("pending promotion does not match setup target"));
         }
         tokio::fs::rename(&tmp, &promoted).await?;
         session::sync_dir(root).await?;
@@ -1760,7 +1784,9 @@ async fn finish_session_commit(
     }
     let info = packinfo::parse_packinfo(&tokio::fs::read_to_string(&promoted).await?)?;
     if session::binding(&info, session.original_options.as_ref())?.0 != target.digest {
-        bail!("installed record is not this session's promoted target");
+        bail!(
+            SetupFailure::Recovery.report("installed record is not this session's promoted target")
+        );
     }
     let prepared = super::super::schema::parse_instance_config(
         session
@@ -1921,6 +1947,9 @@ fn held_or_read_only(error: &anyhow::Error) -> bool {
 /// had started before its first step, so Play resumes it. The failure itself
 /// stays in the chain for the log.
 fn entry_failure(entry: &apply_plan::PlanEntry, error: anyhow::Error) -> anyhow::Error {
+    if error.is::<SetupFailure>() {
+        return error;
+    }
     use apply_plan::PlanAction;
     let file = entry.path.trim_start_matches('/');
     let done = match entry.action {
@@ -2844,7 +2873,9 @@ fn validate_transition(
                     .is_some_and(|hash| hex::decode(hash).map_or(true, |bytes| bytes.len() != 64))
             })
     {
-        bail!("representation transition does not match authoritative target/original options");
+        bail!(SetupFailure::Recovery.report(
+            "representation transition does not match authoritative target/original options"
+        ));
     }
     Ok(())
 }
@@ -2871,19 +2902,25 @@ async fn reconstruction_source_requirements(
         if normalize_cleanup_path(&record.entry.path).as_ref() != Some(&record.entry.path)
             || file.path() != transition_path(root, &record.entry.path)
         {
-            bail!("transition source requirement has invalid path provenance");
+            bail!(
+                SetupFailure::Recovery
+                    .report("transition source requirement has invalid path provenance")
+            );
         }
         let known_owner = record.owner.as_ref().is_some_and(|owner| {
-            current.and_then(|s| s.owner().ok()).as_ref() == Some(owner)
+            current.and_then(Session::bound_owner).as_ref() == Some(owner)
                 || current.and_then(|s| s.adopted_from.as_ref()) == Some(owner)
-                || copied.and_then(|s| s.owner().ok()).as_ref() == Some(owner)
+                || copied.and_then(Session::bound_owner).as_ref() == Some(owner)
         });
         if !(record.schema_version == 1
             && record.owner.is_none()
             && current.is_none_or(|s| s.producer == Producer::Reconstructed)
             || record.schema_version == 2 && known_owner)
         {
-            bail!("transition source requirement has foreign ownership; preserved");
+            bail!(
+                SetupFailure::Recovery
+                    .report("transition source requirement has foreign ownership; preserved")
+            );
         }
         paths.insert(record.entry.path);
     }
@@ -2907,7 +2944,7 @@ async fn adopt_legacy_transitions(
     let bound = session
         .target
         .as_ref()
-        .context("transition adoption lacks full target")?;
+        .ok_or_else(|| SetupFailure::Recovery.report("transition adoption lacks full target"))?;
     let target = packinfo::parse_packinfo(&bound.packinfo)?;
     let binding = transition_binding(&target, session.original_options.as_ref())?;
     let owner = session.owner()?;
@@ -2922,39 +2959,43 @@ async fn adopt_legacy_transitions(
             continue;
         }
         if session.producer != Producer::Reconstructed {
-            bail!("unowned legacy transition in current setup; retain original inputs");
+            bail!(
+                SetupFailure::Recovery
+                    .report("unowned legacy transition in current setup; retain original inputs")
+            );
         }
-        let archive = session
-            .archive
-            .as_ref()
-            .context("legacy adoption requires original archive provenance")?;
+        let archive = session.archive.as_ref().ok_or_else(|| {
+            SetupFailure::PackFiles.report("legacy adoption requires original archive provenance")
+        })?;
         let hash = crate::managers::instance::modpack::origin_check::hash_file_sha512(
             &root.join(".setup").join(&archive.name),
         )
         .await?;
         if hex::encode(hash) != archive.sha512 {
-            bail!("legacy original archive changed");
+            bail!(SetupFailure::PackFiles.report("legacy original archive changed"));
         }
         if record.schema_version == 2 {
-            let previous = session
-                .adopted_from
-                .as_ref()
-                .context("foreign representation owner has no qualified copy provenance")?;
+            let previous = session.adopted_from.as_ref().ok_or_else(|| {
+                SetupFailure::Recovery
+                    .report("foreign representation owner has no qualified copy provenance")
+            })?;
             validate_transition(&record, &binding, &target, Some(previous))?;
         } else {
             validate_transition(&record, &binding, &target, None)?;
         }
         if file.path() != transition_path(root, &record.entry.path) {
-            bail!("legacy transition filename mismatch");
+            bail!(SetupFailure::Recovery.report("legacy transition filename mismatch"));
         }
-        let spelling = bound
-            .sources
-            .get(&record.entry.path)
-            .context("legacy transition has no reconstructed original source")?;
+        let spelling = bound.sources.get(&record.entry.path).ok_or_else(|| {
+            SetupFailure::Recovery.report("legacy transition has no reconstructed original source")
+        })?;
         if record.disabled != spelling.ends_with(".disabled")
             && record.entry.action != apply_plan::PlanAction::ReEnable
         {
-            bail!("legacy transition differs from original source representation");
+            bail!(
+                SetupFailure::Recovery
+                    .report("legacy transition differs from original source representation")
+            );
         }
         let manifest = transition_batch(root, &record)
             .join(record_key(&record.entry.path))
@@ -2969,7 +3010,10 @@ async fn adopt_legacy_transitions(
         if manifest.try_exists()? {
             let saved = read_transition(&manifest).await?;
             if saved != initial && saved != adopted_initial {
-                bail!("legacy immutable recovery manifest does not match its intent");
+                bail!(
+                    SetupFailure::Recovery
+                        .report("legacy immutable recovery manifest does not match its intent")
+                );
             }
             write_transition(&manifest, &adopted_initial, false).await?;
             #[cfg(test)]
@@ -2985,7 +3029,10 @@ async fn adopt_legacy_transitions(
             .join("payload")
             .try_exists()?
         {
-            bail!("legacy recovery payload has no manifest; retained for recovery");
+            bail!(
+                SetupFailure::Recovery
+                    .report("legacy recovery payload has no manifest; retained for recovery")
+            );
         }
         record.schema_version = 2;
         record.owner = Some(owner.clone());
@@ -2997,12 +3044,17 @@ async fn adopt_legacy_transitions(
 async fn read_transition(path: &Path) -> anyhow::Result<RepresentationTransition> {
     let metadata = tokio::fs::symlink_metadata(path).await?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
-        bail!(
+        bail!(SetupFailure::Recovery.report(format_args!(
             "representation transition is not a plain file: {}",
             path.display()
-        );
+        )));
     }
-    Ok(serde_json::from_slice(&tokio::fs::read(path).await?)?)
+    let bytes = tokio::fs::read(path).await?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        SetupFailure::Recovery
+            .report(format_args!("{}: {error}", path.display()))
+            .into()
+    })
 }
 
 async fn write_transition(
@@ -3016,7 +3068,7 @@ async fn write_transition(
     let path = path.to_owned();
     let parent = path
         .parent()
-        .context("transition path has no parent")?
+        .ok_or_else(|| SetupFailure::Recovery.report("transition path has no parent"))?
         .to_owned();
     let sync_parent = parent.clone();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
@@ -3042,10 +3094,10 @@ async fn representation_hash(path: &Path) -> anyhow::Result<Option<String>> {
         Ok(m) if m.is_file() && !m.file_type().is_symlink() => Ok(Some(hex::encode(
             crate::managers::instance::modpack::origin_check::hash_file_sha512(path).await?,
         ))),
-        _ => bail!(
+        _ => bail!(SetupFailure::Recovery.report(format_args!(
             "representation path is not a plain file: {}",
             path.display()
-        ),
+        ))),
     }
 }
 
@@ -3074,17 +3126,18 @@ async fn plan_staging(
         if file.path().extension().is_none_or(|ext| ext != "json") {
             continue;
         }
-        let record = read_transition(&file.path()).await.with_context(|| {
-            format!("preserved representation record: {}", file.path().display())
-        })?;
-        validate_transition(&record, &binding, inputs.target, owner).with_context(|| {
-            format!("preserved representation record: {}", file.path().display())
-        })?;
+        let log_record = |error: &anyhow::Error| {
+            tracing::warn!(%error, path = %file.path().display(), "Preserved setup record");
+        };
+        let record = read_transition(&file.path())
+            .await
+            .inspect_err(log_record)?;
+        validate_transition(&record, &binding, inputs.target, owner).inspect_err(log_record)?;
         if file.path() != transition_path(root, &record.entry.path) {
-            bail!(
+            bail!(SetupFailure::Recovery.report(format_args!(
                 "foreign representation transition filename: {}",
                 file.path().display()
-            );
+            )));
         }
         resumed.insert(record.entry.path.clone(), record.entry);
     }
@@ -3114,14 +3167,14 @@ async fn execute_representation(
         entry
             .path
             .strip_prefix('/')
-            .context("invalid representation path")?,
+            .ok_or_else(|| SetupFailure::Recovery.report("invalid representation path"))?,
     );
     let twin = disabled_sibling(&bare);
     let mut record = if path.try_exists()? {
         let record = read_transition(&path).await?;
         validate_transition(&record, binding, target, owner)?;
         if record.entry.path != entry.path {
-            bail!("representation path mismatch");
+            bail!(SetupFailure::Recovery.report("representation path mismatch"));
         }
         record
     } else {
@@ -3159,7 +3212,7 @@ async fn execute_representation(
     let expected = target
         .files
         .get(&record.entry.path)
-        .context("transition target missing")?
+        .ok_or_else(|| SetupFailure::Recovery.report("transition target missing"))?
         .sha512;
     let batch = transition_batch(root, &record);
     let recovery_entry = batch.join(record_key(&entry.path));
@@ -3204,11 +3257,14 @@ async fn execute_representation(
             initial.completed = false;
             initial.conflict = false;
             if saved != initial {
-                bail!("retained representation manifest mismatch");
+                bail!(SetupFailure::Recovery.report("retained representation manifest mismatch"));
             }
         } else {
             if payload.try_exists()? {
-                bail!("retained representation payload has no manifest");
+                bail!(
+                    SetupFailure::Recovery
+                        .report("retained representation payload has no manifest")
+                );
             }
             let mut initial = record.clone();
             initial.published = false;
@@ -3394,7 +3450,7 @@ async fn execute_bound_plan(
 ) -> anyhow::Result<Vec<apply_plan::PlanEntry>> {
     #[cfg(not(test))]
     if owner.is_none() {
-        bail!("live apply requires an admitted setup owner");
+        bail!(SetupFailure::Recovery.report("live apply requires an admitted setup owner"));
     }
     use apply_plan::{PlanAction, PlanReason};
     // One full ownership check per apply, not one per file: the caller holds
@@ -3481,7 +3537,10 @@ async fn execute_bound_plan(
                         publish_staged(
                             &source,
                             &live,
-                            expected.context("missing target hash for staged publication")?,
+                            expected.ok_or_else(|| {
+                                SetupFailure::Recovery
+                                    .report("missing target hash for staged publication")
+                            })?,
                             false,
                             &mut publications.routes,
                         )
@@ -3512,7 +3571,10 @@ async fn execute_bound_plan(
                         publish_staged(
                             &source,
                             dest,
-                            expected.context("missing target hash for staged publication")?,
+                            expected.ok_or_else(|| {
+                                SetupFailure::Recovery
+                                    .report("missing target hash for staged publication")
+                            })?,
                             true,
                             &mut publications.routes,
                         )
@@ -3535,7 +3597,10 @@ async fn execute_bound_plan(
                         publish_staged(
                             &source,
                             &twin,
-                            expected.context("missing target hash for staged publication")?,
+                            expected.ok_or_else(|| {
+                                SetupFailure::Recovery
+                                    .report("missing target hash for staged publication")
+                            })?,
                             false,
                             &mut publications.routes,
                         )

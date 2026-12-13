@@ -11,6 +11,7 @@ import {
 import { ListInstance, FESubtask } from "@gd/core_module/bindings"
 import { useGDNavigate } from "@/managers/NavigationManager"
 import { rspc } from "@/utils/rspcClient"
+import { instanceFailureText } from "@/utils/refusalText"
 import { createStore } from "solid-js/store"
 import { useTransContext } from "@gd/i18n"
 import { javaNeedText } from "@/utils/java/javaText"
@@ -149,7 +150,7 @@ const InstanceTile = (props: {
   createEffect(() => {
     if (failedTask.data?.progress.type === "Failed") {
       if (taskId()) dismissTaskMutation.mutate(taskId()!)
-      setFailError(failedTask.data.progress.value.cause[0].display)
+      setFailError(instanceFailureText(failedTask.data.progress.value.cause))
     }
   })
 

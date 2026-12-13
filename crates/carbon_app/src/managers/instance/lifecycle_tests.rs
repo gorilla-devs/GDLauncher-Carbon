@@ -2803,13 +2803,10 @@ async fn reenable_after_download(published: bool, mode: &str, cf: bool) -> anyho
     };
     if mode == "foreign" {
         assert!(!acquired);
-        assert!(
-            prepared
-                .unwrap()
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("foreign ownership")
+        let error = prepared.unwrap().err().unwrap();
+        assert_eq!(
+            error.downcast_ref::<modpack::SetupFailure>(),
+            Some(&modpack::SetupFailure::Recovery)
         );
         assert_eq!(tokio::fs::read(&record_path).await?, original_record);
         assert_eq!(

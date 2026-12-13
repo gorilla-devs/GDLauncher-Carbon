@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/solid-query"
 import { i18n, type NamespacedTranslationKey } from "@gd/i18n"
 
-// The core's refusals of a change to a world or its data packs, in the
+// The core's refusals of a modpack setup or a change to a world, in the
 // player's language. The core sends each with a code, its data and an English
 // sentence; every place that shows one (a refused request, a failed task, a
 // place of "Update everywhere", an addon of a deleted selection) words it here.
@@ -22,6 +22,14 @@ const datapackChanged: NamespacedTranslationKey =
   "content:_trn_worlds.refusal.datapack_changed"
 
 const REFUSALS: Record<string, Refusal> = {
+  SETUP_OTHER_INSTANCE: {
+    key: "instances:_trn_modpack_error.setup_other_instance"
+  },
+  SETUP_CHANGED: { key: "instances:_trn_modpack_error.setup_changed" },
+  REPAIR_CHANGED: { key: "instances:_trn_modpack_error.repair_changed" },
+  SETUP_PACK_FILES: { key: "instances:_trn_modpack_error.setup_pack_files" },
+  SETUP_RECOVERY: { key: "instances:_trn_modpack_error.setup_recovery" },
+  SETUP_CANCEL: { key: "instances:_trn_modpack_error.setup_cancel" },
   INSTANCE_GAME_ACTIVE: { key: "content:_trn_worlds.busy" },
   WORLD_GONE: {
     key: "content:_trn_worlds.refusal.world_gone",
@@ -114,6 +122,14 @@ export function refusalText(
     }
   }
   return display || undefined
+}
+
+/** An instance task can wrap its refusal in context about the failed step. */
+export function instanceFailureText(
+  causes: readonly { code?: string | null; data?: unknown; display: string }[]
+): string {
+  const reason = causes.find((cause) => isRefusal(cause.code)) ?? causes[0]
+  return refusalText(reason?.code, reason?.data, reason?.display) ?? ""
 }
 
 /** After a refusal that says the world or a pack in it is not what the list

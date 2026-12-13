@@ -4035,8 +4035,11 @@ async fn apply_stops_before_the_next_change_when_another_setup_replaces_the_reco
         assert_eq!(super::session::load_count::of(&root) - before, 2);
         assert!(live_path(&root, "/config/a.txt").exists());
         if replaced_by_foreign {
-            let error = format!("{:#}", result.unwrap_err());
-            assert!(error.contains("preserved for recovery"), "{error}");
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<super::SetupFailure>(),
+                Some(&super::SetupFailure::Changed)
+            );
             assert!(!live_path(&root, "/config/b.txt").exists());
             assert!(!live_path(&root, "/config/c.txt").exists());
         } else {

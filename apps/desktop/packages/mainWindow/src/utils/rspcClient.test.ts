@@ -314,6 +314,17 @@ describe("a mutation's own failure toast", () => {
     expect(writeText).toHaveBeenLastCalledWith("A failure with no local toast")
   })
 
+  it("shows one translated refusal when setup cannot be cancelled", () => {
+    const error = corePayload([
+      { display: "Setup cannot be cancelled", code: "SETUP_CANCEL" }
+    ])
+    toastMutationError("Could not cancel", error)
+    handleGlobalError(error, "mutation", true)
+    expect(toastError.mock.calls.map(([text]) => text)).toEqual([
+      "instances:_trn_modpack_error.setup_cancel"
+    ])
+  })
+
   it("leaves a server's recovered-process refusal to the global handler", () => {
     const refusal = corePayload([
       { display: "Cannot delete the server" },

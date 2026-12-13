@@ -42,7 +42,7 @@ fn extract_fe_error(
     use crate::managers::account::SignInExpiredError;
     use crate::managers::account::gdl_account::{AvatarUploadError, InstanceShareError};
     use crate::managers::instance::datapacks::AlreadyInWorld;
-    use crate::managers::instance::modpack::ChangeVersionRefusal;
+    use crate::managers::instance::modpack::{ChangeVersionRefusal, SetupFailure};
     use crate::managers::instance::run::InsufficientMemoryError;
     use crate::managers::instance::run::java_issue::JavaMismatchError;
     use crate::managers::instance::world_datapack_changes::NoDatapackForVersion;
@@ -68,6 +68,7 @@ fn extract_fe_error(
         InsufficientMemoryError,
         SignInExpiredError,
         ChangeVersionRefusal,
+        SetupFailure,
         JavaMismatchError,
         EulaNotAcceptedError,
         RecoveredServerError,

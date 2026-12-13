@@ -6,7 +6,12 @@ import {
   languageLocaleCodes,
   loadLanguageFiles
 } from "@gd/i18n"
-import { isRefusal, refreshWorldsAfter, refusalText } from "./refusalText"
+import {
+  instanceFailureText,
+  isRefusal,
+  refreshWorldsAfter,
+  refusalText
+} from "./refusalText"
 
 const LANGUAGES = [
   "english",
@@ -22,9 +27,15 @@ const LANGUAGES = [
 const FILENAME = "Tom & Jerry's <pack>.zip"
 const FOLDER = "Tom & Jerry's <world> (2)"
 
-// Every refusal the core codes for a change to a world or its data packs,
+// Every modpack setup, world and data pack refusal in the table,
 // with the data it sends.
 const REFUSALS: [code: string, data?: Record<string, string>][] = [
+  ["SETUP_OTHER_INSTANCE"],
+  ["SETUP_CHANGED"],
+  ["REPAIR_CHANGED"],
+  ["SETUP_PACK_FILES"],
+  ["SETUP_RECOVERY"],
+  ["SETUP_CANCEL"],
   ["INSTANCE_GAME_ACTIVE"],
   ["WORLD_GONE"],
   ["WORLD_NOT_A_SAVE", { reason: "NOT_A_FOLDER" }],
@@ -89,6 +100,22 @@ describe("a refusal in the player's language", () => {
       if (data?.folder) expect(text, where).toContain(FOLDER)
       if (language !== "english") expect(text, where).not.toBe(english[index])
     })
+  })
+
+  it("shows a translated setup failure on the tile, keeping plain errors intact", async () => {
+    await i18n.changeLanguage(languageLocaleCodes.spanish)
+    expect(
+      instanceFailureText([
+        { display: "while preparing" },
+        { code: "REPAIR_CHANGED", display: CORE_TEXT }
+      ])
+    ).toBe(
+      "Las opciones de reparación cambiaron. Vuelve a abrir Reparar y revisa tus opciones."
+    )
+    expect(
+      instanceFailureText([{ display: "disk full" }, { display: "details" }])
+    ).toBe("disk full")
+    expect(instanceFailureText([])).toBe("")
   })
 
   it("says in English what the owner approved", async () => {

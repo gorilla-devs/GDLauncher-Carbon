@@ -39,6 +39,50 @@ pub mod packinfo;
 pub(crate) mod same_mod;
 pub(crate) mod session;
 
+/// The same failure can reach the player through a launch task or an RPC.
+/// Keep the diagnostic in the log and send a short fallback to older clients.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub(crate) enum SetupFailure {
+    #[error(
+        "This unfinished setup belongs to another instance. Finish setup on the original instance first."
+    )]
+    OtherInstance,
+    #[error("Setup changed while GDLauncher was working. Reopen the instance and try again.")]
+    Changed,
+    #[error("Repair settings changed. Open Repair again and review your choices.")]
+    RepairChanged,
+    #[error(
+        "GDLauncher couldn’t verify the original modpack files. Use Repair or import the pack as a new instance."
+    )]
+    PackFiles,
+    #[error(
+        "GDLauncher couldn’t safely resume the unfinished install. Keep the instance folder and contact support."
+    )]
+    Recovery,
+    #[error("GDLauncher couldn’t safely cancel setup. Open Repair to review your options.")]
+    Cancel,
+}
+
+impl SetupFailure {
+    pub(crate) fn report(self, detail: impl std::fmt::Display) -> Self {
+        tracing::warn!(reason = %detail, "{}", self);
+        self
+    }
+}
+
+impl crate::error::FeErrorCode for SetupFailure {
+    fn error_code(&self) -> &'static str {
+        match self {
+            Self::OtherInstance => "SETUP_OTHER_INSTANCE",
+            Self::Changed => "SETUP_CHANGED",
+            Self::RepairChanged => "REPAIR_CHANGED",
+            Self::PackFiles => "SETUP_PACK_FILES",
+            Self::Recovery => "SETUP_RECOVERY",
+            Self::Cancel => "SETUP_CANCEL",
+        }
+    }
+}
+
 /// The version changes each instance is checking: usually one, but a request
 /// can wait for the gate behind another whose modal was closed.
 pub(super) type VersionChangeChecks =
@@ -388,7 +432,9 @@ impl ManagerRef<'_, InstanceManager> {
         // `run/modpack.rs::apply_user_cleanup` does the checks that need packinfo.
         for path in &options.cleanup_paths {
             if normalize_cleanup_path(path).is_none() {
-                anyhow::bail!("repair cleanup path {path:?} is not a valid packinfo-style path");
+                anyhow::bail!(SetupFailure::RepairChanged.report(format_args!(
+                    "repair cleanup path {path:?} is not a valid packinfo-style path"
+                )));
             }
         }
 
@@ -678,7 +724,10 @@ impl ManagerRef<'_, InstanceManager> {
                     (false, _) => super::mods::uncontinued_setup_refusal(&current, super::mods::PendingChange::Play, copied),
                 });
             }
-            Err(error) => status.reason = Some(format!("Setup evidence cannot be verified: {error:#}")),
+            Err(error) => {
+                tracing::warn!(?error, "could not verify pending setup");
+                status.reason = Some(SetupFailure::Recovery.to_string());
+            }
         }
         status.discard_token = Some(status.operation.clone().unwrap_or_else(|| "legacy".into()));
         Ok((status, Some(repair)))
@@ -696,7 +745,10 @@ impl ManagerRef<'_, InstanceManager> {
         let _operation = self.lock_instance(instance_id).await;
         let status = self.pending_setup_owned(instance_id).await?;
         if status.operation.as_deref() != Some(&expected_operation) {
-            bail!("pending operation changed; refresh its status before cancelling");
+            bail!(
+                SetupFailure::Cancel
+                    .report("pending operation changed; refresh its status before cancelling")
+            );
         }
         if !status.can_cancel {
             bail!(
@@ -817,13 +869,15 @@ impl ManagerRef<'_, InstanceManager> {
         let session = session::Session::require(root, owner).await?;
         let temporary = root.join("tmp-packinfo.json");
         if temporary.try_exists()? {
-            let target = session
-                .target
-                .as_ref()
-                .context("unbound temporary record prevents cancellation")?;
+            let target = session.target.as_ref().ok_or_else(|| {
+                SetupFailure::Cancel.report("unbound temporary record prevents cancellation")
+            })?;
             let info = packinfo::parse_packinfo(&tokio::fs::read_to_string(&temporary).await?)?;
             if session::binding(&info, session.original_options.as_ref())?.0 != target.digest {
-                bail!("temporary record belongs to a different target; preserve setup");
+                bail!(
+                    SetupFailure::Cancel
+                        .report("temporary record belongs to a different target; preserve setup")
+                );
             }
             tokio::fs::rename(&temporary, root.join(".setup/cancelled-target.json")).await?;
         }
@@ -1074,10 +1128,10 @@ pub(crate) fn validate_cleanup_selections(
             || &selection.context != context
             || hex::decode_to_slice(&selection.sha512, &mut hash).is_err()
         {
-            bail!(
+            bail!(SetupFailure::RepairChanged.report(format_args!(
                 "invalid or obsolete repair cleanup selection for {}",
                 selection.path
-            );
+            )));
         }
         if selection.proven
             && !matches!(
@@ -1085,10 +1139,10 @@ pub(crate) fn validate_cleanup_selections(
                 Some(OriginVerdict::ShippedIn { .. })
             )
         {
-            bail!(
+            bail!(SetupFailure::RepairChanged.report(format_args!(
                 "repair origin proof no longer applies to {}",
                 selection.path
-            );
+            )));
         }
     }
     Ok(())
@@ -2401,6 +2455,30 @@ mod tests {
         assert_eq!(after[0].origin, None);
     }
     #[test]
+    fn setup_failures_keep_their_code_and_leave_diagnostics_out_of_the_ui() {
+        use super::SetupFailure::*;
+        use crate::error::{FeError, FeErrorCode, flattened};
+        for failure in [
+            OtherInstance,
+            Changed,
+            RepairChanged,
+            PackFiles,
+            Recovery,
+            Cancel,
+        ] {
+            let code = failure.error_code();
+            let message = failure.to_string();
+            let error = anyhow::Error::new(failure.report("internal test diagnostic"));
+            for response in [&error, &flattened(&error)] {
+                let payload = serde_json::to_value(FeError::from_anyhow(response)).unwrap();
+                assert_eq!(payload["cause"][0]["code"], code);
+                assert_eq!(payload["cause"][0]["display"], message);
+                assert!(!payload.to_string().contains("internal test diagnostic"));
+            }
+        }
+    }
+
+    #[test]
     fn selection_admission_and_persisted_marker_bind_content_context() {
         use super::{
             CleanupSelection, OriginVerdict, PackProofContext, origin_check::OriginResults,
@@ -2431,7 +2509,11 @@ mod tests {
             .collect(),
         };
         assert!(validate_cleanup_selections(&[selection.clone()], &context, Some(&cache)).is_ok());
-        assert!(validate_cleanup_selections(&[selection.clone()], &context, None).is_err());
+        let error = validate_cleanup_selections(&[selection.clone()], &context, None).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<super::SetupFailure>(),
+            Some(&super::SetupFailure::RepairChanged)
+        );
         selection.sha512 = hex::encode([2u8; 64]);
         assert!(validate_cleanup_selections(&[selection.clone()], &context, Some(&cache)).is_err());
         selection.proven = false;
