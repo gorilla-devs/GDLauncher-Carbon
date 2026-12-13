@@ -77,6 +77,7 @@ pub enum ServerModpackSource {
 }
 
 /// Result of processing a server pack — contains detected metadata.
+#[derive(Clone)]
 pub struct ServerPackResult {
     pub game_version: String,
     pub modloader_type: Option<String>,

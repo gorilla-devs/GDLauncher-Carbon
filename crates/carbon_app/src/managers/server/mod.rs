@@ -1072,11 +1072,11 @@ impl ManagerRef<'_, ServerManager> {
             // what the Repair had set aside.
             let server_paths = self.app.settings_manager().runtime_path.get_servers();
             for db_server in &db_servers {
-                let data_path = server_paths
-                    .get_server_path(&db_server.shortpath)
-                    .get_data_path();
+                let server = server_paths.get_server_path(&db_server.shortpath);
+                let row = db_server.clone();
                 let restored =
-                    tokio::task::spawn_blocking(move || repair_backup::restore(&data_path)).await;
+                    tokio::task::spawn_blocking(move || repair_backup::recover(&server, &row))
+                        .await;
                 if let Ok(Err(error)) = restored {
                     warn!(
                         "Could not settle what an earlier Repair left in {}: {error:#}",
@@ -2309,7 +2309,8 @@ impl ManagerRef<'_, ServerManager> {
                         properties::finalize_pack_properties(
                             &properties_path, requested_port, port,
                             &pack_result.game_version, repair,
-                        ),
+                        ).await,
+                        repair.then_some(&server_path),
                     )
                     .await
             }
@@ -2324,7 +2325,7 @@ impl ManagerRef<'_, ServerManager> {
                     if succeeded {
                         repair_backup::discard(&data_path)
                     } else {
-                        repair_backup::restore(&data_path).map(|_| ())
+                        repair_backup::restore(&server_path).map(|_| ())
                     }
                 })
                 .await;
@@ -2462,11 +2463,11 @@ impl ManagerRef<'_, ServerManager> {
         for name in repair_backup::replaced_names() {
             protection.refuse_wipe(name)?;
         }
+        let row = db_server.clone();
         tokio::task::spawn_blocking(move || {
-            // What a Repair cut short by the launcher closing left behind.
-            repair_backup::restore(&data_path)?;
-            repair_backup::set_aside(&data_path).or_else(|error| {
-                repair_backup::restore(&data_path)?;
+            repair_backup::recover(&server_path, &row)?;
+            repair_backup::set_aside(&server_path).or_else(|error| {
+                repair_backup::restore(&server_path)?;
                 Err(error)
             })
         })
@@ -2505,43 +2506,37 @@ impl ManagerRef<'_, ServerManager> {
         Ok(task_id)
     }
 
-    /// Stores the game version, loader and final port a server pack set, then
-    /// rewrites `server.json` to match what was committed. `port` is the
-    /// properties step, run once the version is stored.
+    /// A failed first install keeps the downloaded pack. A failed Repair
+    /// restores the previous files, so it must also keep the previous settings.
     async fn store_pack_result(
         self,
         server_id: ServerId,
         pack: &modpack::ServerPackResult,
-        port: impl std::future::Future<Output = anyhow::Result<i32>>,
+        port: anyhow::Result<i32>,
+        repair: Option<&ServerPath>,
     ) -> anyhow::Result<()> {
-        let stored = async {
-            // The version first: it is what the server has installed now,
-            // whatever the properties step finds.
-            server_repo::set_server_game_version_and_modloader(
-                &self.app.db,
-                server_id.0,
-                &pack.game_version,
-                pack.modloader_type.as_deref(),
-                pack.modloader_version.as_deref(),
-            )
-            .await?;
-            let port = port.await?;
-            self.app
-                .db
-                .write(move |conn| {
-                    let mut patch = ServerPatch::default();
-                    patch.port = Some(port);
-                    if let Some(query) = patch.build(server_id.0) {
-                        query.execute(&conn)?;
-                    }
-                    Ok(())
-                })
-                .await?;
-            anyhow::Ok(())
-        }
-        .await;
+        let port = if let Some(server) = repair {
+            let port = port?;
+            let server = server.clone();
+            let pack = pack.clone();
+            tokio::task::spawn_blocking(move || repair_backup::ready(&server, &pack, port))
+                .await??;
+            Ok(port)
+        } else {
+            port
+        };
+        let updated = server_repo::set_server_pack_settings(
+            &self.app.db,
+            server_id.0,
+            &pack.game_version,
+            pack.modloader_type.as_deref(),
+            pack.modloader_version.as_deref(),
+            port.as_ref().ok().copied(),
+        )
+        .await?;
+        anyhow::ensure!(updated == 1, "Server disappeared during installation");
         self.sync_server_record(server_id).await;
-        stored
+        port.map(|_| ())
     }
 
     pub async fn delete_server(self, id: ServerId) -> anyhow::Result<()> {

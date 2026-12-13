@@ -1012,7 +1012,7 @@ mod link_tests {
         }
 
         let protection = SaveProtection::read(&data).unwrap();
-        for name in ["mods", "libraries", "defaultconfigs", "launch_config.json"] {
+        for name in super::super::repair_backup::replaced_names() {
             protection.refuse_wipe(name).unwrap();
         }
         // Nothing is written through a link.

@@ -73,8 +73,8 @@ queries! {
     // ---- Server single-row updates ----
     fn set_server_icon_revision(id: i32, icon_revision: Option<i32>) -> usize =
         "UPDATE Server SET iconRevision = :icon_revision WHERE id = :id";
-    fn set_server_game_version_and_modloader(id: i32, game_version: &str, modloader_type: Option<&str>, modloader_version: Option<&str>) -> usize =
-        "UPDATE Server SET gameVersion = :game_version, modloaderType = :modloader_type, modloaderVersion = :modloader_version WHERE id = :id";
+    fn set_server_pack_settings(id: i32, game_version: &str, modloader_type: Option<&str>, modloader_version: Option<&str>, port: Option<i32>) -> usize =
+        "UPDATE Server SET gameVersion = :game_version, modloaderType = :modloader_type, modloaderVersion = :modloader_version, port = COALESCE(:port, port) WHERE id = :id";
     fn set_server_last_started(id: i32, last_started: Option<DbDateTime>) -> usize =
         "UPDATE Server SET lastStarted = :last_started WHERE id = :id";
     fn set_server_favorite(id: i32, favorite: bool) -> usize =

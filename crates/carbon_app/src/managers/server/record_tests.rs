@@ -617,7 +617,7 @@ async fn a_finished_modpack_install_rewrites_the_record_with_the_pack_settings()
     let env = crate::setup_managers_for_test().await;
     let app = env.app.clone();
     let (id, root) = insert(&app, "pack_1", Some(("modrinth", "1KVo5zza", "abcdEFGH"))).await;
-    server_repo::set_server_game_version_and_modloader(&app.db, id.0, "unknown", None, None)
+    server_repo::set_server_pack_settings(&app.db, id.0, "unknown", None, None, None)
         .await
         .unwrap();
     start(&app).await;
@@ -631,7 +631,8 @@ async fn a_finished_modpack_install_rewrites_the_record_with_the_pack_settings()
                 modloader_type: Some("neoforge".into()),
                 modloader_version: Some("20.4.237".into()),
             },
-            async { Ok(25590) },
+            Ok(25590),
+            None,
         )
         .await
         .unwrap();
@@ -667,7 +668,8 @@ async fn a_pack_install_whose_properties_step_fails_still_stores_its_version() {
                 modloader_type: Some("neoforge".into()),
                 modloader_version: Some("21.1.77".into()),
             },
-            async { Err(anyhow::anyhow!("properties refused")) },
+            Err(anyhow::anyhow!("properties refused")),
+            None,
         )
         .await
         .unwrap_err();
@@ -962,4 +964,82 @@ fn each_reason_a_record_cannot_be_removed_has_its_own_way_out() {
     // A Windows sharing violation has no kind of its own.
     let busy = remove_record_advice(ErrorKind::Other);
     assert!(busy.contains("Close any program"), "{busy}");
+}
+
+#[tokio::test]
+async fn failed_repair_keeps_the_previous_loader_and_version() {
+    let env = crate::setup_managers_for_test().await;
+    let app = env.app.clone();
+    let (id, root) = insert(&app, "repair", Some(("modrinth", "project", "version"))).await;
+    start(&app).await;
+    let server = ServerPath::new(root.clone());
+    let config = server.get_modloader_config_path();
+    std::fs::write(&config, b"old").unwrap();
+    let before = server_repo::get_server(&app.db, id.0).await.unwrap();
+    let record = std::fs::read(record_path(&root)).unwrap();
+    repair_backup::set_aside(&server).unwrap();
+    std::fs::write(&config, b"new").unwrap();
+    let pack = modpack::ServerPackResult {
+        game_version: "1.21.1".into(),
+        modloader_type: Some("neoforge".into()),
+        modloader_version: Some("21.1.77".into()),
+    };
+    let err = app
+        .server_manager()
+        .store_pack_result(id, &pack, Err(anyhow!("properties refused")), Some(&server))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "properties refused");
+    repair_backup::restore(&server).unwrap();
+    assert_eq!(std::fs::read(&config).unwrap(), b"old");
+    assert_eq!(
+        server_repo::get_server(&app.db, id.0).await.unwrap(),
+        before
+    );
+    assert_eq!(std::fs::read(record_path(&root)).unwrap(), record);
+}
+
+#[tokio::test]
+async fn interrupted_repair_keeps_files_matching_the_committed_settings() {
+    for committed in [false, true] {
+        let env = crate::setup_managers_for_test().await;
+        let app = env.app.clone();
+        let (id, root) = insert(&app, "repair", Some(("modrinth", "project", "version"))).await;
+        start(&app).await;
+        let server = ServerPath::new(root.clone());
+        let config = server.get_modloader_config_path();
+        let jar = server.get_server_jar_path();
+        let pack = modpack::ServerPackResult {
+            game_version: "1.21.1".into(),
+            modloader_type: Some("neoforge".into()),
+            modloader_version: Some("21.1.77".into()),
+        };
+        for file in [&config, &jar] {
+            std::fs::write(file, b"old").unwrap();
+        }
+        repair_backup::set_aside(&server).unwrap();
+        for file in [&config, &jar] {
+            std::fs::write(file, b"new").unwrap();
+        }
+        if committed {
+            app.server_manager()
+                .store_pack_result(id, &pack, Ok(25590), Some(&server))
+                .await
+                .unwrap();
+        } else {
+            repair_backup::ready(&server, &pack, 25590).unwrap();
+        }
+        start(&app).await;
+        let expected = if committed { b"new" } else { b"old" };
+        for file in [&config, &jar] {
+            assert_eq!(std::fs::read(file).unwrap(), expected);
+        }
+        let record = record_on_disk(&root).await.unwrap();
+        assert_eq!(record.port, if committed { 25590 } else { 25565 });
+        assert_eq!(
+            record.modloader_type.as_deref(),
+            Some(if committed { "neoforge" } else { "fabric" })
+        );
+        assert!(!server.get_data_path().join(".gdl-repair-backup").exists());
+    }
 }

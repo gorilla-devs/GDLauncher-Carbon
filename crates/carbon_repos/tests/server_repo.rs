@@ -431,11 +431,11 @@ async fn server_patch_properties_subset_updates_only_present_fields() {
 }
 
 #[tokio::test]
-async fn set_game_version_and_modloader_writes_nullables() {
+async fn pack_settings_update_the_loader_and_keep_the_port_when_omitted() {
     let (_d, db) = migrated_db().await;
     let g = seed_group(&db, "g", 0, None).await;
     let id = seed_server(&db, "s", "sp", 0, g, None).await;
-    let n = s::set_server_game_version_and_modloader(&db, id, "1.21", Some("fabric"), Some("0.15"))
+    let n = s::set_server_pack_settings(&db, id, "1.21", Some("fabric"), Some("0.15"), Some(25590))
         .await
         .unwrap();
     assert_eq!(n, 1);
@@ -443,13 +443,15 @@ async fn set_game_version_and_modloader_writes_nullables() {
     assert_eq!(row.game_version, "1.21");
     assert_eq!(row.modloader_type.as_deref(), Some("fabric"));
     assert_eq!(row.modloader_version.as_deref(), Some("0.15"));
+    assert_eq!(row.port, 25590);
     // clearing back to NULL
-    s::set_server_game_version_and_modloader(&db, id, "1.21", None, None)
+    s::set_server_pack_settings(&db, id, "1.21", None, None, None)
         .await
         .unwrap();
     let row = s::get_server(&db, id).await.unwrap().unwrap();
     assert_eq!(row.modloader_type, None);
     assert_eq!(row.modloader_version, None);
+    assert_eq!(row.port, 25590);
 }
 
 #[tokio::test]

@@ -2,22 +2,28 @@
 //! that fails (offline, the platform down, the pack withdrawn, the launcher
 //! closed) leaves the server as it was instead of without mods and jars.
 //!
-//! The entries are moved into a folder inside the server's data folder, which
-//! is the same volume, so nothing is copied. That folder existing means a
-//! Repair did not finish; [`restore`] puts it back.
+//! The backup lives in the data folder. [`recover`] checks whether an
+//! interrupted Repair finished saving its settings before restoring files.
 
 use anyhow::Context;
+use carbon_repos::repos::server::ServerRow;
+use carbon_rt_path::ServerPath;
 use std::path::Path;
 use tracing::{info, warn};
 
 const FOLDERS: [&str; 3] = ["mods", "libraries", "defaultconfigs"];
-const FILES: [&str; 1] = ["launch_config.json"];
+// These entries distinguish a server with no loader from an older backup
+// that never saved the root configuration.
+const CONFIG: &str = ".modloader-config";
+const NO_CONFIG: &str = ".no-modloader-config";
 const BACKUP: &str = ".gdl-repair-backup";
 /// A backup whose Repair succeeded, on its way to being deleted.
 const DISCARDED: &str = ".gdl-repair-backup.done";
 /// Written inside the backup once every entry is in it. Until then nothing
 /// of the new install exists and the entries left in place are the old ones.
 const COMPLETE: &str = ".complete";
+/// The replacement is installed and awaiting its database update.
+const READY: &str = ".ready";
 /// Written beside the backup once the Repair has succeeded, before anything
 /// is deleted: while it exists the backup is only ever cleaned up, never put
 /// back. Beside it, so a backup folder that takes no new file is marked too.
@@ -29,7 +35,7 @@ const FAILED: &str = ".gdl-repair-failed";
 
 /// The fixed names Repair replaces (it also replaces every jar at the root).
 pub(super) fn replaced_names() -> impl Iterator<Item = &'static str> {
-    FOLDERS.into_iter().chain(FILES)
+    FOLDERS.into_iter()
 }
 
 fn exists(path: &Path) -> bool {
@@ -104,9 +110,19 @@ fn on_another_volume(live: &Path, data_path: &Path, error: &std::io::Error) -> b
 /// backup from an earlier Repair must not be there. When an entry cannot be
 /// moved, this stops before anything is deleted; [`restore`] then puts back
 /// what was already moved.
-pub(super) fn set_aside(data_path: &Path) -> anyhow::Result<()> {
+pub(super) fn set_aside(server: &ServerPath) -> anyhow::Result<()> {
+    let data_path = &server.get_data_path();
     let backup = data_path.join(BACKUP);
     std::fs::create_dir(&backup).context("Failed to create the Repair backup folder")?;
+    let config = server.get_modloader_config_path();
+    match std::fs::symlink_metadata(&config) {
+        Ok(_) => std::fs::rename(&config, backup.join(CONFIG))
+            .context("Could not back up the server launch configuration")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::write(backup.join(NO_CONFIG), b"")?
+        }
+        Err(e) => return Err(e.into()),
+    }
     for name in replaced_entries(data_path)? {
         let live = data_path.join(&name);
         if let Err(error) = std::fs::rename(&live, backup.join(&name)) {
@@ -226,11 +242,57 @@ pub(super) fn discard(data_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Once the install and properties are ready, record the values about to
+/// be committed together. A shutdown between the database write and discard
+/// must not roll the files back under the new version and loader.
+pub(super) fn ready(
+    server: &ServerPath,
+    pack: &super::modpack::ServerPackResult,
+    port: i32,
+) -> anyhow::Result<()> {
+    let backup = server.get_data_path().join(BACKUP);
+    let mut marker = tempfile::NamedTempFile::new_in(&backup)?;
+    serde_json::to_writer(
+        &mut marker,
+        &(
+            &pack.game_version,
+            &pack.modloader_type,
+            &pack.modloader_version,
+            port,
+        ),
+    )?;
+    marker.persist(backup.join(READY))?;
+    Ok(())
+}
+
+pub(super) fn recover(server: &ServerPath, row: &ServerRow) -> anyhow::Result<()> {
+    let data = server.get_data_path();
+    let marker = data.join(BACKUP).join(READY);
+    match std::fs::symlink_metadata(&marker) {
+        Ok(meta) if meta.is_file() => {
+            let committed = serde_json::to_vec(&(
+                &row.game_version,
+                &row.modloader_type,
+                &row.modloader_version,
+                row.port,
+            ))?;
+            if meta.len() == committed.len() as u64 && std::fs::read(marker)? == committed {
+                return discard(&data);
+            }
+        }
+        Ok(_) => anyhow::bail!("Invalid server repair record"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    restore(server).map(|_| ())
+}
+
 /// Puts back what a Repair that did not finish had set aside, removing what
 /// that Repair installed in its place. Returns whether there was anything to
 /// put back. Safe to run again after being interrupted at any point. Refuses
 /// while files of an earlier Repair that succeeded are still held.
-pub(super) fn restore(data_path: &Path) -> anyhow::Result<bool> {
+pub(super) fn restore(server: &ServerPath) -> anyhow::Result<bool> {
+    let data_path = &server.get_data_path();
     clean_up(data_path)?;
     let backup = data_path.join(BACKUP);
     if !exists(&backup) {
@@ -238,7 +300,17 @@ pub(super) fn restore(data_path: &Path) -> anyhow::Result<bool> {
     }
     let complete = backup.join(COMPLETE);
     let failed = data_path.join(FAILED);
+    let config = server.get_modloader_config_path();
+    let saved = backup.join(CONFIG);
+    let absent = backup.join(NO_CONFIG);
     if exists(&complete) {
+        // The old and new settings may be identical. Once rollback starts,
+        // a restart must finish it even if the row matches the new pack.
+        match std::fs::remove_file(backup.join(READY)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         // What this Repair installed is moved out of the way first, so a
         // folder that refuses deletes still gets its old install back.
         std::fs::create_dir_all(&failed)?;
@@ -253,7 +325,24 @@ pub(super) fn restore(data_path: &Path) -> anyhow::Result<bool> {
                 remove_entry(&live)?;
             }
         }
+        if exists(&saved) || exists(&absent) {
+            match std::fs::rename(&config, unused(&failed, CONFIG)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(e).context("Could not move the failed server launch configuration");
+                }
+            }
+        }
         std::fs::remove_file(&complete)?;
+    }
+    // A shutdown can interrupt set_aside before COMPLETE or restore after it.
+    if exists(&saved) {
+        std::fs::rename(&saved, &config)
+            .context("Could not restore the server launch configuration")?;
+    }
+    if exists(&absent) {
+        std::fs::remove_file(absent)?;
     }
     for entry in std::fs::read_dir(&backup)? {
         let entry = entry?;
@@ -323,33 +412,37 @@ mod tests {
         out
     }
 
-    fn server() -> tempfile::TempDir {
+    fn server() -> (tempfile::TempDir, ServerPath) {
         let dir = tempfile::tempdir().unwrap();
-        let data = dir.path();
+        let server = ServerPath::new(dir.path().to_owned());
+        let data = server.get_data_path();
         write(data.join("mods/pack.jar"), b"pack mod");
         write(data.join("mods/added-by-hand.jar"), b"own mod");
         write(data.join("libraries/net/loader/loader.jar"), b"loader");
         write(data.join("defaultconfigs/a.toml"), b"defaults");
-        write(data.join("launch_config.json"), b"{}");
+        write(server.get_modloader_config_path(), b"old loader");
+        write(data.join("launch_config.json"), b"unrelated");
         write(data.join("server.jar"), b"vanilla");
         write(data.join("forge-1.20.1-47.2.0-shim.JAR"), b"shim");
         write(data.join("world/level.dat"), b"save");
         write(data.join("config/own.toml"), b"config");
         write(data.join("server.properties"), b"level-name=world\n");
         write(data.join("notes.jar.txt"), b"not a jar");
-        dir
+        (dir, server)
     }
 
     /// What a Repair writes before it fails or succeeds.
-    fn install_new(data: &Path) {
+    fn install_new(server: &ServerPath) {
+        let data = server.get_data_path();
         write(data.join("mods/new.jar"), b"new mod");
         write(data.join("libraries/new/new.jar"), b"new loader");
         write(data.join("server.jar"), b"new vanilla");
         write(data.join("neoforge-installer.jar"), b"installer");
-        write(data.join("launch_config.json"), b"{\"new\":true}");
+        write(server.get_modloader_config_path(), b"new loader");
     }
 
-    const KEPT: [&str; 4] = [
+    const KEPT: [&str; 5] = [
+        "launch_config.json",
         "world/level.dat",
         "config/own.toml",
         "server.properties",
@@ -358,9 +451,11 @@ mod tests {
 
     #[test]
     fn sets_aside_exactly_what_repair_replaces() {
-        let dir = server();
-        set_aside(dir.path()).unwrap();
-        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        set_aside(&server).unwrap();
+        assert!(!server.get_modloader_config_path().exists());
+        let mut left: Vec<_> = std::fs::read_dir(data)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
@@ -370,6 +465,7 @@ mod tests {
             [
                 BACKUP,
                 "config",
+                "launch_config.json",
                 "notes.jar.txt",
                 "server.properties",
                 "world"
@@ -379,87 +475,160 @@ mod tests {
 
     #[test]
     fn a_failed_repair_leaves_the_server_as_it_was() {
-        let dir = server();
-        let before = tree(dir.path());
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        assert!(restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), before);
-        assert!(!restore(dir.path()).unwrap(), "nothing is left to put back");
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        let before = tree(data);
+        set_aside(&server).unwrap();
+        install_new(&server);
+        assert!(restore(&server).unwrap());
+        assert_eq!(
+            std::fs::read(server.get_modloader_config_path()).unwrap(),
+            b"old loader"
+        );
+        assert_eq!(tree(data), before);
+        assert!(!restore(&server).unwrap(), "nothing is left to put back");
+    }
+
+    #[test]
+    fn an_older_backup_leaves_the_root_config_alone() {
+        let (_dir, server) = server();
+        let data = server.get_data_path();
+        let backup = data.join(BACKUP);
+        write(backup.join(COMPLETE), b"");
+        std::fs::rename(
+            data.join("launch_config.json"),
+            backup.join("launch_config.json"),
+        )
+        .unwrap();
+        restore(&server).unwrap();
+        assert_eq!(
+            std::fs::read(server.get_modloader_config_path()).unwrap(),
+            b"old loader"
+        );
+        assert_eq!(
+            std::fs::read(data.join("launch_config.json")).unwrap(),
+            b"unrelated"
+        );
     }
 
     #[test]
     fn a_repair_that_fails_before_writing_anything_is_undone_too() {
-        let dir = server();
-        let before = tree(dir.path());
-        set_aside(dir.path()).unwrap();
-        assert!(restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), before);
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        let before = tree(data);
+        set_aside(&server).unwrap();
+        assert!(restore(&server).unwrap());
+        assert_eq!(
+            std::fs::read(server.get_modloader_config_path()).unwrap(),
+            b"old loader"
+        );
+        assert_eq!(tree(data), before);
     }
 
     #[test]
     fn a_successful_repair_keeps_the_new_install_and_drops_the_old() {
-        let dir = server();
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        let installed = tree(dir.path());
-        discard(dir.path()).unwrap();
-        let after = tree(dir.path());
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        set_aside(&server).unwrap();
+        install_new(&server);
+        let installed = tree(data);
+        discard(data).unwrap();
+        let after = tree(data);
         assert!(
             after.keys().all(|name| !name.starts_with(".gdl-repair")),
             "{after:?}"
         );
         assert!(!after.contains_key("mods/added-by-hand.jar"));
         assert_eq!(after["mods/new.jar"], "new mod");
+        assert_eq!(
+            std::fs::read(server.get_modloader_config_path()).unwrap(),
+            b"new loader"
+        );
         for (name, content) in &after {
             assert_eq!(&installed[name], content, "{name}");
         }
-        assert!(!restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), after);
+        assert!(!restore(&server).unwrap());
+        assert_eq!(tree(data), after);
     }
 
     #[test]
     fn a_launcher_closed_while_setting_aside_loses_nothing() {
-        let dir = server();
-        let before = tree(dir.path());
-        // Two entries moved, the rest still in place, no completion mark.
-        let backup = dir.path().join(BACKUP);
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        let before = tree(data);
+        // Some entries moved, the rest still in place, no completion mark.
+        let backup = data.join(BACKUP);
         std::fs::create_dir(&backup).unwrap();
+        std::fs::rename(server.get_modloader_config_path(), backup.join(CONFIG)).unwrap();
         for name in ["mods", "server.jar"] {
-            std::fs::rename(dir.path().join(name), backup.join(name)).unwrap();
+            std::fs::rename(data.join(name), backup.join(name)).unwrap();
         }
-        assert!(restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), before);
+        assert!(restore(&server).unwrap());
+        assert_eq!(
+            std::fs::read(server.get_modloader_config_path()).unwrap(),
+            b"old loader"
+        );
+        assert_eq!(tree(data), before);
+    }
+
+    #[test]
+    fn rollback_clears_the_ready_record_before_moving_any_files() {
+        let (_dir, server) = server();
+        let data = server.get_data_path();
+        set_aside(&server).unwrap();
+        install_new(&server);
+        let backup = data.join(BACKUP);
+        // A directory in place of the marker makes its removal fail.
+        std::fs::create_dir(backup.join(READY)).unwrap();
+        assert!(restore(&server).is_err());
+        assert_eq!(
+            std::fs::read(data.join("server.jar")).unwrap(),
+            b"new vanilla"
+        );
+        assert_eq!(
+            std::fs::read(backup.join("server.jar")).unwrap(),
+            b"vanilla"
+        );
+        std::fs::remove_dir(backup.join(READY)).unwrap();
+        restore(&server).unwrap();
+        assert_eq!(std::fs::read(data.join("server.jar")).unwrap(), b"vanilla");
     }
 
     #[test]
     fn a_launcher_closed_while_putting_back_loses_nothing() {
-        let dir = server();
-        let before = tree(dir.path());
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        let before = tree(data);
+        set_aside(&server).unwrap();
+        install_new(&server);
         // The new install is cleared and one entry is already back.
-        let backup = dir.path().join(BACKUP);
-        for name in replaced_entries(dir.path()).unwrap() {
-            remove_entry(&dir.path().join(name)).unwrap();
+        let backup = data.join(BACKUP);
+        for name in replaced_entries(data).unwrap() {
+            remove_entry(&data.join(name)).unwrap();
         }
+        remove_entry(&server.get_modloader_config_path()).unwrap();
         std::fs::remove_file(backup.join(COMPLETE)).unwrap();
-        std::fs::rename(backup.join("mods"), dir.path().join("mods")).unwrap();
-        assert!(restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), before);
+        std::fs::rename(backup.join("mods"), data.join("mods")).unwrap();
+        assert!(restore(&server).unwrap());
+        assert_eq!(
+            std::fs::read(server.get_modloader_config_path()).unwrap(),
+            b"old loader"
+        );
+        assert_eq!(tree(data), before);
     }
 
     #[test]
     fn a_launcher_closed_while_dropping_the_old_install_keeps_the_new_one() {
-        let dir = server();
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        set_aside(&server).unwrap();
+        install_new(&server);
         // Renamed for deletion and half deleted.
-        let discarded = dir.path().join(DISCARDED);
-        std::fs::rename(dir.path().join(BACKUP), &discarded).unwrap();
+        let discarded = data.join(DISCARDED);
+        std::fs::rename(data.join(BACKUP), &discarded).unwrap();
         std::fs::remove_dir_all(discarded.join("mods")).unwrap();
-        assert!(!restore(dir.path()).unwrap());
-        let after = tree(dir.path());
+        assert!(!restore(&server).unwrap());
+        let after = tree(data);
         assert_eq!(after["mods/new.jar"], "new mod");
         assert_eq!(after["server.jar"], "new vanilla");
         assert!(
@@ -470,17 +639,18 @@ mod tests {
 
     #[test]
     fn nothing_else_in_the_server_is_touched_at_any_point() {
-        let dir = server();
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
         let kept = |data: &Path| KEPT.map(|name| std::fs::read(data.join(name)).unwrap());
-        let before = kept(dir.path());
-        set_aside(dir.path()).unwrap();
-        assert_eq!(kept(dir.path()), before);
-        install_new(dir.path());
-        restore(dir.path()).unwrap();
-        assert_eq!(kept(dir.path()), before);
-        set_aside(dir.path()).unwrap();
-        discard(dir.path()).unwrap();
-        assert_eq!(kept(dir.path()), before);
+        let before = kept(data);
+        set_aside(&server).unwrap();
+        assert_eq!(kept(data), before);
+        install_new(&server);
+        restore(&server).unwrap();
+        assert_eq!(kept(data), before);
+        set_aside(&server).unwrap();
+        discard(data).unwrap();
+        assert_eq!(kept(data), before);
     }
 
     #[cfg(unix)]
@@ -488,28 +658,29 @@ mod tests {
     fn a_linked_mods_folder_comes_back_as_the_same_link_and_its_target_is_never_emptied() {
         let outside = tempfile::tempdir().unwrap();
         write(outside.path().join("shared/shared.jar"), b"shared");
-        let dir = server();
-        std::fs::remove_dir_all(dir.path().join("mods")).unwrap();
-        std::os::unix::fs::symlink(outside.path().join("shared"), dir.path().join("mods")).unwrap();
-        let before = tree(dir.path());
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        std::fs::remove_dir_all(data.join("mods")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("shared"), data.join("mods")).unwrap();
+        let before = tree(data);
 
         // Failure: the link is back.
-        set_aside(dir.path()).unwrap();
-        assert!(!exists(&dir.path().join("mods")));
-        install_new(dir.path());
-        restore(dir.path()).unwrap();
-        assert_eq!(tree(dir.path()), before);
+        set_aside(&server).unwrap();
+        assert!(!exists(&data.join("mods")));
+        install_new(&server);
+        restore(&server).unwrap();
+        assert_eq!(tree(data), before);
 
         // Success: the link is gone, what it pointed to is kept.
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        discard(dir.path()).unwrap();
+        set_aside(&server).unwrap();
+        install_new(&server);
+        discard(data).unwrap();
         assert_eq!(
             std::fs::read(outside.path().join("shared/shared.jar")).unwrap(),
             b"shared"
         );
         assert!(
-            !std::fs::symlink_metadata(dir.path().join("mods"))
+            !std::fs::symlink_metadata(data.join("mods"))
                 .unwrap()
                 .file_type()
                 .is_symlink()
@@ -541,16 +712,17 @@ mod tests {
 
     #[test]
     fn a_backup_marked_as_succeeded_is_cleaned_up_and_never_put_back() {
-        let dir = server();
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        let installed = without_backup(tree(dir.path()));
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        set_aside(&server).unwrap();
+        install_new(&server);
+        let installed = without_backup(tree(data));
         // The Repair succeeded and its cleanup was cut half way.
-        let backup = dir.path().join(BACKUP);
-        std::fs::write(dir.path().join(SUCCEEDED), b"").unwrap();
+        let backup = data.join(BACKUP);
+        std::fs::write(data.join(SUCCEEDED), b"").unwrap();
         std::fs::remove_dir_all(backup.join("mods")).unwrap();
-        assert!(!restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), installed);
+        assert!(!restore(&server).unwrap());
+        assert_eq!(tree(data), installed);
     }
 
     /// Windows refuses to rename a folder while a file inside it is open, and
@@ -559,12 +731,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_successful_repair_whose_backup_cannot_be_renamed_or_emptied_keeps_the_new_install() {
-        let dir = server();
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        let installed = without_backup(tree(dir.path()));
-        let held = dir.path().join(BACKUP).join("mods");
-        let in_the_way = dir.path().join(DISCARDED).join("held");
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        set_aside(&server).unwrap();
+        install_new(&server);
+        let installed = without_backup(tree(data));
+        let held = data.join(BACKUP).join("mods");
+        let in_the_way = data.join(DISCARDED).join("held");
         write(in_the_way.join("old.jar"), b"old");
         set_mode(&in_the_way, 0o555);
         set_mode(&held, 0o555);
@@ -573,24 +746,24 @@ mod tests {
             set_mode(&in_the_way, 0o755);
             return;
         }
-        discard(dir.path()).unwrap();
+        discard(data).unwrap();
         set_mode(&in_the_way, 0o755);
-        assert_eq!(without_backup(tree(dir.path())), installed);
+        assert_eq!(without_backup(tree(data)), installed);
 
         // The next Repair is refused, naming what is still held; the new
         // install stays.
-        let refused = restore(dir.path()).unwrap_err();
+        let refused = restore(&server).unwrap_err();
         let refused = format!("{refused:#}");
         assert!(
             refused.contains("from the last Repair") && refused.contains(".jar"),
             "{refused}"
         );
-        assert_eq!(without_backup(tree(dir.path())), installed);
+        assert_eq!(without_backup(tree(data)), installed);
 
         // Once it is let go, the next start cleans up and keeps the install.
         set_mode(&held, 0o755);
-        assert!(!restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), installed);
+        assert!(!restore(&server).unwrap());
+        assert_eq!(tree(data), installed);
     }
 
     #[cfg(windows)]
@@ -598,22 +771,23 @@ mod tests {
     fn a_file_held_open_in_the_backup_keeps_the_new_install_and_is_cleaned_up_later() {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ: u32 = 1;
-        let dir = server();
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        let installed = without_backup(tree(dir.path()));
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        set_aside(&server).unwrap();
+        install_new(&server);
+        let installed = without_backup(tree(data));
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
-            .open(dir.path().join(BACKUP).join("mods").join("pack.jar"))
+            .open(data.join(BACKUP).join("mods").join("pack.jar"))
             .unwrap();
-        discard(dir.path()).unwrap();
-        let refused = format!("{:#}", restore(dir.path()).unwrap_err());
+        discard(data).unwrap();
+        let refused = format!("{:#}", restore(&server).unwrap_err());
         assert!(refused.contains("pack.jar"), "{refused}");
-        assert_eq!(without_backup(tree(dir.path())), installed);
+        assert_eq!(without_backup(tree(data)), installed);
         drop(held);
-        assert!(!restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), installed);
+        assert!(!restore(&server).unwrap());
+        assert_eq!(tree(data), installed);
     }
 
     /// A folder without write permission cannot be moved to another folder
@@ -621,21 +795,22 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn an_entry_that_cannot_be_moved_stops_the_repair_before_anything_is_deleted() {
-        let dir = server();
-        let before = tree(dir.path());
-        let libraries = dir.path().join("libraries");
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        let before = tree(data);
+        let libraries = data.join("libraries");
         set_mode(&libraries, 0o555);
         if still_writable(&libraries) {
             set_mode(&libraries, 0o755);
             return;
         }
         // As the Repair does: a backup that could not be made is put back.
-        let set = set_aside(dir.path());
-        let restored = restore(dir.path());
+        let set = set_aside(&server);
+        let restored = restore(&server);
         set_mode(&libraries, 0o755);
         assert!(set.is_err());
         restored.unwrap();
-        assert_eq!(tree(dir.path()), before);
+        assert_eq!(tree(data), before);
     }
 
     /// A backup folder locked as a whole (Finder's Locked, an ACL) can be
@@ -644,12 +819,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_successful_repair_whose_backup_folder_is_locked_keeps_the_new_install() {
-        let dir = server();
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        let installed = without_backup(tree(dir.path()));
-        let backup = dir.path().join(BACKUP);
-        let in_the_way = dir.path().join(DISCARDED).join("held");
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        set_aside(&server).unwrap();
+        install_new(&server);
+        let installed = without_backup(tree(data));
+        let backup = data.join(BACKUP);
+        let in_the_way = data.join(DISCARDED).join("held");
         write(in_the_way.join("old.jar"), b"old");
         set_mode(&in_the_way, 0o555);
         set_mode(&backup, 0o555);
@@ -658,15 +834,15 @@ mod tests {
             set_mode(&in_the_way, 0o755);
             return;
         }
-        discard(dir.path()).unwrap();
+        discard(data).unwrap();
         // Starts while it stays locked keep the new install.
-        assert!(restore(dir.path()).is_err());
-        assert_eq!(without_backup(tree(dir.path())), installed);
+        assert!(restore(&server).is_err());
+        assert_eq!(without_backup(tree(data)), installed);
         // Unlocked, the next start cleans up and still keeps it.
         set_mode(&backup, 0o755);
         set_mode(&in_the_way, 0o755);
-        assert!(!restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), installed);
+        assert!(!restore(&server).unwrap());
+        assert_eq!(tree(data), installed);
     }
 
     /// A folder that refuses deletes (an inherited "deny delete" ACL) still
@@ -675,22 +851,23 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_repair_whose_new_files_cannot_be_deleted_still_gets_the_old_install_back() {
-        let dir = server();
-        let before = tree(dir.path());
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        let stuck = dir.path().join("mods/stuck");
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        let before = tree(data);
+        set_aside(&server).unwrap();
+        install_new(&server);
+        let stuck = data.join("mods/stuck");
         write(stuck.join("partial.jar"), b"partial");
         set_mode(&stuck, 0o555);
         if still_writable(&stuck) {
             set_mode(&stuck, 0o755);
             return;
         }
-        let restored = restore(dir.path());
-        assert_eq!(without_backup(tree(dir.path())), before);
+        let restored = restore(&server);
+        assert_eq!(without_backup(tree(data)), before);
         assert!(restored.unwrap());
         // What could not be deleted goes at a later start.
-        let leftover = std::fs::read_dir(dir.path())
+        let leftover = std::fs::read_dir(data)
             .unwrap()
             .flatten()
             .find_map(|entry| {
@@ -699,8 +876,8 @@ mod tests {
             })
             .unwrap();
         set_mode(&leftover, 0o755);
-        assert!(!restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), before);
+        assert!(!restore(&server).unwrap());
+        assert_eq!(tree(data), before);
     }
 
     /// What a failed Repair installed and the launcher cannot delete (an
@@ -709,36 +886,37 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn what_a_failed_repair_could_not_delete_does_not_stop_later_repairs() {
-        let dir = server();
-        let before = tree(dir.path());
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        let stuck = dir.path().join("mods/stuck");
+        let (_dir, server) = server();
+        let data = &server.get_data_path();
+        let before = tree(data);
+        set_aside(&server).unwrap();
+        install_new(&server);
+        let stuck = data.join("mods/stuck");
         write(stuck.join("partial.jar"), b"partial");
         set_mode(&stuck, 0o555);
         if still_writable(&stuck) {
             set_mode(&stuck, 0o755);
             return;
         }
-        assert!(restore(dir.path()).unwrap());
-        let leftover = dir.path().join(FAILED).join("mods/stuck");
+        assert!(restore(&server).unwrap());
+        let leftover = data.join(FAILED).join("mods/stuck");
         assert!(exists(&leftover));
 
         // A start, then a Repair that fails again: the old install is back.
-        let next_start = restore(dir.path());
-        let failed_again = set_aside(dir.path()).and_then(|()| {
-            install_new(dir.path());
-            restore(dir.path())
+        let next_start = restore(&server);
+        let failed_again = set_aside(&server).and_then(|()| {
+            install_new(&server);
+            restore(&server)
         });
-        let after_failure = without_backup(tree(dir.path()));
+        let after_failure = without_backup(tree(data));
         // And one that succeeds keeps its new install.
-        let succeeded = set_aside(dir.path()).and_then(|()| {
-            install_new(dir.path());
-            let installed = without_backup(tree(dir.path()));
-            discard(dir.path())?;
+        let succeeded = set_aside(&server).and_then(|()| {
+            install_new(&server);
+            let installed = without_backup(tree(data));
+            discard(data)?;
             Ok(installed)
         });
-        let after_success = without_backup(tree(dir.path()));
+        let after_success = without_backup(tree(data));
         set_mode(&leftover, 0o755);
         assert!(!next_start.unwrap());
         assert!(failed_again.unwrap());
@@ -746,20 +924,23 @@ mod tests {
         assert_eq!(succeeded.unwrap(), after_success);
 
         // Once it can be deleted, the next start removes it.
-        assert!(!restore(dir.path()).unwrap());
-        assert_eq!(tree(dir.path()), after_success);
+        assert!(!restore(&server).unwrap());
+        assert_eq!(tree(data), after_success);
         assert_ne!(after_success, before);
     }
 
     #[test]
     fn a_server_with_none_of_the_replaced_entries_repairs_and_restores() {
         let dir = tempfile::tempdir().unwrap();
-        write(dir.path().join("server.properties"), b"x");
-        set_aside(dir.path()).unwrap();
-        install_new(dir.path());
-        assert!(restore(dir.path()).unwrap());
+        let server = ServerPath::new(dir.path().to_owned());
+        let data = &server.get_data_path();
+        write(data.join("server.properties"), b"x");
+        set_aside(&server).unwrap();
+        install_new(&server);
+        assert!(restore(&server).unwrap());
+        assert!(!server.get_modloader_config_path().exists());
         assert_eq!(
-            tree(dir.path()),
+            tree(data),
             BTreeMap::from([("server.properties".to_string(), "x".to_string())])
         );
     }
