@@ -2,7 +2,7 @@ import { ModalProps } from "../../"
 import ModalLayout from "../../ModalLayout"
 
 import { Trans } from "@gd/i18n"
-import { For, Show, createMemo, createSignal, onMount } from "solid-js"
+import { For, Show, createSignal, onMount } from "solid-js"
 import changelogs, {
   type CategoryType,
   type ChangelogEntry
@@ -10,9 +10,11 @@ import changelogs, {
 import { Button, Badge } from "@gd/ui"
 import { rspc } from "@/utils/rspcClient"
 
-const changes = changelogs.sections.flatMap((section) => section.changes)
-const count = (type: CategoryType) =>
-  changes.filter((change) => change.type === type).length
+const categories = [
+  { type: "new", label: "New Features" },
+  { type: "improved", label: "Improvements" },
+  { type: "fixed", label: "Bug Fixes" }
+] as const
 
 interface FeatureCardProps {
   entry: ChangelogEntry
@@ -186,6 +188,7 @@ const HeroFeatureCard = (props: HeroFeatureCardProps) => {
 
 interface CategoryFilterProps {
   type: CategoryType
+  label: string
   active: boolean
   count: number
   onToggle: () => void
@@ -196,7 +199,6 @@ const CategoryFilter = (props: CategoryFilterProps) => {
     switch (props.type) {
       case "new":
         return {
-          label: "New Features",
           icon: "i-hugeicons:sparkles",
           activeColor: "bg-green-500 text-white",
           inactiveColor:
@@ -204,7 +206,6 @@ const CategoryFilter = (props: CategoryFilterProps) => {
         }
       case "improved":
         return {
-          label: "Improvements",
           icon: "i-hugeicons:magic-wand-01",
           activeColor: "bg-yellow-500 text-darkSlate-900",
           inactiveColor:
@@ -212,7 +213,6 @@ const CategoryFilter = (props: CategoryFilterProps) => {
         }
       case "fixed":
         return {
-          label: "Bug Fixes",
           icon: "i-hugeicons:bug-01",
           activeColor: "bg-red-500 text-white",
           inactiveColor:
@@ -232,7 +232,7 @@ const CategoryFilter = (props: CategoryFilterProps) => {
       onClick={props.onToggle}
     >
       <div class={`${config.icon} h-4 w-4`} />
-      <span>{config.label}</span>
+      <span>{props.label}</span>
       <Badge
         variant={props.active ? "default" : "secondary"}
         class="ml-1 min-w-6 text-xs"
@@ -250,7 +250,7 @@ const Changelogs = (props: ModalProps) => {
 
   // State for filters
   const [activeFilters, setActiveFilters] = createSignal<Set<CategoryType>>(
-    new Set(["new", "improved", "fixed"])
+    new Set(categories.map(({ type }) => type))
   )
 
   onMount(() => {
@@ -336,24 +336,17 @@ const Changelogs = (props: ModalProps) => {
 
           {/* Category Filters */}
           <div class="mb-6 flex flex-wrap gap-3">
-            <CategoryFilter
-              type="new"
-              active={activeFilters().has("new")}
-              count={count("new")}
-              onToggle={() => toggleFilter("new")}
-            />
-            <CategoryFilter
-              type="improved"
-              active={activeFilters().has("improved")}
-              count={count("improved")}
-              onToggle={() => toggleFilter("improved")}
-            />
-            <CategoryFilter
-              type="fixed"
-              active={activeFilters().has("fixed")}
-              count={count("fixed")}
-              onToggle={() => toggleFilter("fixed")}
-            />
+            <For each={categories}>
+              {({ type, label }) => (
+                <CategoryFilter
+                  type={type}
+                  label={label}
+                  active={activeFilters().has(type)}
+                  count={changelogs[type].length}
+                  onToggle={() => toggleFilter(type)}
+                />
+              )}
+            </For>
           </div>
 
           <Show when={activeFilters().size === 0}>
@@ -361,34 +354,21 @@ const Changelogs = (props: ModalProps) => {
               <Trans key="news:_trn_changelogs.no_changes" />
             </p>
           </Show>
-          <For each={changelogs.sections}>
-            {(section) => {
-              const visible = createMemo(() =>
-                section.changes.filter((change) =>
-                  activeFilters().has(change.type)
-                )
-              )
-              return (
-                <details
-                  hidden={visible().length === 0}
-                  class="border-darkSlate-600 border-b"
-                >
-                  <summary class="text-lightSlate-50 hover:bg-darkSlate-700 cursor-pointer rounded-lg px-3 py-4 font-semibold">
-                    {section.title}
-                    <span class="text-lightSlate-400 ml-2 text-sm font-normal">
-                      ({visible().length})
-                    </span>
-                  </summary>
-                  <div class="flex flex-col gap-2 pb-4">
-                    <For each={visible()}>
-                      {(change) => (
-                        <FeatureCard entry={change} type={change.type} />
-                      )}
+          <For each={categories}>
+            {({ type, label }) => (
+              <Show when={activeFilters().has(type)}>
+                <section class="mb-8">
+                  <h2 class="text-lightSlate-50 m-0 mb-4 text-xl font-bold">
+                    {label}
+                  </h2>
+                  <div class="flex flex-col gap-3">
+                    <For each={changelogs[type]}>
+                      {(entry) => <FeatureCard entry={entry} type={type} />}
                     </For>
                   </div>
-                </details>
-              )
-            }}
+                </section>
+              </Show>
+            )}
           </For>
 
           {/* Community & Support CTAs */}

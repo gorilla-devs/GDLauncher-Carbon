@@ -20,39 +20,44 @@ vi.mock("@/utils/rspcClient", () => ({
 
 afterEach(() => vi.unstubAllGlobals())
 
-it("filters each topic, keeps open topics open and restores all release notes", () => {
+it("shows the full list by category and filters headings together with their entries", () => {
   vi.stubGlobal("__APP_VERSION__", "test")
   const root = document.createElement("div")
   document.body.append(root)
   const dispose = render(() => <Changelogs title="Changelog" />, root)
   try {
-    const topics = Array.from(root.querySelectorAll("details"))
     const filters = Array.from(
       root.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")
     )
-    const changes = changelogs.sections.flatMap((section) => section.changes)
-    expect(topics).toHaveLength(changelogs.sections.length)
+    const types = ["new", "improved", "fixed"] as const
+    const labels = ["New Features", "Improvements", "Bug Fixes"]
+    const headings = () =>
+      Array.from(root.querySelectorAll("section h2"), (el) => el.textContent)
+    const titles = () =>
+      Array.from(root.querySelectorAll("section h3"), (el) => el.textContent)
+    const allTitles = types.flatMap((type) =>
+      changelogs[type].map((entry) => entry.title)
+    )
     expect(filters).toHaveLength(3)
-    expect(root.querySelectorAll("details h3")).toHaveLength(changes.length)
-    topics[0].open = true
+    expect(root.querySelector("details")).toBeNull()
+    expect(headings()).toEqual(labels)
+    expect(titles()).toEqual(allTitles)
     for (const filter of filters) filter.click()
-    expect(topics.every((topic) => topic.hidden)).toBe(true)
+    expect(headings()).toEqual([])
+    expect(titles()).toEqual([])
     expect(root.textContent).toContain("news:_trn_changelogs.no_changes")
-    const types = ["new", "improved", "fixed"]
     for (const [index, filter] of filters.entries()) {
       filter.click()
-      const selected = changes.filter((change) => change.type === types[index])
+      const selected = changelogs[types[index]]
       expect(filter.getAttribute("aria-pressed")).toBe("true")
       expect(filter.textContent).toContain(String(selected.length))
-      expect(
-        Array.from(root.querySelectorAll("details h3"), (el) => el.textContent)
-      ).toEqual(selected.map((change) => change.title))
+      expect(headings()).toEqual([labels[index]])
+      expect(titles()).toEqual(selected.map((entry) => entry.title))
       filter.click()
     }
-    for (const filter of filters) filter.click()
-    expect(topics[0].open).toBe(true)
-    expect(topics.every((topic) => !topic.hidden)).toBe(true)
-    expect(root.querySelectorAll("details h3")).toHaveLength(changes.length)
+    for (const filter of filters.reverse()) filter.click()
+    expect(headings()).toEqual(labels)
+    expect(titles()).toEqual(allTitles)
   } finally {
     dispose()
     root.remove()
