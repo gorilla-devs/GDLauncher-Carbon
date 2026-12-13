@@ -37,9 +37,8 @@ import { armInstallOperation } from "./helpers/operationObserver.js"
 import { reportCleanupFailure, withCleanup } from "./helpers/cleanup.js"
 
 /**
- * After an update stopped while applying, Repair offers "Discard unfinished
- * setup and repair": `.setup` is set aside, the pack reinstalled and the
- * instance launches.
+ * After an update stopped while applying, Repair sets aside `.setup`,
+ * reinstalls the pack and lets the instance launch.
  */
 
 /** How long the version change is given to download the new archive. */
@@ -152,7 +151,7 @@ test.describe("modpack repair with an unfinished setup", () => {
         ).toBeVisible()
         // Its changes can't be listed and it can't be cancelled: Repair is
         // the way out, and the dialog says why.
-        await expect(pendingBlock).toContainText(/can't be listed in advance/)
+        await expect(pendingBlock).toContainText("No preview is available.")
         await expect(
           page.locator(byTestId(TEST_IDS.repairCancelPending))
         ).toHaveCount(0)
@@ -160,7 +159,7 @@ test.describe("modpack repair with an unfinished setup", () => {
           page.locator(byTestId(TEST_IDS.repairPreviewCounts))
         ).toHaveCount(0)
         const confirm = page.locator(byTestId(TEST_IDS.repairModpackConfirm))
-        await expect(confirm).toHaveText(/Discard unfinished setup and repair/)
+        await expect(confirm).toHaveText("Discard setup and repair")
         await expect(
           confirm,
           "Repair stayed disabled while an unfinished update was pending"
