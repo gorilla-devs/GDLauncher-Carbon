@@ -276,7 +276,7 @@ mod test {
     /// answers (a dead network, as a request sees it: the wait runs out) or,
     /// once `answers` is set, answers at once.
     async fn stand_in_host() -> (String, Arc<AtomicUsize>, Arc<AtomicBool>) {
-        use tokio::io::AsyncWriteExt;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let tries = Arc::new(AtomicUsize::new(0));
@@ -288,11 +288,19 @@ mod test {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 counted.fetch_add(1, Ordering::SeqCst);
                 if answering.load(Ordering::SeqCst) {
-                    let _ = socket
+                    // Closing with unread request bytes can reset the connection on Windows.
+                    let mut lines = BufReader::new(&mut socket).lines();
+                    while let Some(line) = lines.next_line().await.unwrap() {
+                        if line.is_empty() {
+                            break;
+                        }
+                    }
+                    socket
                         .write_all(
                             b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                         )
-                        .await;
+                        .await
+                        .unwrap();
                 } else {
                     silent.push(socket);
                 }
