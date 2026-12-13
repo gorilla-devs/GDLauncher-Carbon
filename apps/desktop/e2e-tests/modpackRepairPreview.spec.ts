@@ -167,6 +167,11 @@ test.describe("modpack repair preview", () => {
             `unticked), got counts text: ${JSON.stringify(countsText)}`
         ).toBe(1)
 
+        const advanced = page.locator(byTestId(TEST_IDS.repairAdvanced))
+        await expect(
+          page.locator(byTestId(TEST_IDS.repairPreviewExpand))
+        ).toBeHidden()
+        await advanced.locator("summary").click()
         await page.click(byTestId(TEST_IDS.repairPreviewExpand))
 
         const content = page.locator(byTestId(TEST_IDS.repairContent))
@@ -364,6 +369,11 @@ test.describe("modpack repair preview", () => {
         ).toContainText(DISABLED_KEPT_PHRASE)
 
         // The checkbox has no native input: a click on its label toggles it.
+        const advanced = page.locator(byTestId(TEST_IDS.repairAdvanced))
+        await expect(
+          page.locator(byTestId(TEST_IDS.repairReenableCheckbox))
+        ).toBeHidden()
+        await advanced.locator("summary").click()
         await page.click(byTestId(TEST_IDS.repairReenableCheckbox))
 
         await expect(

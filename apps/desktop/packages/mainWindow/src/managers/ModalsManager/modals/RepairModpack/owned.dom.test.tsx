@@ -147,7 +147,10 @@ let dispose: undefined | (() => void),
   setDetails: any,
   setOwner: any,
   setOutcomeError: any
-const variant = { counts: { restore_modified: 1 }, entries: [] }
+const variant = {
+  counts: { restore_modified: 1, disabled_kept: 1 },
+  entries: []
+}
 const file = {
   path: "mods/user.jar",
   size: 2,
@@ -159,7 +162,10 @@ const file = {
 const ready = () => ({
   data: {
     has_packinfo: true,
-    with_re_enable: variant,
+    with_re_enable: {
+      ...variant,
+      counts: { restore_modified: 1, re_enabled: 1 }
+    },
     without_re_enable: variant,
     untracked: [file],
     duplicates: []
@@ -515,6 +521,25 @@ it("delayed Retry cannot refetch a replaced instance or unresolved current setup
   expect(c.previewRefetch).not.toHaveBeenCalled()
   expect(c.mutate).not.toHaveBeenCalled()
 })
+it("keeps automatic removals visible and hides irrelevant options", () => {
+  const state = ready()
+  setPreview({
+    ...state,
+    data: {
+      ...state.data,
+      with_re_enable: { counts: { re_enabled: 0 }, entries: [] },
+      without_re_enable: { counts: { stale_dropped: 2 }, entries: [] }
+    }
+  })
+  const root = mount()
+  expect(
+    root.querySelector('[data-testid="repair-preview-counts"]')?.textContent
+  ).toContain("_trn_repair_counts_removed")
+  expect(
+    root.querySelector('[data-testid="repair-reenable-checkbox"]')
+  ).toBeNull()
+  expect(root.querySelector("details")!.open).toBe(false)
+})
 it("normal cleanup and re-enable preserve frozen displayed selections", () => {
   const selection = {
     path: file.path,
@@ -526,6 +551,9 @@ it("normal cleanup and re-enable preserve frozen displayed selections", () => {
   state.data.untracked = [{ ...file, selection } as any]
   setPreview(state)
   const root = mount()
+  const summary = root.querySelector("summary")!
+  summary.click()
+  expect(root.querySelector("details")!.open).toBe(true)
   root
     .querySelector<HTMLElement>('[data-testid="repair-untracked-checkbox"]')!
     .querySelector<HTMLInputElement>("input")!
@@ -535,6 +563,11 @@ it("normal cleanup and re-enable preserve frozen displayed selections", () => {
     .closest('[data-gdl~="checkbox"]')!
     .querySelector<HTMLInputElement>("input")!
     .click()
+  summary.click()
+  expect(root.querySelector("details")!.open).toBe(false)
+  expect(
+    root.querySelector('[data-testid="repair-removals"]')?.closest("details")
+  ).toBeNull()
   confirm(root).click()
   expect(c.mutate).toHaveBeenCalledWith("instance.repairModpack", {
     instance: 7,
@@ -943,7 +976,7 @@ it("without a preview, never points at options or files below", () => {
   const shown = mount()
   const visible = shown.textContent ?? ""
   expect(visible).not.toContain("_withheld")
-  expect(visible).toContain("_trn_repair_intro_instance")
+  expect(visible).toContain("_trn_repair_counts_modified")
   expect(visible).toContain("_trn_repair_kept_instance")
 })
 

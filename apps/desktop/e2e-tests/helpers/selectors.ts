@@ -173,6 +173,7 @@ export const TEST_IDS = Object.freeze({
   repairCancelPending: "repair-cancel-pending",
   /** The repair preview's counts: one `<div>` per non-zero `RepairCounts`
    *  bucket, with no id per row, so match the block's text. */
+  repairAdvanced: "repair-advanced",
   repairContent: "repair-content",
   repairPreviewCounts: "repair-preview-counts",
   /** Shows or hides the per-file list below the counts. The list isn't
