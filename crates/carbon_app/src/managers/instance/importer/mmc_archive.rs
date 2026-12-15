@@ -235,7 +235,7 @@ fn read_archive_meta(path: &Path) -> Result<ArchiveMeta, Translation> {
     let mut zip =
         zip::ZipArchive::new(file).map_err(|_| Translation::InstanceImportMmcZipMalformed)?;
 
-    let prefix = find_instance_prefix(zip.file_names())
+    let prefix = find_instance_prefix(zip.file_names().filter_map(Result::ok))
         .ok_or(Translation::InstanceImportMmcZipMissingConfig)?;
 
     let mut read_text = |name: &str| -> Option<String> {
@@ -257,7 +257,11 @@ fn read_archive_meta(path: &Path) -> Result<ArchiveMeta, Translation> {
         .as_deref()
         .filter(|key| !key.is_empty() && *key != "default")
         .and_then(|key| {
-            let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+            let names: Vec<String> = zip
+                .file_names()
+                .filter_map(Result::ok)
+                .map(|name| name.into_owned())
+                .collect();
             find_icon_entry(&names, &prefix, key)
         });
 
@@ -271,10 +275,10 @@ fn read_archive_meta(path: &Path) -> Result<ArchiveMeta, Translation> {
 }
 
 /// `""` at the root or `Name/` when the export wrapped the instance; the shallowest wins.
-fn find_instance_prefix<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
+fn find_instance_prefix(names: impl Iterator<Item = impl AsRef<str>>) -> Option<String> {
     names
         .filter_map(|name| {
-            let name = name.replace('\\', "/");
+            let name = name.as_ref().replace('\\', "/");
             let prefix = name.strip_suffix("instance.cfg")?.to_string();
             let depth = prefix.matches('/').count();
             let well_formed = prefix.is_empty() || prefix.ends_with('/');
@@ -326,10 +330,17 @@ fn extract_archive(path: &Path, dest: &Path) -> anyhow::Result<()> {
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index)?;
         let Some(name) = entry.enclosed_name() else {
-            anyhow::bail!("Archive entry {} leaves the archive's folder", entry.name());
+            anyhow::bail!(
+                "Archive entry {} leaves the archive's folder",
+                entry.name()?
+            );
         };
         if crate::managers::minecraft::modrinth::is_symlink_mode(entry.unix_mode()) {
-            tracing::warn!("Left out link entry {} of {}", entry.name(), path.display());
+            tracing::warn!(
+                "Left out link entry {} of {}",
+                entry.name()?,
+                path.display()
+            );
             continue;
         }
         let target = dest.join(name);

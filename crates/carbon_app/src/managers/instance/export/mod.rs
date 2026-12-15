@@ -851,7 +851,7 @@ enum ZipMode<'a, W: io::Write + io::Seek, T: FileOptionExtension + Clone> {
     Count(&'a mut u32, &'a mut u64),
     Create(
         &'a mut ZipWriter<W>,
-        FileOptions<'a, T>,
+        FileOptions<'a, 'a, T>,
         tokio::sync::watch::Sender<(u64, u64)>,
     ),
 }

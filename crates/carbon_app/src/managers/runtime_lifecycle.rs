@@ -924,8 +924,8 @@ fn confirmed_absent(pid: u32, observed_start: Option<u64>, recorded_start: u64) 
 }
 
 pub(crate) fn recorded_process_confirmed_absent(pid: u32, start: u64) -> bool {
-    let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]));
+    let mut system = System::new().expect("sysinfo supports the launcher platforms");
+    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
     confirmed_absent(
         pid,
         system.process(Pid::from_u32(pid)).map(|p| p.start_time()),

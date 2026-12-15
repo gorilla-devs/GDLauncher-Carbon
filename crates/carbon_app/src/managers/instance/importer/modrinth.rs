@@ -1524,7 +1524,7 @@ mod test {
             }
         }
         let _restore = Restore(blocked.clone());
-        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert!(std::fs::metadata(blocked.join("app.db")).is_err());
         let (records, error) =
             load_records_from_candidates(&Layout::detect(&selected), vec![blocked.join("app.db")])

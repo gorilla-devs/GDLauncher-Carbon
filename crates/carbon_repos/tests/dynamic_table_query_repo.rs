@@ -3,7 +3,6 @@
 //! so it is exempt from the static checker.
 
 use carbon_repos::db_exec::test_support::{rg, wg};
-use carbon_repos::db_exec::{ReadGuard, WriteGuard};
 use carbon_repos::registry::DynamicQuery;
 use rusqlite::Connection;
 

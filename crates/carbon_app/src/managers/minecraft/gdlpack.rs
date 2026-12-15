@@ -401,7 +401,7 @@ where
                 let override_count = (0..archive.len())
                     .filter(|&i| {
                         if let Ok(entry) = archive.by_index(i) {
-                            let name = entry.name();
+                            let Ok(name) = entry.name() else { return false };
                             name.starts_with(&override_prefix)
                                 || (!client_override_prefix.is_empty()
                                     && name.starts_with(&client_override_prefix))
@@ -420,7 +420,7 @@ where
                 // Extract main overrides
                 for i in 0..archive.len() {
                     let mut entry = archive.by_index(i)?;
-                    let entry_name = entry.name().to_string();
+                    let entry_name = entry.name()?.into_owned();
 
                     let relative_path = if entry_name.starts_with(&override_prefix) {
                         entry_name
@@ -605,7 +605,7 @@ fn find_bundled_files_with_budget(
         let mut entry = archive
             .by_index(i)
             .context("Decoding bundled fallback entry")?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.into_owned();
         let relative = name
             .strip_prefix(&common)
             .or_else(|| client.as_ref().and_then(|p| name.strip_prefix(p)));

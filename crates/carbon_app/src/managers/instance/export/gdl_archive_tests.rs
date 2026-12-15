@@ -450,6 +450,7 @@ async fn share_compressible_input_passes_real_export_and_archive_cap() {
     assert!(
         !archive
             .file_names()
+            .map(Result::unwrap)
             .any(|name| name.starts_with("overrides/saves/")
                 || name.starts_with("overrides/Distant_Horizons_server_data/"))
     );

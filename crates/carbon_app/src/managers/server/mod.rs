@@ -927,8 +927,8 @@ fn signal_recovered(
         }
         orphan_pid::IdentityStatus::Same => {}
     }
-    let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(record.pid)]));
+    let mut system = System::new().expect("sysinfo supports the launcher platforms");
+    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(record.pid)]), true);
     let Some(process) = system.process(Pid::from_u32(record.pid)) else {
         return Ok(Signalled::Gone);
     };
@@ -6177,8 +6177,8 @@ mod stale_marker_tests {
         }
         /// Ends it from outside the launcher, as Task Manager would.
         fn end(&mut self) {
-            let mut system = System::new();
-            system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(self.pid)]));
+            let mut system = System::new().expect("sysinfo supports the launcher platforms");
+            system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(self.pid)]), true);
             if let Some(process) = system.process(Pid::from_u32(self.pid)) {
                 process.kill();
             }

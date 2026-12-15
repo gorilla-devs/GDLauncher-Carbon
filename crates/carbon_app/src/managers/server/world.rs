@@ -693,6 +693,7 @@ pub fn legacy_datapack_evidence(path: &Path) -> Result<bool> {
     }
     let has_data = archive
         .file_names()
+        .filter_map(Result::ok)
         .any(|name| name.starts_with("data/") && !name.ends_with('/'));
     if !has_data {
         return Ok(false);

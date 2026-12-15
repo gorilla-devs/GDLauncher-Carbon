@@ -178,7 +178,7 @@ impl BackupFailure {
             },
             DbError::Sqlite(rusqlite::Error::SqliteFailure(failure, _)) => BackupFailure {
                 kind: format!("sqlite {:?}", failure.code),
-                code: Some(failure.extended_code),
+                code: Some(failure.extended_code.get()),
             },
             DbError::Sqlite(_) => BackupFailure {
                 kind: "sqlite".to_string(),
@@ -477,9 +477,9 @@ fn scrub(path: &Path, uuid: &str, largest: u64) -> DbResult<Scrubbed> {
         // A partially written copy can leave SQLite unable to compact the
         // source connection. Start again from the backup still on disk.
         drop(memory);
-        let fresh = load(path, largest)?;
+        let mut fresh = load(path, largest)?;
         delete_account_rows(&fresh, uuid)?;
-        overwrite(&fresh, path)?;
+        overwrite(&mut fresh, path)?;
     }
     Ok(Scrubbed::Rewritten)
 }
@@ -488,7 +488,7 @@ fn scrub(path: &Path, uuid: &str, largest: u64) -> DbResult<Scrubbed> {
 /// keeps (and with it when the copy was taken). Compacted first, so no free
 /// page holds a removed row; it is then no larger than the file, and needs
 /// no room the file does not already have.
-fn overwrite(memory: &Connection, path: &Path) -> DbResult<()> {
+fn overwrite(memory: &mut Connection, path: &Path) -> DbResult<()> {
     use std::io::Write;
     memory.pragma_update(None, "temp_store", "MEMORY")?;
     memory.execute_batch("VACUUM")?;

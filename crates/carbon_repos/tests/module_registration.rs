@@ -138,7 +138,10 @@ fn query_schema_checker_names() -> BTreeSet<String> {
     for line in src.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("pub fn ") {
-            if rest.contains(QUERY_SCHEMA_CHECKER_SIGNATURE) {
+            if rest
+                .replace("&mut Connection", "&Connection")
+                .contains(QUERY_SCHEMA_CHECKER_SIGNATURE)
+            {
                 let end = rest
                     .find('(')
                     .unwrap_or_else(|| panic!("malformed checker.rs fn line: {line}"));
@@ -158,14 +161,17 @@ fn strip_line_comments(src: &str) -> String {
         .join("\n")
 }
 
-/// True when `name(&conn` appears in `src` outside of a `//` comment.
+/// True when a shared or mutable connection is passed to `name` in `src` outside of a `//` comment.
 fn calls_with_conn(src: &str, name: &str) -> bool {
-    strip_line_comments(src).contains(&format!("{name}(&conn"))
+    strip_line_comments(src)
+        .replace("&mut conn", "&conn")
+        .contains(&format!("{name}(&conn"))
 }
 
 #[test]
 fn compat_probe_runs_every_query_schema_checker_rule() {
     let names = query_schema_checker_names();
+    assert!(names.contains("check_manifests") && names.contains("check_classification"));
     assert!(
         !names.is_empty(),
         "found no (conn, queries) -> Vec<String> checker rules in src/checker.rs — \

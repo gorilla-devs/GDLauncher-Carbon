@@ -7,7 +7,7 @@ edition = "2024"
 doctest = false
 
 [dependencies]
-serde_qs = { workspace = true }
+serde_urlencoded = { workspace = true }
 anyhow = { workspace = true }
 derive_more = { workspace = true }
 thiserror = { workspace = true }
@@ -22,5 +22,5 @@ daedalus = { workspace = true }
 url = { workspace = true, features = ["serde"] }
 serde_repr = { workspace = true }
 itertools = { workspace = true }
-serde-enum-str = "0.4.0"
+serde-enum-str = "0.5.0"
 carbon_rt_path = { path = "../carbon_rt_path" }

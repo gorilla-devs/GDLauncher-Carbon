@@ -494,7 +494,7 @@ async fn find_appropriate_default_xmx() -> i32 {
         }
     }
 
-    let mut memory = System::new();
+    let mut memory = System::new().expect("sysinfo supports the launcher platforms");
     memory.refresh_memory();
 
     match memory.total_memory() / 1024 / 1024 {
@@ -669,12 +669,9 @@ mod test {
 
     // Status lines: each fatal DB class maps to one `_STATUS_:` line.
 
-    fn corrupt_sqlite_error(code: rusqlite::ErrorCode) -> DbError {
+    fn corrupt_sqlite_error(code: i32) -> DbError {
         DbError::Sqlite(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code,
-                extended_code: 0,
-            },
+            rusqlite::ffi::Error::new(code),
             Some("simulated".to_string()),
         ))
     }
@@ -682,13 +679,13 @@ mod test {
     #[test]
     fn db_recovery_noncorruption_causes_have_structured_status() {
         for (code, category) in [
-            (rusqlite::ErrorCode::DatabaseBusy, "locked"),
-            (rusqlite::ErrorCode::DatabaseLocked, "locked"),
-            (rusqlite::ErrorCode::CannotOpen, "access"),
-            (rusqlite::ErrorCode::ReadOnly, "access"),
-            (rusqlite::ErrorCode::PermissionDenied, "access"),
-            (rusqlite::ErrorCode::DiskFull, "storage"),
-            (rusqlite::ErrorCode::SystemIoFailure, "storage"),
+            (rusqlite::ffi::SQLITE_BUSY, "locked"),
+            (rusqlite::ffi::SQLITE_LOCKED, "locked"),
+            (rusqlite::ffi::SQLITE_CANTOPEN, "access"),
+            (rusqlite::ffi::SQLITE_READONLY, "access"),
+            (rusqlite::ffi::SQLITE_PERM, "access"),
+            (rusqlite::ffi::SQLITE_FULL, "storage"),
+            (rusqlite::ffi::SQLITE_IOERR, "storage"),
         ] {
             let status = classify_open(Err(corrupt_sqlite_error(code))).unwrap_err();
             assert_eq!(
@@ -882,13 +879,11 @@ mod test {
             Err(DbStatus::DowngradeFailed(offer()))
         );
         assert_eq!(
-            classify_open(Err(corrupt_sqlite_error(
-                rusqlite::ErrorCode::DatabaseCorrupt
-            ))),
+            classify_open(Err(corrupt_sqlite_error(rusqlite::ffi::SQLITE_CORRUPT))),
             Err(DbStatus::Corrupt)
         );
         assert_eq!(
-            classify_open(Err(corrupt_sqlite_error(rusqlite::ErrorCode::NotADatabase))),
+            classify_open(Err(corrupt_sqlite_error(rusqlite::ffi::SQLITE_NOTADB))),
             Err(DbStatus::Corrupt)
         );
         assert_eq!(
@@ -904,9 +899,7 @@ mod test {
         );
         // A non-corruption sqlite failure is a generic migration failure.
         assert_eq!(
-            classify_open(Err(corrupt_sqlite_error(
-                rusqlite::ErrorCode::ConstraintViolation
-            ))),
+            classify_open(Err(corrupt_sqlite_error(rusqlite::ffi::SQLITE_CONSTRAINT))),
             Err(DbStatus::MigrationFailed)
         );
     }
@@ -914,13 +907,13 @@ mod test {
     #[test]
     fn is_corruption_only_flags_corrupt_and_notadb() {
         assert!(is_corruption(&corrupt_sqlite_error(
-            rusqlite::ErrorCode::DatabaseCorrupt
+            rusqlite::ffi::SQLITE_CORRUPT
         )));
         assert!(is_corruption(&corrupt_sqlite_error(
-            rusqlite::ErrorCode::NotADatabase
+            rusqlite::ffi::SQLITE_NOTADB
         )));
         assert!(!is_corruption(&corrupt_sqlite_error(
-            rusqlite::ErrorCode::ConstraintViolation
+            rusqlite::ffi::SQLITE_CONSTRAINT
         )));
         assert!(!is_corruption(&DbError::Conversion("boom".to_string())));
     }

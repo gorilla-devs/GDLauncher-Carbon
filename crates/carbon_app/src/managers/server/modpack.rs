@@ -608,7 +608,7 @@ fn extract_mrpack_overrides_protected(
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.into_owned();
 
         let strip_prefix = if name.starts_with("server-overrides/") {
             Some("server-overrides/")
@@ -678,7 +678,7 @@ fn extract_zip_to_dir_with(
     let mut root_dirs = std::collections::HashSet::new();
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
-        let name = match super::world::normalized_relative(target_dir, entry.name()) {
+        let name = match super::world::normalized_relative(target_dir, &entry.name()?) {
             Ok(name) => name,
             Err(_) => continue,
         };
@@ -699,7 +699,8 @@ fn extract_zip_to_dir_with(
             archive
                 .by_index(i)
                 .map(|e| {
-                    super::world::normalized_relative(target_dir, e.name())
+                    let Ok(name) = e.name() else { return false };
+                    super::world::normalized_relative(target_dir, &name)
                         .is_ok_and(|name| name.starts_with(&format!("{}/", root)))
                         && !e.is_dir()
                 })
@@ -716,7 +717,7 @@ fn extract_zip_to_dir_with(
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = match super::world::normalized_relative(target_dir, entry.name()) {
+        let name = match super::world::normalized_relative(target_dir, &entry.name()?) {
             Ok(name) => name,
             Err(_) => continue,
         };
@@ -2159,7 +2160,9 @@ mod phase_tests {
                             digest.update(first);
                             entered.send(()).unwrap();
                             wait_release.recv().unwrap();
-                            std::io::copy(&mut file, &mut digest)?;
+                            let mut rest = Vec::new();
+                            file.read_to_end(&mut rest)?;
+                            digest.update(rest);
                             Ok(digest.finalize().to_vec())
                         } else {
                             std::fs::create_dir_all(&prep_target)?;

@@ -9,7 +9,7 @@ edition = "2024"
 default-run = "carbon_app"
 
 [dependencies]
-semver = "1.0.25"
+semver = "1.0.28"
 anyhow = { workspace = true }
 flate2 = { workspace = true }
 derive_more = { workspace = true }
@@ -17,11 +17,10 @@ thiserror = { workspace = true }
 sentry = { workspace = true }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json = { workspace = true }
-serde_qs = { workspace = true }
 directories = { workspace = true }
 tokio = { workspace = true }
-tokio-util = "0.7.13"
-base64 = "0.22.1"
+tokio-util = "0.7.20"
+base64 = "0.23.1"
 futures = { workspace = true }
 tower-http = { workspace = true }
 rspc = { workspace = true }
@@ -47,12 +46,11 @@ carbon_compression = { path = "../carbon_compression" }
 carbon_net = { path = "../carbon_net" }
 carbon_scheduler = { workspace = true }
 uuid = { workspace = true }
-rusqlite = { version = "0.40.1", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 strum_macros = { workspace = true }
 strum = { workspace = true }
 regex = { workspace = true }
 image = { workspace = true }
-task-local-extensions = { workspace = true }
 hyper = { workspace = true }
 zip = { workspace = true }
 httpdate = { workspace = true }
@@ -71,32 +69,30 @@ murmurhash32 = { workspace = true }
 sha2 = { workspace = true }
 itertools = { workspace = true }
 fs_extra = { workspace = true }
-indexmap = { version = "1.9.3", features = ["serde"] }
-unicode-segmentation = "1.12.0"
-tracing-test = "0.2.4"
+indexmap = { version = "2.15.0", features = ["serde"] }
+unicode-segmentation = "1.14.0"
+tracing-test = "0.2.6"
 walkdir = { workspace = true }
 same-file = "=1.0.6"
 tempfile = { workspace = true }
-async-recursion = "1.1.1"
-shlex = "1.3.0"
-serde-enum-str = "0.4.0"
+async-recursion = "1.2.0"
+shlex = "2.0.1"
+serde-enum-str = "0.5.0"
 markdown = { workspace = true }
 serde_plain = { workspace = true }
 ring = { workspace = true }
 html-escape = { workspace = true }
-num_cpus = { workspace = true }
 display-info = { git = "https://github.com/blarfoon/display-info", rev = "e17abca4592b520b9027dbd8dc71bf756f913292" }
 vte = { workspace = true }
 # libc = { workspace = true }
 nom = { workspace = true }
-mockall = "0.13.1"
 carbon_parsing = { path = "../carbon_parsing" }
 carbon_rt_path = { path = "../carbon_rt_path" }
 carbon_platforms = { path = "../carbon_platforms" }
 carbon_repos = { path = "../carbon_repos" }
-dashmap = "6.1.0"
+dashmap = "6.2.1"
 # Decodes server console lines printed in the Windows ANSI code page.
-encoding_rs = "0.8.35"
+encoding_rs = "0.8.44"
 cssparser = "0.38.0"
 percent-encoding = "2.3.2"
 
@@ -116,16 +112,15 @@ libc = "0.2"
 [build-dependencies]
 serde_json = { workspace = true }
 dotenvy = { workspace = true }
-static_vcruntime = { version = "2.0.0" }
+static_vcruntime = { version = "3.0.0" }
 
 [dev-dependencies]
 carbon_repos = { path = "../carbon_repos", features = ["tooling"] }
-assert2 = { workspace = true }
 flowtest = { workspace = true }
 tracing-test = { workspace = true }
 mockito = { workspace = true }
-rsa = { version = "0.9", features = ["pem"] }
-rand = "0.8"
+rsa = "0.10.0"
+rand = "0.10.5"
 # Paused-clock tests (#[tokio::test(start_paused = true)]) for shutdown timing.
 tokio = { workspace = true, features = ["test-util"] }
 

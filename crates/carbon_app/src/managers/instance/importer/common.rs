@@ -1343,7 +1343,7 @@ mod copy_marker_tests {
             }
         }
         let restore = Restore(world.clone());
-        std::fs::set_permissions(&world, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&world, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert!(std::fs::read_dir(&world).is_err());
         let destination = root.path().join("failed");
         assert!(

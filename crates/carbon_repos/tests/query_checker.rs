@@ -32,8 +32,8 @@ fn all_registered_queries_pass_against_migrated_schema() {
 
 #[test]
 fn manifest_freshness_lint_passes_for_all_registered_queries() {
-    let (_d, conn) = migrated_db();
-    let v = check_manifests(&conn, &all_registered_queries());
+    let (_d, mut conn) = migrated_db();
+    let v = check_manifests(&mut conn, &all_registered_queries());
     assert!(v.is_empty(), "freshness lint violations:\n{}", v.join("\n"));
 }
 
@@ -72,8 +72,8 @@ fn insert_datetime_lint_passes_for_all_registered_queries() {
 
 #[test]
 fn classification_lint_passes_for_all_registered_queries() {
-    let (_d, conn) = migrated_db();
-    let v = check_classification(&conn, &all_registered_queries());
+    let (_d, mut conn) = migrated_db();
+    let v = check_classification(&mut conn, &all_registered_queries());
     assert!(
         v.is_empty(),
         "read-class-no-writes violations:\n{}",
@@ -330,7 +330,7 @@ fn duplicate_result_column_rule_catches_an_unaliased_join_collision() {
 #[test]
 fn manifest_freshness_lint_catches_planted_failure() {
     // An UPDATE on a freshness table that never sets lastUpdatedAt.
-    let (_d, conn) = migrated_db();
+    let (_d, mut conn) = migrated_db();
     let planted = [QueryCheck {
         name: "bad_freshness_update",
         sql: "UPDATE VersionInfoCache SET versionInfo = :v WHERE id = :id",
@@ -341,7 +341,7 @@ fn manifest_freshness_lint_catches_planted_failure() {
         ),
         routes_write: true,
     }];
-    let v = check_manifests(&conn, &planted);
+    let v = check_manifests(&mut conn, &planted);
     assert_eq!(
         v.len(),
         1,
@@ -353,7 +353,7 @@ fn manifest_freshness_lint_catches_planted_failure() {
 fn manifest_freshness_lint_catches_upsert_missing_freshness() {
     // The DO UPDATE SET branch of an upsert must set the freshness column
     // too; this one sets only `versionInfo`.
-    let (_d, conn) = migrated_db();
+    let (_d, mut conn) = migrated_db();
     let planted = [QueryCheck {
         name: "bad_freshness_upsert",
         sql: "INSERT INTO VersionInfoCache (id, versionInfo, lastUpdatedAt) VALUES (:id, :v, :t) \
@@ -363,7 +363,7 @@ fn manifest_freshness_lint_catches_upsert_missing_freshness() {
         class: carbon_repos::registry::QueryClass::Write,
         routes_write: true,
     }];
-    let v = check_manifests(&conn, &planted);
+    let v = check_manifests(&mut conn, &planted);
     assert_eq!(
         v.len(),
         1,
@@ -686,7 +686,7 @@ fn insert_datetime_lint_catches_planted_failures() {
 
 #[test]
 fn classification_lint_catches_planted_read_that_actually_writes() {
-    let (_d, conn) = migrated_db();
+    let (_d, mut conn) = migrated_db();
 
     // A DELETE marked `class: Read`, as a `WITH` prefix could make the
     // leading-verb guess do. It would be routed to the read-only pool.
@@ -699,7 +699,7 @@ fn classification_lint_catches_planted_read_that_actually_writes() {
         // Agrees with `class`, so the routing rule does not fire as well.
         routes_write: false,
     }];
-    let v = check_classification(&conn, &planted);
+    let v = check_classification(&mut conn, &planted);
     assert_eq!(
         v.len(),
         1,
@@ -717,7 +717,7 @@ fn classification_lint_catches_planted_read_that_actually_writes() {
         routes_write: false,
     }];
     assert!(
-        check_classification(&conn, &real_read).is_empty(),
+        check_classification(&mut conn, &real_read).is_empty(),
         "a real read must not be flagged"
     );
 
@@ -732,7 +732,7 @@ fn classification_lint_catches_planted_read_that_actually_writes() {
         routes_write: true,
     }];
     assert!(
-        check_classification(&conn, &write_class_no_writes).is_empty(),
+        check_classification(&mut conn, &write_class_no_writes).is_empty(),
         "write-class queries must never be checked by the read-class-no-writes rule"
     );
 }

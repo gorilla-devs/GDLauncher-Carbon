@@ -220,8 +220,11 @@ pub fn observe_process_named(pid: u32) -> (ProcessObservation, Option<String>) {
     // A Cell keeps the snapshot a plain `Fn` closure on every platform.
     let name = std::cell::Cell::new(None);
     let snapshot = || {
-        let mut system = System::new();
-        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[Pid::from_u32(pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(
+            sysinfo::ProcessesToUpdate::Some(&[Pid::from_u32(pid)]),
+            true,
+        );
         name.set(
             system
                 .process(Pid::from_u32(pid))
@@ -356,10 +359,11 @@ pub async fn remove_process_file_if_matches(root: &Path, file_name: &str, expect
 /// path forms do not matter.
 pub fn runs_in(pid: u32, folder: &Path) -> Option<bool> {
     let pid = Pid::from_u32(pid);
-    let mut system = System::new();
+    let mut system = System::new().expect("sysinfo supports the launcher platforms");
     system.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::Some(&[pid]),
-        sysinfo::ProcessRefreshKind::new().with_cwd(sysinfo::UpdateKind::Always),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_cwd(sysinfo::UpdateKind::Always),
     );
     let working = system.process(pid)?.cwd()?.to_owned();
     match std::fs::metadata(folder) {
@@ -798,8 +802,8 @@ mod tests {
     fn is_live_java_process_false_for_a_dead_pid() {
         // A pid this large is not alive on any real system.
         let dead_pid = u32::MAX - 100;
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]), true);
 
         assert!(!is_live_java_process(&system, dead_pid));
     }
@@ -808,8 +812,8 @@ mod tests {
     fn is_live_java_process_false_for_a_live_non_java_pid() {
         // The test binary is alive but not Java.
         let own_pid = std::process::id();
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]), true);
 
         // sysinfo did find the process, so the `false` below comes from the name.
         assert!(
@@ -832,8 +836,8 @@ mod tests {
     #[test]
     fn live_proc_none_for_a_dead_pid() {
         let dead_pid = u32::MAX - 100;
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]), true);
 
         assert_eq!(live_proc(&system, dead_pid), None);
     }
@@ -845,8 +849,8 @@ mod tests {
         let own_pid = std::process::id();
         let (observed, name) = observe_process_named(own_pid);
         assert!(matches!(observed, ProcessObservation::Present { .. }));
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]), true);
         let expected = system
             .process(Pid::from_u32(own_pid))
             .unwrap()
@@ -865,8 +869,8 @@ mod tests {
     fn is_verified_live_java_process_false_with_no_expected_start_time() {
         // No start time to verify against fails rather than falling back to a liveness check.
         let own_pid = std::process::id();
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]), true);
 
         assert!(!is_verified_live_java_process(&system, own_pid, None));
     }
@@ -874,8 +878,8 @@ mod tests {
     #[test]
     fn is_verified_live_java_process_false_for_a_dead_pid() {
         let dead_pid = u32::MAX - 100;
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]), true);
 
         assert!(!is_verified_live_java_process(
             &system,
@@ -889,8 +893,8 @@ mod tests {
     {
         // The test binary is alive but not Java: even a matching start time does not verify it.
         let own_pid = std::process::id();
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]), true);
         let actual_start_time = live_proc(&system, own_pid).unwrap().start_time;
 
         assert!(!is_verified_live_java_process(
@@ -905,8 +909,8 @@ mod tests {
         // Alive and Java-looking, but its start time no longer matches the recorded one, as when
         // the OS gave the pid to another process. Never the same process.
         let own_pid = std::process::id();
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]), true);
         let actual_start_time = live_proc(&system, own_pid).unwrap().start_time;
 
         assert!(!is_verified_live_java_process(
@@ -919,8 +923,8 @@ mod tests {
     #[test]
     fn process_start_time_none_for_a_dead_pid() {
         let dead_pid = u32::MAX - 100;
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]), true);
 
         assert_eq!(process_start_time(&system, dead_pid), None);
     }
@@ -928,8 +932,8 @@ mod tests {
     #[test]
     fn process_start_time_matches_the_value_live_proc_reports() {
         let own_pid = std::process::id();
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]), true);
 
         let via_live_proc = live_proc(&system, own_pid)
             .expect("sysinfo did not find this test's own live process")
@@ -948,8 +952,8 @@ mod tests {
         let recorded = read_pid_file(root, TEST_PID_FILE_NAME).await.unwrap();
         assert_eq!(recorded, Some((dead_pid, Some(1_700_000_000))));
 
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(dead_pid)]), true);
         let live = live_proc(&system, dead_pid);
 
         match reconcile_pid(recorded, live) {
@@ -970,8 +974,8 @@ mod tests {
         write_pid_file(root, TEST_PID_FILE_NAME, own_pid, 1_700_000_000).await;
         let recorded = read_pid_file(root, TEST_PID_FILE_NAME).await.unwrap();
 
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(own_pid)]), true);
         let live = live_proc(&system, own_pid);
         assert!(
             !live.map(|p| p.is_java).unwrap_or(false),
@@ -988,7 +992,12 @@ mod tests {
 
         assert_eq!(read_pid_file(root, TEST_PID_FILE_NAME).await.unwrap(), None);
         // Nothing was killed: this test's own process is still alive.
-        assert!(System::new_all().process(Pid::from_u32(own_pid)).is_some());
+        assert!(
+            System::new_all()
+                .expect("sysinfo supports the launcher platforms")
+                .process(Pid::from_u32(own_pid))
+                .is_some()
+        );
     }
 }
 

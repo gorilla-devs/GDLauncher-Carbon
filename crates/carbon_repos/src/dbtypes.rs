@@ -3,7 +3,7 @@
 //! feature) produce wrong dates, so all datetime traffic goes through this type.
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime, Offset, TimeZone, Utc};
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DbDateTime(pub DateTime<FixedOffset>);
@@ -54,8 +54,8 @@ impl FromSql for DbDateTime {
 }
 
 impl ToSql for DbDateTime {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(to_millis(&self.0)))
+    fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+        to_millis(&self.0).to_sql(a)
     }
 }
 

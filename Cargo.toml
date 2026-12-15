@@ -26,72 +26,71 @@ debug-assertions = true
 opt-level = 0
 
 [workspace.dependencies]
-anyhow = { version = "1.0.98", features = ["backtrace"] }
+anyhow = { version = "1.0.105", features = ["backtrace"] }
 async-stream = "0.3.5"
-async-trait = "0.1.88"
+async-trait = "0.1.92"
 axum = "0.7.4"
-chrono = "0.4.23"
-derive_more = { version = "1.0.0", features = ["display"] }
-openssl = { version = "0.10.72", features = [
+chrono = "0.4.46"
+derive_more = { version = "2.1.1", features = ["display"] }
+openssl = { version = "0.10.82", features = [
   "vendored",
 ] } # required to vendor openssl for steam deck
-directories = "5.0.1"
+directories = "6.0.0"
 dotenvy = "0.15.6"
-flate2 = "1.0.31"
+flate2 = "1.1.11"
 fs_extra = "1.3.0"
-futures = "0.3.30"
-httpdate = "1.0.2"
-hyper = "1.4.1"
-itertools = "0.14.0"
-image = { version = "0.25.6" }
-jsonwebtoken = "9.3.1"
+futures = "0.3.34"
+httpdate = "1.0.4"
+hyper = "1.13.1"
+itertools = "0.16.0"
+image = { version = "0.25.10" }
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 # libc = "0.2"
-md-5 = "0.10.5"
+md-5 = "0.11.0"
 carbon_scheduler = { git = "https://github.com/gorilla-devs/carbon_scheduler", rev = "4212ac32ca648ceb45e4d8c849360203f96c2be2" }
 murmurhash32 = { git = "https://github.com/gorilla-devs/murmurhash32", rev = "4dfdc49b727581bbdcad4a2315452a2c28db6093" }
-nom = "7"
-num_cpus = "1.16.0"
-opener = { version = "0.7.1", features = ["reveal"] }
-regex = "1.10.6"
-const_format = "0.2.32"
-reqwest = { version = "0.12.7", features = [
+nom = "8.0.0"
+opener = { version = "0.9.0", features = ["reveal"] }
+regex = "1.13.2"
+const_format = "0.2.37"
+reqwest = { version = "0.13.5", features = [
   "json",
   "blocking",
   "stream",
-  "rustls-tls",
+  "rustls",
+  "native-tls",
+  "query",
+  "form",
   "multipart",
 ] }
-reqwest-middleware = "0.3.3"
-reqwest-retry = "0.6.1"
+reqwest-middleware = { version = "0.5.2", features = ["form", "json", "query", "multipart"] }
+reqwest-retry = "0.9.1"
 rspc = "0.2.0"
 specta = "1"
 rspc-axum = "0.1.1"
-serde = "1.0.219"
-serde_json = "1.0.140"
+serde = "1.0.230"
+serde_json = "1.0.157"
 daedalus = { git = "https://github.com/gorilla-devs/daedalus", rev = "d795a9de27ec6e40dc2ea1b4f956bc72550b60b7" }
-sha1 = "0.10.6"
-sha2 = "0.10.8"
-tar = "0.4.44"
-strum_macros = "0.27.1"
-strum = "0.27.1"
-thiserror = "1.0.63"
-task-local-extensions = "0.1.4"
-tokio = { version = "1.44.2", features = ["full"] }
-tokio-stream = "0.1.15"
-tokio-util = "0.7.14"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+tar = "0.4.47"
+strum_macros = "0.28.0"
+strum = "0.28.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-util = "0.7.20"
 dunce = "1.0.5"
-toml = "0.7.3"
-tower-http = { version = "0.5.2", default-features = false, features = [
+toml = "1.2.3"
+tower-http = { version = "0.7.1", default-features = false, features = [
   "cors",
 ] }
-governor = "0.6.3"
 hex = "0.4.3"
-tracing = "0.1.40"
-walkdir = "2.5.0"
+tracing = "0.1.45"
+walkdir = "3.1.1"
 serde_plain = "1.0.2"
-tracing-subscriber = { version = "0.3.18", features = ["ansi", "env-filter"] }
-tracing-appender = "0.2.3"
-vte = { version = "0.14.1", default-features = false }
+tracing-subscriber = { version = "0.3.24", features = ["ansi", "env-filter"] }
+tracing-appender = "0.2.5"
+vte = { version = "0.15.0", default-features = false }
 # tracing-forest = { version = "0.1.5", features = [
 #   "smallvec",
 #   "chrono",
@@ -99,15 +98,15 @@ vte = { version = "0.14.1", default-features = false }
 #   "serde",
 #   "env-filter",
 # ] }
-trash = "5.2.2"
-uuid = "1.16.0"
-winreg = "0.55.0"
+trash = "5.4.2"
+uuid = "1.29.3"
+winreg = "0.56.0"
 # wayland-sys with dlopen for runtime loading on Linux (avoids compile-time linking)
 wayland-sys = { version = "0.31", features = ["dlopen", "client"] }
 
-zip = "7.1.0"
-tempfile = "3.19.1"
-sentry = { version = "0.34.0", features = [
+zip = "9.9.0"
+tempfile = "3.27.0"
+sentry = { version = "0.49.6", features = [
   "panic",
   "contexts",
   "backtrace",
@@ -115,19 +114,17 @@ sentry = { version = "0.34.0", features = [
   "anyhow",
   "rustls",
 ] }
-syn = "2.0.11"
-quote = "1.0.26"
-url = "2.3.1"
+syn = "3.0.10"
+quote = "1.0.47"
+url = "2.5.9"
 serde_repr = "0.1"
-sysinfo = "0.31.2"
-serde_qs = "0.13.0"
+sysinfo = "0.40.5"
+serde_urlencoded = "0.7.1"
 markdown = "1.0.0-alpha.11"
 ring = "0.17.14"
-html-escape = "0.2.13"
+html-escape = "0.3.1"
 
 # dev dependencies
-assert2 = "0.3.11"
 flowtest = "0.1.0"
-tracing-test = "0.2.4"
-mockall = "0.13.0"
-mockito = "1.5.0"
+tracing-test = "0.2.6"
+mockito = "1.7.2"

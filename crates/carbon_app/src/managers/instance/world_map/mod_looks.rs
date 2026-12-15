@@ -145,17 +145,17 @@ impl ModLooks {
             let Ok(archive) = open(&path) else {
                 continue;
             };
-            let found: BTreeSet<&str> = archive
+            let found: BTreeSet<String> = archive
                 .file_names()
-                .filter_map(|entry| entry.strip_prefix("assets/")?.split_once('/'))
-                .map(|(namespace, _)| namespace)
-                .filter(|namespace| *namespace != "minecraft" && !namespace.is_empty())
+                .filter_map(|entry| {
+                    let entry = entry.ok()?;
+                    let (namespace, _) = entry.strip_prefix("assets/")?.split_once('/')?;
+                    (namespace != "minecraft" && !namespace.is_empty())
+                        .then(|| namespace.to_owned())
+                })
                 .collect();
             for namespace in found {
-                namespaces
-                    .entry(namespace.to_owned())
-                    .or_default()
-                    .push(path.clone());
+                namespaces.entry(namespace).or_default().push(path.clone());
             }
         }
         ModLooks {

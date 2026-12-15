@@ -198,8 +198,7 @@ pub fn get_client(gdl_base_api: String) -> reqwest_middleware::ClientBuilder {
             .expect("Failed to parse CURSEFORGE_API_BASE environment variable");
 
             if req.url().host_str() == curseforge_api_base.host_str() {
-                let api_key = option_env!("CURSEFORGE_API_KEY")
-                    .expect("CURSEFORGE_API_KEY environment variable not set. Please set it to use CurseForge features.");
+                let api_key = env!("CURSEFORGE_API_KEY", "missing curseforge env api key");
 
                 let api_key_header = api_key
                     .parse()

@@ -63,6 +63,16 @@ fn test_an_event_without_a_throwable_has_none() {
 }
 
 #[test]
+fn log_message_keeps_entity_references_between_text_and_cdata() {
+    let mut parser = LogParser::new();
+    parser.feed(br#"<log4j:Event logger="Test" timestamp="1" level="INFO" thread="main"><log4j:Message>A&amp;B&#33;<![CDATA[ & C]]></log4j:Message></log4j:Event>"#);
+    let Some(ParsedItem::LogEntry(entry)) = parser.parse_next().unwrap() else {
+        panic!("Expected a log entry");
+    };
+    assert_eq!(entry.message, "A&amp;B&#33; & C");
+}
+
+#[test]
 fn test_non_utf8_attribute_name_is_skipped() {
     // A complete event whose start tag carries a non-UTF-8 byte inside an attribute *name*
     // (e.g. a non-standard or corrupted log4j layout) must not panic the parser; the

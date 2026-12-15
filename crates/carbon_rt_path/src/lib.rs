@@ -612,7 +612,7 @@ where
         );
     }
 
-    let mut directories = Vec::new();
+    let mut directories: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut files = Vec::new();
     {
         // A link to a folder is copied as that folder's contents and a link to a file as
@@ -649,6 +649,15 @@ where
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) if error.depth() > 0 && is_unfollowable_link(&error) => {
+                    // WalkDir 3 yields the directory before reporting a loop on
+                    // descent. Drop that entry so it won't become an empty folder.
+                    if error.loop_ancestor().is_some()
+                        && directories
+                            .last()
+                            .is_some_and(|(path, _)| error.path() == Some(path.as_path()))
+                    {
+                        directories.pop();
+                    }
                     tracing::warn!("Not copying a link that leads nowhere usable: {error}");
                     continue;
                 }
@@ -879,7 +888,7 @@ mod tests {
             }
         }
         let _restore = Restore(world.clone());
-        std::fs::set_permissions(&world, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&world, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert!(
             std::fs::read_dir(&world).is_err(),
             "fixture requires unprivileged permissions; do not claim root coverage"
@@ -920,7 +929,7 @@ mod tests {
         }
         let world = source.join("saves/world");
         let _restore = Restore(vec![(file.clone(), 0o600), (world.clone(), 0o700)]);
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
         assert!(
             std::fs::read(&file).is_err(),
             "fixture requires unprivileged permissions; do not claim root coverage"
@@ -939,7 +948,7 @@ mod tests {
         );
 
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::fs::set_permissions(&world, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&world, std::fs::Permissions::from_mode(0o000)).unwrap();
         let error = copy_dir_filter(&source, &root.join("temp-destination-2"), |_| true)
             .await
             .unwrap_err();

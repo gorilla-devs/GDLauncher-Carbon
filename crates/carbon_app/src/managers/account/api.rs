@@ -1416,8 +1416,8 @@ mod test {
         // the decode fails on the signature and not on a missing claim.
         use jsonwebtoken::{EncodingKey, Header, encode};
 
-        let rsa = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048)
-            .expect("generating a test RSA key");
+        let rsa =
+            rsa::RsaPrivateKey::new(&mut rand::rng(), 2048).expect("generating a test RSA key");
         let pem = rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&rsa, Default::default())
             .expect("encoding the test key as PKCS#8 PEM");
 

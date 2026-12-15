@@ -45,6 +45,23 @@ pub mod neoforge;
 pub mod processor_outputs;
 pub mod quilt;
 
+/// Stream a game file without loading the entire asset or JAR into memory.
+fn file_sha1(mut file: std::fs::File) -> std::io::Result<String> {
+    use sha1::{Digest, Sha1};
+    use std::io::{ErrorKind, Read};
+
+    let mut hash = Sha1::new();
+    let mut buffer = [0; 8192];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(hex::encode(hash.finalize())),
+            Ok(n) => hash.update(&buffer[..n]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 const META_VERSION: &str = formatcp!("v{}", CURRENT_FORMAT_VERSION);
 
 pub(crate) struct MinecraftManager {

@@ -6,11 +6,5 @@ edition = "2024"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-chrono = { workspace = true }
-nom = { workspace = true }
-html-escape = { workspace = true }
-quick-xml = "0.36"
+quick-xml = "0.42"
 thiserror = { workspace = true }
-
-[dev-dependencies]
-rand = "0.8.5"

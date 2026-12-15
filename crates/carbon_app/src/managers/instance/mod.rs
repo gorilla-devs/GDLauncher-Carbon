@@ -4596,8 +4596,8 @@ struct AdoptedGame {
 
 /// The program file the process table names for `pid`, when it tells.
 fn process_exe(pid: u32) -> Option<PathBuf> {
-    let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]));
+    let mut system = System::new().expect("sysinfo supports the launcher platforms");
+    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
     system
         .process(Pid::from_u32(pid))?
         .exe()
@@ -5541,10 +5541,11 @@ mod test {
     /// The start time sysinfo reports for `pid`, looked up as the writers do
     /// after a spawn, so tests can write a pidfile that matches.
     fn live_start_time(pid: u32) -> u64 {
-        let mut system = sysinfo::System::new();
-        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(
-            pid,
-        )]));
+        let mut system = sysinfo::System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(
+            sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]),
+            true,
+        );
         super::orphan_pid::process_start_time(&system, pid)
             .expect("pid must be alive to look up its start time")
     }
@@ -5633,6 +5634,7 @@ mod test {
         // Nothing was killed: this test's own process is still alive.
         assert!(
             sysinfo::System::new_all()
+                .expect("sysinfo supports the launcher platforms")
                 .process(sysinfo::Pid::from_u32(own_pid))
                 .is_some()
         );
@@ -5687,6 +5689,7 @@ mod test {
         // The process is the user's session and must survive being found.
         assert!(
             sysinfo::System::new_all()
+                .expect("sysinfo supports the launcher platforms")
                 .process(sysinfo::Pid::from_u32(pid))
                 .is_some(),
             "reconciliation killed the adopted game process"
@@ -5735,6 +5738,7 @@ mod test {
         assert!(original.join(super::PID_FILE_NAME).exists());
         assert!(
             sysinfo::System::new_all()
+                .expect("sysinfo supports the launcher platforms")
                 .process(sysinfo::Pid::from_u32(pid))
                 .is_some(),
             "the original's game keeps running"

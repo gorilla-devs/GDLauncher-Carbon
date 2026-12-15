@@ -638,7 +638,8 @@ mod tests {
     #[test]
     fn apply_list_entry_is_idempotent_across_reruns() {
         let (_dir, lib_path) = scratch_lib_rs();
-        apply_list_entry(&lib_path, "20260501000000_add_widget", &[], UP, DOWN).unwrap();
+        let code = apply_list_entry(&lib_path, "20260501000000_add_widget", &[], UP, DOWN).unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
         let once = std::fs::read_to_string(&lib_path).unwrap();
 
         let code = apply_list_entry(&lib_path, "20260501000000_add_widget", &[], UP, DOWN).unwrap();
@@ -777,7 +778,8 @@ mod tests {
     #[test]
     fn append_checksum_entry_is_idempotent_across_reruns() {
         let (_dir, path) = scratch_checksums_test();
-        append_checksum_entry(&path, "20260501000000_add_widget", UP).unwrap();
+        let code = append_checksum_entry(&path, "20260501000000_add_widget", UP).unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
         let once = std::fs::read_to_string(&path).unwrap();
 
         let code = append_checksum_entry(&path, "20260501000000_add_widget", UP).unwrap();
@@ -795,7 +797,8 @@ mod tests {
         // The unshipped migration's up SQL changes between two runs: the stale
         // tuple is replaced.
         let (_dir, path) = scratch_checksums_test();
-        append_checksum_entry(&path, "20260501000000_add_widget", UP).unwrap();
+        let code = append_checksum_entry(&path, "20260501000000_add_widget", UP).unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
         let stale_checksum = sha256_hex(UP.as_bytes());
         let first = std::fs::read_to_string(&path).unwrap();
         assert!(first.contains(&stale_checksum));

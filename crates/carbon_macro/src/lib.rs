@@ -198,8 +198,9 @@ pub fn into_query_parameters(_attr: TokenStream, item: TokenStream) -> TokenStre
         }
 
         impl #struct_name {
-            pub fn into_query_parameters(&self) -> Result<String, serde_qs::Error> {
-                serde_qs::to_string(self)
+            pub fn into_query_parameters(&self) -> Result<String, serde_urlencoded::ser::Error> {
+                // These APIs expect flat parameters, omitted None values and scalar enum names.
+                serde_urlencoded::to_string(self)
             }
         }
     };

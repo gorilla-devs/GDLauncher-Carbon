@@ -78,7 +78,11 @@ pub fn is_rule_allowed(rule: &Rule, java_arch: &JavaArch) -> bool {
 }
 
 pub fn os_rule(rule: &OsRule, java_arch: &JavaArch) -> bool {
-    os_rule_on(rule, java_arch, sysinfo::System::os_version().as_deref())
+    os_rule_on(
+        rule,
+        java_arch,
+        sysinfo::System::os_version().ok().as_deref(),
+    )
 }
 
 /// `os_version` is `None` on systems that do not report one (Linux without

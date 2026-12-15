@@ -943,9 +943,7 @@ fn selected_native_outputs(
         };
         for i in 0..archive.len() {
             let file = archive.by_index(i)?;
-            if file.name().ends_with('/')
-                || file.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000)
-            {
+            if file.is_dir() || file.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
                 continue;
             }
             if let Some(path) = file.enclosed_name() {

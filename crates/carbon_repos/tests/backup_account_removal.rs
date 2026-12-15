@@ -122,7 +122,7 @@ fn all_rows(path: &Path) -> BTreeMap<String, Vec<BTreeMap<String, Value>>> {
             let mut stmt = conn
                 .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY rowid"))
                 .unwrap();
-            let names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+            let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
             let rows = stmt
                 .query_map([], |r| {
                     let mut row = BTreeMap::new();

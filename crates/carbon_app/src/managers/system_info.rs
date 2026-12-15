@@ -13,7 +13,9 @@ pub(crate) struct SystemInfoManager {
 impl SystemInfoManager {
     pub fn new() -> Self {
         Self {
-            system: Arc::new(Mutex::new(System::new_all())),
+            system: Arc::new(Mutex::new(
+                System::new_all().expect("sysinfo supports the launcher platforms"),
+            )),
             #[cfg(test)]
             available_ram_for_test: Default::default(),
         }
@@ -51,11 +53,7 @@ impl SystemInfoManager {
     }
 
     pub async fn get_os_version(&self) -> Option<String> {
-        let Some(os_version) = sysinfo::System::os_version() else {
-            return None;
-        };
-
-        Some(os_version)
+        sysinfo::System::os_version().ok()
     }
 }
 
@@ -72,7 +70,7 @@ impl SystemInfoManager {
         // Use ProcessesToUpdate::All so that sysinfo's clear_procs runs,
         // which is required for compute_cpu_usage to execute.
         // ProcessesToUpdate::Some skips clear_procs entirely, leaving cpu_usage at 0.
-        lock.refresh_processes(ProcessesToUpdate::All);
+        lock.refresh_processes(ProcessesToUpdate::All, true);
 
         let process = lock.process(pid)?;
         let num_cpus = lock.cpus().len().max(1) as f32;

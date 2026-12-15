@@ -1779,8 +1779,12 @@ impl ManagerRef<'_, InstanceManager> {
                 orphan_pid::IdentityStatus::Same => {
                     // Check again right before signalling. A pid reused between this
                     // check and the signal is still possible; only a process handle would close that.
-                    let mut system = System::new();
-                    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(record.pid)]));
+                    let mut system =
+                        System::new().expect("sysinfo supports the launcher platforms");
+                    system.refresh_processes(
+                        ProcessesToUpdate::Some(&[Pid::from_u32(record.pid)]),
+                        true,
+                    );
                     if orphan_pid::identity_status(
                         record,
                         orphan_pid::observe_process(record.pid),

@@ -1139,10 +1139,11 @@ async fn corrupt_marker_keeps_adoption_and_quit_working() -> anyhow::Result<()> 
     let mut game = orphan_pid::spawn_fake_java(bin.path(), &running_root.join("instance")).await;
     let pid = game.id().context("fake game has no pid")?;
     let start = {
-        let mut system = sysinfo::System::new();
-        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(
-            pid,
-        )]));
+        let mut system = sysinfo::System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(
+            sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]),
+            true,
+        );
         orphan_pid::process_start_time(&system, pid).context("fake game is not running")?
     };
     orphan_pid::write_pid_file(&running_root, PID_FILE_NAME, pid, start).await;
@@ -9801,6 +9802,18 @@ where
 
 const PROMPTLY: Duration = Duration::from_secs(10);
 
+async fn wait_for_instance_locks_after_copy(manager: &InstanceManager) {
+    // Every lock is given back. The copy's own is taken once more by the mod
+    // scan a new instance gets, so this waits for that.
+    tokio::time::timeout(PROMPTLY, async {
+        while !manager.instance_op_locks.is_empty() || !manager.instance_root_locks.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("an instance gate was never given back");
+}
+
 #[tokio::test]
 async fn deleting_an_instance_holds_up_no_other_instance() -> anyhow::Result<()> {
     let app = crate::setup_managers_for_test().await;
@@ -9855,8 +9868,7 @@ async fn deleting_an_instance_holds_up_no_other_instance() -> anyhow::Result<()>
         assert!(instance_repo::get_instance(&app.db, id.0).await?.is_some());
         assert!(manager.instances.read().await.contains_key(&id));
     }
-    assert!(manager.instance_op_locks.is_empty());
-    assert!(manager.instance_root_locks.is_empty());
+    wait_for_instance_locks_after_copy(&manager).await;
     Ok(())
 }
 
@@ -9970,15 +9982,7 @@ async fn deleting_or_renaming_an_original_waits_for_its_copy() -> anyhow::Result
         .await?,
         b"kept"
     );
-    // Every lock is given back. The copy's own is taken once more by the mod
-    // scan a new instance gets, so this waits for that.
-    tokio::time::timeout(PROMPTLY, async {
-        while !manager.instance_op_locks.is_empty() || !manager.instance_root_locks.is_empty() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("an instance gate was never given back");
+    wait_for_instance_locks_after_copy(&manager).await;
     Ok(())
 }
 

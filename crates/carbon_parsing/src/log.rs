@@ -155,13 +155,10 @@ impl LogParser {
 
         for attr in element.attributes() {
             let attr = attr?;
-            // Only ASCII keys (logger/timestamp/level/thread) are acted on below, so an
-            // attribute name that is not valid UTF-8 can never be one we care about; skip it
-            // instead of panicking on a malformed or custom log4j layout.
-            let Ok(key) = std::str::from_utf8(attr.key.as_ref()) else {
-                continue;
-            };
-            let value = attr.unescape_value()?.into_owned();
+            let key = attr.key.into_inner();
+            let value = attr
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)?
+                .into_owned();
 
             match key {
                 "logger" => {
@@ -195,14 +192,13 @@ impl LogParser {
     ///
     /// Callers advance the buffer past `data` either way: the same bytes would
     /// give the same error on every later call.
-    fn parse_complete_event(data: &[u8]) -> Result<LogEntry, ParserError> {
+    fn parse_complete_event(data: &[u8], original: &[u8]) -> Result<LogEntry, ParserError> {
         let mut reader = Reader::from_reader(data);
         reader.config_mut().check_end_names = false;
         reader.config_mut().trim_text(false);
-        let mut buf = Vec::new();
 
-        let start = match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(start)) if start.name().as_ref() == b"log4j:Event" => start,
+        let start = match reader.read_event() {
+            Ok(Event::Start(start)) if start.name().as_ref() == "log4j:Event" => start,
             // The caller's tag-balance scan already found a `<log4j:Event>`
             // start tag at the front of `data`.
             _ => return Err(ParserError::UnexpectedEventEnd),
@@ -214,22 +210,26 @@ impl LogParser {
         let mut depth = 1;
 
         loop {
-            match reader.read_event_into(&mut buf) {
+            match reader.read_event() {
                 Ok(Event::Start(ref e)) => match e.name().as_ref() {
-                    b"log4j:Message" => {
-                        let text = Self::read_element_text(&mut reader, b"log4j:Message")?;
+                    "log4j:Message" => {
+                        let text = Self::read_element_text(&mut reader, original, "log4j:Message")?;
                         message = Some(String::from_utf8(text)?);
                     }
-                    b"log4j:Throwable" => {
+                    "log4j:Throwable" => {
                         throwable
                             .get_or_insert_with(Vec::new)
-                            .extend(Self::read_element_text(&mut reader, b"log4j:Throwable")?);
+                            .extend(Self::read_element_text(
+                                &mut reader,
+                                original,
+                                "log4j:Throwable",
+                            )?);
                     }
                     _ => depth += 1,
                 },
                 Ok(Event::End(ref e)) => {
                     depth -= 1;
-                    if depth == 0 && e.name().as_ref() == b"log4j:Event" {
+                    if depth == 0 && e.name().as_ref() == "log4j:Event" {
                         let Some(message) = message else {
                             return Err(ParserError::MissingAttribute("message".to_string()));
                         };
@@ -251,14 +251,31 @@ impl LogParser {
     /// Reads the text of the element whose start tag was just read, up to and
     /// including its end tag. Its text can come in several pieces: log4j
     /// splits a CDATA section wherever the text itself holds `]]>`.
-    fn read_element_text(reader: &mut Reader<&[u8]>, name: &[u8]) -> Result<Vec<u8>, ParserError> {
-        let mut buf = Vec::new();
+    fn read_element_text(
+        reader: &mut Reader<&[u8]>,
+        original: &[u8],
+        name: &str,
+    ) -> Result<Vec<u8>, ParserError> {
         let mut text = Vec::new();
 
         loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(Event::Text(e)) => text.extend_from_slice(&e.into_inner()),
-                Ok(Event::CData(e)) => text.extend_from_slice(&e.into_inner()),
+            match reader.read_event() {
+                Ok(Event::GeneralRef(reference)) => {
+                    // Preserve the original spelling, as for plain log message text.
+                    text.push(b'&');
+                    text.extend_from_slice(reference.as_bytes());
+                    text.push(b';');
+                }
+                // Read the original bytes so malformed message text is rejected
+                // while malformed stack traces still get replacement characters.
+                Ok(Event::Text(e)) => {
+                    let end = reader.buffer_position() as usize;
+                    text.extend_from_slice(&original[end - e.len()..end]);
+                }
+                Ok(Event::CData(e)) => {
+                    let end = reader.buffer_position() as usize - "]]>".len();
+                    text.extend_from_slice(&original[end - e.len()..end]);
+                }
                 Ok(Event::End(ref e)) if e.name().as_ref() == name => return Ok(text),
                 Ok(Event::Eof) => return Err(ParserError::UnexpectedEventEnd),
                 Err(e) => return Err(e.into()),
@@ -282,49 +299,33 @@ impl LogParser {
             return Ok(None);
         }
 
-        // Find a complete log4j:Event first and record how many bytes it spans,
-        // so the buffer advances past it even when `parse_complete_event` fails.
-        // Otherwise a bad event would block the live log and grow the buffer.
-        let complete_event_len: Option<usize> = {
-            let mut reader = Reader::from_reader(self.pending());
-            reader.config_mut().check_end_names = false;
-            reader.config_mut().trim_text(false);
-            let mut test_buf = Vec::new();
+        // Keep whitespace in plain text, but skip it before an XML event.
+        let trimmed = self.pending().trim_ascii_start();
+        if trimmed.starts_with(b"<") && trimmed.len() < self.pending().len() {
+            self.consume(self.pending().len() - trimmed.len());
+        }
 
-            match reader.read_event_into(&mut test_buf) {
-                Ok(Event::Text(e)) => {
-                    if e.as_ref().iter().all(u8::is_ascii_whitespace) {
-                        let consumed = reader.buffer_position();
-                        if consumed > 0 {
-                            self.consume(consumed as usize);
-                            return self.parse_next();
-                        }
-                        None
-                    } else {
-                        None
-                    }
+        // quick-xml validates UTF-8 before emitting events. If a custom
+        // layout contains broken bytes, retry only the structural scan with
+        // one placeholder per byte to keep offsets into the input unchanged.
+        let pending = self.pending();
+        let mut repaired;
+        let mut xml = pending;
+        let boundary = match event_boundary(xml) {
+            Err(quick_xml::Error::Encoding(_)) if is_potential_log4j_start(pending) => {
+                repaired = Vec::with_capacity(pending.len());
+                for chunk in pending.utf8_chunks() {
+                    repaired.extend_from_slice(chunk.valid().as_bytes());
+                    repaired.extend(std::iter::repeat_n(b'_', chunk.invalid().len()));
                 }
-                Ok(Event::Start(ref e)) if e.name().as_ref() == b"log4j:Event" => {
-                    // Found start tag, now look for the end tag
-                    let mut depth = 1;
-                    while depth > 0 {
-                        match reader.read_event_into(&mut test_buf) {
-                            Ok(Event::Start(_)) => depth += 1,
-                            Ok(Event::End(_)) => {
-                                depth -= 1;
-                            }
-                            Ok(Event::Eof) | Err(_) => break,
-                            _ => {}
-                        }
-                    }
-                    (depth == 0).then(|| reader.buffer_position() as usize)
-                }
-                _ => None,
+                xml = &repaired;
+                event_boundary(xml)
             }
+            result => result,
         };
 
-        if let Some(event_len) = complete_event_len {
-            let result = Self::parse_complete_event(&self.pending()[..event_len]);
+        if let Ok(Some(event_len)) = boundary {
+            let result = Self::parse_complete_event(&xml[..event_len], &pending[..event_len]);
 
             // The event's bytes are consumed even when it failed to parse.
             self.consume(event_len);
@@ -407,6 +408,26 @@ impl LogParser {
     }
 }
 
+/// Count tags before parsing so even a malformed complete event is
+/// consumed. A split element stays in the buffer until its closing tag.
+fn event_boundary(input: &[u8]) -> Result<Option<usize>, quick_xml::Error> {
+    let mut reader = Reader::from_reader(input);
+    reader.config_mut().check_end_names = false;
+    if !matches!(reader.read_event()?, Event::Start(e) if e.name().as_ref() == "log4j:Event") {
+        return Ok(None);
+    }
+    let mut depth = 1;
+    while depth > 0 {
+        match reader.read_event()? {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            Event::Eof => return Ok(None),
+            _ => {}
+        }
+    }
+    Ok(Some(reader.buffer_position() as usize))
+}
+
 /// Helper function to check if a buffer could be the start of a log4j event
 ///
 ///
@@ -443,6 +464,40 @@ mod tests {
         );
         assert_eq!(p.buffered_len(), 0);
     }
+    #[test]
+    fn malformed_message_is_consumed_without_losing_the_next_event() {
+        let mut parser = LogParser::new();
+        let mut invalid = EVENT.to_vec();
+        let at = invalid.windows(5).position(|w| w == b"A & B").unwrap();
+        invalid[at] = 0xff;
+        parser.feed(&invalid);
+        parser.feed(EVENT);
+        assert!(matches!(
+            parser.parse_next(),
+            Err(ParserError::Utf8Error(_))
+        ));
+        assert_eq!(parser.buffered_len(), EVENT.len());
+        assert!(matches!(
+            parser.parse_next(),
+            Ok(Some(ParsedItem::LogEntry(_)))
+        ));
+    }
+
+    #[test]
+    fn a_split_multibyte_message_waits_for_the_rest_of_the_event() {
+        let mut parser = LogParser::new();
+        parser.feed(b"<log4j:Event logger='x'><log4j:Message>ab\xe2");
+        assert!(matches!(
+            parser.parse_next(),
+            Ok(Some(ParsedItem::Partial(_)))
+        ));
+        parser.feed(b"\x82\xac&amp;z</log4j:Message></log4j:Event>");
+        let Some(ParsedItem::LogEntry(entry)) = parser.parse_next().unwrap() else {
+            panic!("expected a complete event");
+        };
+        assert_eq!(entry.message, "ab€&amp;z");
+    }
+
     #[test]
     fn partial_utf8_and_invalid_prefix() {
         let mut p = LogParser::new();

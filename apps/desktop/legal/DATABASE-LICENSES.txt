@@ -1,7 +1,7 @@
 DATABASE COMPONENT NOTICES
 ==========================
 
-rusqlite 0.40.1 and libsqlite3-sys 0.38.1
+rusqlite 0.44.0 and libsqlite3-sys 0.41.0
 ---------------------------------------
 
 Copyright (c) 2014 The rusqlite developers
@@ -24,7 +24,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-hashlink 0.12.1 (MIT license option)
+hashlink 0.12.3 (MIT license option)
 ----------------------------------
 
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)

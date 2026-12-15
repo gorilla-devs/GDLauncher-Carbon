@@ -583,7 +583,7 @@ pub fn analyze_up(prev_ups: &[&str], up: &str) -> DbResult<UpAnalysis> {
 /// authorizer reports it. Writes to tables the migration creates (a rebuild's
 /// temp table) are not reported.
 pub fn detect_dml_on_existing_tables(prev_ups: &[&str], up: &str) -> DbResult<Vec<String>> {
-    let conn = build(prev_ups)?;
+    let mut conn = build(prev_ups)?;
     let existing: BTreeSet<String> = read_schema(&conn)?.tables.into_keys().collect();
 
     // SQLite authorizes DROP TABLE and then its implicit DELETE on the same

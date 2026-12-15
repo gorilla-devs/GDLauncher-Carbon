@@ -12,6 +12,10 @@ fn invalid(msg: impl Into<String>) -> Failure {
     Failure::Theme(ThemeError::Invalid(msg.into()))
 }
 
+fn damaged() -> Failure {
+    invalid("this .gdltheme file is damaged")
+}
+
 /// A disk or caller problem, never a defect in the theme.
 fn io(msg: impl Into<String>) -> Failure {
     Failure::Io(msg.into())
@@ -26,7 +30,6 @@ pub fn extract_theme_zip(
     limits: &ThemeLimits,
 ) -> Result<(), Failure> {
     let not_a_zip = || invalid("this isn't a valid .gdltheme file");
-    let damaged = || invalid("this .gdltheme file is damaged");
     let file = File::open(zip_path)
         .map_err(|e| io(format!("couldn't open the theme file: {}", e.kind())))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| not_a_zip())?;
@@ -37,7 +40,7 @@ pub fn extract_theme_zip(
         // Raw: no decryption or decompression is needed to read the metadata.
         let entry = archive.by_index_raw(i).map_err(|_| not_a_zip())?;
         // PowerShell's Compress-Archive writes backslashes.
-        let name = entry.name().replace('\\', "/");
+        let name = entry.name().map_err(|_| not_a_zip())?.replace('\\', "/");
         let is_dir = entry.is_dir() || name.ends_with('/');
         if is_dir && name.chars().all(|c| c == '.' || c == '/') {
             continue;
@@ -121,31 +124,41 @@ pub fn extract_theme_zip(
             .create_new(true)
             .open(&out_path)
             .map_err(|e| io(format!("couldn't write {rel}: {e}")))?;
-        // Reading the entry (corrupt data, bad checksum) is a damaged theme;
-        // writing it out is the disk's problem.
-        let mut buf = [0u8; 64 * 1024];
-        let mut copied: u64 = 0;
-        loop {
-            let n = match (&mut entry).read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(_) => return Err(damaged()),
-            };
-            copied += n as u64;
-            if copied > remaining {
-                return Err(invalid("the theme is larger than 50 MB unpacked"));
-            }
-            // A text file's declared size can lie; its real size can't.
-            if file_kind(rel) == Some(FileKind::Text) {
-                check_text_size(rel, copied, limits).map_err(invalid)?;
-            }
-            out.write_all(&buf[..n])
-                .map_err(|e| io(format!("couldn't write {rel}: {}", e.kind())))?;
-        }
-        remaining -= copied;
+        remaining -= copy_theme_entry(&mut entry, &mut out, rel, remaining, limits)?;
     }
 
     Ok(())
+}
+
+fn copy_theme_entry(
+    entry: &mut impl Read,
+    out: &mut impl Write,
+    rel: &str,
+    remaining: u64,
+    limits: &ThemeLimits,
+) -> Result<u64, Failure> {
+    // Reading the entry (corrupt data, bad checksum) is a damaged theme;
+    // writing it out is the disk's problem.
+    let mut buf = [0u8; 64 * 1024];
+    let mut copied: u64 = 0;
+    loop {
+        let n = match entry.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => return Err(damaged()),
+        };
+        copied += n as u64;
+        if copied > remaining {
+            return Err(invalid("the theme is larger than 50 MB unpacked"));
+        }
+        // A text file's declared size can lie; its real size can't.
+        if file_kind(rel) == Some(FileKind::Text) {
+            check_text_size(rel, copied, limits).map_err(invalid)?;
+        }
+        out.write_all(&buf[..n])
+            .map_err(|e| io(format!("couldn't write {rel}: {}", e.kind())))?;
+    }
+    Ok(copied)
 }
 
 #[cfg(test)]
@@ -475,19 +488,37 @@ mod tests {
     }
 
     #[test]
-    fn a_text_file_with_a_forged_size_stops_at_its_cap() {
+    fn streamed_text_and_total_limits_apply_independently_of_zip_headers() {
+        let limits = ThemeLimits {
+            max_text_bytes: 1_000,
+            ..ThemeLimits::DEFAULT
+        };
+        let data = vec![b'a'; 10_000];
+        for (name, remaining, reason) in [
+            ("OFL.txt", 20_000, "OFL.txt is larger than"),
+            ("a.png", 1_000, "theme is larger than"),
+        ] {
+            let mut out = Vec::new();
+            let failure =
+                copy_theme_entry(&mut data.as_slice(), &mut out, name, remaining, &limits)
+                    .unwrap_err();
+            assert!(failure.to_string().contains(reason), "{failure}");
+            assert!(out.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_text_file_with_a_forged_size_is_rejected_before_its_cap() {
         let text = vec![b'a'; 10_000];
         let (d, zp) = make(&[E::Deflated("OFL.txt", &text)]);
         let mut bytes = std::fs::read(&zp).unwrap();
         patch_sizes(&mut bytes, 10);
         std::fs::write(&zp, bytes).unwrap();
 
-        let l = ThemeLimits {
-            max_text_bytes: 1_000,
-            ..ThemeLimits::DEFAULT
-        };
-        let msg = err_of(extract_theme_zip(&zp, &d.path().join("out"), &l));
-        assert!(msg.contains("OFL.txt is larger than"), "{msg}");
+        let dest = d.path().join("out");
+        let msg = err_of(extract_theme_zip(&zp, &dest, &ThemeLimits::DEFAULT));
+        assert_eq!(msg, damaged().to_string());
+        assert!(dest.join("OFL.txt").metadata().unwrap().len() <= 10);
     }
 
     #[test]
@@ -504,14 +535,14 @@ mod tests {
         };
         let dest = d.path().join("out");
         let msg = err_of(extract_theme_zip(&zp, &dest, &l));
-        assert!(msg.contains("larger than"), "{msg}");
+        assert_eq!(msg, damaged().to_string());
         let written: u64 = walkdir::WalkDir::new(&dest)
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file())
             .map(|e| e.metadata().unwrap().len())
             .sum();
-        assert!(written <= l.max_total_bytes + 1, "{written}");
+        assert!(written <= 10, "{written}");
     }
 
     #[test]

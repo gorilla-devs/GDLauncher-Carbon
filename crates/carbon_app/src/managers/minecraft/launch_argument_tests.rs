@@ -3,7 +3,7 @@
 //! un-escaping substitution gives.
 
 use super::*;
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 /// Every argument template the metadata server (meta.gdl.gg, format v2) served on
 /// 2026-11-13: all 923 Minecraft versions and every Forge (4531), NeoForge (1916),
@@ -281,8 +281,8 @@ fn made_up_templates_with_escapes_give_working_installs_the_arguments_they_had()
     let installs = working_installs();
     let mut rng = StdRng::seed_from_u64(0x6d1a);
     for round in 0..20_000 {
-        let template: String = (0..rng.gen_range(1..9))
-            .map(|_| pieces[rng.gen_range(0..pieces.len())])
+        let template: String = (0..rng.random_range(1..9))
+            .map(|_| pieces[rng.random_range(0..pieces.len())])
             .collect();
         let (name, values) = &installs[round % installs.len()];
         assert_eq!(

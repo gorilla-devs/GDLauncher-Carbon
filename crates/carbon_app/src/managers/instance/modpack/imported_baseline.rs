@@ -454,6 +454,11 @@ fn cause_unreachable(cause: &(dyn std::error::Error + 'static)) -> bool {
             // Retries ran out, which only transient failures do, unless the
             // middleware names a cause of its own.
             reqwest_middleware::Error::Middleware(error) => {
+                // No retry was attempted. Both wrapper errors are transparent,
+                // so their source chain can skip the original request error.
+                if let Some(reqwest_retry::RetryError::Error(request)) = error.downcast_ref() {
+                    return cause_unreachable(request);
+                }
                 let requests: Vec<_> = error
                     .chain()
                     .filter(|cause| {

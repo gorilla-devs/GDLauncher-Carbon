@@ -458,7 +458,10 @@ fn unpack(
     };
 
     let is_single_root_dir = archive.file_names().all(|file_name| {
-        let path = Path::new(file_name);
+        let Ok(file_name) = file_name else {
+            return false;
+        };
+        let path = Path::new(file_name.as_ref());
         let Some(os_str) = path.components().next() else {
             return false;
         };
@@ -527,11 +530,12 @@ fn extract(
             continue;
         }
 
-        if (*file.name()).ends_with("bin/java") || (*file.name()).ends_with("bin/java.exe") {
+        let name = file.name()?.into_owned();
+        if name.ends_with("bin/java") || name.ends_with("bin/java.exe") {
             main_binary_path = Some(outpath.clone());
         }
 
-        if (*file.name()).ends_with('/') {
+        if file.is_dir() {
             std::fs::create_dir_all(&outpath)?;
         } else {
             if let Some(p) = outpath.parent() {
@@ -547,7 +551,7 @@ fn extract(
                     .map_err(|err| anyhow::anyhow!("Can't create file {:?} - {}", outpath, err))?;
 
                 std::io::copy(&mut file, &mut outfile).map_err(|err| {
-                    anyhow::anyhow!("Can't copy file {} -> {:?} - {}", file.name(), outpath, err)
+                    anyhow::anyhow!("Can't copy file {} -> {:?} - {}", name, outpath, err)
                 })?;
             }
         }
@@ -558,7 +562,7 @@ fn extract(
 
             if let Some(mode) = file.unix_mode() {
                 std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode)).map_err(
-                    |err| anyhow::anyhow!("Can't set file permission on {} - {}", file.name(), err),
+                    |err| anyhow::anyhow!("Can't set file permission on {} - {}", name, err),
                 )?;
             }
         }

@@ -96,7 +96,7 @@ where
             }
         }
 
-        if (*file.name()).ends_with('/') {
+        if file.is_dir() {
             trace!("File {} extracted to \"{}\"", i, outpath.display());
             std::fs::create_dir_all(&outpath)?;
         } else {

@@ -592,6 +592,18 @@ impl FailureCategory {
     }
 
     fn of_cause(cause: &(dyn std::error::Error + 'static)) -> Option<Self> {
+        // Transparent errors can omit the wrapped request from Error::source().
+        if let Some(error) = cause.downcast_ref::<reqwest_middleware::Error>() {
+            return match error {
+                reqwest_middleware::Error::Reqwest(request) => Self::of_cause(request),
+                reqwest_middleware::Error::Middleware(inner) => {
+                    inner.chain().find_map(Self::of_cause)
+                }
+            };
+        }
+        if let Some(reqwest_retry::RetryError::Error(request)) = cause.downcast_ref() {
+            return Self::of_cause(request);
+        }
         if let Some(error) = cause.downcast_ref::<reqwest::Error>() {
             if error.is_connect() || error.is_timeout() {
                 return Some(Self::Network);

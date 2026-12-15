@@ -941,8 +941,8 @@ done
             .trim()
             .parse()
             .unwrap();
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
         assert!(
             system.process(Pid::from_u32(pid)).is_some() && !data.join("saved").exists(),
             "the server outlives the core, still saving"
@@ -1014,8 +1014,8 @@ done
         drop(log_rx);
         runtime.shutdown_timeout(Duration::from_secs(5));
 
-        let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]));
+        let mut system = System::new().expect("sysinfo supports the launcher platforms");
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
         assert!(
             system.process(Pid::from_u32(pid)).is_some() && !data.join("saved").exists(),
             "the server outlives its supervisor, still saving"

@@ -123,7 +123,8 @@ fn bundled_crc_read_refusal_is_not_missing_content() {
         .unwrap()
         .by_index(0)
         .unwrap()
-        .data_start();
+        .data_start()
+        .expect("test ZIP entry has a data offset");
     let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.seek(SeekFrom::Start(offset)).unwrap();
     file.write_all(b"b").unwrap();

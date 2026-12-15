@@ -400,7 +400,7 @@ async fn prepare_mrpack_cancellable(
                 {
                     for i in 0..archive.len() {
                         let mut file = archive.by_index(i)?;
-                        if !(file.name().starts_with(overrides_folder_name)) {
+                        if !file.name()?.starts_with(overrides_folder_name) {
                             continue;
                         }
 
@@ -414,14 +414,14 @@ async fn prepare_mrpack_cancellable(
                             None => continue,
                         };
 
-                        if file.name().ends_with('/') {
+                        if file.is_dir() {
                             continue;
                         } else if is_symlink_mode(file.unix_mode()) {
                             // A symlink entry materialized as a regular file would end up
                             // containing the link's target path text instead of real data.
                             tracing::warn!(
                                 "Skipping modrinth override entry `{}`: symlinks are not extracted",
-                                file.name()
+                                file.name()?
                             );
                             continue;
                         } else {

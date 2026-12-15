@@ -69,7 +69,7 @@ fn probe_open(db_path: &Path) -> ExitCode {
 
 /// Runs the full query checker against the live on-disk schema at `db_path`.
 fn probe_check(db_path: &Path) -> ExitCode {
-    let conn = match Connection::open(db_path) {
+    let mut conn = match Connection::open(db_path) {
         Ok(c) => c,
         Err(e) => {
             println!("PROBE:OPEN_ERROR|{e}");
@@ -83,10 +83,10 @@ fn probe_check(db_path: &Path) -> ExitCode {
     // `check_handwritten_sql` lints source files, not queries against a
     // schema, so it is left out.
     violations.extend(check_module(&conn, &queries));
-    violations.extend(check_manifests(&conn, &queries));
+    violations.extend(check_manifests(&mut conn, &queries));
     violations.extend(check_nullability(&conn, &queries));
     violations.extend(check_query_plans(&conn, &queries));
-    violations.extend(check_classification(&conn, &queries));
+    violations.extend(check_classification(&mut conn, &queries));
     violations.extend(check_insert_datetime_columns(&conn, &queries));
     // Needs no schema, so the completeness test does not track it, but a
     // shape and pool mismatch is worth catching here too.

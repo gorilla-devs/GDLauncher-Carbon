@@ -69,8 +69,7 @@ pub fn check_module(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
         }
         // Result shape against COLUMNS metadata.
         if let Some(cols) = q.columns {
-            let actual_cols: Vec<String> =
-                st.column_names().iter().map(|s| s.to_string()).collect();
+            let actual_cols: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
             for spec in cols {
                 if !actual_cols.iter().any(|a| a == spec.name) {
                     violations.push(format!(
@@ -255,7 +254,7 @@ impl WriteManifest {
 
 /// Runs the authorizer over the preparation of `sql` to collect its writes.
 /// Preparation errors are returned; [`check_module`] reports them.
-fn build_manifest(conn: &Connection, sql: &str) -> rusqlite::Result<WriteManifest> {
+fn build_manifest(conn: &mut Connection, sql: &str) -> rusqlite::Result<WriteManifest> {
     let collected = Arc::new(Mutex::new(WriteManifest::default()));
     let sink = collected.clone();
     conn.authorizer(Some(move |ctx: AuthContext<'_>| {
@@ -279,7 +278,7 @@ fn build_manifest(conn: &Connection, sql: &str) -> rusqlite::Result<WriteManifes
         }
         Authorization::Allow
     }))?;
-    let prepared = conn.prepare(sql);
+    let prepared = conn.prepare(sql).map(drop);
     // Always detach the authorizer, even when preparation failed, so it never
     // leaks onto the shared connection.
     conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
@@ -291,7 +290,7 @@ fn build_manifest(conn: &Connection, sql: &str) -> rusqlite::Result<WriteManifes
 /// Any statement that updates a freshness table (plain `UPDATE` or an upsert's
 /// `DO UPDATE SET`) must set the table's freshness column. Reads the writes from
 /// the authorizer, not the SQL text.
-pub fn check_manifests(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
+pub fn check_manifests(conn: &mut Connection, queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
         let manifest = match build_manifest(conn, q.sql) {
@@ -321,7 +320,7 @@ pub fn check_manifests(conn: &Connection, queries: &[QueryCheck]) -> Vec<String>
 /// pool, but a `WITH` can wrap a write (`WITH x AS (DELETE ... RETURNING *)
 /// SELECT ...`). `Write`-class queries go to the writer either way, so they are
 /// not checked.
-pub fn check_classification(conn: &Connection, queries: &[QueryCheck]) -> Vec<String> {
+pub fn check_classification(conn: &mut Connection, queries: &[QueryCheck]) -> Vec<String> {
     let mut violations = Vec::new();
     for q in queries {
         if q.class != QueryClass::Read {

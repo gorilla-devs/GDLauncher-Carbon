@@ -3247,7 +3247,7 @@ fn metadata_owner_disappeared(error: &anyhow::Error) -> bool {
         matches!(
             cause.downcast_ref::<rusqlite::Error>(),
             Some(rusqlite::Error::SqliteFailure(code, _))
-                if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
+                if code.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
         ) || cause
             .downcast_ref::<carbon_repos::db_error::DbError>()
             .is_some_and(carbon_repos::db_error::DbError::is_foreign_key_violation)

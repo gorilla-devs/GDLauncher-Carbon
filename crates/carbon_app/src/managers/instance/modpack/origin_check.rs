@@ -327,7 +327,7 @@ pub(super) async fn parse_mrpack_coverage(
                     continue;
                 };
 
-                if entry.name().ends_with('/') {
+                if entry.is_dir() {
                     continue;
                 }
                 if is_symlink_mode(entry.unix_mode()) {
@@ -1611,7 +1611,8 @@ mod read_failure {
             .unwrap()
             .by_name("client-overrides/shared")
             .unwrap()
-            .data_start();
+            .data_start()
+            .expect("test ZIP entry has a data offset");
         let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.seek(SeekFrom::Start(offset)).unwrap();
         file.write_all(b"b").unwrap();

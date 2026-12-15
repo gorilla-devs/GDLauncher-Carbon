@@ -314,9 +314,8 @@ pub(super) fn free_space(folder: &Path) -> Option<u64> {
     // Not `canonicalize`: on Windows that gives a `\\?\C:\` path, which never
     // starts with the `C:\` mount point sysinfo reports.
     let folder = dunce::canonicalize(folder).ok()?;
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
     let mounts = disks
-        .list()
         .iter()
         .map(|disk| (disk.mount_point().to_path_buf(), disk.available_space()))
         .collect::<Vec<_>>();

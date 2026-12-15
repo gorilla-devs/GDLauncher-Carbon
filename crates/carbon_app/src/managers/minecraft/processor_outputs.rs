@@ -192,7 +192,7 @@ fn has_zip_end_of_central_directory(path: &Path, len: u64) -> bool {
         };
         if entry
             .data_start()
-            .checked_add(entry.compressed_size())
+            .and_then(|start| start.checked_add(entry.compressed_size()))
             .is_none_or(|end| end > directory)
         {
             return false;
@@ -275,11 +275,7 @@ pub async fn missing_files_reserved(
 }
 
 fn hash_file_sha1(path: &Path) -> std::io::Result<String> {
-    use sha1::{Digest, Sha1};
-    let mut hasher = Sha1::new();
-    let mut file = std::fs::File::open(path)?;
-    std::io::copy(&mut file, &mut hasher)?;
-    Ok(format!("{:x}", hasher.finalize()))
+    super::file_sha1(std::fs::File::open(path)?)
 }
 
 #[cfg(test)]

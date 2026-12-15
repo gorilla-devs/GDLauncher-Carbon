@@ -417,8 +417,7 @@ async fn reconstruct_mappings(
 }
 
 fn asset_matches(path: &std::path::Path, size: u64, expected: &str) -> anyhow::Result<bool> {
-    use sha1::{Digest, Sha1};
-    let mut file = match std::fs::File::open(path) {
+    let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.into()),
@@ -426,9 +425,7 @@ fn asset_matches(path: &std::path::Path, size: u64, expected: &str) -> anyhow::R
     if file.metadata()?.len() != size {
         return Ok(false);
     }
-    let mut hash = Sha1::new();
-    std::io::copy(&mut file, &mut hash)?;
-    Ok(format!("{:x}", hash.finalize()).eq_ignore_ascii_case(expected))
+    Ok(super::file_sha1(file)?.eq_ignore_ascii_case(expected))
 }
 
 #[cfg(test)]
@@ -441,7 +438,7 @@ mod tests {
     ) -> (carbon_rt_path::RuntimePath, AssetsIndex) {
         let runtime = carbon_rt_path::RuntimePath::new(root.into());
         let bytes = b"verified asset";
-        let hash = format!("{:x}", Sha1::digest(bytes));
+        let hash = hex::encode(Sha1::digest(bytes));
         let (_, source) =
             asset_object_location(&runtime.get_assets().get_objects_path(), &hash).unwrap();
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
@@ -596,7 +593,7 @@ mod tests {
         let runtime = carbon_rt_path::RuntimePath::new(root.path().into());
         let assets = runtime.get_assets();
         let good = b"complete fixture asset bytes";
-        let hash = format!("{:x}", Sha1::digest(good));
+        let hash = hex::encode(Sha1::digest(good));
         let (_, source) = asset_object_location(&assets.get_objects_path(), &hash).unwrap();
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, good).unwrap();
@@ -661,7 +658,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let runtime = carbon_rt_path::RuntimePath::new(root.path().into());
         let good = b"verified";
-        let hash = format!("{:x}", Sha1::digest(good));
+        let hash = hex::encode(Sha1::digest(good));
         let (_, source) =
             asset_object_location(&runtime.get_assets().get_objects_path(), &hash).unwrap();
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
@@ -712,7 +709,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let runtime = carbon_rt_path::RuntimePath::new(root.path().into());
         let bytes = b"complete shared mapping";
-        let hash = format!("{:x}", Sha1::digest(bytes));
+        let hash = hex::encode(Sha1::digest(bytes));
         let (_, source) =
             asset_object_location(&runtime.get_assets().get_objects_path(), &hash).unwrap();
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
@@ -789,7 +786,7 @@ mod tests {
         .build();
         let index = AssetIndex {
             id: id.into(),
-            sha1: format!("{:x}", Sha1::digest(body)),
+            sha1: hex::encode(Sha1::digest(body)),
             size: body.len() as u32,
             total_size: 0,
             url: format!("{}/index.json", server.url()),
@@ -835,7 +832,7 @@ mod tests {
 
     /// Writes `bytes` as an asset object and returns its hash.
     fn asset_object(runtime: &carbon_rt_path::RuntimePath, bytes: &[u8]) -> String {
-        let hash = format!("{:x}", Sha1::digest(bytes));
+        let hash = hex::encode(Sha1::digest(bytes));
         let (_, source) =
             asset_object_location(&runtime.get_assets().get_objects_path(), &hash).unwrap();
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
