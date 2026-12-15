@@ -41,6 +41,14 @@ const leftXmlLayout = [
 ].join("\r\n")
 
 describe("parseLogMessages", () => {
+  it("keeps long runs of plain lines on either side of an event", () => {
+    const lines = "y/n: \r\n".repeat(150_000)
+    const messages = parseLogMessages(lines + event("middle") + "\n" + lines)
+    expect(messages).toHaveLength(300_001)
+    expect(messages[150_000]).toBe("middle")
+    expect(messages.at(-1)).toBe("y/n: ")
+  })
+
   it("extracts each event's message payload", () => {
     const raw = [
       event("Setting user: e2e_2be5124c"),
@@ -425,4 +433,13 @@ describe("judgeGraphicsUnavailable", () => {
       }
     }
   })
+})
+
+it("reports Forge's missing monitor even when its console prompt floods the log", () => {
+  const verdict = judgeGraphicsUnavailable(
+    "glfwGetPrimaryMonitor failed.\n" + "y/n: \r\n".repeat(150_000),
+    { noOpenGl: false, openGlRequired: true }
+  )
+  expect(verdict?.outcome).toBe("fail")
+  expect(verdict?.reason).toContain("primary monitor")
 })

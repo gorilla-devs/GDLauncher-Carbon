@@ -130,6 +130,15 @@ export function judgeGraphicsUnavailable(
   text: string,
   { noOpenGl, openGlRequired }: { noOpenGl: boolean; openGlRequired: boolean }
 ): { outcome: "skip" | "fail"; reason: string } | undefined {
+  // Forge can repeat its console prompt until the launcher caps the log.
+  // Report the missing display before expanding millions of prompt lines.
+  if (text.includes("glfwGetPrimaryMonitor failed.")) {
+    return {
+      outcome: "fail",
+      reason:
+        "Forge could not find a primary monitor. Run the game on a desktop."
+    }
+  }
   const messages = parseLogMessages(text)
   // The raw text last: it also holds the parts of an event other than its
   // message, such as a logged exception.
@@ -186,17 +195,19 @@ export function parseLogMessages(raw: string): string[] {
   const messages: string[] = []
   let plainStart = 0
   for (const event of raw.matchAll(EVENT_RE)) {
-    messages.push(...nonBlankLines(raw.slice(plainStart, event.index)))
+    appendPlainLines(messages, raw.slice(plainStart, event.index))
     const message = EVENT_MESSAGE_RE.exec(event[0])
     if (message) messages.push(message[1])
     plainStart = event.index + event[0].length
   }
-  messages.push(...nonBlankLines(raw.slice(plainStart)))
+  appendPlainLines(messages, raw.slice(plainStart))
   return messages
 }
 
-function nonBlankLines(text: string): string[] {
-  return text.split(/\r?\n/).filter((line) => line.trim() !== "")
+function appendPlainLines(messages: string[], text: string): void {
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim()) messages.push(line)
+  }
 }
 
 /**

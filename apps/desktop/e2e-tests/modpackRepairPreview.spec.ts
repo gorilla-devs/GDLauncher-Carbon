@@ -181,14 +181,19 @@ test.describe("modpack repair preview", () => {
         try {
           await page.setViewportSize({ width: 830, height: 520 })
           await expect(confirm).toBeInViewport({ ratio: 1 })
-          const dimensions = await content.evaluate((el) => {
-            el.scrollTop = el.scrollHeight
-            return {
-              scrolled: el.scrollTop > 0,
-              fits: el.scrollWidth <= el.clientWidth
-            }
-          })
-          expect(dimensions).toEqual({ scrolled: true, fits: true })
+          // Electron can acknowledge the viewport change before the modal
+          // has resized. Check the scroll range once layout catches up.
+          await expect
+            .poll(() =>
+              content.evaluate((el) => {
+                el.scrollTop = el.scrollHeight
+                return {
+                  scrolled: el.scrollTop > 0,
+                  fits: el.scrollWidth <= el.clientWidth
+                }
+              })
+            )
+            .toEqual({ scrolled: true, fits: true })
           await expect(confirm).toBeInViewport({ ratio: 1 })
         } finally {
           await page.setViewportSize(originalSize)
@@ -307,7 +312,15 @@ test.describe("modpack repair preview", () => {
             )
           }
         }
-        await ensureLibraryInteractive(page)
+        try {
+          await ensureLibraryInteractive(page)
+        } catch (error) {
+          reportCleanupFailure(
+            error,
+            alreadyFailed,
+            "repair preview cleanup failed:"
+          )
+        }
       }
     )
   })
@@ -434,7 +447,15 @@ test.describe("modpack repair preview", () => {
             )
           }
         }
-        await ensureLibraryInteractive(page)
+        try {
+          await ensureLibraryInteractive(page)
+        } catch (error) {
+          reportCleanupFailure(
+            error,
+            alreadyFailed,
+            "repair preview cleanup failed:"
+          )
+        }
       }
     )
   })
