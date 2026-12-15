@@ -14,8 +14,9 @@ use std::fmt::Display;
 use std::ops::{Deref, DerefMut};
 use strum_macros::EnumIter;
 
+// Single-field tuple structs already serialize as their inner arrays in JSON.
+// Applying serde(transparent) loses the generic parameter in Specta's bindings.
 #[derive(Type, Debug, Deserialize, Serialize, Clone)]
-#[serde(transparent)]
 pub struct Or<T>(pub Vec<T>);
 
 impl<T> Deref for Or<T> {
@@ -53,7 +54,6 @@ impl<T> FromIterator<T> for Or<T> {
 }
 
 #[derive(Type, Debug, Deserialize, Serialize, Clone)]
-#[serde(transparent)]
 pub struct And<T>(pub Vec<T>);
 
 impl<T> Deref for And<T> {
@@ -394,6 +394,13 @@ pub struct FEUnifiedBatchResponse {
 #[cfg(test)]
 mod filter_tests {
     use super::*;
+    #[test]
+    fn search_filters_remain_plain_arrays_on_the_wire() {
+        let json = serde_json::json!([["one", "two"], ["three"]]);
+        let filters: And<Or<String>> = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(filters).unwrap(), json);
+    }
+
     fn params(versions: serde_json::Value) -> FEUnifiedSearchParameters {
         serde_json::from_value(serde_json::json!({"gameVersions":versions})).unwrap()
     }

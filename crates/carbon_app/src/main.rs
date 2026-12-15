@@ -36,20 +36,10 @@ pub fn main() {
     {
         let mut args = std::env::args();
         if args.any(|arg| arg == "--generate-ts-bindings") {
-            crate::api::build_rspc_router(String::new())
-                .config(
-                    rspc::Config::new().export_ts_bindings(
-                        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                            .parent()
-                            .unwrap()
-                            .parent()
-                            .unwrap()
-                            .join("packages")
-                            .join("core_module")
-                            .join("bindings.d.ts"),
-                    ),
-                )
-                .build();
+            let bindings = crate::api::typescript_bindings().expect("export TypeScript bindings");
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packages/core_module/bindings.d.ts");
+            std::fs::write(path, bindings).expect("write TypeScript bindings");
 
             // exit process with ok status
             std::process::exit(0);

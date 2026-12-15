@@ -275,8 +275,34 @@ impl<T> Set<T> {
     }
 }
 
+// Export away from the checked-in declarations so a failed generation
+// cannot leave the renderer with a truncated file.
+#[cfg(any(debug_assertions, test))]
+pub fn typescript_bindings() -> anyhow::Result<String> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("bindings.d.ts");
+    build_rspc_router(String::new()).build().export_ts(&path)?;
+    let source = std::fs::read_to_string(path)?;
+    let mut bindings = source
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
+    bindings.push('\n');
+    Ok(bindings)
+}
+
 #[cfg(test)]
 mod test {
+    #[test]
+    fn router_exports_recursive_and_generic_types() {
+        let bindings = super::typescript_bindings().unwrap();
+        assert!(bindings.contains("export type ExportChild = null | ExportEntry"));
+        assert!(bindings.contains("export type And<T> = T[]"));
+        assert!(bindings.contains("export type Or<T> = T[]"));
+        assert_eq!(bindings.matches("export type GameResolution =").count(), 1);
+    }
+
     #[test]
     #[ignore]
     #[allow(clippy::assertions_on_constants)]

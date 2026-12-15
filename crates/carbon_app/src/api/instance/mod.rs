@@ -1,6 +1,7 @@
 use super::Set;
 use super::keys::instance::*;
 use super::router::router;
+pub use super::settings::GameResolution;
 use super::settings::ModSources;
 use super::translation::Translation;
 use super::vtask::FETaskId;
@@ -2142,13 +2143,6 @@ enum MoveInstanceTarget {
     BeforeGroup(FEGroupId), // Position instance before a folder (at library root level)
 }
 
-#[derive(Type, Debug, Serialize, Deserialize)]
-#[serde(tag = "type", content = "value")]
-pub enum GameResolution {
-    Standard(u16, u16),
-    Custom(u16, u16),
-}
-
 impl From<domain::info::GameResolution> for GameResolution {
     fn from(value: domain::info::GameResolution) -> Self {
         match value {
@@ -2670,9 +2664,22 @@ enum ExploreEntryType {
     Directory,
 }
 
+// Specta's nullable validator restarts cycle detection for Option<ExportEntry>.
+// Describe the same null-or-directory wire format as an untagged union for
+// bindings only, keeping Serde's original recursive representation.
+#[derive(Type)]
+#[specta(untagged)]
+#[allow(dead_code)]
+enum ExportChild {
+    File,
+    Folder(ExportEntry),
+}
+
+type ExportChildren = HashMap<String, ExportChild>;
+
 #[derive(Type, Deserialize, Debug)]
 struct ExportEntry {
-    //#[serde(flatten)]
+    #[specta(type = ExportChildren)]
     entries: HashMap<String, Option<ExportEntry>>,
 }
 
