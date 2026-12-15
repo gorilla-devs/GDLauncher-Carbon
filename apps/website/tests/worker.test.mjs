@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { preview } from "astro"
+import { JSDOM } from "jsdom"
 import { LOCALES, DEFAULT_LOCALE } from "../src/lib/i18n/constants.ts"
 
 let worker
@@ -38,6 +39,17 @@ test("localized static pages take precedence over the addon routes", async () =>
         prefix + path
       )
     }
+  }
+})
+
+test("guide headings keep a space before the highlighted word", async () => {
+  for (const [path, title] of [
+    ["/guides", "Minecraft Modding Guides"],
+    ["/es/guides", "Guías de modding de Minecraft"]
+  ]) {
+    const html = await (await request(path + "/")).text()
+    const heading = JSDOM.fragment(html).querySelector("h1")
+    assert.equal(heading?.textContent.trim().replace(/\s+/g, " "), title, path)
   }
 })
 
