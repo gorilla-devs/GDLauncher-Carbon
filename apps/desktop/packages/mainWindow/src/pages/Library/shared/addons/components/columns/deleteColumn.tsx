@@ -1,3 +1,4 @@
+import type { addonTableFeatures } from "../../tableFeatures"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@gd/ui"
 import { Show, JSX } from "solid-js"
 import { Trans } from "@gd/i18n"
@@ -12,7 +13,7 @@ interface DeleteColumnConfig {
 }
 
 export const createDeleteColumn = (config: DeleteColumnConfig) => {
-  const columnHelper = createColumnHelper<any>()
+  const columnHelper = createColumnHelper<typeof addonTableFeatures, any>()
   // Rows move up under the pointer after a delete.
   const deletes = createDeleteGuard()
   const remove = deletes.press((row: any) => config.onDelete(row))

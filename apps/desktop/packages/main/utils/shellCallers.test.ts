@@ -115,6 +115,7 @@ it("actual main output integration returns whole credentials and redacted IPC lo
     createCoreOutput,
     clearTimeout() {},
     startupTimer: 1,
+    ready: false,
     console: { log: (s: string) => logs.push(s) },
     resolve: (r: any) => results.push(r),
     coreModule: null,
@@ -322,6 +323,7 @@ it("actual main-window update consumer clears busy/manual state and Copy Link us
   const place = { id: () => "notice", close() {}, pressed() {} }
   const context: Record<string, unknown> = {
     lastUpdateRevision: -1,
+    restartNeeded: false,
     setHasPendingUpdate() {},
     setPendingUpdateVersion() {},
     setPendingUpdateOlder() {},
@@ -844,6 +846,7 @@ function mainWindow() {
     shutdownInFlight: undefined,
     sessionEnding: false,
     sessionEndAsked: undefined,
+    shutdownFlow: undefined,
     shutdownPrompts: new ShutdownPrompts<any>(async () => null),
     skipIntroAnimation: false,
     protocolQueue,
@@ -1099,6 +1102,7 @@ it("actual core records reach the close question, and Restart and Install Now ar
     createCoreOutput,
     clearTimeout() {},
     startupTimer: 1,
+    ready: false,
     console: { log() {} },
     resolve() {},
     coreModule: null,
@@ -1761,6 +1765,7 @@ async function coreProcess(context: {
     ),
     {
       CURRENT_RUNTIME_PATH: "/synthetic",
+      coreProcessHandle: null,
       assertDatabaseRestoreReadySync: () => {},
       isDev: false,
       console: { log() {}, error() {} },
@@ -1809,6 +1814,7 @@ it("actual core load spawns the core before yielding to the event loop", () => {
     ),
     {
       CURRENT_RUNTIME_PATH: "/synthetic",
+      coreProcessHandle: null,
       assertDatabaseRestoreReadySync: () => {},
       isDev: false,
       console: { log() {}, error() {} },

@@ -3,7 +3,7 @@ import { LogQuery } from "."
 import { SetStoreFunction } from "solid-js/store"
 import { Match, Setter, Switch } from "solid-js"
 import { FESearchResult } from "@gd/core_module/bindings"
-import { ScrollToIndexOpts } from "virtua/lib/core"
+import type { VirtualizerHandle } from "virtua/solid"
 import { Trans, useTransContext } from "@gd/i18n"
 
 interface Props {
@@ -17,7 +17,7 @@ interface Props {
   setOpen: (open: boolean) => void
   currentResultIndex: number | null
   setCurrentResultIndex: Setter<number | null>
-  scrollToIndex: (index: number, options: ScrollToIndexOpts) => void
+  scrollToIndex: VirtualizerHandle["scrollToIndex"]
   isIndexLoaded: (index: number) => boolean
 }
 

@@ -1,16 +1,17 @@
 {
   "extends": "@gd/config/tsconfig.json",
   "compilerOptions": {
+    "rootDir": "../..",
     "strict": true,
     "target": "ESNext",
     "module": "ESNext",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
-    "types": ["vite/client", "vitest/globals"],
+    "types": ["node", "vite/client", "vitest/globals"],
     "noEmit": true,
     "allowJs": true,
     "paths": {

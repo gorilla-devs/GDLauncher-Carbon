@@ -2,6 +2,7 @@
   "$schema": "https://json.schemastore.org/tsconfig",
   "display": "Default",
   "compilerOptions": {
+    "types": ["node", "vite/client"],
     "lib": ["DOM", "DOM.Iterable", "ESNext"],
     "declaration": true,
     "noEmit": false,
@@ -11,7 +12,7 @@
     "isolatedModules": false,
     "module": "esnext",
     "target": "ESNext",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "preserveWatchOutput": true,
@@ -23,7 +24,6 @@
     "jsxImportSource": "solid-js",
     "outDir": "dist"
   },
-  "types": ["vite/client", "**/**.d.ts"],
   "include": ["**/*"],
   "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/*.test.tsx"]
 }

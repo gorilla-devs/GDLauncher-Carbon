@@ -7,8 +7,8 @@ import {
   createMutation as solidCreateMutation,
   type UseQueryResult,
   type UseMutationResult,
-  type SolidQueryOptions,
-  type SolidMutationOptions
+  type QueryOptions,
+  type MutationOptions
 } from "@tanstack/solid-query"
 import type { Procedures } from "@gd/core_module"
 import { toast } from "@gd/ui"
@@ -73,14 +73,14 @@ type QKeyArr<K extends QKey> = QInput<K> extends never ? [K] : [K, QInput<K>]
 
 // Options types for the public API
 type RspcQueryOpts<K extends QKey> = Omit<
-  SolidQueryOptions<QResult<K>, RSPCError, QResult<K>, QKeyArr<K>>,
+  QueryOptions<QResult<K>, RSPCError, QResult<K>, QKeyArr<K>>,
   "queryKey"
 > & {
   queryKey: QKeyArr<K>
 }
 
 type RspcMutationOpts<K extends MKey, TContext = unknown> = Omit<
-  SolidMutationOptions<MResult<K>, RSPCError, MInputVar<K>, TContext>,
+  MutationOptions<MResult<K>, RSPCError, MInputVar<K>, TContext>,
   "mutationKey" | "mutationFn"
 > & {
   mutationKey: [K] | K
@@ -482,12 +482,7 @@ export const rspc = {
               signal: ctx.signal
             }))
       }
-    }) as () => SolidQueryOptions<
-      QResult<K>,
-      RSPCError,
-      QResult<K>,
-      QKeyArr<K>
-    > & {
+    }) as () => QueryOptions<QResult<K>, RSPCError, QResult<K>, QKeyArr<K>> & {
       initialData?: undefined
     })
   },
@@ -509,18 +504,8 @@ export const rspc = {
           customFn ??
           ((input: MInputVar<K>) =>
             rspcFetch<MResult<K>>("mutation", key, input))
-      } satisfies SolidMutationOptions<
-        MResult<K>,
-        RSPCError,
-        MInputVar<K>,
-        TContext
-      >
-    }) as () => SolidMutationOptions<
-      MResult<K>,
-      RSPCError,
-      MInputVar<K>,
-      TContext
-    >)
+      } satisfies MutationOptions<MResult<K>, RSPCError, MInputVar<K>, TContext>
+    }) as () => MutationOptions<MResult<K>, RSPCError, MInputVar<K>, TContext>)
   },
 
   useContext() {

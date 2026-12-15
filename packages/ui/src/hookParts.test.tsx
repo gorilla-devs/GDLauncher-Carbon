@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { render, screen, cleanup, fireEvent } from "solid-testing-library"
+import { render, screen, cleanup, fireEvent } from "@solidjs/testing-library"
 import { createSignal } from "solid-js"
 import { Button } from "./Button"
 import { Input } from "./Input"

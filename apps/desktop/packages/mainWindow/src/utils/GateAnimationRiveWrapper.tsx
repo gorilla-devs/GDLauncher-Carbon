@@ -26,7 +26,7 @@ const RiveAppWapper = (props: Props) => {
           r.resizeDrawingSurfaceToCanvas()
           setRiveRef(r)
           const inputs = r.stateMachineInputs("gate")
-          const openGate = inputs.find((i) => i.name === "openGate")
+          const openGate = inputs?.find((i) => i.name === "openGate")
 
           if (buttonOpen && buttonLinkBtn) {
             buttonOpen.onclick = () => {

@@ -50,12 +50,14 @@ test("the animation engine is the one shipped with the app, not one from a CDN",
   expect(control.wasmUrl).toMatch(/rive.*\.wasm/)
 })
 
-test("an animation that plays to its end stops once", () => {
+test("an animation that plays to its end stops once after the draw returns", async () => {
   animation().onLoad()
   vi.advanceTimersByTime(4000)
   expect(stopped).not.toHaveBeenCalled()
 
   ended()
+  expect(stopped).not.toHaveBeenCalled()
+  await Promise.resolve()
   expect(stopped).toHaveBeenCalledOnce()
 
   vi.advanceTimersByTime(60_000)

@@ -1,3 +1,4 @@
+import type { addonTableFeatures } from "../tableFeatures"
 import { For, Show, JSX, createSignal, createMemo, Accessor } from "solid-js"
 import { ColumnDef } from "@tanstack/solid-table"
 import { AddonTable } from "./AddonTable"
@@ -16,7 +17,7 @@ interface AddonsPageLayoutProps<T extends AddonTableItem> {
   onClearSearch: () => void
   filterProps: AddonFiltersProps
   stickyTop?: string
-  columns: ColumnDef<any, any>[]
+  columns: ColumnDef<typeof addonTableFeatures, any, any>[]
   tableState: ReturnType<typeof useAddonTableState>
   onTableReady?: (table: any) => void
   scrollContainerId: string

@@ -73,7 +73,9 @@ const PageView = () => {
               >
                 <div class="text-lightSlate-400 flex items-center justify-center gap-3">
                   <Spinner class="h-8 w-8" />
-                  <span class="text-xl">Loading article...</span>
+                  <span class="text-xl">
+                    <Trans key="news:_trn_news_loading" />
+                  </span>
                 </div>
               </Show>
             </div>
@@ -185,7 +187,7 @@ const PageView = () => {
                           <div class="text-lightSlate-400 flex items-center gap-3">
                             <Spinner class="h-6 w-6" />
                             <span class="text-lg">
-                              Loading patch content...
+                              <Trans key="general:_trn_loading" />
                             </span>
                           </div>
                         </div>

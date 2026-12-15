@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { render } from "solid-testing-library"
+import { render } from "@solidjs/testing-library"
 import { Button } from "./Button"
 import { Checkbox } from "./Checkbox"
 import { Input } from "./Input"

@@ -6,7 +6,7 @@ import LogsSidebar from "./LogsSidebar"
 import LogsContent from "./LogsContent"
 import { createStore } from "solid-js/store"
 import type { FESearchResults } from "@gd/core_module/bindings"
-import { VirtualizerHandle } from "virtua/lib/solid"
+import type { VirtualizerHandle } from "virtua/solid"
 
 export const [isFullScreen, setIsFullScreen] = createSignal(false)
 

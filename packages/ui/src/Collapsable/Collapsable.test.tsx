@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { fireEvent, render, screen } from "solid-testing-library"
+import { fireEvent, render, screen } from "@solidjs/testing-library"
 import { Collapsable } from "."
 
 /** Whether `el` sits in an inert subtree. Solid sets the `inert` property,

@@ -44,11 +44,10 @@ const RiveAppWrapper = (props: Props) => {
         },
         onLoadError: stop,
         onStateChange: (state) => {
-          // there is no way to dected the end of an animation in rive.app
-          // to achive it, I added another state at the end of the animatio so I can detect it
-          // sorry idk how to change the name of the state, so it's ""
+          // The unnamed state ends the intro. Stopping unmounts the canvas,
+          // so let Rive finish drawing this frame before cleanup frees its artboard.
           if ((state.data as string[])[0] === "") {
-            stop()
+            queueMicrotask(stop)
           }
         }
       })

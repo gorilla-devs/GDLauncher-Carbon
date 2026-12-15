@@ -1,3 +1,4 @@
+import type { addonTableFeatures } from "../../tableFeatures"
 import { Switch, Tooltip, TooltipContent, TooltipTrigger } from "@gd/ui"
 import { Show, JSX } from "solid-js"
 import { useTransContext } from "@gd/i18n"
@@ -14,7 +15,7 @@ interface EnabledColumnConfig {
 
 export const createEnabledColumn = (config: EnabledColumnConfig) => {
   const [t] = useTransContext()
-  const columnHelper = createColumnHelper<any>()
+  const columnHelper = createColumnHelper<typeof addonTableFeatures, any>()
 
   return columnHelper.accessor("enabled", {
     header: () => (

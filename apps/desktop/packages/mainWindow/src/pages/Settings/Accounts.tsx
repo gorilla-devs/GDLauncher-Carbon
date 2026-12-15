@@ -1,8 +1,9 @@
 import {
   flexRender,
-  getCoreRowModel,
+  columnVisibilityFeature,
+  tableFeatures,
   ColumnDef,
-  createSolidTable
+  createTable
 } from "@tanstack/solid-table"
 import { Trans, useTransContext } from "@gd/i18n"
 import {
@@ -41,7 +42,8 @@ import { AccountEntry } from "@gd/core_module/bindings"
 import { useSavedGdlOwner } from "@/utils/savedGdlOwner"
 import { getAccountImageUuid } from "@/utils/showcaseHelpers"
 
-const defaultColumns: ColumnDef<AccountEntry>[] = [
+const accountFeatures = tableFeatures({ columnVisibilityFeature })
+const defaultColumns: ColumnDef<typeof accountFeatures, AccountEntry>[] = [
   {
     accessorFn: () => <></>,
     id: "active",
@@ -258,12 +260,12 @@ const Accounts = () => {
     }
   }
 
-  const accountsTable = createSolidTable({
+  const accountsTable = createTable({
     get data() {
       return globalStore.accounts.data || []
     },
     columns: defaultColumns,
-    getCoreRowModel: getCoreRowModel()
+    features: accountFeatures
   })
 
   const cancelScheduledDeletion = async () => {

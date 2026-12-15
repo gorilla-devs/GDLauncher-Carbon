@@ -17,13 +17,12 @@ import LogsOptions, { Columns, LogDensity } from "./components/LogsOptions"
 import { Trans } from "@gd/i18n"
 import { Button, withStates } from "@gd/ui"
 import { VList } from "@/components/VirtuaWrapper"
-import { VirtualizerHandle } from "virtua/lib/solid"
+import type { VirtualizerHandle } from "virtua/solid"
 import { SetStoreFunction } from "solid-js/store"
 import LogsFinders from "./LogsFinders"
 import { groupHitsByRow } from "./searchHits"
 import { FESearchResult } from "@gd/core_module/bindings"
 import useKeyboardShortcut from "@/hooks/useKeyboardShortcut"
-import { ScrollToIndexOpts } from "virtua/lib/core"
 
 interface Props {
   logs: LogEntry[]
@@ -45,7 +44,7 @@ interface Props {
   newLogsCount: number
   autoFollowPreference: boolean
   setAutoFollowPreference: (_: boolean) => void
-  scrollToIndex: (index: number, opts: ScrollToIndexOpts) => void
+  scrollToIndex: VirtualizerHandle["scrollToIndex"]
   isIndexLoaded: (index: number) => boolean
 }
 

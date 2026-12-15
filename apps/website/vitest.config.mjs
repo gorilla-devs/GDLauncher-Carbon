@@ -8,9 +8,8 @@ import {
 
 // `pnpm test:unit` runs every website unit test file once, in jsdom with the
 // Solid compiler. Tests under scripts/ use node:test and run after these with
-// `node --test "scripts/**/*.test.mjs"`. vite-plugin-solid and solid-js come
-// from the workspace root: they must run on vitest's Vite 7, not this
-// package's Astro toolchain (Vite 5, solid-js 1.8).
+// `node --test "scripts/**/*.test.mjs"`. Use Vite 6 for both
+// Vitest and Astro.
 const nodeTestFiles = "scripts/**/*.test.mjs"
 
 const root = fileURLToPath(new URL(".", import.meta.url))

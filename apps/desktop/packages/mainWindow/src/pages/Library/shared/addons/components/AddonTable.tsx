@@ -1,3 +1,4 @@
+import { addonTableFeatures } from "../tableFeatures"
 import {
   For,
   Show,
@@ -8,13 +9,7 @@ import {
   createEffect,
   batch
 } from "solid-js"
-import {
-  flexRender,
-  getCoreRowModel,
-  createSolidTable,
-  getSortedRowModel,
-  getFilteredRowModel
-} from "@tanstack/solid-table"
+import { flexRender, createTable } from "@tanstack/solid-table"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent } from "@gd/ui"
 import { AddonTableItem, AddonTableProps } from "../types"
 import { withStates } from "@gd/ui"
@@ -99,7 +94,8 @@ export function AddonTable<T extends AddonTableItem>(
   const [isContextMenuOpen, setIsContextMenuOpen] = createSignal(false)
   const [shouldShowContextMenu, setShouldShowContextMenu] = createSignal(false)
 
-  const table = createSolidTable({
+  const table = createTable({
+    features: addonTableFeatures,
     get data() {
       return props.data()
     },
@@ -146,9 +142,6 @@ export function AddonTable<T extends AddonTableItem>(
         props.setRowSelection(updater)
       }
     },
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
     getRowId: (row) => row.id
   })
 
@@ -441,7 +434,8 @@ export function AddonTable<T extends AddonTableItem>(
       const newSelection = { ...currentSelection }
 
       preview.forEach((rowId) => {
-        newSelection[rowId] = mode === "select"
+        if (mode === "select") newSelection[rowId] = true
+        else delete newSelection[rowId]
       })
 
       props.setRowSelection(newSelection)
@@ -469,8 +463,7 @@ export function AddonTable<T extends AddonTableItem>(
 
     if (!selectedRowIds.includes(rowId)) {
       // Clear all selections and select only the right-clicked item
-      const newSelection = { [rowId]: true }
-      props.setRowSelection(newSelection)
+      props.setRowSelection({ [rowId]: true })
       setContextMenuSelection(new Set([rowId]))
     } else {
       // Row is already selected, keep current selection

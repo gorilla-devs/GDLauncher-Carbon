@@ -1,7 +1,8 @@
+import { addonTableFeatures } from "./tableFeatures"
 import { afterEach, expect, test, vi } from "vitest"
 import { render } from "solid-js/web"
 import { createStore, reconcile } from "solid-js/store"
-import { createSolidTable, getCoreRowModel } from "@tanstack/solid-table"
+import { createTable } from "@tanstack/solid-table"
 vi.mock("@gd/ui", async () => await import("@/test/uiMenus.fixture"))
 vi.mock("@gd/i18n", () => ({
   Trans: (p: any) => <span>{p.key}</span>,
@@ -46,11 +47,11 @@ test("mounted duplicate cell follows reconciled stable TanStack row metadata in 
           )
         )
     })
-    table = createSolidTable({
+    table = createTable({
+      features: addonTableFeatures,
       data: rows,
       columns,
-      getRowId: (r) => r.id,
-      getCoreRowModel: getCoreRowModel()
+      getRowId: (r) => r.id
     })
     row = table.getRowModel().rows[0]
     cell = row.getAllCells().find((c: any) => c.column.id === "duplicate")

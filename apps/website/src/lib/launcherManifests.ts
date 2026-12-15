@@ -1,4 +1,4 @@
-import yaml from "js-yaml"
+import { load } from "js-yaml"
 
 /**
  * Launcher version and per-OS download URLs, read from the release manifests.
@@ -31,7 +31,7 @@ async function getManifest(os: DownloadOs): Promise<Manifest | null> {
   try {
     const res = await fetch(MANIFEST_URL[os])
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const manifest = yaml.load(await res.text()) as Manifest
+    const manifest = load(await res.text()) as Manifest
     if (
       typeof manifest?.path !== "string" ||
       typeof manifest?.version !== "string"

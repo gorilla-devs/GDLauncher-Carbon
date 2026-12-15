@@ -101,7 +101,7 @@ it("puts the ad column beside the navbar on a short display without rebuilding t
     expect(column.classList.contains("fixed")).toBe(true)
     expect(column.classList.contains("h-screen")).toBe(true)
     expect(column.classList.contains("h-full")).toBe(false)
-    expect(find("ads-layout-top").style.width).toBe("calc(100vw - 160px)")
+    expect(find("ads-layout-top").style.width).toBe("calc(-160px + 100vw)")
     // Its place in the row is kept, so the page keeps its width.
     const spacer = column.previousElementSibling as HTMLElement
     expect(spacer).not.toBe(contentColumn())

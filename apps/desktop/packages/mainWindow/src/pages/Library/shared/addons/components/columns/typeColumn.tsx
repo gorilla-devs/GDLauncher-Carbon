@@ -1,3 +1,4 @@
+import type { addonTableFeatures } from "../../tableFeatures"
 import { Badge } from "@gd/ui"
 import { useTransContext } from "@gd/i18n"
 import { getAddonTabKey } from "@gd/i18n/helpers"
@@ -10,7 +11,7 @@ interface TypeColumnConfig {
 
 export const createTypeColumn = (config: TypeColumnConfig) => {
   const [t] = useTransContext()
-  const columnHelper = createColumnHelper<any>()
+  const columnHelper = createColumnHelper<typeof addonTableFeatures, any>()
 
   return columnHelper.accessor((row) => config.getAddonType(row), {
     id: "type",
@@ -31,6 +32,6 @@ export const createTypeColumn = (config: TypeColumnConfig) => {
         </div>
       )
     },
-    sortingFn: "alphanumeric"
+    sortFn: "alphanumeric"
   })
 }

@@ -106,6 +106,8 @@ export function createI18nOptions(
     defaultNS: "general",
     lng: getLanguageLocaleCode(language),
     fallbackLng: languageLocaleCodes.english,
+    returnEmptyString: true,
+    cleanCode: false,
     resources: {
       [languageLocaleCodes.english]: englishResources,
       ...(targetResources && normalizeLanguageId(language) !== "english"
@@ -147,14 +149,14 @@ export const Trans: ParentComponent<TypedTransProps> = OriginalTrans as any
  * These are type-safe mappings from enums to actual translation keys.
  */
 type HelperFunctionKeys =
-  | `content:tabs.${'mods' | 'resourcepacks' | 'shaders' | 'datapacks' | 'worlds'}`
-  | `platforms:${'curseforge' | 'modrinth'}`
-  | `content:view_on_${'curseforge' | 'modrinth'}`
-  | `errors:xbox_${'noAccount' | 'xboxServicesBanned' | 'adultVerificationRequired' | 'childAccount'}`
-  | `errors:${'deviceCodeExpired' | 'xboxAccount' | 'noGameOwnership' | 'noGameProfile'}`
-  | `settings:theme_${'main' | 'pixelato' | 'win95' | 'inferno' | 'aether' | 'frost'}`
-  | `languages:${'english' | 'french' | 'german' | 'japanese' | 'italian' | 'spanish' | 'portuguese' | 'russian' | 'arabic' | 'chinese' | 'simplified_chinese' | 'hindi' | 'turkish' | 'thai' | 'vietnamese' | 'korean' | 'polish' | 'dutch' | 'hungarian' | 'swedish' | 'czech' | 'catalan' | 'greek' | 'danish' | 'finnish' | 'norwegian' | 'bulgarian' | 'serbian' | 'ukrainian' | 'hebrew' | 'romanian' | 'indonesian' | 'croatian' | 'latvian' | 'slovak' | 'slovenian' | 'lithuanian' | 'filipino' | 'bengali' | 'malay' | 'persian' | 'afrikaans' | 'albanian' | 'armenian' | 'azerbaijani' | 'basque' | 'belarusian'}`
-  | `languages:${'english' | 'french' | 'german' | 'japanese' | 'italian' | 'spanish' | 'portuguese' | 'russian' | 'arabic' | 'chinese' | 'simplified_chinese' | 'hindi' | 'turkish' | 'thai' | 'vietnamese' | 'korean' | 'polish' | 'dutch' | 'hungarian' | 'swedish' | 'czech' | 'catalan' | 'greek' | 'danish' | 'finnish' | 'norwegian' | 'bulgarian' | 'serbian' | 'ukrainian' | 'hebrew' | 'romanian' | 'indonesian' | 'croatian' | 'latvian' | 'slovak' | 'slovenian' | 'lithuanian' | 'filipino' | 'bengali' | 'malay' | 'persian' | 'afrikaans' | 'albanian' | 'armenian' | 'azerbaijani' | 'basque' | 'belarusian'}_native`
+  | `content:tabs.${"mods" | "resourcepacks" | "shaders" | "datapacks" | "worlds"}`
+  | `platforms:${"curseforge" | "modrinth"}`
+  | `content:view_on_${"curseforge" | "modrinth"}`
+  | `errors:xbox_${"noAccount" | "xboxServicesBanned" | "adultVerificationRequired" | "childAccount"}`
+  | `errors:${"deviceCodeExpired" | "xboxAccount" | "noGameOwnership" | "noGameProfile"}`
+  | `settings:theme_${"main" | "pixelato" | "win95" | "inferno" | "aether" | "frost"}`
+  | `languages:${"english" | "french" | "german" | "japanese" | "italian" | "spanish" | "portuguese" | "russian" | "arabic" | "chinese" | "simplified_chinese" | "hindi" | "turkish" | "thai" | "vietnamese" | "korean" | "polish" | "dutch" | "hungarian" | "swedish" | "czech" | "catalan" | "greek" | "danish" | "finnish" | "norwegian" | "bulgarian" | "serbian" | "ukrainian" | "hebrew" | "romanian" | "indonesian" | "croatian" | "latvian" | "slovak" | "slovenian" | "lithuanian" | "filipino" | "bengali" | "malay" | "persian" | "afrikaans" | "albanian" | "armenian" | "azerbaijani" | "basque" | "belarusian"}`
+  | `languages:${"english" | "french" | "german" | "japanese" | "italian" | "spanish" | "portuguese" | "russian" | "arabic" | "chinese" | "simplified_chinese" | "hindi" | "turkish" | "thai" | "vietnamese" | "korean" | "polish" | "dutch" | "hungarian" | "swedish" | "czech" | "catalan" | "greek" | "danish" | "finnish" | "norwegian" | "bulgarian" | "serbian" | "ukrainian" | "hebrew" | "romanian" | "indonesian" | "croatian" | "latvian" | "slovak" | "slovenian" | "lithuanian" | "filipino" | "bengali" | "malay" | "persian" | "afrikaans" | "albanian" | "armenian" | "azerbaijani" | "basque" | "belarusian"}_native`
 
 /**
  * Type-safe translation function with autocomplete support.
@@ -171,8 +173,15 @@ type HelperFunctionKeys =
  * t(getAddonTabKey(addonType))      // ✅ Type-safe helper function
  */
 export type TypedTFunction = {
-  (key: NamespacedTranslationKey | HelperFunctionKeys, options?: TOptions): string
-  (key: NamespacedTranslationKey | HelperFunctionKeys, defaultValue?: string, options?: TOptions): string
+  (
+    key: NamespacedTranslationKey | HelperFunctionKeys,
+    options?: TOptions
+  ): string
+  (
+    key: NamespacedTranslationKey | HelperFunctionKeys,
+    defaultValue?: string,
+    options?: TOptions
+  ): string
 }
 
 export const useTransContext = (): [

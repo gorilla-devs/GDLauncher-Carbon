@@ -107,7 +107,7 @@ export function CategoriesFilter() {
                   <span>
                     <Trans key="search:_trn_categories_load_failed" />
                   </span>
-                  <span class="text-lightSlate-500 break-words text-xs">
+                  <span class="text-lightSlate-500 max-w-full text-xs [overflow-wrap:anywhere]">
                     {error()}
                   </span>
                   <button
@@ -156,7 +156,7 @@ export function CategoriesFilter() {
                   <span>
                     <Trans key="search:_trn_categories_load_failed" />
                   </span>
-                  <span class="text-lightSlate-500 break-words text-xs">
+                  <span class="text-lightSlate-500 max-w-full text-xs [overflow-wrap:anywhere]">
                     {error()}
                   </span>
                   <button

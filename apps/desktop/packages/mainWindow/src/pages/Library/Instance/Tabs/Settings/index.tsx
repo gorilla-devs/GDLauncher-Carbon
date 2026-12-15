@@ -534,7 +534,7 @@ const Settings = () => {
               let value: {
                 type: "Standard" | "Custom"
                 value: [number, number]
-              } | null = null
+              }
 
               if (key === "custom") {
                 value = {

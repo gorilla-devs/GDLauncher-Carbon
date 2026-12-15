@@ -1,9 +1,10 @@
+import type { addonTableFeatures } from "./tableFeatures"
 import { Accessor, JSX } from "solid-js"
 import {
   ColumnDef,
   SortingState,
   ColumnFiltersState,
-  VisibilityState,
+  ColumnVisibilityState,
   RowSelectionState
 } from "@tanstack/solid-table"
 
@@ -19,7 +20,7 @@ export interface AddonTableItem {
 
 export interface AddonTableProps<T extends AddonTableItem> {
   data: Accessor<T[]>
-  columns: ColumnDef<any, any>[]
+  columns: ColumnDef<typeof addonTableFeatures, any, any>[]
   sorting: Accessor<SortingState>
   setSorting: (
     sorting: SortingState | ((prev: SortingState) => SortingState)
@@ -30,9 +31,11 @@ export interface AddonTableProps<T extends AddonTableItem> {
       | ColumnFiltersState
       | ((prev: ColumnFiltersState) => ColumnFiltersState)
   ) => void
-  columnVisibility: Accessor<VisibilityState>
+  columnVisibility: Accessor<ColumnVisibilityState>
   setColumnVisibility: (
-    visibility: VisibilityState | ((prev: VisibilityState) => VisibilityState)
+    visibility:
+      | ColumnVisibilityState
+      | ((prev: ColumnVisibilityState) => ColumnVisibilityState)
   ) => void
   rowSelection: Accessor<RowSelectionState>
   setRowSelection: (

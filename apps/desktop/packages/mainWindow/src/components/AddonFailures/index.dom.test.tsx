@@ -23,11 +23,12 @@ const c = vi.hoisted(() => ({
 }))
 vi.mock("@gd/i18n", () => ({
   useTransContext: () => [
-    (key: string, options?: Record<string, unknown>) => c.i18n.t(key, options)
+    (key: string, options?: Record<string, unknown>) =>
+      c.i18n.t(key, options ?? {})
   ],
   i18n: {
     t: (key: string, options?: Record<string, unknown>) =>
-      c.i18n.t(key, options)
+      c.i18n.t(key, options ?? {})
   }
 }))
 vi.mock("@gd/ui", () => ({ toast: { error: c.error, dismiss: c.dismiss } }))

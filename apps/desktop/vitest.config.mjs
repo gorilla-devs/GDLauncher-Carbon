@@ -63,8 +63,14 @@ assertBuiltAfterSources(
 )
 
 export default defineConfig({
+  oxc: { jsx: { runtime: "classic" } },
   // solid-js must resolve to its browser build so effects run under jsdom
-  resolve: { conditions: ["browser"] },
+  resolve: {
+    conditions: ["browser"],
+    alias: {
+      "@": fileURLToPath(new URL("./packages/mainWindow/src", import.meta.url))
+    }
+  },
   // Same rule as mainWindow's vite.config.mjs: theme package assets are never
   // inlined as data: URIs, however small.
   build: {
@@ -74,11 +80,9 @@ export default defineConfig({
   test: {
     projects: [
       {
-        // Takes `resolve` and `build` above; a project given inline has
-        // none of the root's options otherwise.
-        extends: true,
         test: {
           name: "node",
+          environment: "node",
           globals: true,
           server: { deps: { inline: [/solid-js/] } },
           // Built-in theme CSS is read with ?raw; by default vitest empties .css modules.

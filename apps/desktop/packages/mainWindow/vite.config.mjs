@@ -1,8 +1,8 @@
 import { resolve, join } from "node:path"
 import { defineConfig } from "vite"
 import solidPlugin from "vite-plugin-solid"
-import Unocss from "unocss/vite"
-import pkg from "../../package.json"
+import Unocss from "@unocss/vite"
+import pkg from "../../package.json" with { type: "json" }
 import { unocssConfig, appVersion } from "@gd/config"
 import { dirname } from "path"
 import { fileURLToPath } from "url"

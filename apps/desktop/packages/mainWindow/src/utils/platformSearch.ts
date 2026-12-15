@@ -18,7 +18,7 @@ import { rspc } from "./rspcClient"
 import { extractErrorDisplay } from "./rspcErrorText"
 import { createAsyncEffect } from "./asyncEffect"
 import { createInfiniteQuery } from "@tanstack/solid-query"
-import { VirtualizerHandle } from "virtua/lib/solid"
+import type { VirtualizerHandle } from "virtua/solid"
 import { useSearchParams } from "@solidjs/router"
 import { parseSearchQuery, buildBatchRequest } from "./searchQueryParser"
 import { searchSidebarApplies } from "./searchSidebar"
@@ -634,7 +634,7 @@ export const getSearchResults = (_opts?: SearchResultsOpts) => {
         ? []
         : (mrInfiniteResults.data?.pages.flatMap((p) => p.data) ?? [])
 
-    let results: SearchResultItem[] = []
+    let results: SearchResultItem[]
 
     if (debouncedSearchQuery().searchApi === "curseforge") {
       results = cfData.map((item) => ({ type: "value", value: item }))

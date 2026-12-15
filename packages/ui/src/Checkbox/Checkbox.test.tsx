@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createSignal } from "solid-js"
-import { fireEvent, render, screen } from "solid-testing-library"
+import { fireEvent, render, screen } from "@solidjs/testing-library"
 import { Checkbox } from "."
 
 // jsdom has no pointer capture; the press handling needs it.

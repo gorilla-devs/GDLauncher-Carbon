@@ -438,7 +438,7 @@ const AddonExplore = (props: { children?: any }) => {
                   size="small"
                   type="transparent"
                   onClick={() => {
-                    let baseUrl = ""
+                    let baseUrl: string
 
                     if (platform() === "curseforge") {
                       baseUrl = "https://www.curseforge.com/minecraft/mc-mods/"

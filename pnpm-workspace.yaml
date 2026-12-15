@@ -1,3 +1,27 @@
 packages:
   - "packages/*"
   - "apps/*"
+
+autoInstallPeers: true
+strictPeerDependencies: false
+engineStrict: true
+nodeLinker: hoisted
+publicHoistPattern:
+  - "*"
+
+allowBuilds:
+  "@sentry/cli": true
+  electron-winstaller: true
+  esbuild: true
+  fsevents: true
+  sharp: true
+  workerd: true
+
+# Sentry's telemetry SDK requires an API version below 1.10.
+overrides:
+  "@opentelemetry/api": "1.9.0"
+  # jest-dom 8 retains the Vitest setup entry and requires the Vitest 5 we run.
+  "vite-plugin-solid@2.11.17>@testing-library/jest-dom:peer": "^5.16.6 || ^6 || ^7 || 8.0.0"
+  # Astro 5 uses the TypeScript compiler API retained in TypeScript 6.
+  "tsconfck@3.1.6>typescript:peer": "^5 || 6.0.3"
+  "zod-to-ts@1.2.0>typescript:peer": "^4.9.4 || ^5.0.2 || 6.0.3"

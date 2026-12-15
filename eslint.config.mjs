@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import js from "@eslint/js"
 import ts from "typescript-eslint"
 import tailwind from "eslint-plugin-tailwindcss"
@@ -49,7 +50,16 @@ export default [
 
   // JSX/Solid/TailwindCSS
   solid,
-  ...tailwind.configs["flat/recommended"],
+  tailwind.configs.recommended,
+  {
+    settings: {
+      tailwindcss: {
+        cssConfigPath: fileURLToPath(
+          new URL("./packages/ui/src/style.css", import.meta.url)
+        )
+      }
+    }
+  },
 
   i18nLint.configs["flat/recommended"],
 
@@ -104,6 +114,8 @@ export default [
     rules: {
       "@typescript-eslint/prefer-nullish-coalescing": "off",
       "tailwindcss/no-custom-classname": "off",
+      // Tailwind 4 replacements such as wrap-anywhere have no UnoCSS Wind3 rule.
+      "tailwindcss/enforces-canonical-classname": "off",
       "tailwindcss/enforces-shorthand": "off",
       "@typescript-eslint/no-unsafe-return": "off",
       "@typescript-eslint/no-floating-promises": "off",
@@ -147,7 +159,6 @@ export default [
       "i18next/no-literal-string": "off"
     }
   },
-
 
   // temporarily disabled files
   {

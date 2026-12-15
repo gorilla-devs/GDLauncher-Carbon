@@ -335,7 +335,7 @@ export function getPatchedUserData() {
     return appPackagePath
   }
 
-  let appData = null
+  let appData: string
 
   if (os.platform() === "darwin" || os.platform() === "win32") {
     appData = app.getPath("appData")

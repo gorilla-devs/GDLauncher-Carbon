@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "solid-testing-library"
+import { fireEvent, render, screen } from "@solidjs/testing-library"
 import { Radio } from "."
 
 describe("Radio", () => {

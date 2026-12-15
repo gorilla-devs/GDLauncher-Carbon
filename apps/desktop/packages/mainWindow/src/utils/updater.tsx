@@ -68,7 +68,7 @@ i18n.on("languageChanged", (lang: string) => {
 // Reactive translation function - accesses language signal to trigger re-renders
 function t(key: string, options?: Record<string, unknown>) {
   currentLanguage() // Access signal to create reactive dependency
-  return i18n.t(key, options)
+  return i18n.t(key, options ?? {})
 }
 
 // Reactive toast components that update when language changes

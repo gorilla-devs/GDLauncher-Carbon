@@ -260,7 +260,7 @@ it("carousel relevant transform completion unlocks; child/unrelated events canno
   transition(f.track)
   f.right.click()
   expect(f.track.style.transform).toBe("translateX(-300%)")
-  expect(f.track.style.transition).toBe("transform 450ms ease")
+  expect(f.track.style.transition).toBe("transform 450ms")
 })
 it("indicator replacement retires the old fallback and old event while its own cancellation completes", async () => {
   vi.useFakeTimers()

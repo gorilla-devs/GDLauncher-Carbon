@@ -2054,7 +2054,7 @@ it("fill takes the whole tab and Escape gives it back", async () => {
   document.body.append(wrapper)
   const disposeWrapper = render(() => <WorldsRouteWrapper />, wrapper)
   const height = () => (wrapper.firstElementChild as HTMLElement).style.height
-  expect(height()).toBe("calc(100vh - 396px)")
+  expect(height()).toBe("calc(-396px + 100vh)")
 
   answerMaps({ Alpha: mapOf(), Beta: mapOf() })
   const root = mount([world("Alpha", [pack("loose")]), world("Beta", [])])
@@ -2065,7 +2065,7 @@ it("fill takes the whole tab and Escape gives it back", async () => {
   fill()
   await flush()
   expect(isMapFilled()).toBe(true)
-  expect(height()).toBe("calc(100vh - 155px)")
+  expect(height()).toBe("calc(-155px + 100vh)")
   expect(panel.classList.contains("basis-[280px]")).toBe(false)
   expect(one(root, "world-datapack")).toBeNull()
   const tableHead = () =>
@@ -2076,7 +2076,7 @@ it("fill takes the whole tab and Escape gives it back", async () => {
   escape()
   await flush()
   expect(isMapFilled()).toBe(false)
-  expect(height()).toBe("calc(100vh - 396px)")
+  expect(height()).toBe("calc(-396px + 100vh)")
   expect(panel.classList.contains("basis-[280px]")).toBe(true)
   expect(one(root, "world-datapack")).not.toBeNull()
   expect(tableHead()).toContain("content:_trn_worlds.datapack")

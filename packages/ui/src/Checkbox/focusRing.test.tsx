@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { render } from "solid-js/web"
-import { createGenerator, presetWind3 } from "unocss"
+import { createGenerator } from "@unocss/core"
+import presetWind3 from "@unocss/preset-wind3"
 import { Checkbox } from "./index"
 
 let dispose: (() => void) | undefined

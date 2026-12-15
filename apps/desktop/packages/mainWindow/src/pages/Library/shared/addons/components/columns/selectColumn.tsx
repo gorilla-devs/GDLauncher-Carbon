@@ -1,3 +1,4 @@
+import type { addonTableFeatures } from "../../tableFeatures"
 import { Checkbox } from "@gd/ui"
 import { useTransContext } from "@gd/i18n"
 import { createColumnHelper } from "@tanstack/solid-table"
@@ -12,7 +13,7 @@ interface SelectColumnConfig {
 
 export const createSelectColumn = (config: SelectColumnConfig) => {
   const [t] = useTransContext()
-  const columnHelper = createColumnHelper<any>()
+  const columnHelper = createColumnHelper<typeof addonTableFeatures, any>()
 
   return columnHelper.display({
     id: "select",

@@ -87,7 +87,10 @@ export function loadJson(language, filename) {
     const content = fs.readFileSync(filePath, "utf-8")
     return JSON.parse(content)
   } catch (error) {
-    throw new Error(`Failed to parse ${language}/${filename}: ${error.message}`)
+    throw new Error(
+      `Failed to parse ${language}/${filename}: ${error.message}`,
+      { cause: error }
+    )
   }
 }
 

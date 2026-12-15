@@ -20,7 +20,6 @@ export function StepContainer(props: StepContainerProps) {
       class="flex h-full w-full justify-center overflow-y-auto overflow-x-hidden"
       style={{
         "view-transition-name": "step-content",
-        // @ts-expect-error - view-transition-class is not in TypeScript types yet
         "view-transition-class": props.direction || "forward"
       }}
     >

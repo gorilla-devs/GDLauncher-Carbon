@@ -1,3 +1,4 @@
+import type { addonTableFeatures } from "../../tableFeatures"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@gd/ui"
 import { Show, createSignal } from "solid-js"
 import { useTransContext } from "@gd/i18n"
@@ -11,11 +12,11 @@ interface FilenameColumnConfig {
 
 export const createFilenameColumn = (config: FilenameColumnConfig) => {
   const [t] = useTransContext()
-  const columnHelper = createColumnHelper<any>()
+  const columnHelper = createColumnHelper<typeof addonTableFeatures, any>()
 
   return columnHelper.accessor("filename", {
     header: t("content:_trn_table.filename"),
-    sortingFn: (rowA, rowB) => {
+    sortFn: (rowA, rowB) => {
       const a = config.getDisplayName(rowA.original)
       const b = config.getDisplayName(rowB.original)
       return a.localeCompare(b, undefined, {

@@ -69,7 +69,7 @@ function translate(key: string, options?: Record<string, unknown>) {
       resources: { en: { java: englishJava } }
     })
   }
-  return english.t(key, options)
+  return english.t(key, options ?? {})
 }
 vi.mock("@gd/i18n", () => ({
   useTransContext: () => [(key: string) => key],

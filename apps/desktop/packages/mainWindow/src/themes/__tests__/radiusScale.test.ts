@@ -1,4 +1,4 @@
-import { createGenerator } from "unocss"
+import { createGenerator } from "@unocss/core"
 import { unocssConfig } from "@gd/config"
 import { it, expect } from "vitest"
 

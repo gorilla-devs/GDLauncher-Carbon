@@ -101,7 +101,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 10,
       name: {
@@ -147,7 +147,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 12,
       name: {
@@ -186,7 +186,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 13,
       name: {
@@ -223,7 +223,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 17,
       name: {
@@ -285,7 +285,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 14,
       name: {
@@ -323,7 +323,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 15,
       name: {
@@ -353,7 +353,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 16,
       name: {
@@ -391,7 +391,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 17,
       name: {
@@ -458,7 +458,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const modpack = {
       type: "modrinth",
       value: { project_id: "atm10", version_id: "4.2" }
@@ -518,7 +518,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const missing = (files: string[], total: number, repairable = true) =>
       describeTaskWarnings(
         {
@@ -570,7 +570,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const kept = (files: string[]) =>
       ({ type: "PackFilesKept", value: { instance: 6, files } }) as const
     const entry = (
@@ -624,7 +624,7 @@ describe("describeTaskWarnings", () => {
       resources: { en: { notifications: english } }
     })
     const translate: Translate = (key, options) =>
-      i18n.t(key as string, options)
+      i18n.t(key as string, options ?? {})
     const entry: FETaskWarnings = {
       id: 31,
       name: {

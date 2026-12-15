@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
     "./tsconfig.json": "./tsconfig.json",
@@ -19,21 +20,20 @@
     }
   },
   "scripts": {
-    "dev": "tsc -p . -m esnext",
-    "build": "tsc -p . -m esnext && node noop.js",
-    "lint": "tsc -p . -m esnext --noEmit"
+    "dev": "tsc -p . --rootDir src -m esnext",
+    "build": "tsc -p . --rootDir src -m esnext && node noop.js",
+    "lint": "tsc -p . --rootDir src -m esnext --noEmit"
   },
   "devDependencies": {
     "@gd/i18n": "workspace:*",
-    "@iconify/json": "^2.2.446",
-    "@typescript-eslint/eslint-plugin": "8.20.0",
-    "@unocss/preset-icons": "^66.6.5",
-    "@unocss/preset-wind3": "^66.6.5",
-    "eslint": "^9.24.0",
-    "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.5",
-    "typescript": "^5.9.3",
-    "unocss": "^66.6.5",
-    "unocss-preset-scrollbar-hide": "^1.0.1"
+    "@types/node": "^26.6.12",
+    "@iconify/json": "^2.2.569",
+    "@typescript-eslint/eslint-plugin": "8.58.2",
+    "@unocss/preset-icons": "^66.14.0",
+    "@unocss/preset-wind3": "^66.14.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-prettier": "^5.5.7",
+    "typescript": "^6.0.3"
   }
 }

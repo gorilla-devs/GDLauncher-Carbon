@@ -89,7 +89,7 @@ export default defineConfig(({ mode }) => {
       },
       minify: process.env./* from mode option */ NODE_ENV === "production",
       emptyOutDir: true,
-      rollupOptions: {
+      rolldownOptions: {
         external: [
           "electron",
           "@overwolf/ow-electron",

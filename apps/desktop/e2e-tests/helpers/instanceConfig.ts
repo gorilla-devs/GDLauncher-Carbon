@@ -127,7 +127,8 @@ export async function readInstanceConfig(
   } catch (error) {
     throw new Error(
       `readInstanceConfig: could not read ${configPath}: ` +
-        `${(error as Error).message}`
+        `${(error as Error).message}`,
+      { cause: error }
     )
   }
 
@@ -137,7 +138,8 @@ export async function readInstanceConfig(
   } catch (error) {
     throw new Error(
       `readInstanceConfig: ${configPath} is not valid JSON: ` +
-        `${(error as Error).message}`
+        `${(error as Error).message}`,
+      { cause: error }
     )
   }
 

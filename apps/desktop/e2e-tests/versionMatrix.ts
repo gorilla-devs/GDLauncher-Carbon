@@ -96,7 +96,8 @@ export function decodeMatrix(raw: string): MatrixEntry[] {
     parsed = JSON.parse(raw)
   } catch (err) {
     throw new Error(
-      `decodeMatrix: invalid JSON: ${err instanceof Error ? err.message : String(err)}`
+      `decodeMatrix: invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err }
     )
   }
 

@@ -49,7 +49,7 @@ export default defineConfig({
       },
       {
         find: "@tanstack/solid-query",
-        replacement: at("../../node_modules/@tanstack/solid-query")
+        replacement: at("../../node_modules/@tanstack/solid-query/build/dev.js")
       },
       {
         find: "@tanstack/query-core",

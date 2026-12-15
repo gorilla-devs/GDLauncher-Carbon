@@ -1,3 +1,4 @@
+import type { addonTableFeatures } from "../../tableFeatures"
 import { Tooltip, TooltipContent, TooltipTrigger, Spinner } from "@gd/ui"
 import ModrinthLogo from "/assets/images/icons/modrinth_logo.svg"
 import { JSX, Show } from "solid-js"
@@ -69,7 +70,7 @@ export interface AddonColumnConfig {
 
 export const createAddonColumns = (config: AddonColumnConfig) => {
   const [t] = useTransContext()
-  const columnHelper = createColumnHelper<any>()
+  const columnHelper = createColumnHelper<typeof addonTableFeatures, any>()
 
   const lockedTooltip = config.isLocked ? (
     <Trans key="instances:_trn_locked_cannot_apply_changes" />
@@ -253,7 +254,7 @@ export const createAddonColumns = (config: AddonColumnConfig) => {
       id: "update",
       header: () => t("content:_trn_table.update"),
       size: 100,
-      sortingFn: "basic",
+      sortFn: "basic",
       cell: (props: any) => {
         const row = props.row.original
         const hasUpd = config.hasUpdate?.(row) ?? false

@@ -2,7 +2,7 @@ import { createSignal } from "solid-js"
 import {
   SortingState,
   ColumnFiltersState,
-  VisibilityState,
+  ColumnVisibilityState,
   RowSelectionState
 } from "@tanstack/solid-table"
 
@@ -11,9 +11,8 @@ export const useAddonTableState = () => {
     { id: "filename", desc: false }
   ])
   const [columnFilters, setColumnFilters] = createSignal<ColumnFiltersState>([])
-  const [columnVisibility, setColumnVisibility] = createSignal<VisibilityState>(
-    {}
-  )
+  const [columnVisibility, setColumnVisibility] =
+    createSignal<ColumnVisibilityState>({})
   const [rowSelection, setRowSelection] = createSignal<RowSelectionState>({})
 
   return {

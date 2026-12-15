@@ -20,10 +20,10 @@ jobs:
           path: GDL
       - uses: actions/setup-node@v3
         with:
-          node-version: "24.14.0"
+          node-version: "26.15.0"
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: aarch64-apple-darwin, x86_64-apple-darwin
           components: clippy, rustfmt
       - name: Prepare
@@ -105,10 +105,10 @@ jobs:
           path: GDL
       - uses: actions/setup-node@v3
         with:
-          node-version: "24.14.0"
+          node-version: "26.15.0"
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: x86_64-unknown-linux-gnu
           components: clippy, rustfmt
       - name: Prepare
@@ -196,10 +196,10 @@ jobs:
           path: GDL
       - uses: actions/setup-node@v3
         with:
-          node-version: "24.14.0"
+          node-version: "26.15.0"
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: x86_64-pc-windows-msvc
           components: clippy, rustfmt
       - name: Install scoop and llvm

@@ -2,7 +2,7 @@ import path, { resolve } from "path"
 import { defineConfig } from "vite"
 import solidPlugin from "vite-plugin-solid"
 import dts from "vite-plugin-dts"
-import Unocss from "unocss/vite"
+import Unocss from "@unocss/vite"
 import { unocssConfig } from "@gd/config"
 import { dirname } from "path"
 import { fileURLToPath } from "url"
@@ -45,7 +45,7 @@ export default defineConfig({
       formats: ["es"],
       fileName: (format) => `ui.${format}.js`
     },
-    rollupOptions: {
+    rolldownOptions: {
       external: ["solid-js"],
       output: {
         globals: {

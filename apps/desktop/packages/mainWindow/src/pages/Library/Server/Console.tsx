@@ -13,7 +13,7 @@ import {
 import { createStore, produce } from "solid-js/store"
 import { Trans, useTransContext } from "@gd/i18n"
 import { VList } from "@/components/VirtuaWrapper"
-import type { VirtualizerHandle } from "virtua/lib/solid"
+import type { VirtualizerHandle } from "virtua/solid"
 import {
   Button,
   DropdownMenu,

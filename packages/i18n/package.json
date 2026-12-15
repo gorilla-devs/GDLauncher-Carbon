@@ -4,9 +4,11 @@
   "type": "module",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
     "./helpers": {
+      "types": "./dist/helpers.d.ts",
       "import": "./dist/helpers.js"
     },
     "./tsconfig.json": "./tsconfig.json"
@@ -19,8 +21,8 @@
   "devDependencies": {
     "@mbarzda/solid-i18next": "^1.4.1",
     "html-parse-string": "^0.0.9",
-    "i18next": "^25.8.14",
-    "i18next-icu": "^2.4.3",
-    "intl-messageformat": "^10.7.0"
+    "i18next": "^27.2.10",
+    "i18next-icu": "^2.7.1",
+    "intl-messageformat": "^12.2.1"
   }
 }

@@ -256,7 +256,7 @@ function attachAlternates(item: SitemapItem): SitemapItem {
 
 // https://astro.build/config
 export default defineConfig({
-  output: "hybrid",
+  output: "static",
   site: "https://gdlauncher.com",
   trailingSlash: "never",
   adapter: cloudflare(),

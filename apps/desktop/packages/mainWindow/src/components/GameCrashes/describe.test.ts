@@ -12,7 +12,7 @@ describe("describeGameCrash", () => {
       ns: ["notifications"],
       resources: { en: { notifications: english } }
     })
-    const t: Translate = (key, options) => i18n.t(key as string, options)
+    const t: Translate = (key, options) => i18n.t(key as string, options ?? {})
     const crash = (kind: FEGameCrash["kind"]): FEGameCrash => ({
       id: 1,
       instance: 4,

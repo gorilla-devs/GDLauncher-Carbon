@@ -10,7 +10,7 @@ import {
 import { Input, Popover, PopoverContent, PopoverTrigger } from "@gd/ui"
 import { useTransContext } from "@gd/i18n"
 import type { ListInstance } from "@gd/core_module/bindings"
-import type { VListHandle } from "virtua/lib/solid"
+import type { VListHandle } from "virtua/solid"
 import { VList } from "@/components/VirtuaWrapper"
 import { getInstanceImageUrl } from "@/utils/instances"
 import DefaultImg from "/assets/images/default-instance-img.png"

@@ -5,6 +5,7 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
       "import": "./dist/ui.es.js"
     },
     "./style.css": "./src/style.css"
@@ -19,34 +20,33 @@
     "lint-fix": "tsc && pnpm --dir ../.. exec eslint packages/ui --quiet --fix && pnpm --dir ../.. exec prettier --write packages/ui",
     "test:unit": "vitest run"
   },
-  "pnpm": {
-    "overrides": {
-      "@tanstack/react-router": "npm:@tanstack/solid-router"
-    }
-  },
   "devDependencies": {
-    "@babel/core": "^7.29.0",
-    "@floating-ui/dom": "^1.7.6",
+    "@babel/core": "^7.29.19",
+    "@floating-ui/dom": "^1.8.0",
     "@gd/config": "workspace:*",
-    "@kobalte/core": "^0.13.11",
-    "@tanstack/router-vite-plugin": "^1.166.2",
-    "@tanstack/solid-router": "^1.166.2",
-    "@testing-library/jest-dom": "^6.9.1",
-    "@types/node": "^25.3.3",
+    "@kobalte/core": "^0.13.15",
+    "@solidjs/testing-library": "^0.8.10",
+    "@tanstack/router-vite-plugin": "^1.167.51",
+    "@tanstack/solid-router": "^1.170.44",
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@types/node": "^26.6.12",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "concurrently": "^9.2.1",
-    "jsdom": "^28.1.0",
+    "concurrently": "^10.1.0",
+    "jsdom": "^31.3.0",
     "solid-floating-ui": "^0.3.1",
-    "solid-js": "^1.9.11",
-    "solid-testing-library": "^0.5.0",
+    "solid-js": "^1.9.21",
     "somoto": "^0.0.2",
-    "tailwind-merge": "^2.6.0",
+    "tailwind-merge": "^3.7.3",
     "tailwindcss-animate": "^1.0.7",
-    "unocss": "^66.6.5",
-    "vite": "^7.3.1",
-    "vite-plugin-dts": "^4.5.4",
-    "vite-plugin-solid": "^2.11.10",
-    "vitest": "^4.0.18"
+    "vite": "^8.4.3",
+    "vite-plugin-dts": "^5.1.2",
+    "vite-plugin-solid": "^2.11.17",
+    "vitest": "^5.1.2",
+    "@unocss/core": "^66.14.0",
+    "@unocss/vite": "^66.14.0",
+    "@unocss/preset-wind3": "^66.14.0",
+    "@unocss/reset": "^66.14.0"
   }
 }

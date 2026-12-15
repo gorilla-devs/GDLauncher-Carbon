@@ -88,18 +88,18 @@ To contribute, please see the [contributing](CONTRIBUTING.md) guide.
 
 ### Requirements
 
-- Node >= 24.14.0 (the contributor pin is in [`.nvmrc`](.nvmrc))
-- Rust >= 1.85.1
+- Node 24.15+ on the 24.x line or Node >= 26 (the contributor pin is in [`.nvmrc`](.nvmrc))
+- Rust and Cargo via rustup (see [`rust-toolchain`](rust-toolchain))
 
 If you use nvm, run `nvm use` from the repository root to select `.nvmrc` before installing dependencies.
 
-Both Nix entrypoints (`nix/shell.nix` and `nix/fhs-env.nix`) use the `.nvmrc` minimum. Your nixpkgs package set must provide a sufficiently recent `nodejs_24` and a compatible `pnpm_9`; older or missing packages produce an error with guidance. Both expressions also accept explicit `nodejs` and `pnpm` derivations. Supplied pnpm packages must honor the `nodejs` and `withNode` override arguments to use the selected Node runtime, as the standard Nixpkgs pnpm package does.
+Both Nix entrypoints (`nix/shell.nix` and `nix/fhs-env.nix`) use the `.nvmrc` minimum. Your nixpkgs package set must provide a sufficiently recent `nodejs_26` and a compatible `pnpm_12`; older or missing packages produce an error with guidance. Both expressions also accept explicit `nodejs` and `pnpm` derivations. pnpm 12 is a native binary. The shell puts the selected Node runtime on PATH for project scripts.
 
 ### Pnpm
 
 At this point make sure you have pnpm installed:
 
-`npm install -g pnpm`
+`npm install -g pnpm@12.29.0`
 
 ### Install Dependencies
 
