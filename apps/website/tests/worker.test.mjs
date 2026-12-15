@@ -17,11 +17,20 @@ async function request(path, status = 200) {
   return response
 }
 
+test("directory URLs keep the Pages redirect direction and query string", async () => {
+  for (const path of ["/docs", "/guides", "/ja/docs/installation", "/blog"]) {
+    const response = await request(path + "?source=link", 307)
+    const target = new URL(response.headers.get("location"), origin)
+    assert.equal(target.href, origin + path + "/?source=link")
+    await request(target.pathname + target.search)
+  }
+})
+
 test("localized static pages take precedence over the addon routes", async () => {
   for (const locale of LOCALES) {
     const prefix = locale === DEFAULT_LOCALE ? "" : "/" + locale
     for (const path of ["/docs/installation", "/blog/best-modpacks-2026"]) {
-      const html = await (await request(prefix + path)).text()
+      const html = await (await request(prefix + path + "/")).text()
       assert.ok(
         html.includes(
           `rel="canonical" href="https://gdlauncher.com${prefix}${path}"`

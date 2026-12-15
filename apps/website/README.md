@@ -2,8 +2,9 @@
 
 The site uses Astro 7 and Solid 1. Cloudflare Workers serves matching static
 assets first. Astro renders addon details, share previews and download
-redirects on demand. Keep the HTML path handling in `cloudflare.config.ts`
-aligned with `trailingSlash` in `astro.config.ts`.
+redirects on demand. Cloudflare serves directory indexes at URLs ending
+in a slash to preserve existing Pages redirects. Astro keeps the original
+canonical URLs and on-demand routes without a trailing slash.
 
 ## Local development
 

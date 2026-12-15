@@ -5,6 +5,8 @@ export default defineConfig({
     name: "gdlauncher-website",
     compatibilityDate: "2026-12-01",
     compatibilityFlags: ["nodejs_compat"],
-    assets: { htmlHandling: "drop-trailing-slash" }
+    // Pages redirected directory URLs to their trailing-slash form with a 308.
+    // Keep serving those URLs directly for visitors with cached redirects.
+    assets: { htmlHandling: "auto-trailing-slash" }
   }
 })
