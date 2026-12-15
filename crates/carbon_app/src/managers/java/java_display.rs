@@ -55,6 +55,32 @@ fn in_mojang_install(path: &str) -> bool {
     })
 }
 
+/// Keep the instance tooltip and game launch in sync without changing the
+/// installation path used for Java discovery, checks and server launches.
+pub(crate) fn game_java_path(path: String) -> String {
+    if cfg!(windows) {
+        windows_game_java_path(path)
+    } else {
+        path
+    }
+}
+
+// Capture tools look for javaw.exe. It also avoids flashing a console
+// window while still allowing us to pipe output to the game log.
+fn windows_game_java_path(path: String) -> String {
+    let original = Path::new(&path);
+    if original
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("java.exe"))
+    {
+        let javaw = original.with_file_name("javaw.exe");
+        if javaw.is_file() {
+            return javaw.to_string_lossy().into_owned();
+        }
+    }
+    path
+}
+
 /// The Java binary for what the user picked in a file dialog:
 /// - a `java` binary as is, and on Windows `javaw.exe`'s `java.exe`;
 /// - a `bin` folder's `java`;
@@ -103,6 +129,26 @@ pub fn java_binary_from_selection(selected: &Path, os: JavaOs) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_game_java_prefers_an_existing_javaw_beside_java() {
+        let bin = tempfile::tempdir().unwrap();
+        let executable = |name| bin.path().join(name).to_string_lossy().into_owned();
+        let java = executable("java.exe");
+        let javaw = executable("javaw.exe");
+        assert_eq!(windows_game_java_path(java.clone()), java);
+
+        std::fs::write(&javaw, b"").unwrap();
+        assert_eq!(windows_game_java_path(java.clone()), javaw);
+        assert_eq!(windows_game_java_path(executable("JAVA.EXE")), javaw);
+        assert_eq!(windows_game_java_path(javaw.clone()), javaw);
+        let custom = executable("custom.exe");
+        assert_eq!(windows_game_java_path(custom.clone()), custom);
+        assert_eq!(
+            game_java_path(java.clone()),
+            if cfg!(windows) { javaw } else { java }
+        );
+    }
 
     #[test]
     fn vendor_display_name_maps_known_vendors() {
@@ -217,7 +263,7 @@ mod tests {
     fn java_binary_from_selection_handles_javaw_bin_and_contents() {
         let pick = |path: &str, os| java_binary_from_selection(Path::new(path), os);
 
-        // javaw.exe has no console; the launcher runs java.exe next to it.
+        // Java checks use the console binary even when the game uses javaw.exe.
         assert_eq!(
             pick(
                 "C:/Program Files/Zulu/zulu-21/bin/javaw.exe",

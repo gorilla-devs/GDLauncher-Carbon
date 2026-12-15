@@ -193,7 +193,7 @@ const InstanceJavaSelect = (props: Props) => {
           return {
             name: javaName(option.entry),
             tooltip: broken ? [t("java:_trn_java_does_not_start")] : [],
-            path: option.entry.path,
+            path: resolved()?.path ?? option.entry.path,
             broken
           }
         }

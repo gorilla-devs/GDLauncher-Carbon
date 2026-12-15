@@ -21,6 +21,7 @@ use crate::managers::instance::importer::ImportShareCodeProgress;
 use crate::managers::instance::log::{LogEntrySourceKind, SearchResult, SearchResults};
 use crate::managers::instance::run::java_issue::JavaIssue;
 use crate::managers::java::instance_java::{JavaMismatch, JavaVia, ResolvedJava, java_mismatches};
+use crate::managers::java::java_display::game_java_path;
 use crate::managers::{App, AppInner, instance::importer};
 use anyhow::anyhow;
 use axum::Json;
@@ -2271,7 +2272,7 @@ impl From<ResolvedJava> for FEResolvedJava {
             java_id: resolution.java_id,
             vendor_name: resolved.vendor_name,
             version: resolved.version,
-            path: resolution.path,
+            path: resolution.path.map(game_java_path),
             major: resolution.major,
             via: resolution.via.into(),
             downloads_at_launch: resolution.downloads_at_launch,

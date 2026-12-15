@@ -1,4 +1,5 @@
 use crate::managers::account::{FullAccount, FullAccountType};
+use crate::managers::java::java_display::game_java_path;
 use crate::{
     app_version::APP_VERSION,
     domain::{
@@ -785,27 +786,7 @@ pub async fn launch_minecraft(
         _ => None,
     };
 
-    // On Windows, launch with javaw.exe rather than java.exe, as the vanilla launcher does:
-    // capture and overlay tools (OBS, Insights, Medal) look for the javaw.exe process, and
-    // java.exe can flash a console window. Output is still redirected to the log viewer. Falls
-    // back to the original binary when there is no javaw.exe beside it.
-    #[cfg(target_os = "windows")]
-    let launch_java_path = {
-        let original = std::path::Path::new(&java_component.path);
-        match original.file_name().and_then(|n| n.to_str()) {
-            Some(name) if name.eq_ignore_ascii_case("java.exe") => {
-                let javaw = original.with_file_name("javaw.exe");
-                if javaw.is_file() {
-                    javaw.to_string_lossy().into_owned()
-                } else {
-                    java_component.path.clone()
-                }
-            }
-            _ => java_component.path.clone(),
-        }
-    };
-    #[cfg(not(target_os = "windows"))]
-    let launch_java_path = java_component.path.clone();
+    let launch_java_path = game_java_path(java_component.path);
 
     let (main_command, command_args) = match wrapper_tokens {
         Some(mut tokens) => {
