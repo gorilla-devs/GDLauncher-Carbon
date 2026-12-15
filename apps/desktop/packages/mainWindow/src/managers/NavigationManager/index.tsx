@@ -7,7 +7,7 @@ import {
 } from "@/utils/routes"
 import { useLocation, useNavigate } from "@solidjs/router"
 import { JSX, createContext, createSignal, useContext } from "solid-js"
-import { createPageSlides } from "./pageSlide"
+import { createPageSlides, finishPageSlide } from "./pageSlide"
 
 const getTransitionClassToApply = (from: string, to: string) => {
   if (isSearchPath(from) && isAddonPath(to)) {
@@ -72,7 +72,7 @@ export const NavigationManager = (props: { children: JSX.Element }) => {
       const result = document.startViewTransition(() => {
         navigate(destinationPath, { replace: options?.replace })
       })
-      void result.finished.finally(endSlide)
+      void finishPageSlide(result, endSlide)
     } else {
       navigate(destinationPath, { replace: options?.replace })
     }

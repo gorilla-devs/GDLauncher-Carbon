@@ -22,3 +22,15 @@ export function createPageSlides(doc: Document) {
     }
   }
 }
+
+// A second navigation can skip the animation while the first navigation
+// still commits. Chromium rejects ready in that case, even if finished resolves.
+export function finishPageSlide(
+  transition: Pick<ViewTransition, "ready" | "finished">,
+  endSlide: () => void
+) {
+  const ready = transition.ready.catch((error) => {
+    if (error?.name !== "AbortError") throw error
+  })
+  return Promise.all([ready, transition.finished.finally(endSlide)])
+}

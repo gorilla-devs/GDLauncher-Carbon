@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from "vitest"
-import { createPageSlides, PAGE_SLIDE_CLASS } from "./pageSlide"
+import {
+  createPageSlides,
+  finishPageSlide,
+  PAGE_SLIDE_CLASS
+} from "./pageSlide"
 
 const RIGHT = "slide-right-transition"
 const LEFT = "slide-left-transition"
@@ -43,4 +47,30 @@ describe("page slides", () => {
     expect(document.documentElement.className).toBe("")
     end()
   })
+})
+
+it("a skipped animation still completes navigation and clears its marks", async () => {
+  const end = createPageSlides(document)(RIGHT)
+  await finishPageSlide(
+    {
+      ready: Promise.reject(
+        new DOMException("Transition was skipped", "AbortError")
+      ),
+      finished: Promise.resolve()
+    },
+    end
+  )
+  expect(html().contains(PAGE_SLIDE_CLASS)).toBe(false)
+})
+
+it("a failed navigation clears its marks and reports the error", async () => {
+  const end = createPageSlides(document)(LEFT)
+  const error = new Error("navigation failed")
+  await expect(
+    finishPageSlide(
+      { ready: Promise.resolve(), finished: Promise.reject(error) },
+      end
+    )
+  ).rejects.toBe(error)
+  expect(html().contains(PAGE_SLIDE_CLASS)).toBe(false)
 })
