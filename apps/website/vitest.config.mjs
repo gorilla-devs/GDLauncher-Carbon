@@ -6,14 +6,12 @@ import {
   assertNoMachinePaths
 } from "../../scripts/vitestGuards.mjs"
 
-// `pnpm test:unit` runs every website unit test file once, in jsdom with the
-// Solid compiler. Tests under scripts/ use node:test and run after these with
-// `node --test "scripts/**/*.test.mjs"`. Use Vite 6 for both
-// Vitest and Astro.
-const nodeTestFiles = "scripts/**/*.test.mjs"
+// Node runs the script tests as part of test:unit. The Worker suite runs
+// separately with test:worker because it requires a production build.
+const nodeTestFiles = ["scripts/**/*.test.mjs", "tests/worker.test.mjs"]
 
 const root = fileURLToPath(new URL(".", import.meta.url))
-const ignored = [...configDefaults.exclude, "**/dist/**"]
+const ignored = [...configDefaults.exclude, "**/dist/**", "**/.cloudflare/**"]
 
 assertEveryConfigRuns(root, [], {})
 assertNoMachinePaths(root, ["**/*.{test,spec}.*", "vitest.*.mjs"], ignored)
@@ -35,7 +33,7 @@ export default defineConfig({
     name: "website",
     environment: "jsdom",
     include: ["**/*.{test,spec}.?(c|m)[jt]s?(x)"],
-    exclude: [...ignored, nodeTestFiles],
+    exclude: [...ignored, ...nodeTestFiles],
     server: { deps: { inline: [/solid-js/] } }
   }
 })

@@ -1,6 +1,6 @@
 import { defineConfig } from "unocss"
 import presetIcons from "@unocss/preset-icons"
-import presetWind from "@unocss/preset-wind"
+import presetWind3 from "@unocss/preset-wind3"
 import { theme } from "@gd/config/unocss.theme"
 
 export default defineConfig({
@@ -12,7 +12,7 @@ export default defineConfig({
       ]
     }
   },
-  presets: [presetWind(), presetIcons()],
+  presets: [presetWind3(), presetIcons()],
   theme,
   safelist: [
     // Brand colors for platform badges
@@ -75,14 +75,8 @@ export default defineConfig({
   },
   rules: [
     // Custom animation utilities
-    [
-      "animate-fade-in",
-      { animation: "fadeIn 0.2s ease-in-out forwards" }
-    ],
-    [
-      "animate-fade-out",
-      { animation: "fadeOut 0.2s ease-in-out forwards" }
-    ],
+    ["animate-fade-in", { animation: "fadeIn 0.2s ease-in-out forwards" }],
+    ["animate-fade-out", { animation: "fadeOut 0.2s ease-in-out forwards" }],
     [
       "animate-slide-up",
       { animation: "slideUp 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards" }

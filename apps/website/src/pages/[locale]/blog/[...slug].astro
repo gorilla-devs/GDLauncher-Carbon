@@ -7,7 +7,7 @@
  * placing them under src/content/blog/<locale>/ and switching the lookup
  * below.
  */
-import { type CollectionEntry, getCollection } from "astro:content"
+import { type CollectionEntry, getCollection, render } from "astro:content"
 import BlogPost from "../../../layouts/BlogPost.astro"
 import { LOCALES, DEFAULT_LOCALE } from "../../../lib/i18n"
 
@@ -18,7 +18,7 @@ export async function getStaticPaths() {
     if (loc === DEFAULT_LOCALE) continue
     for (const post of posts) {
       out.push({
-        params: { locale: loc, slug: post.slug },
+        params: { locale: loc, slug: post.id },
         props: post
       })
     }
@@ -29,7 +29,7 @@ export async function getStaticPaths() {
 type Props = CollectionEntry<"blog">
 
 const post = Astro.props
-const { Content } = await post.render()
+const { Content } = await render(post)
 ---
 
 <BlogPost {...post.data}>

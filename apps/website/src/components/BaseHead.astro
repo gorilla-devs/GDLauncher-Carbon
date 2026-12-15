@@ -1,7 +1,7 @@
 ---
 import "../styles/theme.css";
 import "../styles/global.css";
-import { ViewTransitions } from "astro:transitions";
+import { ClientRouter } from "astro:transitions";
 import { TWITTER_HANDLE } from "../consts";
 import {
   LOCALES,
@@ -193,4 +193,4 @@ const xDefault = pathHasLocalizedVersions
   <script type="application/ld+json" set:html={jsonLdSafe(data)} />
 ))}
 
-<ViewTransitions />
+<ClientRouter />

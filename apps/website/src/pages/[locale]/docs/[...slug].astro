@@ -7,7 +7,7 @@
  * written yet. Either way, the layout chrome (breadcrumbs, JSON-LD) is
  * locale-aware.
  */
-import { type CollectionEntry, getCollection } from "astro:content"
+import { type CollectionEntry, getCollection, render } from "astro:content"
 import Docs from "../../../layouts/Docs.astro"
 import { LOCALES, DEFAULT_LOCALE } from "../../../lib/i18n"
 
@@ -22,13 +22,13 @@ export async function getStaticPaths() {
   // (locale/slug). Locale-prefixed entries override English ones below.
   const englishBySlug = new Map<string, CollectionEntry<"docs">>()
   for (const post of posts) {
-    if (!post.slug.includes("/")) englishBySlug.set(post.slug, post)
+    if (!post.id.includes("/")) englishBySlug.set(post.id, post)
   }
   const localeIndex = new Map<string, CollectionEntry<"docs">>()
   for (const post of posts) {
-    const parts = post.slug.split("/")
+    const parts = post.id.split("/")
     if (parts.length === 2 && localeDirs.has(parts[0])) {
-      localeIndex.set(post.slug, post)
+      localeIndex.set(post.id, post)
     }
   }
 
@@ -54,7 +54,7 @@ export async function getStaticPaths() {
 type Props = CollectionEntry<"docs">
 
 const post = Astro.props
-const { Content } = await post.render()
+const { Content } = await render(post)
 ---
 
 <Docs {...post.data}>

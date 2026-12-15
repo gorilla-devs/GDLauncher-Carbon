@@ -1,8 +1,7 @@
 ---
 /**
- * SSR catch-all for addon detail pages. Replaces the 11 per-(type,
- * platform) static templates so the build doesn't have to prerender
- * ~9k pages (and exceed Cloudflare Pages' 20k-file deployment cap).
+ * Render addon details on demand so the build can skip tens of thousands
+ * of localized pages. Cloudflare serves matching static assets first.
  *
  * Slug lookup is O(1) via the per-(platform, type) JSON maps, which
  * Vite bundles into the Worker. Cold start parses ~7 MB of JSON once

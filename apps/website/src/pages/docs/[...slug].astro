@@ -1,5 +1,5 @@
 ---
-import { type CollectionEntry, getCollection } from "astro:content";
+import { type CollectionEntry, getCollection, render } from "astro:content";
 import Docs from "../../layouts/Docs.astro";
 
 export async function getStaticPaths() {
@@ -7,16 +7,16 @@ export async function getStaticPaths() {
   // Only English entries (root-level files). Locale-prefixed entries
   // (e.g., "ja/installation") are served by [locale]/docs/[...slug].astro.
   return posts
-    .filter((post) => !post.slug.includes("/"))
+    .filter((post) => !post.id.includes("/"))
     .map((post) => ({
-      params: { slug: post.slug },
+      params: { slug: post.id },
       props: post,
     }));
 }
 type Props = CollectionEntry<"docs">;
 
 const post = Astro.props;
-const { Content } = await post.render();
+const { Content } = await render(post);
 ---
 
 <Docs {...post.data}>
