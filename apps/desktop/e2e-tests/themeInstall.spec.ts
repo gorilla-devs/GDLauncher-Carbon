@@ -580,7 +580,7 @@ test.describe("Installing and managing themes", () => {
         .locator(byHook("settings.row"))
         .filter({ hasText: "Theme effects" })
         .locator("label")
-      const canvases = `${byHook("content")} canvas[data-gdl-effect]`
+      const effectLayers = `${byHook("content")} [data-gdl-effect]`
       // Collapsable's body: a grid whose one row is 0fr while closed, around
       // a clipping box; that box's content height is what shows.
       const body = customize
@@ -600,7 +600,7 @@ test.describe("Installing and managing themes", () => {
       // shows none of it (the fold can't stand in for that).
       await expect(effects).toBeAttached()
       expect(await bodyHeight(), "closed: the body shows nothing").toBe(0)
-      await expect(page.locator(canvases).first()).toBeAttached()
+      await expect(page.locator(effectLayers).first()).toBeAttached()
 
       await customize.getByText("Customize", { exact: true }).click()
       await expect(customize.getByText("Theme effects")).toBeVisible()
@@ -609,13 +609,35 @@ test.describe("Installing and managing themes", () => {
       // disclosure would still clip it after the scroll.
       await effects.scrollIntoViewIfNeeded()
       await expect(effects).toBeInViewport()
+      // The scene's own motion (the twinkle layer and the chimney smoke)
+      // holds still with the effects, while the launcher's motion runs on.
+      const html = page.locator("html")
+      const sceneImages = page.locator("#gdl-background img")
+      const smoke = () =>
+        page.evaluate(
+          () =>
+            getComputedStyle(
+              document.querySelector('[data-gdl~="background"]')!,
+              "::before"
+            ).animationName
+        )
+      await expect(html).toHaveAttribute("data-gdl-motion", "run")
+      await expect(sceneImages).toHaveCount(2)
+      await expect.poll(smoke).toBe("gdl-sn-rise")
+
       await effects.click()
-      await expect(page.locator(canvases)).toHaveCount(0)
+      await expect(page.locator(effectLayers)).toHaveCount(0)
+      await expect(html).toHaveAttribute("data-gdl-motion", "pause")
+      await expect(sceneImages).toHaveCount(1)
+      await expect.poll(smoke).toBe("none")
 
       await effects.click()
       await expect(
-        page.locator(`${byHook("content")} canvas[data-gdl-effect="snow"]`)
+        page.locator(`${byHook("content")} [data-gdl-effect="snow"]`)
       ).toBeAttached()
+      await expect(html).toHaveAttribute("data-gdl-motion", "run")
+      await expect(sceneImages).toHaveCount(2)
+      await expect.poll(smoke).toBe("gdl-sn-rise")
     } finally {
       try {
         await rspc(page, "mutation", "themes.setPreferences", {

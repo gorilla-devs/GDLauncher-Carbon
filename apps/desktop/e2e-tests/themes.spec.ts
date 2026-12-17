@@ -1888,12 +1888,12 @@ test.describe("Themes", () => {
     }
   }
 
-  const SNOW = `${byHook("content")} canvas[data-gdl-effect="snow"]`
+  const SNOW = `${byHook("content")} [data-gdl-effect="snow"]`
   const LIGHTS = `${byHook("content")} canvas[data-gdl-effect="string-lights"]`
   const BG_IMAGES = "#gdl-background img"
   // The chimney smoke's box, from Silent Night's theme.css: its distance from
   // the scene's right and bottom edges, in scene units.
-  const SMOKE_BOX = { fromRight: 1520.2, fromBottom: 197.3 }
+  const SMOKE_BOX = { fromRight: 1514, fromBottom: 174 }
 
   const silentNightOn = async (page: Page, runtimePath: string) => {
     setSeasonToday(runtimePath, E2E_IN_SEASON_DAY)
@@ -1909,6 +1909,17 @@ test.describe("Themes", () => {
       (selector) =>
         document.querySelector<HTMLCanvasElement>(selector)!.toDataURL(),
       selector
+    )
+
+  // Snow is drawn once and moved by compositor animations: where its
+  // animated parts are right now.
+  const snowFrame = (page: Page) =>
+    page.evaluate(
+      (selector) =>
+        [...document.querySelectorAll(`${selector} *`)]
+          .map((el) => getComputedStyle(el).transform)
+          .join("|"),
+      SNOW
     )
 
   // null until the element is there (a tile that was just created renders a
@@ -2132,31 +2143,33 @@ test.describe("Themes", () => {
         expect(src).not.toMatch(/^data:/)
       }
 
-      // The smoke moves every frame on the background's ::before, placed by
-      // the scene's cover fit (anchored bottom right), so it stays on the
-      // chimneys at any window size.
-      const smoke = await page.evaluate(() => {
-        const bg = document.querySelector('[data-gdl~="background"]')!
-        const s = getComputedStyle(bg, "::before")
-        return {
-          left: parseFloat(s.left),
-          top: parseFloat(s.top),
-          w: innerWidth,
-          h: innerHeight,
-          animation: s.animationName,
-          image: s.backgroundImage
-        }
-      })
-      const scale = Math.max(smoke.w / 1600, smoke.h / 986)
-      expect(
-        Math.abs(smoke.left - (smoke.w - SMOKE_BOX.fromRight * scale))
-      ).toBeLessThanOrEqual(1)
-      expect(
-        Math.abs(smoke.top - (smoke.h - SMOKE_BOX.fromBottom * scale))
-      ).toBeLessThanOrEqual(1)
-      expect(smoke.animation).toBe("gdl-sn-t")
-      // The puffs themselves: an unparsed value would compute to "none".
-      expect(smoke.image.match(/radial-gradient\(/g)?.length).toBe(21)
+      // The smoke rises on the background's ::before and ::after, the same
+      // puffs half a cycle apart, placed by the scene's cover fit (anchored
+      // bottom right), so it stays on the chimneys at any window size.
+      for (const pseudo of ["::before", "::after"]) {
+        const smoke = await page.evaluate((pseudo) => {
+          const bg = document.querySelector('[data-gdl~="background"]')!
+          const s = getComputedStyle(bg, pseudo)
+          return {
+            left: parseFloat(s.left),
+            top: parseFloat(s.top),
+            w: innerWidth,
+            h: innerHeight,
+            animation: s.animationName,
+            image: s.backgroundImage
+          }
+        }, pseudo)
+        const scale = Math.max(smoke.w / 1600, smoke.h / 986)
+        expect(
+          Math.abs(smoke.left - (smoke.w - SMOKE_BOX.fromRight * scale))
+        ).toBeLessThanOrEqual(1)
+        expect(
+          Math.abs(smoke.top - (smoke.h - SMOKE_BOX.fromBottom * scale))
+        ).toBeLessThanOrEqual(1)
+        expect(smoke.animation).toBe("gdl-sn-rise")
+        // The puffs themselves: an unparsed value would compute to "none".
+        expect(smoke.image.match(/radial-gradient\(/g)?.length).toBe(21)
+      }
 
       // During a page slide the snow, the lights and the content's
       // decorations keep their own place above the sliding page.
@@ -2297,13 +2310,13 @@ test.describe("Themes", () => {
       }
 
       // Snow moves: poll until a new frame differs from the first one.
-      const first = await canvasFrame(page, SNOW)
-      await expect.poll(() => canvasFrame(page, SNOW)).not.toBe(first)
+      const first = await snowFrame(page)
+      await expect.poll(() => snowFrame(page)).not.toBe(first)
 
       await setTheme(page, "main")
       await expect(page.locator(BG_IMAGES)).toHaveCount(0)
       await expect(page.locator("[data-gdl-decoration]")).toHaveCount(0)
-      await expect(page.locator("canvas[data-gdl-effect]")).toHaveCount(0)
+      await expect(page.locator("[data-gdl-effect]")).toHaveCount(0)
     } finally {
       try {
         await restoreSize()
@@ -2333,14 +2346,14 @@ test.describe("Themes", () => {
       await expect(motion).toHaveAttribute("data-gdl-motion", "pause")
       await expect(page.locator(BG_IMAGES)).toHaveCount(1)
       // A negative can't be polled for: sample twice, 600 ms apart.
-      const paused = await canvasFrame(page, SNOW)
+      const paused = await snowFrame(page)
       await page.waitForTimeout(600)
-      expect(await canvasFrame(page, SNOW)).toBe(paused)
+      expect(await snowFrame(page)).toBe(paused)
 
       await showWindow(app)
       await expect(motion).toHaveAttribute("data-gdl-motion", "run")
-      const running = await canvasFrame(page, SNOW)
-      await expect.poll(() => canvasFrame(page, SNOW)).not.toBe(running)
+      const running = await snowFrame(page)
+      await expect.poll(() => snowFrame(page)).not.toBe(running)
       await expect(page.locator(BG_IMAGES)).toHaveCount(2)
 
       await rspc(page, "mutation", "settings.setSettings", {
@@ -2390,6 +2403,11 @@ test.describe("Themes", () => {
       delete m.background.motion
       return css
     },
+    "no-smoke": (_m, css) =>
+      css.replace(
+        /\/\* Chimney smoke:[\s\S]*\/\* End of the chimney smoke\. \*\//,
+        ""
+      ),
     "no-glass": (_m, css) => css.replace(/backdrop-filter:[^;]*;/g, "")
   }
   const SN_DIR = path.resolve(
@@ -2545,7 +2563,7 @@ test.describe("Themes", () => {
       // part at a time. Reported only (a failure here is noted, not thrown);
       // the budget is on the built-in theme.
       await showWindow(app)
-      // Five extra 20 s measurements, one per part, each after a settle of up
+      // Six extra 20 s measurements, one per part, each after a settle of up
       // to 30 s (minutes of wall time): only when THEME_PERF_FILE asks for the
       // numbers.
       let breakdown = "skipped (set THEME_PERF_FILE to measure the parts)"
@@ -2571,13 +2589,23 @@ test.describe("Themes", () => {
             await expect(page.locator(BG_IMAGES)).toHaveCount(
               part === "no-motion" ? 1 : 2
             )
-            const navFilter = await page.evaluate(
+            // The nav and panel glass is a picture; the sticky bars still
+            // blur what scrolls under them.
+            const barFilter = await page.evaluate(
               (sel) =>
                 getComputedStyle(document.querySelector(sel)!).backdropFilter,
-              byHook("nav")
+              byHook("library.toolbar")
             )
-            if (part === "no-glass") expect(navFilter).toBe("none")
-            else expect(navFilter).not.toBe("none")
+            if (part === "no-glass") expect(barFilter).toBe("none")
+            else expect(barFilter).not.toBe("none")
+            const smoke = await page.evaluate(
+              () =>
+                getComputedStyle(
+                  document.querySelector('[data-gdl~="background"]')!,
+                  "::before"
+                ).animationName
+            )
+            expect(smoke).toBe(part === "no-smoke" ? "none" : "gdl-sn-rise")
             await settle()
             parts[part] = await measure()
           }
@@ -2588,7 +2616,7 @@ test.describe("Themes", () => {
             .filter(([p]) => p !== "full")
             .map(([p, v]) => `${p} ${v.page.toFixed(1)}/${v.total.toFixed(1)}`)
             .join(", ")
-          breakdown = `snow=${saved("no-snow")} lights=${saved("no-lights")} motion-layer=${saved("no-motion")} glass=${saved("no-glass")} (page CPU of the copy minus the copy without the part; page/total: copy ${parts.full.page.toFixed(1)}/${parts.full.total.toFixed(1)}, ${without})`
+          breakdown = `snow=${saved("no-snow")} lights=${saved("no-lights")} motion-layer=${saved("no-motion")} smoke=${saved("no-smoke")} glass=${saved("no-glass")} (page CPU of the copy minus the copy without the part; page/total: copy ${parts.full.page.toFixed(1)}/${parts.full.total.toFixed(1)}, ${without})`
         } catch (e) {
           breakdown = `failed: ${String(e).split("\n")[0]}`
         }

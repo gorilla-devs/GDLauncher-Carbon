@@ -167,6 +167,10 @@ const requestThemeReset = () => {
 }
 installAppMenu(DEFAULT_MENU_LABELS, requestThemeReset)
 
+// Whether themes hold still without GPU acceleration. Not in e2e builds:
+// their runners have no GPU, and the motion tests need motion.
+ipcMain.handle(THEME_HOST.gpuCheck, () => !__E2E_BUILD__)
+
 ipcMain.on(THEME_HOST.setMenuLabels, (e, v) => {
   if (e.sender !== win?.webContents) return
   const labels = sanitizeMenuLabels(v)

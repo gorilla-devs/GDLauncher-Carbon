@@ -169,6 +169,8 @@ declare global {
     themeHost: {
       /** A dropped file's path on disk, or "" when it has none. */
       pathForFile: (file: File) => string
+      /** False in e2e builds: themes keep moving without a GPU there. */
+      checksGpu: () => Promise<boolean>
       onResetTheme: (cb: () => void) => () => void
       onWindowVisibility: (cb: (visible: boolean) => void) => () => void
       setMenuLabels: (labels: { view: string; resetTheme: string }) => void

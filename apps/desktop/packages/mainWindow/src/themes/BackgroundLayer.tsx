@@ -16,7 +16,7 @@ import {
   type BackgroundModel,
   type VideoAction
 } from "./background"
-import { motion } from "./motion"
+import { themeMotion } from "./motion"
 
 // A blurred media element is sized explicitly, so it must not also be w-full h-full.
 const sizeClass = (style: Record<string, string>) =>
@@ -53,10 +53,10 @@ const VideoLayer = (props: { model: () => BackgroundModel }) => {
 
   // load() leaves the element paused: put the playback state back. The retry
   // waits for run, so no timer runs while motion is paused or off.
-  const retry = retryVideoOnce(untrack(motion), {
+  const retry = retryVideoOnce(untrack(themeMotion), {
     onReload: () => apply(videoAction(null, props.model()))
   })
-  createEffect(() => retry.setMotion(motion()))
+  createEffect(() => retry.setMotion(themeMotion()))
 
   createEffect(() => {
     const next = props.model()
@@ -89,7 +89,7 @@ const VideoLayer = (props: { model: () => BackgroundModel }) => {
 
 const BackgroundLayer = () => {
   const model = createMemo(() =>
-    backgroundModel(activeTheme()?.background ?? null, motion())
+    backgroundModel(activeTheme()?.background ?? null, themeMotion())
   )
 
   return (

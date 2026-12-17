@@ -108,7 +108,7 @@ const coreAnchors = (): string[] => {
   return names
 }
 
-const EFFECT_CANVAS = `${byHook("content")} canvas[data-gdl-effect]`
+const EFFECT_LAYERS = `${byHook("content")} [data-gdl-effect]`
 const PARTICLES = `${byHook("content")} canvas[data-gdl-effect="particles"]`
 
 /**
@@ -269,7 +269,7 @@ const expectAnchorsDrew = async (
   // The season dialog draws its own snow, from the theme's snow colour.
   const effects = await page.addStyleTag({
     content:
-      'canvas[data-gdl-effect],[data-gdl~="season-dialog"] canvas{visibility:hidden!important}'
+      '[data-gdl-effect],[data-gdl~="season-dialog"] canvas{visibility:hidden!important}'
   })
   try {
     for (const anchor of anchors) {
@@ -309,10 +309,10 @@ const expectAnchorsDrew = async (
   }
 }
 
-// Everything a theme draws: the decoration slots, the effect canvases and the
+// Everything a theme draws: the decoration slots, the effect layers and the
 // season dialog's own snow.
 const THEME_DRAWINGS =
-  '[data-gdl-decorations],canvas[data-gdl-effect],[data-gdl~="season-dialog"] canvas'
+  '[data-gdl-decorations],[data-gdl-effect],[data-gdl~="season-dialog"] canvas'
 
 /**
  * Proves nothing a theme draws touches `areas`, however faintly: the page shot
@@ -680,7 +680,7 @@ test.describe("Theme layouts, particles, sounds and anchors", () => {
           for (const { where, anchors, dialog, open, close } of pages) {
             await open()
             await page.mouse.move(5, 5)
-            await expect(page.locator(EFFECT_CANVAS)).toHaveCount(3)
+            await expect(page.locator(EFFECT_LAYERS)).toHaveCount(3)
 
             // Every decoration drew where it belongs...
             const onScreen = dialog
@@ -738,8 +738,8 @@ test.describe("Theme layouts, particles, sounds and anchors", () => {
               testInfo
             )
 
-            for (const canvas of await page
-              .locator(EFFECT_CANVAS)
+            for (const layer of await page
+              .locator(EFFECT_LAYERS)
               .evaluateAll((els) =>
                 els.map((el) => {
                   const r = el.getBoundingClientRect()
@@ -750,10 +750,10 @@ test.describe("Theme layouts, particles, sounds and anchors", () => {
                 })
               )) {
               expect(
-                canvas.rect.x + canvas.rect.width,
-                `${name} ${where}: ${canvas.effect} ends at the column`
+                layer.rect.x + layer.rect.width,
+                `${name} ${where}: ${layer.effect} ends at the column`
               ).toBeLessThanOrEqual(left)
-              expect(intersects(canvas.rect, view)).toBe(false)
+              expect(intersects(layer.rect, view)).toBe(false)
             }
             for (const bar of await page
               .locator(byHook("nav"))
@@ -1280,7 +1280,7 @@ test.describe("Theme layouts, particles, sounds and anchors", () => {
         await expect.poll(draws).toBeGreaterThan(off + 50)
 
         await useTheme(page, "main")
-        await expect(page.locator("canvas[data-gdl-effect]")).toHaveCount(0)
+        await expect(page.locator("[data-gdl-effect]")).toHaveCount(0)
         await page.waitForTimeout(200)
         const gone = await draws()
         await page.waitForTimeout(600)

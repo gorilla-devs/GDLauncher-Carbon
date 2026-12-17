@@ -5,6 +5,11 @@
  * Never put `backdrop-filter`, `filter` or `transform` on an element with
  * `position: fixed` descendants: it becomes their containing block. So the
  * panel's glass is drawn on `panel-frame::before`.
+ *
+ * The panel and the nav sit straight on the still scene, so their frost is
+ * `assets/scene-glass.jpg`, the scene blurred ahead of time and laid out like
+ * the background, rather than a backdrop-filter redone on every frame. The
+ * sticky bars blur the page scrolling under them, so they keep theirs.
  */
 
 /* ---- layout shells: let the scene show through ---- */
@@ -18,8 +23,9 @@
 /* ---- top bar ---- */
 
 [data-gdl~="nav"] {
-  background: linear-gradient(rgb(5 10 24 / 0.72), rgb(7 14 32 / 0.62));
-  backdrop-filter: blur(12px);
+  background:
+    linear-gradient(rgb(5 10 24 / 0.72), rgb(7 14 32 / 0.62)),
+    url(assets/scene-glass.jpg) right bottom / cover no-repeat fixed;
   border-bottom: 1px solid rgb(190 215 255 / 0.08);
 }
 
@@ -40,8 +46,8 @@
       rgb(255 196 120 / 0.13),
       transparent
     ),
-    linear-gradient(180deg, rgb(22 37 72 / 0.78), rgb(12 22 48 / 0.78));
-  backdrop-filter: blur(16px) saturate(125%);
+    linear-gradient(180deg, rgb(22 37 72 / 0.78), rgb(12 22 48 / 0.78)),
+    url(assets/scene-glass.jpg) right bottom / cover no-repeat fixed;
   border: 1px solid rgb(190 215 255 / 0.13);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.07),
@@ -279,768 +285,184 @@
 }
 
 /* Chimney smoke: one box of puffs over the village. */
-@property --gdl-sn-t {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0;
-}
-@keyframes gdl-sn-t {
+@keyframes gdl-sn-rise {
   from {
-    --gdl-sn-t: 0;
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
   }
   to {
-    --gdl-sn-t: 7;
+    transform: translate(0.72%, -41.44%);
+    opacity: 0;
   }
 }
-html[data-gdl-motion="run"] [data-gdl~="background"]::before {
+html[data-gdl-motion="run"] [data-gdl~="background"]::before,
+html[data-gdl-motion="run"] [data-gdl~="background"]::after {
   content: "";
   position: absolute;
   z-index: 1;
   pointer-events: none;
   --gdl-sn-s: max(100vw / 1600, 100vh / 986);
-  left: calc(100vw - 1520.2 * var(--gdl-sn-s));
-  top: calc(100vh - 197.3 * var(--gdl-sn-s));
-  width: calc(1313.5 * var(--gdl-sn-s));
-  height: calc(93.7 * var(--gdl-sn-s));
+  left: calc(100vw - 1514 * var(--gdl-sn-s));
+  top: calc(100vh - 174 * var(--gdl-sn-s));
+  width: calc(1298 * var(--gdl-sn-s));
+  height: calc(74 * var(--gdl-sn-s));
   background-repeat: no-repeat;
   background-image:
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.38 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 0, 7),
-                    (7 - mod(var(--gdl-sn-t) + 0, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.12) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.38 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 2.25, 7),
-                    (7 - mod(var(--gdl-sn-t) + 2.25, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.28) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.38 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 4.5, 7),
-                    (7 - mod(var(--gdl-sn-t) + 4.5, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.15) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.4 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 0.75, 7),
-                    (7 - mod(var(--gdl-sn-t) + 0.75, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.22) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.4 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 3, 7),
-                    (7 - mod(var(--gdl-sn-t) + 3, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.26) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.4 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 5.25, 7),
-                    (7 - mod(var(--gdl-sn-t) + 5.25, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.11) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 1.5, 7),
-                    (7 - mod(var(--gdl-sn-t) + 1.5, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.31) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 3.75, 7),
-                    (7 - mod(var(--gdl-sn-t) + 3.75, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.23) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 6, 7),
-                    (7 - mod(var(--gdl-sn-t) + 6, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.07) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 2, 7),
-                    (7 - mod(var(--gdl-sn-t) + 2, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.33) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 4.5, 7),
-                    (7 - mod(var(--gdl-sn-t) + 4.5, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.2) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 6.75, 7),
-                    (7 - mod(var(--gdl-sn-t) + 6.75, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.04) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 2.75, 7),
-                    (7 - mod(var(--gdl-sn-t) + 2.75, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.19) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 5, 7),
-                    (7 - mod(var(--gdl-sn-t) + 5, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.31) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.44 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 7.5, 7),
-                    (7 - mod(var(--gdl-sn-t) + 7.5, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.14) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.39 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 3.5, 7),
-                    (7 - mod(var(--gdl-sn-t) + 3.5, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.26) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.39 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 5.75, 7),
-                    (7 - mod(var(--gdl-sn-t) + 5.75, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.23) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.39 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 8, 7),
-                    (7 - mod(var(--gdl-sn-t) + 8, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.08) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.36 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 4.25, 7),
-                    (7 - mod(var(--gdl-sn-t) + 4.25, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.27) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.36 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 6.5, 7),
-                    (7 - mod(var(--gdl-sn-t) + 6.5, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.16) 98%,
       transparent
     ),
     radial-gradient(
       circle closest-side,
-      rgb(
-          201 212 230 /
-            calc(
-              0.36 *
-                clamp(
-                  0,
-                  min(
-                    mod(var(--gdl-sn-t) + 8.75, 7),
-                    (7 - mod(var(--gdl-sn-t) + 8.75, 7)) / 6
-                  ),
-                  1
-                )
-            )
-        )
-        98%,
+      rgb(201 212 230 / 0.04) 98%,
       transparent
     );
   background-size:
-    calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 0, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 0, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 2.25, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 2.25, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 4.5, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 4.5, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 0.75, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 0.75, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 3, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 3, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 5.25, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 5.25, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 1.5, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 1.5, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 3.75, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 3.75, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 6, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 6, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 2, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 2, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 4.5, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 4.5, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 6.75, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 6.75, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 2.75, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 2.75, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 5, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 5, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 7.5, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 7.5, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 3.5, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 3.5, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 5.75, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 5.75, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 8, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 8, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 4.25, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 5 * (0.6 + mod(var(--gdl-sn-t) + 4.25, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 6.5, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 6 * (0.6 + mod(var(--gdl-sn-t) + 6.5, 7) / 7) * var(--gdl-sn-s)),
-    calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 8.75, 7) / 7) * var(--gdl-sn-s))
-      calc(2 * 7 * (0.6 + mod(var(--gdl-sn-t) + 8.75, 7) / 7) * var(--gdl-sn-s));
+    calc(6 * var(--gdl-sn-s)) calc(6 * var(--gdl-sn-s)),
+    calc(11.2 * var(--gdl-sn-s)) calc(11.2 * var(--gdl-sn-s)),
+    calc(17.73 * var(--gdl-sn-s)) calc(17.73 * var(--gdl-sn-s)),
+    calc(7.07 * var(--gdl-sn-s)) calc(7.07 * var(--gdl-sn-s)),
+    calc(12.49 * var(--gdl-sn-s)) calc(12.49 * var(--gdl-sn-s)),
+    calc(19.23 * var(--gdl-sn-s)) calc(19.23 * var(--gdl-sn-s)),
+    calc(8.14 * var(--gdl-sn-s)) calc(8.14 * var(--gdl-sn-s)),
+    calc(13.77 * var(--gdl-sn-s)) calc(13.77 * var(--gdl-sn-s)),
+    calc(20.73 * var(--gdl-sn-s)) calc(20.73 * var(--gdl-sn-s)),
+    calc(8.86 * var(--gdl-sn-s)) calc(8.86 * var(--gdl-sn-s)),
+    calc(14.63 * var(--gdl-sn-s)) calc(14.63 * var(--gdl-sn-s)),
+    calc(21.73 * var(--gdl-sn-s)) calc(21.73 * var(--gdl-sn-s)),
+    calc(6.6 * var(--gdl-sn-s)) calc(6.6 * var(--gdl-sn-s)),
+    calc(11.91 * var(--gdl-sn-s)) calc(11.91 * var(--gdl-sn-s)),
+    calc(18.57 * var(--gdl-sn-s)) calc(18.57 * var(--gdl-sn-s)),
+    calc(7.67 * var(--gdl-sn-s)) calc(7.67 * var(--gdl-sn-s)),
+    calc(13.2 * var(--gdl-sn-s)) calc(13.2 * var(--gdl-sn-s)),
+    calc(20.07 * var(--gdl-sn-s)) calc(20.07 * var(--gdl-sn-s)),
+    calc(8.74 * var(--gdl-sn-s)) calc(8.74 * var(--gdl-sn-s)),
+    calc(14.49 * var(--gdl-sn-s)) calc(14.49 * var(--gdl-sn-s)),
+    calc(21.57 * var(--gdl-sn-s)) calc(21.57 * var(--gdl-sn-s));
   background-position:
-    calc(
-        (
-            15 + 2 * mod(var(--gdl-sn-t) + 0, 7) - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 0, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            69.5 - 46 * mod(var(--gdl-sn-t) + 0, 7) / 7 - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 0, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            15 + 2 * mod(var(--gdl-sn-t) + 2.25, 7) - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 2.25, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            69.5 - 46 * mod(var(--gdl-sn-t) + 2.25, 7) / 7 - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 2.25, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            15 + 2 * mod(var(--gdl-sn-t) + 4.5, 7) - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 4.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            69.5 - 46 * mod(var(--gdl-sn-t) + 4.5, 7) / 7 - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 4.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            155.5 + 2 * mod(var(--gdl-sn-t) + 0.75, 7) - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 0.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            81.7 - 46 * mod(var(--gdl-sn-t) + 0.75, 7) / 7 - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 0.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            155.5 + 2 * mod(var(--gdl-sn-t) + 3, 7) - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 3, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            81.7 - 46 * mod(var(--gdl-sn-t) + 3, 7) / 7 - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 3, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            155.5 + 2 * mod(var(--gdl-sn-t) + 5.25, 7) - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 5.25, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            81.7 - 46 * mod(var(--gdl-sn-t) + 5.25, 7) / 7 - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 5.25, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            403.2 + 2 * mod(var(--gdl-sn-t) + 1.5, 7) - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 1.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            60 - 46 * mod(var(--gdl-sn-t) + 1.5, 7) / 7 - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 1.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            403.2 + 2 * mod(var(--gdl-sn-t) + 3.75, 7) - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 3.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            60 - 46 * mod(var(--gdl-sn-t) + 3.75, 7) / 7 - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 3.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            403.2 + 2 * mod(var(--gdl-sn-t) + 6, 7) - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 6, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            60 - 46 * mod(var(--gdl-sn-t) + 6, 7) / 7 - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 6, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            608.2 + 2 * mod(var(--gdl-sn-t) + 2, 7) - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 2, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            78.5 - 46 * mod(var(--gdl-sn-t) + 2, 7) / 7 - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 2, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            608.2 + 2 * mod(var(--gdl-sn-t) + 4.5, 7) - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 4.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            78.5 - 46 * mod(var(--gdl-sn-t) + 4.5, 7) / 7 - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 4.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            608.2 + 2 * mod(var(--gdl-sn-t) + 6.75, 7) - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 6.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            78.5 - 46 * mod(var(--gdl-sn-t) + 6.75, 7) / 7 - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 6.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            857.7 + 2 * mod(var(--gdl-sn-t) + 2.75, 7) - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 2.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            66.4 - 46 * mod(var(--gdl-sn-t) + 2.75, 7) / 7 - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 2.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            857.7 + 2 * mod(var(--gdl-sn-t) + 5, 7) - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            66.4 - 46 * mod(var(--gdl-sn-t) + 5, 7) / 7 - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            857.7 + 2 * mod(var(--gdl-sn-t) + 7.5, 7) - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 7.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            66.4 - 46 * mod(var(--gdl-sn-t) + 7.5, 7) / 7 - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 7.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            1157.3 + 2 * mod(var(--gdl-sn-t) + 3.5, 7) - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 3.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            72.7 - 46 * mod(var(--gdl-sn-t) + 3.5, 7) / 7 - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 3.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            1157.3 + 2 * mod(var(--gdl-sn-t) + 5.75, 7) - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 5.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            72.7 - 46 * mod(var(--gdl-sn-t) + 5.75, 7) / 7 - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 5.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            1157.3 + 2 * mod(var(--gdl-sn-t) + 8, 7) - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 8, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            72.7 - 46 * mod(var(--gdl-sn-t) + 8, 7) / 7 - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 8, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            1283.5 + 2 * mod(var(--gdl-sn-t) + 4.25, 7) - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 4.25, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            83.7 - 46 * mod(var(--gdl-sn-t) + 4.25, 7) / 7 - 5 *
-              (0.6 + mod(var(--gdl-sn-t) + 4.25, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            1283.5 + 2 * mod(var(--gdl-sn-t) + 6.5, 7) - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 6.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            83.7 - 46 * mod(var(--gdl-sn-t) + 6.5, 7) / 7 - 6 *
-              (0.6 + mod(var(--gdl-sn-t) + 6.5, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      ),
-    calc(
-        (
-            1283.5 + 2 * mod(var(--gdl-sn-t) + 8.75, 7) - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 8.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      )
-      calc(
-        (
-            83.7 - 46 * mod(var(--gdl-sn-t) + 8.75, 7) / 7 - 7 *
-              (0.6 + mod(var(--gdl-sn-t) + 8.75, 7) / 7)
-          ) *
-          var(--gdl-sn-s)
-      );
-  animation: gdl-sn-t 7s linear infinite;
+    calc(1.13 * var(--gdl-sn-s)) calc(58.53 * var(--gdl-sn-s)),
+    calc(3.2 * var(--gdl-sn-s)) calc(40.6 * var(--gdl-sn-s)),
+    calc(4.61 * var(--gdl-sn-s)) calc(22.01 * var(--gdl-sn-s)),
+    calc(142.6 * var(--gdl-sn-s)) calc(65.28 * var(--gdl-sn-s)),
+    calc(144.56 * var(--gdl-sn-s)) calc(47.23 * var(--gdl-sn-s)),
+    calc(145.85 * var(--gdl-sn-s)) calc(28.53 * var(--gdl-sn-s)),
+    calc(391.26 * var(--gdl-sn-s)) calc(38.11 * var(--gdl-sn-s)),
+    calc(393.12 * var(--gdl-sn-s)) calc(19.95 * var(--gdl-sn-s)),
+    calc(394.31 * var(--gdl-sn-s)) calc(1.14 * var(--gdl-sn-s)),
+    calc(596.9 * var(--gdl-sn-s)) calc(52.96 * var(--gdl-sn-s)),
+    calc(598.68 * var(--gdl-sn-s)) calc(34.75 * var(--gdl-sn-s)),
+    calc(599.8 * var(--gdl-sn-s)) calc(15.85 * var(--gdl-sn-s)),
+    calc(844.37 * var(--gdl-sn-s)) calc(52.4 * var(--gdl-sn-s)),
+    calc(846.38 * var(--gdl-sn-s)) calc(34.41 * var(--gdl-sn-s)),
+    calc(847.72 * var(--gdl-sn-s)) calc(15.75 * var(--gdl-sn-s)),
+    calc(1144.94 * var(--gdl-sn-s)) calc(53.24 * var(--gdl-sn-s)),
+    calc(1146.83 * var(--gdl-sn-s)) calc(35.13 * var(--gdl-sn-s)),
+    calc(1148.06 * var(--gdl-sn-s)) calc(16.36 * var(--gdl-sn-s)),
+    calc(1272.1 * var(--gdl-sn-s)) calc(58.77 * var(--gdl-sn-s)),
+    calc(1273.89 * var(--gdl-sn-s)) calc(40.57 * var(--gdl-sn-s)),
+    calc(1275.01 * var(--gdl-sn-s)) calc(21.69 * var(--gdl-sn-s));
+  animation: gdl-sn-rise 4.667s linear infinite;
+}
+html[data-gdl-motion="run"] [data-gdl~="background"]::after {
+  animation-delay: -2.3335s;
 }
 /* End of the chimney smoke. */

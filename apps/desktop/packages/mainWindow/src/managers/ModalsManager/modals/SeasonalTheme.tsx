@@ -16,7 +16,6 @@ import { DecorationSlot } from "@/themes/DecorationSlot"
 import { activeTheme } from "@/themes/active"
 import { getBuiltinSeasonArt, isBuiltinThemeId } from "@/themes/builtin"
 import { motion } from "@/themes/motion"
-import { browserLoopDeps, createEffectsLoop } from "@/themes/effects/loop"
 import {
   createFlakeSprite,
   createSnow,
@@ -83,38 +82,30 @@ const SeasonalTheme = (props: ModalProps) => {
   }
 
   // Snow over the art with the theme's options, a bit denser for the small box.
-  const [canvas, setCanvas] = createSignal<HTMLCanvasElement>()
-  const loop = createEffectsLoop(browserLoopDeps)
-  onCleanup(() => loop.setRunning(false))
+  const [snowBox, setSnowBox] = createSignal<HTMLDivElement>()
 
   const isOff = createMemo(() => motion() === "off")
 
   createEffect(() => {
-    const el = canvas()
-    if (!el || isOff()) return
-    const ctx = el.getContext("2d")
-    if (!ctx) return
+    const box = snowBox()
+    if (!box || isOff()) return
     const cfg = untrack(() =>
       activeTheme()?.effects.find((e) => e.type === "snow")
     )
     const base = resolveSnowOptions(cfg?.type === "snow" ? cfg : {})
     const snow = createSnow(
       { ...base, density: base.density * SNOW_DENSITY_BOOST },
-      ctx,
+      box,
       {
         random: Math.random,
         sprite: createFlakeSprite
       }
     )
-    const remove = loop.add(snow)
+    snow.setRunning(untrack(motion) === "run")
+    createEffect(() => snow.setRunning(motion() === "run"))
     snow.resize(ART_WIDTH, ART_HEIGHT)
-    onCleanup(() => {
-      loop.setRunning(false)
-      remove()
-    })
+    onCleanup(() => snow.destroy())
   })
-
-  createEffect(() => loop.setRunning(!!canvas() && motion() === "run"))
 
   return (
     <ModalLayout
@@ -143,10 +134,10 @@ const SeasonalTheme = (props: ModalProps) => {
             )}
           </Show>
           <Show when={motion() !== "off"}>
-            <canvas
-              ref={setCanvas}
+            <div
+              ref={setSnowBox}
               aria-hidden="true"
-              class="pointer-events-none absolute inset-0 h-full w-full"
+              class="pointer-events-none absolute inset-0 overflow-hidden"
             />
           </Show>
         </div>

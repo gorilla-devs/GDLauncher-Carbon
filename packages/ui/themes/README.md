@@ -1045,11 +1045,11 @@ A decoration is cut off at the edges of what holds it:
 
 All motion and sound follow one state, `html[data-gdl-motion]`:
 
-| State   | When                                                                                                              |
-| ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `run`   | The normal state.                                                                                                 |
-| `pause` | The window is hidden or minimised, or a game is running.                                                          |
-| `off`   | Reduced motion: the launcher's own setting, or the system's "reduce motion". Until settings load it counts as on. |
+| State   | When                                                                                                                                                                                                           |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`   | The normal state.                                                                                                                                                                                              |
+| `pause` | The window is hidden or minimised, a game is running, or the person turned **Theme effects** off.                                                                                                              |
+| `off`   | Reduced motion: the launcher's own setting, or the system's "reduce motion". Until settings load it counts as on. Also when the computer has no GPU acceleration, since every frame would be drawn on the CPU. |
 
 | Thing                  | `run`    | `pause`                      | `off`                  |
 | ---------------------- | -------- | ---------------------------- | ---------------------- |
@@ -1068,13 +1068,13 @@ html:not([data-gdl-motion="run"]) [data-gdl~="library.tile"] {
 }
 ```
 
-On top of motion, the Customize switches below the themes on the Appearance page turn things off for one person (Customize shows when the saved theme, built-in or installed, has sounds or effects, and starts closed). **Theme effects** is on by default; **Play theme sounds** is off by default. Effects, particles and string lights draw only when the effects switch is on, and sounds play only when the sounds switch is on.
+On top of motion, the Customize switches below the themes on the Appearance page turn things off for one person (Customize shows when the saved theme, built-in or installed, has sounds or effects, and starts closed). **Theme effects** is on by default; **Play theme sounds** is off by default. Effects, particles and string lights draw only when the effects switch is on, and sounds play only when the sounds switch is on. With the effects switch off, the attribute is `pause` wherever it would be `run`: `background.motion`, a video background and your own CSS animations hold still, while sounds still follow the sounds switch.
 
 ### Effects
 
-All effects are drawn on canvases inside `content`, so they never reach the ad column. They are capped for speed: at most 600 snowflakes and 150 particles however high the density, and the animation runs at a fixed, low frame rate. `density` is per window area, so a bigger window has more.
+All effects are drawn inside `content`, so they never reach the ad column. They are capped for speed: at most 600 snowflakes and 150 particles however high the density. String lights and particles are redrawn at a fixed, low frame rate. Snow is drawn once onto a few sheets that slide down, so it moves at the screen's full refresh rate. `density` is per window area, so a bigger window has more.
 
-- **`snow`** falls in up to 3 depth layers (far ones small and faint, near ones large). `wind` bends the fall.
+- **`snow`** falls in up to 3 depth layers (far ones small and faint, near ones large), each on three sheets at different speeds. The flakes of a sheet sway together, and its pattern comes back each time it has fallen the height of the window. `wind` bends the fall.
 - **`stringLights`** hang from the nav's bottom edge across the content column, with the glow around each bulb.
 - Effects and particles are drawn over the page, text included, so a dense one can make the page hard to read.
 - **`particles`** are your pictures. The `preset` is the motion: `fall` drops them downward with a sway, `float` rises them slowly and fades them in and out, and `drift` slides them across. Each image is drawn once into a small bitmap, sized by `maxSize`, and reused. A broken or missing image is skipped with a warning. An **animated** sprite (GIF, WebP, APNG or an animated SVG) shows only its first frame.

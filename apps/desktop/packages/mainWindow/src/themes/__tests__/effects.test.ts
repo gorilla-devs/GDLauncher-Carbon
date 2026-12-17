@@ -1,11 +1,14 @@
 import { describe, it, expect, vi } from "vitest"
 import { createEffectsLoop, type Effect } from "../effects/loop"
 import {
-  createSnow,
+  drawSnowSheet,
   flakeCount,
+  planSnow,
   resolveSnowOptions,
   SNOW_DEFAULTS,
-  type Flake
+  SNOW_MARGIN,
+  snowSheetSize,
+  type SnowSheet
 } from "../effects/snow"
 import {
   blurredDisc,
@@ -51,6 +54,27 @@ function fakeCtx(): {
     }
   }) as unknown as CanvasRenderingContext2D
   return { ctx, calls, store }
+}
+
+// A 2D context that records where each drawImage lands and with what alpha.
+function recordCtx() {
+  const draws: { x: number; y: number; w: number; h: number; alpha: number }[] =
+    []
+  const store: Record<string, unknown> = { globalAlpha: 1 }
+  const ctx = new Proxy(store, {
+    get(target, key: string) {
+      if (key in target) return target[key]
+      if (key === "drawImage")
+        return (_img: unknown, x: number, y: number, w: number, h: number) =>
+          draws.push({ x, y, w, h, alpha: store.globalAlpha as number })
+      return () => undefined
+    },
+    set(target, key: string, value) {
+      target[key] = value
+      return true
+    }
+  }) as unknown as CanvasRenderingContext2D
+  return { ctx, draws, store }
 }
 
 const fakeCanvas = () => {
@@ -282,20 +306,15 @@ describe("effects loop", () => {
 })
 
 describe("snow", () => {
-  const sprite = () => ({}) as CanvasImageSource
-
-  function make(opts: Parameters<typeof createSnow>[0], seed = 7) {
-    const { ctx, calls, store } = fakeCtx()
-    const snow = createSnow(opts, ctx, { random: seeded(seed), sprite })
-    return { snow, calls, store }
-  }
+  const plan = (opts: Parameters<typeof planSnow>[0], w = 1160, h = 926) =>
+    planSnow(opts, w, h, seeded(7))
+  const flakesOf = (sheets: readonly SnowSheet[]) =>
+    sheets.flatMap((s) => s.flakes.map((f) => ({ ...f, layer: s.layer })))
 
   it("scales flakes with the area and caps them", () => {
     expect(flakeCount(21, 1160, 926)).toBe(226)
     expect(flakeCount(60, 4000, 3000)).toBe(600)
-    const { snow } = make({ density: 21 })
-    snow.resize(1160, 926)
-    const flakes = snow.flakes()
+    const flakes = flakesOf(plan({ density: 21 }))
     expect(flakes.length).toBe(226)
     const share = (l: number) =>
       (flakes.filter((f) => f.layer === l).length / flakes.length) * 100
@@ -305,85 +324,109 @@ describe("snow", () => {
     for (const f of flakes) {
       expect(f.r).toBeGreaterThanOrEqual(0.6)
       expect(f.r).toBeLessThanOrEqual(4.2)
+      expect(f.x).toBeGreaterThanOrEqual(0)
+      expect(f.x).toBeLessThan(1160)
+      expect(f.y).toBeGreaterThanOrEqual(0)
+      expect(f.y).toBeLessThan(926)
     }
   })
 
   it("honours the layer count", () => {
-    const one = make({ layers: 1 }).snow
-    one.resize(1000, 1000)
-    expect(new Set(one.flakes().map((f) => f.layer))).toEqual(new Set([1]))
-    const two = make({ layers: 2 }).snow
-    two.resize(1000, 1000)
-    expect(new Set(two.flakes().map((f) => f.layer)).has(2)).toBe(false)
+    const layers = (n: number) =>
+      new Set(plan({ layers: n }, 1000, 1000).map((s) => s.layer))
+    expect(layers(1)).toEqual(new Set([1]))
+    expect(layers(2).has(2)).toBe(false)
   })
 
   it("honours size and speed", () => {
-    const sized = make({ minSize: 1, maxSize: 2 }).snow
-    sized.resize(1160, 926)
-    for (const f of sized.flakes()) {
+    for (const f of flakesOf(plan({ minSize: 1, maxSize: 2 }))) {
       expect(f.r).toBeGreaterThanOrEqual(1)
       expect(f.r).toBeLessThanOrEqual(2)
     }
-    const mean = (fl: readonly Flake[]) =>
-      fl.reduce((s, f) => s + f.vy, 0) / fl.length
-    const base = make({}).snow
-    base.resize(1160, 926)
-    const fast = make({ speed: 2 }).snow
-    fast.resize(1160, 926)
-    const ratio = mean(fast.flakes()) / mean(base.flakes())
-    expect(ratio).toBeGreaterThan(1.8)
-    expect(ratio).toBeLessThan(2.2)
+    const speeds = (speed: number) => plan({ speed }).map((s) => s.vy)
+    const base = speeds(1)
+    speeds(2).forEach((vy, i) => expect(vy).toBeCloseTo(base[i] * 2, 6))
   })
 
-  it("wind moves surviving flakes by about 30 px per second", () => {
-    const calm = make({ wind: 0 }).snow
-    const windy = make({ wind: 30 }).snow
-    calm.resize(1160, 926)
-    windy.resize(1160, 926)
-    const before = {
-      calm: calm.flakes().map((f) => ({ x: f.x, y: f.y })),
-      windy: windy.flakes().map((f) => ({ x: f.x, y: f.y }))
+  it("gives each layer three sheets at different speeds within its range", () => {
+    const sheets = plan({})
+    const ranges = [
+      [14, 24],
+      [26, 42],
+      [48, 72]
+    ]
+    for (const layer of [0, 1, 2]) {
+      const own = sheets.filter((s) => s.layer === layer)
+      expect(own.length).toBe(3)
+      expect(new Set(own.map((s) => s.vy)).size).toBe(3)
+      for (const s of own) {
+        expect(s.vy).toBeGreaterThan(ranges[layer][0])
+        expect(s.vy).toBeLessThan(ranges[layer][1])
+      }
     }
-    // Both runs see identical frame times, so only the wind differs.
-    const dt = 1 / 30
-    for (let i = 1; i <= 30; i++) {
-      calm.frame(i * 33.3, dt)
-      windy.frame(i * 33.3, dt)
+  })
+
+  it("keeps the sway inside the sheet's margin", () => {
+    for (let seed = 1; seed < 40; seed++)
+      for (const s of planSnow({}, 800, 600, seeded(seed))) {
+        expect(s.sway.px).toBeGreaterThan(0)
+        expect(s.sway.px).toBeLessThanOrEqual(SNOW_MARGIN)
+        expect(s.sway.ms).toBeGreaterThan(0)
+      }
+  })
+
+  describe("drawing a sheet", () => {
+    const sheet: SnowSheet = {
+      layer: 1,
+      vy: 30,
+      sway: { px: 10, ms: 3000 },
+      flakes: [
+        { x: 100, y: 50, r: 2, alpha: 0.5 },
+        // crosses the bottom edge of the 400 x 300 tile
+        { x: 200, y: 299, r: 2, alpha: 0.5 },
+        // near the right edge: its neighbour shows in the left margin
+        { x: 390, y: 150, r: 2, alpha: 0.5 }
+      ]
     }
-    const diffs: number[] = []
-    calm.flakes().forEach((f, i) => {
-      const w = windy.flakes()[i]
-      const respawned =
-        f.y < before.calm[i].y ||
-        w.y < before.windy[i].y ||
-        Math.abs(w.x - f.x) > 100
-      if (respawned) return
-      diffs.push(w.x - before.windy[i].x - (f.x - before.calm[i].x))
+    const centres = (wind: number) => {
+      const { ctx, draws } = recordCtx()
+      drawSnowSheet(ctx, sheet, {} as CanvasImageSource, 400, 300, wind)
+      return draws.map((d) => `${d.x + d.w / 2},${d.y + d.h / 2}`)
+    }
+
+    it("sizes the canvas for two tiles and the sway margin", () => {
+      expect(snowSheetSize(400, 300, 0)).toEqual({
+        width: 400 + 2 * SNOW_MARGIN,
+        height: 600
+      })
+      expect(snowSheetSize(400, 300, -20)).toEqual({
+        width: 800 + 2 * SNOW_MARGIN,
+        height: 600
+      })
     })
-    expect(diffs.length).toBeGreaterThan(100)
-    const mean = diffs.reduce((s, d) => s + d, 0) / diffs.length
-    expect(Math.abs(mean - 30)).toBeLessThanOrEqual(10)
-  })
 
-  it("respawns a flake that leaves the bottom at the top", () => {
-    const { snow } = make({})
-    snow.resize(200, 100)
-    for (let i = 1; i <= 400; i++) snow.frame(i * 33, 0.05)
-    for (const f of snow.flakes()) {
-      expect(f.y).toBeGreaterThanOrEqual(-6)
-      expect(f.y).toBeLessThanOrEqual(106)
-    }
-  })
+    it("draws every flake in both tiles, wrapping across the edges", () => {
+      const m = SNOW_MARGIN
+      const drawn = centres(0)
+      for (const y of [50, 350]) expect(drawn).toContain(`${100 + m},${y}`)
+      // the flake on the bottom edge also shows at the top of each tile
+      for (const y of [-1, 299, 599]) expect(drawn).toContain(`${200 + m},${y}`)
+      expect(drawn).toContain(`${390 - 400 + m},150`)
+    })
 
-  it("draws sprites, never shadowBlur", () => {
-    const { snow, calls, store } = make({})
-    snow.resize(200, 100)
-    const before = calls.filter((c) => c === "drawImage").length
-    snow.frame(33, 1 / 30)
-    expect(calls.filter((c) => c === "drawImage").length - before).toBe(
-      snow.flakes().length
-    )
-    expect("shadowBlur" in store).toBe(false)
+    it("draws a second tile across for the wind", () => {
+      const m = SNOW_MARGIN
+      expect(centres(0)).not.toContain(`${100 + m + 400},${350}`)
+      expect(centres(25)).toContain(`${100 + m + 400},${350}`)
+    })
+
+    it("draws sprites with the flake's alpha, never shadowBlur", () => {
+      const { ctx, draws, store } = recordCtx()
+      drawSnowSheet(ctx, sheet, {} as CanvasImageSource, 400, 300, 0)
+      expect(draws.length).toBeGreaterThan(0)
+      for (const d of draws) expect(d.alpha).toBe(0.5)
+      expect("shadowBlur" in store).toBe(false)
+    })
   })
 
   describe("size range", () => {

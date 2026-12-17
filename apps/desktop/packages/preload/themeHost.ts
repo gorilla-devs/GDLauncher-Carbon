@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld("themeHost", {
       return ""
     }
   },
+  checksGpu(): Promise<boolean> {
+    return ipcRenderer.invoke(THEME_HOST.gpuCheck)
+  },
   onResetTheme(cb: () => void) {
     const listener = () => cb()
     ipcRenderer.on(THEME_HOST.reset, listener)

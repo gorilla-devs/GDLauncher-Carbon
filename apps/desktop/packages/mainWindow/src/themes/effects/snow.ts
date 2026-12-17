@@ -1,5 +1,4 @@
 import { rgba } from "./color"
-import type { Effect } from "./loop"
 
 export const SNOW_DEFAULTS = {
   density: 20,
@@ -12,7 +11,6 @@ export const SNOW_DEFAULTS = {
 } as const
 
 export const MAX_FLAKES = 600
-export const SNOW_FPS = 30
 
 export type SnowOptions = {
   -readonly [K in keyof typeof SNOW_DEFAULTS]: (typeof SNOW_DEFAULTS)[K] extends string
@@ -29,18 +27,6 @@ export function flakeCount(
     MAX_FLAKES,
     Math.max(0, Math.round((density * width * height) / 100_000))
   )
-}
-
-export interface Flake {
-  x: number
-  y: number
-  r: number
-  vy: number
-  alpha: number
-  phase: number
-  freq: number
-  amp: number
-  layer: 0 | 1 | 2
 }
 
 // far, mid, near: [rMin, rMax, vyMin, vyMax, aMin, aMax]
@@ -110,91 +96,237 @@ export function createFlakeSprite(
   return canvas
 }
 
-export function createSnow(
+// Snow is drawn once onto a few sheets that the compositor moves, so it
+// falls smoothly at any refresh rate without drawing a frame. Each depth
+// layer gets SHEETS_PER_LAYER sheets at different speeds; a sheet holds its
+// tile twice, one above the other, and slides down by one tile per loop.
+const SHEETS_PER_LAYER = 3
+/** Room left and right of a sheet for its sway. */
+export const SNOW_MARGIN = 80
+
+export interface SnowFlake {
+  x: number
+  y: number
+  r: number
+  alpha: number
+}
+
+export interface SnowSheet {
+  layer: 0 | 1 | 2
+  /** Fall speed, px per second. */
+  vy: number
+  /** Sideways sway of the whole sheet: distance each way and half period. */
+  sway: { px: number; ms: number }
+  /** Positions inside one width x height tile. */
+  flakes: SnowFlake[]
+}
+
+/** The flakes of a width x height area, sorted onto sheets. */
+export function planSnow(
   opts: Parameters<typeof resolveSnowOptions>[0],
-  ctx: CanvasRenderingContext2D,
-  deps: {
-    random(): number
-    sprite(layer: number, color: string): CanvasImageSource
-  }
-): Effect & { flakes(): readonly Flake[] } {
+  width: number,
+  height: number,
+  random: () => number
+): SnowSheet[] {
   const o = resolveSnowOptions(opts)
   const split = LAYER_SPLIT[Math.round(o.layers)] ?? LAYER_SPLIT[3]
   const sizeScale =
     (o.maxSize - o.minSize) / (SNOW_DEFAULTS.maxSize - SNOW_DEFAULTS.minSize)
-  const sprites: CanvasImageSource[] = []
-  const spriteFor = (layer: number) =>
-    (sprites[layer] ??= deps.sprite(layer, o.color))
-  let width = 0
-  let height = 0
-  let flakes: Flake[] = []
-
-  const build = () => {
-    const rnd = deps.random
-    const count = flakeCount(o.density, width, height)
-    flakes = []
-    for (let i = 0; i < count; i++) {
-      const z = rnd()
-      const layer = z < split[0] ? 0 : z < split[1] ? 1 : 2
-      const [r0, r1, v0, v1, a0, a1] = LAYER_PROFILE[layer]
-      const r =
-        o.minSize + (r0 + rnd() * (r1 - r0) - SNOW_DEFAULTS.minSize) * sizeScale
-      flakes.push({
-        x: rnd() * width,
-        y: rnd() * height,
-        r,
-        vy: (v0 + rnd() * (v1 - v0)) * o.speed,
-        alpha: a0 + rnd() * (a1 - a0),
-        phase: rnd() * 6.28,
-        freq: 0.4 + rnd() * 0.9,
-        amp: 8 + rnd() * 18 * (layer + 1),
-        layer
+  const sheets: SnowSheet[] = []
+  for (const layer of [0, 1, 2] as const) {
+    const [, , v0, v1] = LAYER_PROFILE[layer]
+    for (let i = 0; i < SHEETS_PER_LAYER; i++) {
+      const freq = 0.4 + random() * 0.9
+      const px = Math.min(
+        SNOW_MARGIN,
+        (8 + random() * 18 * (layer + 1)) / freq / 2
+      )
+      sheets.push({
+        layer,
+        vy: (v0 + ((i + 0.5) / SHEETS_PER_LAYER) * (v1 - v0)) * o.speed,
+        sway: { px, ms: (Math.PI / freq) * 1000 },
+        flakes: []
       })
     }
   }
+  const count = flakeCount(o.density, width, height)
+  for (let i = 0; i < count; i++) {
+    const z = random()
+    const layer = z < split[0] ? 0 : z < split[1] ? 1 : 2
+    const [r0, r1, , , a0, a1] = LAYER_PROFILE[layer]
+    const r =
+      o.minSize +
+      (r0 + random() * (r1 - r0) - SNOW_DEFAULTS.minSize) * sizeScale
+    const sheet =
+      sheets[layer * SHEETS_PER_LAYER + Math.floor(random() * SHEETS_PER_LAYER)]
+    sheet.flakes.push({
+      x: random() * width,
+      y: random() * height,
+      r,
+      alpha: a0 + random() * (a1 - a0)
+    })
+  }
+  return sheets.filter((s) => s.flakes.length > 0)
+}
 
-  const draw = () => {
-    ctx.clearRect(0, 0, width, height)
-    for (const f of flakes) {
-      const half = f.r / CORE_FRACTION[f.layer]
-      ctx.globalAlpha = f.alpha
-      ctx.drawImage(
-        spriteFor(f.layer),
-        f.x - half,
-        f.y - half,
-        half * 2,
-        half * 2
-      )
+/** A sheet's canvas: two tiles high, two wide with wind, plus the margin. */
+export function snowSheetSize(width: number, height: number, wind: number) {
+  return {
+    width: width * (wind !== 0 ? 2 : 1) + 2 * SNOW_MARGIN,
+    height: height * 2
+  }
+}
+
+/** Draws a sheet's tiles onto a canvas sized by snowSheetSize. */
+export function drawSnowSheet(
+  ctx: CanvasRenderingContext2D,
+  sheet: SnowSheet,
+  sprite: CanvasImageSource,
+  width: number,
+  height: number,
+  wind: number
+): void {
+  const size = snowSheetSize(width, height, wind)
+  const across = wind !== 0 ? [-width, 0, width, 2 * width] : [-width, 0, width]
+  const down = [-height, 0, height, 2 * height]
+  for (const f of sheet.flakes) {
+    const half = f.r / CORE_FRACTION[sheet.layer]
+    ctx.globalAlpha = f.alpha
+    for (const dy of down) {
+      const y = f.y + dy
+      if (y + half < 0 || y - half > size.height) continue
+      for (const dx of across) {
+        const x = f.x + dx + SNOW_MARGIN
+        if (x + half < 0 || x - half > size.width) continue
+        ctx.drawImage(sprite, x - half, y - half, half * 2, half * 2)
+      }
     }
-    ctx.globalAlpha = 1
+  }
+  ctx.globalAlpha = 1
+}
+
+// Window drags resize the box many times a second: redraw once it settles.
+const RESIZE_SETTLE_MS = 200
+
+const shift = (x: number, y: number) => `translate3d(${x}px, ${y}px, 0px)`
+
+/**
+ * Snow in `box`, which the caller sizes and clips. Nothing runs per frame:
+ * every sheet is drawn once and moved by compositor animations, which
+ * setRunning pauses in place.
+ */
+export function createSnow(
+  opts: Parameters<typeof resolveSnowOptions>[0],
+  box: HTMLElement,
+  deps: {
+    random(): number
+    sprite(layer: number, color: string): CanvasImageSource
+  }
+) {
+  const o = resolveSnowOptions(opts)
+  const sprites: CanvasImageSource[] = []
+  const spriteFor = (layer: number) =>
+    (sprites[layer] ??= deps.sprite(layer, o.color))
+  let animations: Animation[] = []
+  let running = true
+  let size = { width: 0, height: 0 }
+  let pending: ReturnType<typeof setTimeout> | undefined
+
+  const clear = () => {
+    animations.forEach((a) => a.cancel())
+    animations = []
+    box.replaceChildren()
+  }
+
+  const loop = (
+    el: Element,
+    from: string,
+    to: string,
+    duration: number,
+    extra: KeyframeAnimationOptions = {}
+  ) => {
+    const a = el.animate([{ transform: from }, { transform: to }], {
+      duration,
+      iterations: Infinity,
+      easing: "linear",
+      ...extra
+    })
+    // Paused first, so the seek below holds it there.
+    if (!running) a.pause()
+    a.currentTime = deps.random() * duration
+    animations.push(a)
+  }
+
+  const build = (width: number, height: number) => {
+    clear()
+    size = { width, height }
+    if (width <= 0 || height <= 0) return
+    const canvasSize = snowSheetSize(width, height, o.wind)
+    for (const sheet of planSnow(o, width, height, deps.random)) {
+      const canvas = document.createElement("canvas")
+      canvas.width = canvasSize.width
+      canvas.height = canvasSize.height
+      const left = (o.wind > 0 ? -width : 0) - SNOW_MARGIN
+      canvas.style.cssText = `position:absolute;left:${left}px;top:${-height}px`
+      const ctx = canvas.getContext("2d")
+      if (ctx)
+        drawSnowSheet(ctx, sheet, spriteFor(sheet.layer), width, height, o.wind)
+      loop(canvas, shift(0, 0), shift(0, height), (height / sheet.vy) * 1000)
+
+      const sway = document.createElement("div")
+      sway.style.cssText = "position:absolute;inset:0"
+      sway.append(canvas)
+      loop(
+        sway,
+        shift(-sheet.sway.px, 0),
+        shift(sheet.sway.px, 0),
+        sheet.sway.ms,
+        {
+          direction: "alternate",
+          easing: "ease-in-out"
+        }
+      )
+      let outer: HTMLElement = sway
+      if (o.wind !== 0) {
+        const drift = document.createElement("div")
+        drift.style.cssText = "position:absolute;inset:0"
+        drift.append(sway)
+        loop(
+          drift,
+          shift(0, 0),
+          shift(Math.sign(o.wind) * width, 0),
+          (width / Math.abs(o.wind)) * 1000
+        )
+        outer = drift
+      }
+      box.append(outer)
+    }
   }
 
   return {
-    fps: SNOW_FPS,
-    flakes: () => flakes,
-    resize(w, h) {
-      width = Math.max(0, Math.round(w))
-      height = Math.max(0, Math.round(h))
-      // CSS px x 1: no devicePixelRatio scaling for snow.
-      ctx.canvas.width = width
-      ctx.canvas.height = height
-      build()
-      draw()
+    resize(width: number, height: number) {
+      clearTimeout(pending)
+      if (width === size.width && height === size.height) return
+      if (animations.length === 0) build(width, height)
+      else pending = setTimeout(() => build(width, height), RESIZE_SETTLE_MS)
     },
-    frame(timeMs, dt) {
-      for (const f of flakes) {
-        f.y += f.vy * dt
-        f.x +=
-          Math.sin((timeMs / 1000) * f.freq + f.phase) * f.amp * dt +
-          o.wind * dt
-        if (f.y > height + 6) {
-          f.y = -6
-          f.x = deps.random() * width
+    setRunning(run: boolean) {
+      running = run
+      for (const a of animations) {
+        if (run) {
+          a.play()
+          continue
         }
-        if (f.x > width + 6) f.x = -6
-        else if (f.x < -6) f.x = width + 6
+        // pause() takes hold on the next frame, which a hidden window never
+        // draws: seek to where it is now to stop it at once.
+        const now = a.currentTime
+        a.pause()
+        if (now !== null) a.currentTime = now
       }
-      draw()
+    },
+    destroy() {
+      clearTimeout(pending)
+      clear()
     }
   }
 }

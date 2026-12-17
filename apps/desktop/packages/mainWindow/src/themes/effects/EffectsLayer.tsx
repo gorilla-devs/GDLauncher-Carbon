@@ -10,7 +10,7 @@ import {
 } from "solid-js"
 import { rspc } from "@/utils/rspcClient"
 import { activeTheme } from "../active"
-import { motion } from "../motion"
+import { themeMotion } from "../motion"
 import { browserLoopDeps, createEffectsLoop } from "./loop"
 import { createSnow, createFlakeSprite } from "./snow"
 import { createLights, lightsHeight, LIGHTS_TOP } from "./lights"
@@ -19,10 +19,10 @@ import { createSpriteCache, rasterizeSprite } from "./sprites"
 
 type Resizer = (width: number, height: number) => void
 
-// Snow and string lights, drawn on canvases that fill the content column. It
-// sits after the page in the column's isolated stacking context, so no page
-// z-index can rise above it. Motion: "run" animates, "pause" keeps the last
-// frame and schedules nothing, "off" has no snow and draws the lights once.
+// Snow, string lights and particles over the content column. It sits after
+// the page in the column's isolated stacking context, so no page z-index can
+// rise above it. Motion: "run" animates, "pause" keeps the last frame and
+// schedules nothing, "off" has no snow or particles and draws the lights once.
 export function EffectsLayer(): JSX.Element {
   // The "Theme effects" switch: nothing is drawn until the preference has
   // loaded and says yes.
@@ -52,11 +52,11 @@ export function EffectsLayer(): JSX.Element {
     activeTheme()
     return Math.floor(Math.random() * 2 ** 32)
   })
-  const isOff = createMemo(() => motion() === "off")
-  const isRun = createMemo(() => motion() === "run")
+  const isOff = createMemo(() => themeMotion() === "off")
+  const isRun = createMemo(() => themeMotion() === "run")
 
   const [root, setRoot] = createSignal<HTMLDivElement>()
-  const [snowCanvas, setSnowCanvas] = createSignal<HTMLCanvasElement>()
+  const [snowBox, setSnowBox] = createSignal<HTMLDivElement>()
   const [lightsCanvas, setLightsCanvas] = createSignal<HTMLCanvasElement>()
   const [particlesCanvas, setParticlesCanvas] =
     createSignal<HTMLCanvasElement>()
@@ -90,23 +90,23 @@ export function EffectsLayer(): JSX.Element {
     })
   )
 
+  // Snow runs outside the loop: its sheets are moved by the compositor.
   createEffect(() => {
     const cfg = snowCfg()
-    const canvas = snowCanvas()
-    if (cfg?.type !== "snow" || isOff() || !canvas) return
-    const ctx = canvas.getContext("2d")
-    if (!ctx) return
-    const snow = createSnow(cfg, ctx, {
+    const box = snowBox()
+    if (cfg?.type !== "snow" || isOff() || !box) return
+    const snow = createSnow(cfg, box, {
       random: Math.random,
       sprite: createFlakeSprite
     })
-    const remove = loop.add(snow)
+    snow.setRunning(untrack(isRun))
+    createEffect(() => snow.setRunning(isRun()))
     resizers.add(snow.resize)
     const { width, height } = untrack(size)
     if (width > 0 && height > 0) snow.resize(width, height)
     onCleanup(() => {
-      remove()
       resizers.delete(snow.resize)
+      snow.destroy()
     })
   })
 
@@ -225,10 +225,10 @@ export function EffectsLayer(): JSX.Element {
           />
         </Show>
         <Show when={!!snowCfg() && !isOff()}>
-          <canvas
-            ref={setSnowCanvas}
+          <div
+            ref={setSnowBox}
             data-gdl-effect="snow"
-            class="absolute inset-0 h-full w-full"
+            class="absolute inset-0 overflow-hidden"
           />
         </Show>
       </div>
