@@ -342,6 +342,7 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
   )
     return
   lastUpdateRevision = stateData.revision
+  const wasDownloading = lastUpdatePhase === "downloading"
   lastUpdatePhase = stateData.state
   restartNeeded = !!stateData.restartRequired
   const previousReadyId = pendingReady?.id
@@ -425,20 +426,16 @@ const receiveUpdateState = (stateData: UpdateStateData) => {
         supportsAutoUpdate() &&
         !restartNeeded
       ) {
-        // Add class to suppress animation on updates (not initial creation)
-        const isUpdate = isShowingDownloadToast
+        // Keep the bar mounted so each transition starts at the previous width.
+        if (wasDownloading && isShowingDownloadToast) break
         isShowingDownloadToast = true
-
-        // Re-create toast on every progress update to show current progress
-        // (somoto doesn't maintain SolidJS reactivity for already-rendered content)
         toast.loading(<DownloadingTitle />, {
           id: updateNotice.id(),
           description: <DownloadProgress />,
           duration: Infinity,
           closeButton: false,
           action: undefined,
-          cancel: undefined,
-          className: isUpdate ? "toast-no-animate" : undefined
+          cancel: undefined
         })
       } else if (
         stateData.updateInfo?.downloadUrl &&

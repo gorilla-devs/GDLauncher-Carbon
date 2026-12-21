@@ -80,6 +80,18 @@ async function fixture() {
   await emit("error")
   return { updater, store, emit }
 }
+it("updates download progress without remounting the bar", async () => {
+  const f = await fixture()
+  await f.emit("downloading", { progress: 20 })
+  const description = () =>
+    f.store.toasts().find(noticeAt("updater-downloading"))?.description
+  const content = description() as HTMLElement
+  expect(content.textContent).toBe("20%")
+  await f.emit("downloading", { progress: 45 })
+  expect(description()).toBe(content)
+  expect(content.textContent).toBe("45%")
+})
+
 it("carrier removes failed progress in actual Somoto active store and retry restores fresh progress", async () => {
   const f = await fixture()
   await f.emit("downloading")
