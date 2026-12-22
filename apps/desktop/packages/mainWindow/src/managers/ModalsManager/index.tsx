@@ -220,6 +220,10 @@ const getDefaultModals = (t: TypedTFunction) => ({
     component: lazy(() => import("./modals/ConfirmMsWithGDLAccountRemoval")),
     title: () => t("modals:_trn_confirm_account_removal")
   },
+  guestSignIn: {
+    component: lazy(() => import("./modals/GuestSignIn")),
+    title: () => t("auth:_trn_login.play_title")
+  },
   accountExpired: {
     component: lazy(() => import("./modals/AccountExpired")),
     title: () => t("modals:_trn_account_expired")

@@ -1,3 +1,4 @@
+import { GuestSignInButton } from "./GuestSignInButton"
 import { Show } from "solid-js"
 import {
   Tabs,
@@ -128,7 +129,10 @@ const NavRail = () => {
           </TabsList>
         </Tabs>
         <div data-gdl="account-menu" class="flex justify-center">
-          <Show when={globalStore.accounts.data}>
+          <Show
+            when={globalStore.accounts.data?.length}
+            fallback={<GuestSignInButton iconOnly />}
+          >
             <AccountsDropdown
               compact
               accounts={accounts()}

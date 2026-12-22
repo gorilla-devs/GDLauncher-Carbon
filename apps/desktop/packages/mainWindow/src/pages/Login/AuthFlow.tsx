@@ -34,6 +34,7 @@ import { StepContainer } from "./components/StepContainer"
 import type { AuthFlowConfig, AuthStep, AuthFlowState } from "./flow/types"
 import { WelcomeStep } from "./steps/WelcomeStep"
 import { TermsStep } from "./steps/TermsStep"
+import { rememberGuest } from "./guest"
 import { AuthMethodStep } from "./steps/AuthMethodStep"
 import { EnrollingBranch } from "./steps/EnrollingStep"
 import { ProfileCreationStep } from "./steps/ProfileCreationStep"
@@ -52,7 +53,7 @@ import { ErrorStep } from "./steps/ErrorStep"
  * - Loading states
  */
 
-export function AuthFlow() {
+export function AuthFlow(props: { guestReturnPath?: string }) {
   const globalStore = useGlobalStore()
 
   // Query for first launch status (used for welcome animations)
@@ -76,13 +77,17 @@ export function AuthFlow() {
           isFirstLaunchQuery.data !== undefined
         }
       >
-        <AuthFlowInner isFirstLaunch={isFirstLaunchQuery.data!} />
+        <AuthFlowInner
+          guestReturnPath={props.guestReturnPath}
+          isFirstLaunch={isFirstLaunchQuery.data!}
+        />
       </Show>
     </Suspense>
   )
 }
 
 interface AuthFlowInnerProps {
+  guestReturnPath?: string
   isFirstLaunch: boolean
 }
 
@@ -171,13 +176,13 @@ function AuthFlowInner(props: AuthFlowInnerProps) {
         accountsQuery={accountsQuery}
         gdlAccountQuery={gdlAccountQuery}
       >
-        <AuthFlowContent />
+        <AuthFlowContent guestReturnPath={props.guestReturnPath} />
       </FlowProvider>
     </AnimationProvider>
   )
 }
 
-function AuthFlowContent() {
+function AuthFlowContent(props: { guestReturnPath?: string }) {
   const [t] = useTransContext()
   const flow = useFlow()
   const animations = useAnimations()
@@ -879,7 +884,20 @@ function AuthFlowContent() {
                 </Match>
 
                 <Match when={getCurrentStep()?.type === "auth-method"}>
-                  <AuthMethodStep />
+                  <AuthMethodStep
+                    onGuest={
+                      !props.guestReturnPath &&
+                      !flow.data.isAddingMicrosoftFromSettings &&
+                      !flow.data.isAddingGdlFromSettings &&
+                      !flow.data.activeUuid &&
+                      flow.data.termsAndPrivacyAccepted
+                        ? () => {
+                            rememberGuest(true)
+                            navigator.navigate("/library", { replace: true })
+                          }
+                        : undefined
+                    }
+                  />
                 </Match>
 
                 <EnrollingBranch step={getStepAs("enrolling")} />
@@ -960,7 +978,11 @@ function AuthFlowContent() {
                       )
                       break
                     case "auth-method":
-                      if (isAddingFromSettings) {
+                      if (props.guestReturnPath) {
+                        navigator.navigate(props.guestReturnPath, {
+                          replace: true
+                        })
+                      } else if (isAddingFromSettings) {
                         flow.exitFlow("settings")
                       } else {
                         flow.goToStep(
@@ -1025,9 +1047,6 @@ function AuthFlowContent() {
                   } else if (step?.type === "gdl-account-verification") {
                     // Verify later - save UUID and exit
                     await handleVerifyLater()
-                  } else {
-                    // Default skip
-                    flow.exitFlow("library", flow.data.isFirstLaunch)
                   }
                 }}
                 loading={buttonLoading()}

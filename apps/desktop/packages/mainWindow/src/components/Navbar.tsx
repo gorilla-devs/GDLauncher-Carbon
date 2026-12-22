@@ -1,4 +1,5 @@
 import { useLocation } from "@solidjs/router"
+import { GuestSignInButton } from "./GuestSignInButton"
 import { Show, createSignal, onMount } from "solid-js"
 import { wideLogoUrl } from "@/utils/logos"
 import { Tabs, TabsList, TabsTrigger, TabsIndicator } from "@gd/ui"
@@ -165,7 +166,10 @@ const AppNavbar = () => {
             data-gdl="account-menu"
             class="mr-6 flex h-full items-center justify-end lg:min-w-fit"
           >
-            <Show when={globalStore.accounts.data}>
+            <Show
+              when={globalStore.accounts.data?.length}
+              fallback={<GuestSignInButton />}
+            >
               <AccountStrip
                 searchBox={searchBox}
                 dense={layout().nav === "compact"}

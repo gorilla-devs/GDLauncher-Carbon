@@ -29,6 +29,8 @@
 
 import { createEffect, createMemo } from "solid-js"
 import { useSearchParams } from "@solidjs/router"
+import { rspc } from "@/utils/rspcClient"
+import { canResumeGuest, rememberGuest, takeGuestSignIn } from "./guest"
 import { AuthFlow } from "./AuthFlow"
 import { useGlobalStore } from "@/components/GlobalStoreContext"
 import { useGDNavigate } from "@/managers/NavigationManager"
@@ -37,6 +39,13 @@ export default function Login() {
   const globalStore = useGlobalStore()
   const [searchParams] = useSearchParams()
   const navigator = useGDNavigate()
+
+  const guestRequest =
+    searchParams.guestSignIn === "true" ? takeGuestSignIn() : undefined
+  const launch = rspc.createMutation(() => ({
+    mutationKey: ["instance.launchInstance"]
+  }))
+  let leaving = false
 
   // Determine if we should redirect to library
   const shouldRedirect = createMemo(() => {
@@ -58,6 +67,13 @@ export default function Login() {
       return false // Show auth flow
     }
 
+    if (
+      !guestRequest &&
+      canResumeGuest(settings.termsAndPrivacyAccepted, activeUuid)
+    ) {
+      return true
+    }
+
     // Redirect if user has everything set up
     return (
       activeUuid !== null && // Has Microsoft account
@@ -68,10 +84,16 @@ export default function Login() {
 
   // Perform redirect when conditions are met
   createEffect(() => {
-    if (shouldRedirect()) {
-      navigator.navigate("/library", { replace: true })
+    if (!leaving && shouldRedirect()) {
+      leaving = true
+      const signedIn = !!globalStore.currentlySelectedAccountUuid.data
+      if (signedIn) rememberGuest(false)
+      navigator.navigate(guestRequest?.path ?? "/library", { replace: true })
+      if (signedIn && guestRequest?.instanceId != null) {
+        launch.mutate({ id: guestRequest.instanceId, skipMemoryCheck: false })
+      }
     }
   })
 
-  return <AuthFlow />
+  return <AuthFlow guestReturnPath={guestRequest?.path} />
 }

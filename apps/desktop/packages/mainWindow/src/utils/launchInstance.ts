@@ -1,3 +1,5 @@
+import { useGlobalStore } from "@/components/GlobalStoreContext"
+import { useModal } from "@/managers/ModalsManager"
 import { rspc } from "@/utils/rspcClient"
 
 /**
@@ -8,6 +10,8 @@ import { rspc } from "@/utils/rspcClient"
  * that could not be renewed) it asks about in a dialog of its own.
  */
 export function useLaunchInstance() {
+  const store = useGlobalStore()
+  const modals = useModal()
   const mutation = rspc.createMutation(() => ({
     mutationKey: ["instance.launchInstance"]
   }))
@@ -15,6 +19,10 @@ export function useLaunchInstance() {
     launching: () => mutation.isPending,
     launch: (id: number) => {
       if (mutation.isPending) return
+      if (!store.currentlySelectedAccount()) {
+        modals?.openModal({ name: "guestSignIn" }, { id })
+        return
+      }
       mutation.mutate({ id, skipMemoryCheck: false })
     }
   }

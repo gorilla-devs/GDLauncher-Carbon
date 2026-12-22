@@ -18,6 +18,7 @@ import {
   Collapsable
 } from "@gd/ui"
 import { apiUrl, queryClient, rspc } from "@/utils/rspcClient"
+import { startGuestSignIn } from "@/pages/Login/guest"
 import PageTitle from "./components/PageTitle"
 import Row from "./components/Row"
 import Title from "./components/Title"
@@ -142,6 +143,51 @@ const defaultColumns: ColumnDef<typeof accountFeatures, AccountEntry>[] = [
 ]
 
 const Accounts = () => {
+  const store = useGlobalStore()
+  const navigator = useGDNavigate()
+
+  return (
+    <>
+      <PageTitle>
+        <Trans key="accounts:_trn_accounts" />
+      </PageTitle>
+      <Show
+        when={
+          store.accounts.data?.length === 0 &&
+          !store.settings.data?.gdlAccountId
+        }
+        fallback={<AccountManagement />}
+      >
+        <div class="mx-auto flex max-w-md flex-col items-center gap-4 py-12 text-center">
+          <div class="bg-darkSlate-700 flex h-16 w-16 items-center justify-center rounded-2xl">
+            <div class="i-hugeicons:user-account text-primary-400 h-9 w-9" />
+          </div>
+          <h3 class="m-0 text-xl font-semibold">
+            <Trans key="accounts:_trn_guest_mode" />
+          </h3>
+          <p class="text-lightSlate-400 m-0 text-base leading-relaxed">
+            <Trans key="auth:_trn_login.guest_description" />
+          </p>
+          <Button
+            type="primary"
+            size="large"
+            data-testid="guest-accounts-sign-in"
+            onClick={() =>
+              navigator.navigate(startGuestSignIn("/settings/accounts"))
+            }
+          >
+            <div class="flex items-center gap-2">
+              <div class="i-hugeicons:microsoft h-4 w-4" />
+              <Trans key="auth:_trn_login.microsoft_action" />
+            </div>
+          </Button>
+        </div>
+      </Show>
+    </>
+  )
+}
+
+const AccountManagement = () => {
   const globalStore = useGlobalStore()
   const ownerProof = useSavedGdlOwner()
   // The card's Retry is busy until its check lands, as the Edit Profile
@@ -285,10 +331,6 @@ const Accounts = () => {
 
   return (
     <>
-      <PageTitle>
-        <Trans key="accounts:_trn_accounts" />
-      </PageTitle>
-
       {/* Scheduled-deletion banner — rendered at the top so it's unmissable. */}
       <Show when={validGDLUser()?.scheduledDeletionEffectiveAt}>
         <div class="mb-4 flex items-start gap-3 rounded-lg border border-solid border-red-500/50 bg-red-950/40 p-4">

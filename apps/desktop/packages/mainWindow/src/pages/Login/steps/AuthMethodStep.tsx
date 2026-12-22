@@ -1,5 +1,5 @@
 import { Trans } from "@gd/i18n"
-import { createSignal } from "solid-js"
+import { createSignal, Show } from "solid-js"
 import { Button } from "@gd/ui"
 import { useFlow } from "../flow/FlowContext"
 
@@ -8,10 +8,10 @@ import { useFlow } from "../flow/FlowContext"
  *
  * Authentication method selection step.
  * Presents browser OAuth as the primary method with device code as a fallback.
- * Uses "Primary button + link" layout to emphasize the recommended approach.
+ * Guest access is available only during onboarding, after accepting terms.
  * All action buttons are in the content (not footer).
  */
-export function AuthMethodStep() {
+export function AuthMethodStep(props: { onGuest?: () => void }) {
   const [loading, setLoading] = createSignal(false)
   const flow = useFlow()
 
@@ -54,7 +54,14 @@ export function AuthMethodStep() {
 
         {/* Description */}
         <p class="text-lightSlate-400 m-0 max-w-md text-base leading-relaxed">
-          <Trans key="auth:_trn_login.sign_in_with_microsoft_text" />
+          <Show
+            when={props.onGuest}
+            fallback={
+              <Trans key="auth:_trn_login.sign_in_with_microsoft_text" />
+            }
+          >
+            <Trans key="auth:_trn_login.guest_description" />
+          </Show>
         </p>
 
         {/* Sign-in buttons - moved from footer */}
@@ -69,16 +76,21 @@ export function AuthMethodStep() {
             disabled={loading()}
           >
             <div class="i-hugeicons:microsoft h-4 w-4" />
-            <Trans key="auth:_trn_login.sign_in" />
+            <Trans key="auth:_trn_login.microsoft_action" />
           </Button>
 
-          {/* Recommended badge */}
-          <div class="text-primary-400 flex items-center justify-center gap-1 text-xs font-medium">
-            <div class="i-hugeicons:star h-3 w-3" />
-            <span>
-              <Trans key="auth:_trn_login.recommended" />
-            </span>
-          </div>
+          <Show when={props.onGuest}>
+            <Button
+              size="large"
+              type="secondary"
+              fullWidth
+              disabled={loading()}
+              data-testid="continue-as-guest"
+              onClick={() => props.onGuest?.()}
+            >
+              <Trans key="auth:_trn_login.guest" />
+            </Button>
+          </Show>
 
           {/* Alternative: Device Code */}
           <div class="border-darkSlate-600 flex flex-col gap-2 border-t pt-3">

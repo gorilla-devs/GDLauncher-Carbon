@@ -52,3 +52,22 @@ test.describe("Authenticated app", () => {
     )
   })
 })
+
+test("guests can reach the library after accepting terms without enrolling", async ({
+  freshApp
+}) => {
+  const { page, harness, pageErrors } = freshApp
+  const guest = page.getByTestId("continue-as-guest")
+  await page.getByTestId(TEST_IDS.welcomeContinue).click()
+  await expect(page.getByTestId(TEST_IDS.termsCheckbox)).toBeVisible()
+  await expect(guest).toHaveCount(0)
+  await page.getByTestId(TEST_IDS.termsCheckbox).click()
+  await page.getByTestId(TEST_IDS.termsContinue).click()
+  await guest.click()
+  await expect(page.getByTestId(TEST_IDS.libraryRoot)).toBeVisible()
+  await expect(page.getByTestId("guest-sign-in")).toBeVisible()
+  expect(harness.mock.requests()).not.toContain(
+    "GET /ms/consumers/oauth2/v2.0/devicecode"
+  )
+  expect(pageErrors).toEqual([])
+})
