@@ -17,6 +17,7 @@ import icons from "./uninstall-icons.json"
 
 import {
   activeQuestions,
+  answerFor,
   compatibleAnswers,
   type Question,
   type Answers,
@@ -85,6 +86,7 @@ export default function SurveyForm(props: {
   const [notice, setNotice] = createSignal("Loading survey…")
   const [error, setError] = createSignal("")
   const [busy, setBusy] = createSignal(false)
+  const [refreshNeeded, setRefreshNeeded] = createSignal(false)
   const [sent, setSent] = createSignal(false)
   const [answers, setAnswers] = createSignal<Answers>({})
   const [step, setStep] = createSignal(1)
@@ -126,6 +128,7 @@ export default function SurveyForm(props: {
           }
         }, 1000)
       setRevision(data)
+      setRefreshNeeded(false)
       progress.hidden = !twoSteps
       if (previous) {
         const kept = compatibleAnswers(previous, data, answers())
@@ -172,8 +175,18 @@ export default function SurveyForm(props: {
     event.preventDefault()
     const data = revision()
     if (!data || busy() || (twoSteps && step() === 1)) return
+    if (refreshNeeded()) {
+      setBusy(true)
+      try {
+        await load(data)
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
     const missing = fields().find(
-      (q) => q.required && !(answers()[q.key] ?? "").toString().trim()
+      (q) =>
+        q.required && !(answerFor(answers(), q.key) ?? "").toString().trim()
     )
     if (missing) {
       setError("Please answer “" + missing.label + "”")
@@ -194,6 +207,7 @@ export default function SurveyForm(props: {
         signal: AbortSignal.timeout(12000)
       })
       if (response.status === 409) {
+        setRefreshNeeded(true)
         await load(data)
         return
       }
@@ -235,7 +249,7 @@ export default function SurveyForm(props: {
             <Show
               when={twoSteps && step() === 1}
               fallback={
-                <fieldset disabled={busy()}>
+                <fieldset disabled={busy() || refreshNeeded()}>
                   <h1 tabindex="-1">
                     {twoSteps
                       ? fields()[0]?.when
@@ -254,7 +268,7 @@ export default function SurveyForm(props: {
                     {(q, i) => {
                       const id = "answer-" + q.key
                       const title = () => q.label + (q.required ? " *" : "")
-                      const value = () => answers()[q.key] ?? ""
+                      const value = () => answerFor(answers(), q.key) ?? ""
                       const selected = () =>
                         Array.isArray(value()) ? (value() as string[]) : []
                       return (
@@ -356,16 +370,18 @@ export default function SurveyForm(props: {
                     }}
                   </For>
                   <div role="alert">{error()}</div>
-                  <div class="actions">
-                    <Show when={twoSteps}>
-                      <button type="button" onClick={() => go(1)}>
-                        ← Back
+                  <Show when={!refreshNeeded()}>
+                    <div class="actions">
+                      <Show when={twoSteps}>
+                        <button type="button" onClick={() => go(1)}>
+                          ← Back
+                        </button>
+                      </Show>
+                      <button type="submit">
+                        {busy() ? "Sending…" : "Send feedback"}
                       </button>
-                    </Show>
-                    <button type="submit">
-                      {busy() ? "Sending…" : "Send feedback"}
-                    </button>
-                  </div>
+                    </div>
+                  </Show>
                 </fieldset>
               }
             >
@@ -420,6 +436,13 @@ export default function SurveyForm(props: {
                     )}
                   </For>
                 </div>
+              </div>
+            </Show>
+            <Show when={refreshNeeded()}>
+              <div class="actions">
+                <button type="submit" disabled={busy()}>
+                  {busy() ? "Refreshing…" : "Retry refresh"}
+                </button>
               </div>
             </Show>
           </form>

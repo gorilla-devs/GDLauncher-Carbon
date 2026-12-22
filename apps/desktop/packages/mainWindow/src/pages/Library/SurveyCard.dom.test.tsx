@@ -166,3 +166,39 @@ it("blocks stale submissions while retrying a failed refresh and after closure",
   expect(button("general:_trn_retry")).toBeUndefined()
   expect(client.mutation).toHaveBeenCalledOnce()
 })
+
+it("treats an unanswered constructor question as empty when another answer changes", async () => {
+  const { host, button } = mount()
+  client.query.mockResolvedValueOnce(
+    JSON.stringify({
+      survey: "library",
+      version: 2,
+      definition: {
+        questions: [
+          {
+            key: "constructor",
+            kind: "text",
+            label: "Notes",
+            required: false,
+            options: []
+          },
+          {
+            key: "area",
+            kind: "single",
+            label: "Area",
+            required: true,
+            options: [{ label: "Backups", value: "backups" }]
+          }
+        ]
+      }
+    })
+  )
+  button("library:_trn_take_survey").click()
+  await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(""))
+  button("Backups").click()
+  button("library:_trn_survey_send").click()
+  expect(client.mutation).toHaveBeenCalledWith([
+    "account.submitSurvey",
+    { survey: "library", version: 2, answers: { area: "backups" } }
+  ])
+})

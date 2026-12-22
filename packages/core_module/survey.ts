@@ -16,12 +16,17 @@ export type Revision = {
 }
 export type Answers = Record<string, string | string[]>
 
+// Survey keys such as "constructor" can also name inherited properties.
+export function answerFor(answers: Answers, key: string) {
+  return Object.hasOwn(answers, key) ? answers[key] : undefined
+}
+
 export function activeQuestions(questions: Question[], input: Answers) {
   const active = new Set<string>()
   return questions.filter((q) => {
     if (
       q.when &&
-      (!active.has(q.when.key) || input[q.when.key] !== q.when.value)
+      (!active.has(q.when.key) || answerFor(input, q.when.key) !== q.when.value)
     )
       return false
     active.add(q.key)
@@ -57,10 +62,10 @@ export function compatibleAnswers(
     if (
       !old ||
       old.kind !== q.kind ||
-      (q.when && kept[q.when.key] !== q.when.value)
+      (q.when && answerFor(kept, q.when.key) !== q.when.value)
     )
       continue
-    const value = answers[q.key]
+    const value = answerFor(answers, q.key)
     const valid = (v: string) => q.options.some((o) => o.value === v)
     if (Array.isArray(value)) {
       const remaining = value.filter(valid)

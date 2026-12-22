@@ -13,6 +13,7 @@ import { rspc } from "@/utils/rspcClient"
 import { useSurveyInvitation } from "./useSurveyInvitation"
 import {
   activeQuestions,
+  answerFor,
   compatibleAnswers,
   presentation,
   type Revision,
@@ -99,8 +100,8 @@ function Invitation(props: {
     const next = { ...answers(), [key]: value }
     const kept: Answers = {}
     for (const q of activeQuestions(revision()!.definition.questions, next)) {
-      const answer = next[q.key]
-      if (Array.isArray(answer) ? answer.length : answer?.trim())
+      const answer = answerFor(next, q.key)
+      if (answer && (Array.isArray(answer) ? answer.length : answer.trim()))
         kept[q.key] = answer
     }
     setAnswers(kept)
@@ -187,7 +188,7 @@ function Invitation(props: {
           busy() ||
           closed() ||
           refreshNeeded() ||
-          fields().some((q) => q.required && !answers()[q.key])
+          fields().some((q) => q.required && !answerFor(answers(), q.key))
         }
         onClick={send}
       >
@@ -213,7 +214,7 @@ function Invitation(props: {
                     aria-label={q.label}
                     class="min-h-24 resize-y font-sans"
                     disabled={busy() || closed() || refreshNeeded()}
-                    value={String(answers()[q.key] ?? "")}
+                    value={String(answerFor(answers(), q.key) ?? "")}
                     maxLength={q.limit ?? 500}
                     onInput={(e) => change(q.key, e.currentTarget.value)}
                   />
@@ -228,7 +229,8 @@ function Invitation(props: {
                 >
                   <For each={q.options}>
                     {(option) => {
-                      const selected = () => answers()[q.key] === option.value
+                      const selected = () =>
+                        answerFor(answers(), q.key) === option.value
                       return (
                         <button
                           type="button"
