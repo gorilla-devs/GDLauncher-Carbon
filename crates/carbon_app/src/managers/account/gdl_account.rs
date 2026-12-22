@@ -19,6 +19,35 @@ pub struct SurveyInvitation {
     pub ends_on: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, specta::Type)]
+pub struct SurveySubmission {
+    survey: String,
+    version: i32,
+    answers: std::collections::HashMap<String, SurveyAnswer>,
+}
+
+#[derive(Serialize, Deserialize, specta::Type)]
+#[serde(untagged)]
+enum SurveyAnswer {
+    One(String),
+    Many(Vec<String>),
+}
+
+// RSPC traces arguments via Debug. Never include feedback in launcher logs.
+impl std::fmt::Debug for SurveySubmission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SurveySubmission [redacted]")
+    }
+}
+
+// Keep public survey requests separate from authenticated invitation delivery.
+fn survey_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+}
+
 #[derive(Clone)]
 pub struct GDLAccountTask {
     client: reqwest_middleware::ClientWithMiddleware,
@@ -986,7 +1015,10 @@ impl GDLAccountTask {
         reservation: &str,
     ) -> anyhow::Result<()> {
         self.client
-            .post(format!("{}/v1/users/user/survey-invitation/confirm", self.base_api))
+            .post(format!(
+                "{}/v1/users/user/survey-invitation/confirm",
+                self.base_api
+            ))
             .bearer_auth(token)
             .header(CONTENT_TYPE, "application/json")
             .body(serde_json::to_string(reservation)?)
@@ -995,6 +1027,35 @@ impl GDLAccountTask {
             .await?
             .error_for_status()?;
         Ok(())
+    }
+
+    pub async fn survey_definition(&self, key: &str) -> anyhow::Result<Option<String>> {
+        anyhow::ensure!(
+            (1..=64).contains(&key.len())
+                && key.starts_with(|c: char| c.is_ascii_lowercase())
+                && key.bytes().all(|c| c.is_ascii_lowercase()
+                    || c.is_ascii_digit()
+                    || matches!(c, b'_' | b'-')),
+            "invalid survey key"
+        );
+        let response = survey_client()?
+            .get(format!("{}/v1/surveys/{key}", self.base_api))
+            .send()
+            .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        anyhow::ensure!(response.status() == StatusCode::OK, "survey unavailable");
+        Ok(Some(response.text().await?))
+    }
+
+    pub async fn submit_survey(&self, submission: SurveySubmission) -> anyhow::Result<u16> {
+        let response = survey_client()?
+            .post(format!("{}/v1/surveys", self.base_api))
+            .json(&submission)
+            .send()
+            .await?;
+        Ok(response.status().as_u16())
     }
 
     pub async fn claim_survey_invitation(

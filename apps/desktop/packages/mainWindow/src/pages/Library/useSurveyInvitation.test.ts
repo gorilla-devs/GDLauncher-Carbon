@@ -6,20 +6,11 @@ vi.mock("solid-js", () => {
   return import(browserBuild)
 })
 
-const { mutation, toast, account, modal } = vi.hoisted(() => ({
+const { mutation, account, modal } = vi.hoisted(() => ({
   mutation: vi.fn(),
-  toast: Object.assign(
-    vi.fn(
-      (_title: string, _options: { action: { onClick: () => void } }) =>
-        "invite"
-    ),
-    { dismiss: vi.fn() }
-  ),
   account: { isEmailVerified: true, microsoftOid: "account" },
   modal: vi.fn(() => false)
 }))
-vi.mock("@gd/ui", () => ({ toast }))
-vi.mock("@gd/i18n", () => ({ i18n: { t: (key: string) => key } }))
 const [enabled, setEnabled] = createSignal<boolean | undefined>(true)
 vi.mock("@/utils/rspcClient", () => ({
   rspc: {
@@ -40,6 +31,7 @@ vi.mock("@/managers/ModalsManager", () => ({
   useModal: () => ({ hasOpenModals: modal })
 }))
 
+let state: ReturnType<typeof useSurveyInvitation>
 function mount() {
   vi.useFakeTimers()
   vi.stubGlobal("__SHOWCASE_MODE__", false)
@@ -50,7 +42,7 @@ function mount() {
   })
   vi.stubGlobal("window", { openExternalLink: vi.fn() })
   return createRoot((dispose) => {
-    useSurveyInvitation()
+    state = useSurveyInvitation()
     return dispose
   })
 }
@@ -61,7 +53,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it("waits for dialogs, checks once per day and opens only the anonymous link on click", async () => {
+it("waits for dialogs, checks once per day and keeps the card visible until dismissed", async () => {
   account.microsoftOid = "first"
   modal.mockReturnValueOnce(true)
   mutation.mockResolvedValue({
@@ -79,15 +71,17 @@ it("waits for dialogs, checks once per day and opens only the anonymous link on 
     "account.confirmSurveyInvitation",
     "receipt"
   ])
-  expect(toast).toHaveBeenCalledTimes(1)
+  expect(state.invitation()).toMatchObject({
+    survey: "library",
+    title: "Library feedback"
+  })
+  expect(state.invitation()).not.toHaveProperty("reservation")
   expect(window.openExternalLink).not.toHaveBeenCalled()
-  const [, options] = toast.mock.calls[0]
-  options.action.onClick()
-  expect(window.openExternalLink).toHaveBeenCalledWith(
-    "https://gdlauncher.com/survey?survey=library"
-  )
+  state.dismiss()
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(mutation).toHaveBeenCalledTimes(2)
+  expect(state.invitation()).toBeUndefined()
   dispose()
-  expect(toast.dismiss).toHaveBeenCalledWith("invite")
 })
 
 it("suppresses late responses when leaving the library", async () => {
@@ -102,7 +96,7 @@ it("suppresses late responses when leaving the library", async () => {
   dispose()
   await Promise.resolve()
   expect(mutation).toHaveBeenCalledOnce()
-  expect(toast).not.toHaveBeenCalled()
+  expect(state.invitation()).toBeUndefined()
 })
 
 it("skips unverified accounts", async () => {
@@ -129,7 +123,7 @@ it("ignores expired invitations and checks again on the next UTC day", async () 
   await vi.advanceTimersByTimeAsync(61000)
   dispose()
   expect(mutation).toHaveBeenCalledTimes(2)
-  expect(toast).not.toHaveBeenCalled()
+  expect(state.invitation()).toBeUndefined()
 })
 
 it("makes no requests while loading or opted out and dismisses a visible invitation on opt-out", async () => {
@@ -149,7 +143,7 @@ it("makes no requests while loading or opted out and dismisses a visible invitat
   await vi.advanceTimersByTimeAsync(10000)
   expect(mutation).toHaveBeenCalledTimes(2)
   setEnabled(false)
-  expect(toast.dismiss).toHaveBeenCalledWith("invite")
+  expect(state.invitation()).toBeUndefined()
   dispose()
 })
 
@@ -165,7 +159,7 @@ it("retries after an unseen reservation expires", async () => {
     .mockResolvedValueOnce(null)
   const dispose = mount()
   await vi.advanceTimersByTimeAsync(181000)
-  expect(toast).toHaveBeenCalledOnce()
+  expect(state.invitation()?.survey).toBe("library")
   expect(mutation).toHaveBeenLastCalledWith([
     "account.confirmSurveyInvitation",
     "fresh"

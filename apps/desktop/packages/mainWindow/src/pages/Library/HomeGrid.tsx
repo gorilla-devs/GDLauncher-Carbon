@@ -9,6 +9,7 @@
  */
 
 import {
+  type ParentProps,
   Match,
   Show,
   Switch,
@@ -76,13 +77,13 @@ import AccordionView from "./views/AccordionView"
 import { LibraryItem, LibraryMode } from "./types"
 import { TILE_SIZES, TileSize } from "./constants"
 
-const HomeGrid = () => (
+const HomeGrid = (props: ParentProps) => (
   <DragProvider>
-    <HomeGridInner />
+    <HomeGridInner>{props.children}</HomeGridInner>
   </DragProvider>
 )
 
-const HomeGridInner = () => {
+const HomeGridInner = (props: ParentProps) => {
   const globalStore = useGlobalStore()
   const modals = useModal()
   const dragContext = useDragContext()
@@ -562,6 +563,7 @@ const HomeGridInner = () => {
         libraryMode={libraryMode}
         setLibraryMode={handleModeSwitch}
       />
+      {props.children}
       <div ref={contentRef} class="relative flex flex-1 flex-col">
         <Show when={skeletonVisible()}>
           <div

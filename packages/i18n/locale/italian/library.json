@@ -1,4 +1,10 @@
 {
+  "_trn_survey_anonymous": "Feedback anonimo",
+  "_trn_survey_thanks": "Grazie per il feedback!",
+  "_trn_survey_send": "Invia feedback",
+  "_trn_survey_browser": "Apri nel browser",
+  "_trn_survey_closed": "Il sondaggio è terminato o è cambiato.",
+  "_trn_survey_failed": "Qualcosa è andato storto. Riprova.",
   "_trn_take_survey": "Rispondi al sondaggio",
   "_trn_library": "Libreria",
   "_trn_library_title": "La Tua Libreria",

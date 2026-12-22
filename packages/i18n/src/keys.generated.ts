@@ -1711,6 +1711,12 @@ export type JavaKeys =
   | "_trn_profile_used_by"
   | "_trn_security_flaw_in_javas"
 export type LibraryKeys =
+  | "_trn_survey_anonymous"
+  | "_trn_survey_browser"
+  | "_trn_survey_closed"
+  | "_trn_survey_failed"
+  | "_trn_survey_send"
+  | "_trn_survey_thanks"
   | "_trn_take_survey"
   | "_trn_library"
   | "_trn_library_title"

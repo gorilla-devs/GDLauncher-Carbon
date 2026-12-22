@@ -65,6 +65,8 @@ keys! {
         CREATE_PROFILE                              = "createProfile";
         GET_DISPLAY_NAME_HISTORY                    = "getDisplayNameHistory";
         CONFIRM_SURVEY_INVITATION                   = "confirmSurveyInvitation";
+        SURVEY_DEFINITION                           = "surveyDefinition";
+        SUBMIT_SURVEY                               = "submitSurvey";
         CLAIM_SURVEY_INVITATION                     = "claimSurveyInvitation";
         CLEAR_DISPLAY_NAME_HISTORY                  = "clearDisplayNameHistory";
     }

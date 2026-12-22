@@ -1,4 +1,10 @@
 {
+  "_trn_survey_anonymous": "Avis anonyme",
+  "_trn_survey_thanks": "Merci pour votre avis !",
+  "_trn_survey_send": "Envoyer",
+  "_trn_survey_browser": "Ouvrir dans le navigateur",
+  "_trn_survey_closed": "Ce sondage est terminé ou a changé.",
+  "_trn_survey_failed": "Une erreur est survenue. Veuillez réessayer.",
   "_trn_take_survey": "Répondre au sondage",
   "_trn_library": "Bibliothèque",
   "_trn_library_title": "Votre bibliothèque",

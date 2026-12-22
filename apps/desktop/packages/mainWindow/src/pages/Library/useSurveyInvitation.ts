@@ -1,6 +1,11 @@
-import { createEffect, createMemo, onCleanup } from "solid-js"
-import { i18n } from "@gd/i18n"
-import { toast } from "@gd/ui"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  untrack
+} from "solid-js"
+import type { SurveyInvitation } from "@gd/core_module/bindings"
 import { useGlobalStore } from "@/components/GlobalStoreContext"
 import { useModal } from "@/managers/ModalsManager"
 import { rspc } from "@/utils/rspcClient"
@@ -11,7 +16,10 @@ const nextCheck = new Map<string, number>()
 const utcDay = () => new Date().toISOString().slice(0, 10)
 
 export function useSurveyInvitation() {
-  if (__SHOWCASE_MODE__) return
+  const [invitation, setInvitation] =
+    createSignal<Pick<SurveyInvitation, "survey" | "title" | "ends_on">>()
+  const state = { invitation, dismiss: () => setInvitation(undefined) }
+  if (__SHOWCASE_MODE__) return state
   const store = useGlobalStore()
   const modals = useModal()
   const { client } = rspc.useContext()
@@ -34,7 +42,7 @@ export function useSurveyInvitation() {
     const id = account()
     if (!id) return
     let disposed = false
-    let toastId: string | number | undefined
+
     const ready = () =>
       !disposed &&
       document.hasFocus() &&
@@ -42,6 +50,9 @@ export function useSurveyInvitation() {
       !modals?.hasOpenModals()
 
     async function check() {
+      const current = untrack(invitation)
+      if (current?.ends_on && current.ends_on < utcDay()) state.dismiss()
+      else if (current) return
       if (!id || !ready() || (nextCheck.get(id) ?? 0) > Date.now()) return
       // An abandoned server reservation expires after two minutes.
       nextCheck.set(id, Date.now() + 150000)
@@ -57,24 +68,19 @@ export function useSurveyInvitation() {
           nextCheck.set(id, tomorrow)
           return
         }
-        toastId = toast(invite.title, {
-          duration: 30000,
-          closeButton: true,
-          action: {
-            label: i18n.t("library:_trn_take_survey"),
-            onClick: () =>
-              window.openExternalLink(
-                "https://gdlauncher.com/survey?survey=" +
-                  encodeURIComponent(invite.survey)
-              )
-          }
+        setInvitation({
+          survey: invite.survey,
+          title: invite.title,
+          ends_on: invite.ends_on
         })
-        // Give the toast a paint before acknowledging it. Never send the
-        // reservation to the website or attach it to an answer.
+        // Acknowledge only after the Library has painted the invitation.
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
         )
-        if (!ready()) return
+        if (!ready()) {
+          state.dismiss()
+          return
+        }
         nextCheck.set(id, tomorrow)
         for (let attempt = 0; attempt < 3 && !disposed; attempt++) {
           try {
@@ -99,7 +105,8 @@ export function useSurveyInvitation() {
       disposed = true
       clearTimeout(initial)
       clearInterval(interval)
-      if (toastId !== undefined) toast.dismiss(toastId)
+      state.dismiss()
     })
   })
+  return state
 }

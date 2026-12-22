@@ -15,23 +15,13 @@ import {
 } from "../../../../packages/ui/src/Select"
 import icons from "./uninstall-icons.json"
 
-type Choice = { value: string; label: string }
-type Question = {
-  key: string
-  kind: "text" | "select" | "single" | "multi"
-  label: string
-  options: Choice[]
-  required: boolean
-  limit: number | null
-  when: { key: string; value: string } | null
-}
-type Revision = {
-  survey: string
-  version: number
-  ends_on: string | null
-  definition: { title: string; questions: Question[] }
-}
-type Answers = Record<string, string | string[]>
+import {
+  activeQuestions,
+  type Question,
+  type Answers,
+  type Revision,
+  type Choice
+} from "../../../../packages/core_module/survey"
 
 const request = {
   credentials: "omit",
@@ -179,18 +169,7 @@ export default function SurveyForm(props: {
     void load()
   })
   const questions = () => revision()?.definition.questions ?? []
-  function visible(input: Answers) {
-    const active = new Set<string>()
-    return questions().filter((q) => {
-      if (
-        q.when &&
-        (!active.has(q.when.key) || input[q.when.key] !== q.when.value)
-      )
-        return false
-      active.add(q.key)
-      return true
-    })
-  }
+  const visible = (input: Answers) => activeQuestions(questions(), input)
   const fields = createMemo(() => visible(answers()).slice(twoSteps ? 1 : 0))
   function change(q: Question, value: string | string[]) {
     const next = { ...answers(), [q.key]: value }

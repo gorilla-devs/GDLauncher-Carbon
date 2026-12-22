@@ -782,6 +782,17 @@ impl<'s> ManagerRef<'s, AccountManager> {
         Ok(())
     }
 
+    pub async fn survey_definition(self, key: &str) -> anyhow::Result<Option<String>> {
+        self.gdl_account_task.survey_definition(key).await
+    }
+
+    pub async fn submit_survey(
+        self,
+        submission: gdl_account::SurveySubmission,
+    ) -> anyhow::Result<u16> {
+        self.gdl_account_task.submit_survey(submission).await
+    }
+
     pub async fn claim_survey_invitation(
         self,
     ) -> anyhow::Result<Option<gdl_account::SurveyInvitation>> {

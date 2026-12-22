@@ -186,6 +186,14 @@ pub(super) fn mount() -> RouterBuilder<App> {
             app.account_manager().confirm_survey_invitation(&reservation).await
         }
 
+        query SURVEY_DEFINITION[app, key: String] {
+            app.account_manager().survey_definition(&key).await
+        }
+
+        mutation SUBMIT_SURVEY[app, submission: account::gdl_account::SurveySubmission] {
+            app.account_manager().submit_survey(submission).await
+        }
+
         mutation CLAIM_SURVEY_INVITATION[app, _args: ()] {
             app.account_manager().claim_survey_invitation().await
         }

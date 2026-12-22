@@ -1,4 +1,10 @@
 {
+  "_trn_survey_anonymous": "匿名反馈",
+  "_trn_survey_thanks": "感谢你的反馈！",
+  "_trn_survey_send": "发送反馈",
+  "_trn_survey_browser": "在浏览器中打开",
+  "_trn_survey_closed": "此问卷已结束或已更改。",
+  "_trn_survey_failed": "出现错误，请重试。",
   "_trn_take_survey": "参与问卷调查",
   "_trn_library": "游戏库",
   "_trn_library_title": "您的游戏库",

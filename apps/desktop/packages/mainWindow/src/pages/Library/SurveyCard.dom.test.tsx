@@ -1,0 +1,118 @@
+import { afterEach, expect, it, vi } from "vitest"
+import { render } from "solid-js/web"
+import SurveyCard from "./SurveyCard"
+
+const client = vi.hoisted(() => ({ query: vi.fn(), mutation: vi.fn() }))
+const dismiss = vi.hoisted(() => vi.fn())
+vi.mock("@/utils/adhelper", () => ({ default: { width: 0 } }))
+vi.mock("@gd/ui", async () => ({
+  Button: (await import("@/test/uiBasic.fixture")).Button,
+  TextArea: (await vi.importActual<typeof import("@gd/ui")>("@gd/ui")).TextArea
+}))
+vi.mock("@gd/i18n", () => ({ i18n: { t: (key: string) => key } }))
+vi.mock("@/utils/rspcClient", () => ({
+  rspc: { useContext: () => ({ client }) }
+}))
+vi.mock("./useSurveyInvitation", () => ({
+  useSurveyInvitation: () => ({
+    invitation: () => ({ survey: "library", title: "Library feedback" }),
+    dismiss
+  })
+}))
+
+let dispose: () => void
+function mount(kind = "single") {
+  const host = document.createElement("div")
+  document.body.append(host)
+  client.query.mockResolvedValue(
+    JSON.stringify({
+      survey: "library",
+      version: 2,
+      definition: {
+        questions: [
+          {
+            key: "area",
+            label: "Which area?",
+            required: true,
+            kind,
+            options: [{ label: "Backups", value: "backups" }]
+          }
+        ]
+      }
+    })
+  )
+  client.mutation.mockResolvedValue(204)
+  dispose = render(() => <SurveyCard />, host)
+  const button = (text: string) =>
+    Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === text
+    )!
+  return { host, button }
+}
+afterEach(() => {
+  dispose()
+  document.body.replaceChildren()
+  vi.clearAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it("dismisses without fetching questions or sending answers", () => {
+  const { host } = mount()
+  host
+    .querySelector<HTMLButtonElement>("[aria-label='general:_trn_close']")!
+    .click()
+  expect(dismiss).toHaveBeenCalledOnce()
+  expect(client.query).not.toHaveBeenCalled()
+  expect(client.mutation).not.toHaveBeenCalled()
+})
+
+it("waits for opt-in and explicit submission and sends only answer data", async () => {
+  const { host, button } = mount()
+  expect(host.textContent).not.toContain("Which area?")
+  button("library:_trn_take_survey").click()
+  await vi.waitFor(() => expect(button("Backups")).toBeTruthy())
+  expect(button("library:_trn_survey_send").disabled).toBe(true)
+  button("Backups").click()
+  expect(client.mutation).not.toHaveBeenCalled()
+  button("library:_trn_survey_send").click()
+  expect(client.mutation).toHaveBeenCalledWith([
+    "account.submitSurvey",
+    { survey: "library", version: 2, answers: { area: "backups" } }
+  ])
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain("library:_trn_survey_thanks")
+  )
+})
+
+it("asks before opening an external survey", async () => {
+  const open = vi.fn()
+  vi.stubGlobal("openExternalLink", open)
+  const { button } = mount("multi")
+  button("library:_trn_take_survey").click()
+  await vi.waitFor(() =>
+    expect(button("library:_trn_survey_browser")).toBeTruthy()
+  )
+  expect(open).not.toHaveBeenCalled()
+  button("library:_trn_survey_browser").click()
+  expect(open).toHaveBeenCalledWith(
+    "https://gdlauncher.com/survey?survey=library"
+  )
+})
+
+it("uses the themed text field and submits the typed answer", async () => {
+  const { host, button } = mount("text")
+  button("library:_trn_take_survey").click()
+  await vi.waitFor(() => expect(host.querySelector("textarea")).toBeTruthy())
+  const field = host.querySelector("textarea")!
+  expect(field.classList.contains("focus-visible:outline-primary-500")).toBe(
+    true
+  )
+  expect(field.maxLength).toBe(500)
+  field.value = "Scheduled backups"
+  field.dispatchEvent(new Event("input", { bubbles: true }))
+  button("library:_trn_survey_send").click()
+  expect(client.mutation).toHaveBeenCalledWith([
+    "account.submitSurvey",
+    { survey: "library", version: 2, answers: { area: "Scheduled backups" } }
+  ])
+})

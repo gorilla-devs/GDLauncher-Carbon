@@ -1,9 +1,10 @@
-import { useSurveyInvitation } from "./useSurveyInvitation"
 import HomeGrid from "./HomeGrid"
+import SurveyCard from "./SurveyCard"
 
-const Home = () => {
-  useSurveyInvitation()
-  return <HomeGrid />
-}
+const Home = () => (
+  <HomeGrid>
+    <SurveyCard />
+  </HomeGrid>
+)
 
 export default Home
