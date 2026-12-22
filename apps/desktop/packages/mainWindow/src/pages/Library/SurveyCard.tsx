@@ -1,14 +1,15 @@
 import {
+  createEffect,
   createMemo,
   createSignal,
   For,
   onCleanup,
-  onMount,
   Show
 } from "solid-js"
 import { Button, TextArea } from "@gd/ui"
 import { i18n } from "@gd/i18n"
 import adSize from "@/utils/adhelper"
+import { useModal } from "@/managers/ModalsManager"
 import { rspc } from "@/utils/rspcClient"
 import { useSurveyInvitation } from "./useSurveyInvitation"
 import {
@@ -292,7 +293,14 @@ function SurveyDialog(props: {
   children: import("solid-js").JSX.Element
 }) {
   let dialog!: HTMLDialogElement
-  onMount(() => dialog.showModal())
+  const modals = useModal()
+  // A native modal makes the launcher's overlay inert. Keep the form mounted
+  // so dismissing a launcher prompt restores the survey with its draft intact.
+  createEffect(() => {
+    if (modals?.hasOpenModals()) {
+      if (dialog.open) dialog.close()
+    } else if (!dialog.open) dialog.showModal()
+  })
   return (
     <dialog
       ref={dialog}

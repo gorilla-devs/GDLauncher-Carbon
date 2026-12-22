@@ -1,6 +1,12 @@
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, expect, it, vi } from "vitest"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import SurveyCard from "./SurveyCard"
+
+const [modalCount, setModalCount] = createSignal(0)
+vi.mock("@/managers/ModalsManager", () => ({
+  useModal: () => ({ hasOpenModals: () => modalCount() > 0 })
+}))
 
 const client = vi.hoisted(() => ({ query: vi.fn(), mutation: vi.fn() }))
 const dismiss = vi.hoisted(() => vi.fn())
@@ -21,6 +27,22 @@ vi.mock("./useSurveyInvitation", () => ({
     dismiss
   })
 }))
+
+// jsdom exposes the open attribute but lacks the native dialog methods.
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype
+  if (typeof proto.showModal === "function") return
+  proto.showModal = function () {
+    this.open = true
+  }
+  proto.close = function () {
+    this.open = false
+  }
+  return () => {
+    Reflect.deleteProperty(proto, "showModal")
+    Reflect.deleteProperty(proto, "close")
+  }
+})
 
 let dispose: () => void
 function mount(kind = "single") {
@@ -53,6 +75,7 @@ function mount(kind = "single") {
 }
 afterEach(() => {
   dispose()
+  setModalCount(0)
   document.body.replaceChildren()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -201,4 +224,40 @@ it("treats an unanswered constructor question as empty when another answer chang
     "account.submitSurvey",
     { survey: "library", version: 2, answers: { area: "backups" } }
   ])
+})
+
+it("yields to launcher prompts and resumes with the draft after the last closes", async () => {
+  const { host, button } = mount("text")
+  button("library:_trn_take_survey").click()
+  await vi.waitFor(() => expect(host.querySelector("dialog")?.open).toBe(true))
+  const dialog = host.querySelector("dialog")!
+  const field = dialog.querySelector("textarea")!
+  field.value = "Keep this draft"
+  field.dispatchEvent(new Event("input", { bubbles: true }))
+
+  setModalCount(1)
+  expect(dialog.open).toBe(false)
+  setModalCount(2)
+  setModalCount(1)
+  expect(dialog.open).toBe(false)
+  setModalCount(0)
+  expect(dialog.open).toBe(true)
+  expect(dialog.querySelector("textarea")?.value).toBe("Keep this draft")
+  expect(dismiss).not.toHaveBeenCalled()
+  expect(client.query).toHaveBeenCalledOnce()
+  expect(client.mutation).not.toHaveBeenCalled()
+  button("library:_trn_survey_send").click()
+  expect(client.mutation).toHaveBeenCalledWith([
+    "account.submitSurvey",
+    { survey: "library", version: 2, answers: { area: "Keep this draft" } }
+  ])
+})
+
+it("waits for a prompt opened while the questions were loading", async () => {
+  const { host, button } = mount("text")
+  button("library:_trn_take_survey").click()
+  setModalCount(1)
+  await vi.waitFor(() => expect(host.querySelector("dialog")?.open).toBe(false))
+  setModalCount(0)
+  expect(host.querySelector("dialog")?.open).toBe(true)
 })
