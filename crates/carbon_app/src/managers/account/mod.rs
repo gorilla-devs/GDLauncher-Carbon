@@ -754,6 +754,43 @@ impl<'s> ManagerRef<'s, AccountManager> {
         Ok(())
     }
 
+    // Optional background work should never start a sign-in or token refresh.
+    async fn survey_token(self) -> anyhow::Result<Option<String>> {
+        if !crate::api::settings::survey_invitations_enabled(&self.app.db).await? {
+            return Ok(None);
+        }
+        let settings = self.app.settings_manager().get_settings().await?;
+        let Some(uuid) = settings.gdl_account_uuid.filter(|id| !id.is_empty()) else {
+            return Ok(None);
+        };
+        let token = self
+            .get_account_entries()
+            .await?
+            .into_iter()
+            .find(|account| account.uuid == uuid)
+            .and_then(|account| account.gdl_token)
+            .filter(|token| !is_jwt_expired(token));
+        Ok(token)
+    }
+
+    pub async fn confirm_survey_invitation(self, reservation: &str) -> anyhow::Result<()> {
+        if let Some(token) = self.survey_token().await? {
+            self.gdl_account_task
+                .confirm_survey_invitation(&token, reservation)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn claim_survey_invitation(
+        self,
+    ) -> anyhow::Result<Option<gdl_account::SurveyInvitation>> {
+        match self.survey_token().await? {
+            Some(token) => self.gdl_account_task.claim_survey_invitation(&token).await,
+            None => Ok(None),
+        }
+    }
+
     pub async fn get_gdl_account(self) -> anyhow::Result<GDLAccountStatus> {
         let saved_gdl_account_uuid = self
             .app

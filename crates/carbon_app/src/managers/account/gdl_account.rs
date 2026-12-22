@@ -11,6 +11,14 @@ use thiserror::Error;
 use tokio::{fs::File, sync::watch::Sender};
 use tokio_util::sync::CancellationToken;
 
+#[derive(Serialize, Deserialize, specta::Type)]
+pub struct SurveyInvitation {
+    pub reservation: String,
+    pub survey: String,
+    pub title: String,
+    pub ends_on: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct GDLAccountTask {
     client: reqwest_middleware::ClientWithMiddleware,
@@ -970,6 +978,41 @@ impl GDLAccountTask {
         let history: Vec<DisplayNameHistoryEntry> = resp.json().await?;
 
         Ok(history)
+    }
+
+    pub async fn confirm_survey_invitation(
+        &self,
+        token: &str,
+        reservation: &str,
+    ) -> anyhow::Result<()> {
+        self.client
+            .post(format!("{}/v1/users/user/survey-invitation/confirm", self.base_api))
+            .bearer_auth(token)
+            .header(CONTENT_TYPE, "application/json")
+            .body(serde_json::to_string(reservation)?)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    pub async fn claim_survey_invitation(
+        &self,
+        token: &str,
+    ) -> anyhow::Result<Option<SurveyInvitation>> {
+        let response = self
+            .client
+            .post(format!("{}/v1/users/user/survey-invitation", self.base_api))
+            .bearer_auth(token)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await?
+            .error_for_status()?;
+        if response.status() == StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        Ok(Some(response.json().await?))
     }
 
     pub async fn clear_display_name_history(&self, gdl_token: String) -> anyhow::Result<()> {

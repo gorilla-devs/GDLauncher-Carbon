@@ -8,11 +8,12 @@ use crate::{
                 DISMISS_BETA_PROMPT_PERMANENTLY, GET_CACHE_CLEANUP_BLOCKERS, GET_CACHE_SIZES,
                 GET_DB_SIZE, GET_MEMORY_WARNING_DISMISSED, GET_PRIVACY_STATEMENT_BODY,
                 GET_SEARCH_SIDEBAR_DOCKED, GET_SEEN_ONBOARDING_TIPS, GET_SETTINGS,
-                GET_TERMS_OF_SERVICE_BODY, GET_WORLD_DELETION_WARNING_DISMISSED, IS_FIRST_LAUNCH,
-                MARK_CHANGELOG_SEEN, MARK_ONBOARDING_TIP_SEEN, REMIND_BETA_PROMPT_LATER,
-                RESET_ONBOARDING_TIPS, SET_MEMORY_WARNING_DISMISSED, SET_SEARCH_SIDEBAR_DOCKED,
-                SET_SETTINGS, SET_WORLD_DELETION_WARNING_DISMISSED, SHOULD_SHOW_BETA_PROMPT,
-                SHOULD_SHOW_CHANGELOG,
+                GET_SURVEY_INVITATIONS, GET_TERMS_OF_SERVICE_BODY,
+                GET_WORLD_DELETION_WARNING_DISMISSED, IS_FIRST_LAUNCH, MARK_CHANGELOG_SEEN,
+                MARK_ONBOARDING_TIP_SEEN, REMIND_BETA_PROMPT_LATER, RESET_ONBOARDING_TIPS,
+                SET_MEMORY_WARNING_DISMISSED, SET_SEARCH_SIDEBAR_DOCKED, SET_SETTINGS,
+                SET_SURVEY_INVITATIONS, SET_WORLD_DELETION_WARNING_DISMISSED,
+                SHOULD_SHOW_BETA_PROMPT, SHOULD_SHOW_CHANGELOG,
             },
         },
         router::router,
@@ -36,9 +37,17 @@ mod preference_keys {
     pub const BETA_PROMPT_DISMISSED: &str = "beta_prompt_dismissed_permanently";
     pub const BETA_PROMPT_LAST_SHOWN: &str = "beta_prompt_last_shown";
     pub const ONBOARDING_TIPS_SEEN: &str = "onboarding_tips_seen";
+    pub const SURVEY_INVITATIONS: &str = "survey_invitations";
     pub const SEARCH_SIDEBAR_DOCKED: &str = "search_sidebar_docked";
     pub const MEMORY_WARNING_DISMISSED: &str = "memory_warning_dismissed";
     pub const WORLD_DELETION_WARNING_DISMISSED: &str = "world_deletion_warning_dismissed";
+}
+
+pub(crate) async fn survey_invitations_enabled(
+    db: &carbon_repos::db_exec::Db,
+) -> anyhow::Result<bool> {
+    let pref = frontend_preference::get_preference(db, preference_keys::SURVEY_INVITATIONS).await?;
+    Ok(pref.is_none_or(|p| p.value == "true"))
 }
 
 /// Returns true if the user has permanently dismissed the insufficient
@@ -316,6 +325,21 @@ pub(super) fn mount() -> RouterBuilder<App> {
         mutation CLEANUP_CACHES[app, selection: CacheCleanupSelection] {
             let task_id = app.settings_manager().cleanup_caches(selection).await?;
             Ok(super::vtask::FETaskId::from(task_id))
+        }
+
+        query GET_SURVEY_INVITATIONS[app, _args: ()] {
+            survey_invitations_enabled(&app.db).await
+        }
+
+        mutation SET_SURVEY_INVITATIONS[app, enabled: bool] {
+            frontend_preference::upsert_preference(
+                &app.db,
+                preference_keys::SURVEY_INVITATIONS,
+                &enabled.to_string(),
+                DbDateTime(Utc::now().fixed_offset()),
+            ).await?;
+            app.invalidate(GET_SURVEY_INVITATIONS, None);
+            Ok(())
         }
 
         // Search sidebar docked state

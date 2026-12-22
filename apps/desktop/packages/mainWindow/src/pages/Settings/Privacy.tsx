@@ -1,5 +1,6 @@
-import { Button } from "@gd/ui"
-import { Trans } from "@gd/i18n"
+import { rspc } from "@/utils/rspcClient"
+import { Button, Switch } from "@gd/ui"
+import { Trans, useTransContext } from "@gd/i18n"
 import { createResource, Show } from "solid-js"
 import PageTitle from "./components/PageTitle"
 import RowsContainer from "./components/RowsContainer"
@@ -9,6 +10,13 @@ import RightHandSide from "./components/RightHandSide"
 import { useModal } from "@/managers/ModalsManager"
 
 const Privacy = () => {
+  const [t] = useTransContext()
+  const invitations = rspc.createQuery(() => ({
+    queryKey: ["settings.getSurveyInvitations"]
+  }))
+  const updateInvitations = rspc.createMutation(() => ({
+    mutationKey: ["settings.setSurveyInvitations"]
+  }))
   const modalsContext = useModal()
   const [cmpAvailable] = createResource(() =>
     window.isAdPrivacySettingsAvailable()
@@ -35,7 +43,7 @@ const Privacy = () => {
                 size="small"
                 rounded={false}
                 onClick={() => {
-                  window?.openCMPWindow()
+                  window.openAdPrivacySettings()
                 }}
               >
                 <Trans key="auth:_trn_login.manage" />
@@ -43,6 +51,25 @@ const Privacy = () => {
             </RightHandSide>
           </Row>
         </Show>
+        <Row>
+          <Title
+            description={<Trans key="settings:_trn_survey_invitations_text" />}
+          >
+            <Trans key="settings:_trn_survey_invitations" />
+          </Title>
+          <RightHandSide>
+            <Switch
+              aria-label={t("settings:_trn_survey_invitations")}
+              checked={invitations.data === true}
+              disabled={
+                invitations.data === undefined || updateInvitations.isPending
+              }
+              onChange={(event) =>
+                updateInvitations.mutate(event.currentTarget.checked)
+              }
+            />
+          </RightHandSide>
+        </Row>
         <Row>
           <Title class="pr-4">
             <Trans key="settings:_trn_documents_title" />

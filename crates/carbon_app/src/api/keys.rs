@@ -64,6 +64,8 @@ keys! {
         CHECK_USERNAME_AVAILABLE                    = "checkUsernameAvailable";
         CREATE_PROFILE                              = "createProfile";
         GET_DISPLAY_NAME_HISTORY                    = "getDisplayNameHistory";
+        CONFIRM_SURVEY_INVITATION                   = "confirmSurveyInvitation";
+        CLAIM_SURVEY_INVITATION                     = "claimSurveyInvitation";
         CLEAR_DISPLAY_NAME_HISTORY                  = "clearDisplayNameHistory";
     }
 
@@ -236,6 +238,8 @@ keys! {
         MARK_ONBOARDING_TIP_SEEN                    = "markOnboardingTipSeen";
         RESET_ONBOARDING_TIPS                       = "resetOnboardingTips";
         // Search sidebar
+        GET_SURVEY_INVITATIONS                      = "getSurveyInvitations";
+        SET_SURVEY_INVITATIONS                      = "setSurveyInvitations";
         GET_SEARCH_SIDEBAR_DOCKED                   = "getSearchSidebarDocked";
         SET_SEARCH_SIDEBAR_DOCKED                   = "setSearchSidebarDocked";
         // Memory warning dismissal

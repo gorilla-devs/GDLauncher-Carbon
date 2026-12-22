@@ -182,6 +182,14 @@ pub(super) fn mount() -> RouterBuilder<App> {
             Ok(history.into_iter().map(FEDisplayNameHistoryEntry::from).collect::<Vec<_>>())
         }
 
+        mutation CONFIRM_SURVEY_INVITATION[app, reservation: String] {
+            app.account_manager().confirm_survey_invitation(&reservation).await
+        }
+
+        mutation CLAIM_SURVEY_INVITATION[app, _args: ()] {
+            app.account_manager().claim_survey_invitation().await
+        }
+
         mutation CLEAR_DISPLAY_NAME_HISTORY[app, uuid: String] {
             app.account_manager()
                 .clear_display_name_history(uuid)

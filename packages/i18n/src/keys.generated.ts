@@ -1711,6 +1711,7 @@ export type JavaKeys =
   | "_trn_profile_used_by"
   | "_trn_security_flaw_in_javas"
 export type LibraryKeys =
+  | "_trn_take_survey"
   | "_trn_library"
   | "_trn_library_title"
   | "_trn_library_description"
@@ -2154,6 +2155,8 @@ export type SearchKeys =
   | "_trn_linked_file_unavailable"
   | "_trn_linked_version"
 export type SettingsKeys =
+  | "_trn_survey_invitations"
+  | "_trn_survey_invitations_text"
   | "_trn_general"
   | "_trn_choose_a_language_title"
   | "_trn_select_a_language"
