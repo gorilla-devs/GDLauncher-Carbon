@@ -43,37 +43,38 @@ const Privacy = () => {
             </RightHandSide>
           </Row>
         </Show>
-        <Row forceContentBelow>
-          <Title description={<Trans key="settings:_trn_documents_text" />}>
+        <Row>
+          <Title class="pr-4">
             <Trans key="settings:_trn_documents_title" />
           </Title>
-          <div class="flex gap-4">
-            <Button
-              type="secondary"
-              size="small"
-              rounded={false}
-              onClick={() => {
-                modalsContext?.openModal({
-                  name: "privacyStatement"
-                })
-              }}
+          <RightHandSide class="flex flex-wrap justify-end gap-x-6 gap-y-2">
+            <button
+              type="button"
+              class="text-primary-100 hover:text-primary-50 inline-flex items-center gap-2 py-2 text-sm hover:underline underline-offset-4"
+              onClick={() =>
+                modalsContext?.openModal({ name: "privacyStatement" })
+              }
             >
+              <span
+                class="i-hugeicons:shield-user h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
               <Trans key="settings:_trn_privacy_policy" />
-            </Button>
-
-            <Button
-              type="secondary"
-              size="small"
-              rounded={false}
-              onClick={() => {
-                modalsContext?.openModal({
-                  name: "termsAndConditions"
-                })
-              }}
+            </button>
+            <button
+              type="button"
+              class="text-primary-100 hover:text-primary-50 inline-flex items-center gap-2 py-2 text-sm hover:underline underline-offset-4"
+              onClick={() =>
+                modalsContext?.openModal({ name: "termsAndConditions" })
+              }
             >
+              <span
+                class="i-hugeicons:file-02 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
               <Trans key="settings:_trn_terms_of_service" />
-            </Button>
-          </div>
+            </button>
+          </RightHandSide>
         </Row>
       </RowsContainer>
     </>

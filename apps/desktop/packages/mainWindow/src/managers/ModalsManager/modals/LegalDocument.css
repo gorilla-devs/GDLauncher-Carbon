@@ -1,0 +1,51 @@
+.legal-document {
+  color: rgb(var(--lightSlate-200));
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  padding: 0 1.25rem 1rem 0;
+  margin-bottom: 0.875rem;
+}
+
+.legal-document > * + * {
+  margin-top: 1em;
+}
+
+.legal-document :is(h1, h2, h3, h4, strong) {
+  color: rgb(var(--lightSlate-50));
+  font-weight: 700;
+}
+
+.legal-document :is(h1, h2, h3, h4) {
+  font-size: 1.125rem;
+}
+
+.legal-document a {
+  color: rgb(var(--primary-50));
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.legal-document :is(ul, ol) {
+  padding-left: 1.5rem;
+  list-style: revert;
+}
+
+.legal-document li + li {
+  margin-top: 0.5em;
+}
+
+.legal-document :is(th, td) {
+  padding: 0.5rem;
+  border: 1px solid rgb(var(--darkSlate-500));
+  text-align: left;
+  vertical-align: top;
+}
+
+/* Markdown joins the first bold section heading to the contents list. */
+.legal-document
+  > ol
+  > li:last-child:not(:first-child):has(> p:only-child > strong:only-child) {
+  counter-set: list-item 1;
+  margin-top: 1.5rem;
+}

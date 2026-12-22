@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use markdown::{CompileOptions, Options};
+use markdown::Options;
 use reqwest_middleware::ClientWithMiddleware;
 use serde::Serialize;
 use tokio::sync::Mutex;
@@ -159,17 +159,24 @@ impl TermsAndPrivacy {
 }
 
 fn parse_markdown_document(markdown: &str) -> String {
-    markdown::to_html_with_options(
-        markdown,
-        &Options {
-            compile: CompileOptions {
-                allow_dangerous_html: true,
-                ..CompileOptions::gfm()
-            },
-            ..Options::gfm()
-        },
-    )
-    .expect("This is guaranteed to work with gfm")
+    let mut options = Options::gfm();
+    options.parse.constructs.frontmatter = true;
+    options.compile.allow_dangerous_html = true;
+    markdown::to_html_with_options(markdown, &options).expect("This is guaranteed to work with gfm")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_markdown_document;
+
+    #[test]
+    fn hides_document_metadata_but_preserves_the_policy_link() {
+        let html = parse_markdown_document(
+            "---\nlast_updated: December 21, 2026\n---\n\n[Policy](https://www.overwolf.com/legal/privacy/)",
+        );
+        assert!(!html.contains("last_updated"));
+        assert!(html.contains(r#"<a href="https://www.overwolf.com/legal/privacy/">Policy</a>"#));
+    }
 }
 
 #[cfg(test)]
