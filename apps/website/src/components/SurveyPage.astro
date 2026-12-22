@@ -1,0 +1,128 @@
+---
+import "@fontsource/ubuntu/400.css"
+import "@fontsource/ubuntu/500.css"
+import "@fontsource/ubuntu/700.css"
+import logo from "../../../desktop/packages/mainWindow/public/assets/images/gdlauncher_wide_logo_blue.svg?url"
+import SurveyForm from "../components/SurveyForm"
+import { APP_URLS } from "../consts"
+import { colors } from "../../../../packages/ui/themes/main/manifest.json"
+
+const { uninstall = false } = Astro.props
+const api = import.meta.env.ENDERIUM_API_BASE?.replace(/\/+$/, "")
+if (!api) throw new Error("ENDERIUM_API_BASE is required for surveys")
+const palette = ["darkSlate-900", "darkSlate-800", "darkSlate-700", "darkSlate-600", "darkSlate-500", "lightSlate-50", "lightSlate-100", "lightSlate-400", "lightSlate-600", "primary-500", "primary-400", "primary-100", "primary-50"] as const
+const theme = palette.map(key => `--${key}:${colors[key]}`).join(";")
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow" />
+    <link rel="icon" href="/favicon.ico" />
+    <title>{uninstall ? "Uninstall feedback" : "Survey"} · GDLauncher</title>
+  </head>
+  <body style={theme}>
+    <main>
+      <header>
+        <img src={logo} width="175" height="42" alt="GDLauncher" />
+        <span hidden id="progress"></span>
+      </header>
+      <SurveyForm client:only="solid-js" endpoint={api + "/surveys"} uninstall={uninstall} />
+      <noscript>JavaScript is required to send feedback.</noscript>
+      <section hidden tabindex="-1" aria-labelledby="thanks">
+        <svg aria-hidden="true" width="160" height="96" viewBox="0 0 40 24" fill="currentColor">
+          <path fill="rgb(var(--primary-500))" d="M12 4h6v2h4V4h6v2h2v2h2v6h-2v2h-2v2h-2v2h-2v2h-2v2h-4v-2h-2v-2h-2v-2h-2v-2h-2v-2H8V8h2V6h2Z"/>
+          <path d="M12 2h6v2h4V2h6v2h2v2h2v6h-2v2h-2v2h-2v2h-2v2h-2v2h-4v-2h-2v-2h-2v-2h-2v-2h-2v-2H8V6h2V4h2Z"/>
+          <path fill="white" d="M12 6h4v2h-4v4h-2V8h2Z"/>
+          <path d="M3 3h1v2h2v1H4v2H3V6H1V5h2Zm32 11h1v2h2v1h-2v2h-1v-2h-2v-1h2ZM5 16h1v1H5ZM35 5h1v1h-1Z"/>
+        </svg>
+        <h1 id="thanks">Thanks for sharing your feedback!</h1>
+        <p>We got your response. It helps us decide what to improve next in GDLauncher.</p>
+        <p>Happy crafting,<br /><strong>The GDLauncher team</strong></p>
+        <div class="support">
+          <a hidden data-for="reinstall" href="/download/windows">Download GDLauncher for Windows →</a>
+          <a hidden data-for="login" href="/docs/authentication-errors">Troubleshoot sign-in issues →</a>
+          <a hidden data-for="launch performance crash mods" href="/docs/troubleshooting">Troubleshoot launch and performance issues →</a>
+          <a class="discord" href={APP_URLS.socials.discord} target="_blank" rel="noopener noreferrer">
+            <span class="i-simple-icons:discord" aria-hidden="true"></span>
+            Get help on Discord
+          </a>
+        </div>
+      </section>
+      <footer>
+        <p>Just a reminder that you can <a href={APP_URLS.socials.discord} target="_blank" rel="noopener noreferrer">ask for help on our Discord</a> if you run into trouble.</p>
+        <small>Your feedback is fully anonymous. We don’t link it to your account or IP. <a href="/privacy-statement" target="_blank" rel="noopener noreferrer">Privacy policy</a></small>
+      </footer>
+    </main>
+  </body>
+</html>
+<style is:global>
+  *, .grid label { box-sizing:border-box }
+  [hidden] { display:none !important }
+  body { margin:0; color-scheme:dark; background:rgb(var(--darkSlate-800)); color:white; font:16px/1.45 Ubuntu,sans-serif }
+  main { max-width:784px; margin:auto; padding:clamp(24px,6vh,72px) 28px 28px; display:flex; flex-direction:column; gap:clamp(24px,4vh,44px) }
+  #progress { display:grid; grid-template-columns:repeat(2,36px); gap:6px; text-align:center; white-space:nowrap }
+  #progress::before,#progress::after { content:""; height:4px; border-radius:2px; grid-row:2; background:rgb(var(--primary-400)) }
+  main:has(#first) #progress::after { background:rgb(var(--darkSlate-500)) }
+  header,.return,.actions { display:flex; align-items:center; justify-content:space-between; gap:12px }
+  header img { max-width:60%; height:auto }
+  #progress,small { color:rgb(var(--lightSlate-600)); font-size:14px }
+  fieldset { margin:0; border:0; padding:0; min-width:0 }
+  h1 { margin:0; font-size:clamp(28px,2.5vw,36px); font-weight:700; line-height:1.2; text-wrap:balance }
+  p { color:rgb(var(--lightSlate-400)); margin:10px 0 24px }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+  button,textarea,.grid label { border:1px solid rgb(var(--darkSlate-500)); border-radius:6px; background:rgb(var(--darkSlate-700)); font:inherit; color:inherit; cursor:pointer }
+  button,.grid label { display:flex; align-items:center; gap:10px; padding:12px 14px; min-height:48px; font-size:15px; font-weight:500; text-align:left }
+  button:hover,.grid label:hover { background:rgb(var(--darkSlate-600)) }
+  svg { flex:none; color:rgb(var(--primary-100)) }
+  svg:last-child { margin-left:auto; color:rgb(var(--lightSlate-600)) }
+  .question { margin-bottom:22px }
+  .question legend { padding:0; margin-bottom:10px; font-weight:500 }
+  .question h1 { margin-bottom:14px }
+  .question input { accent-color:rgb(var(--primary-400)) }
+  .return-select { max-width:100% }
+  .notice { margin-block:24px }
+  .grid input { accent-color:rgb(var(--primary-400)); margin:0; width:17px; height:17px; flex:none }
+  .grid label:has(:checked) { background:rgb(var(--primary-500)); border-color:rgb(var(--primary-100)) }
+  textarea { background:rgb(var(--darkSlate-900)); padding:10px 12px }
+  textarea { display:block; width:100%; margin:8px 0 4px; cursor:text; resize:vertical }
+  .return { margin:22px 0; flex-wrap:wrap }
+  .return-select { width:240px }
+  .return-select .gdl-select-fill { background:rgb(var(--darkSlate-900)); font-family:inherit; cursor:pointer }
+  [data-gdl~="dropdown"] ul { margin:0; list-style:none }
+  [data-gdl~="dropdown"] li,.return-select button { box-sizing:border-box }
+  .actions button { justify-content:center; padding:12px 22px }
+  button[type=submit] { background:rgb(var(--primary-500)); border-color:rgb(var(--primary-400)); flex:1 }
+  button[type=submit]:hover { background:rgb(var(--primary-400)) }
+  :disabled { opacity:.65; cursor:wait }
+  a { color:rgb(var(--primary-50)); text-underline-offset:3px }
+  main:has(section:not([hidden])) { min-height:100svh; text-align:center; padding-block:clamp(28px,6vh,64px) }
+  main:has(section:not([hidden])) header { justify-content:center }
+  section { margin:auto 0; padding-block:16px }
+  section svg { display:block; margin:0 auto 26px }
+  section p { max-width:42ch; margin:18px auto; text-wrap:balance; line-height:1.55 }
+  section strong { color:white; font-weight:500 }
+  .support { display:flex; flex-wrap:wrap; justify-content:center; gap:12px; margin-top:28px }
+  section a { display:flex; align-items:center; justify-content:center; gap:10px; min-height:52px; padding:12px 24px; background:rgb(var(--primary-500)); color:white; border-radius:6px; font-weight:500; text-decoration:none }
+  section a:hover { background:rgb(var(--primary-400)) }
+  section .discord { background:#5865f2 }
+  section .discord:hover { background:#4752c4 }
+  section .discord span { font-size:24px; flex:none }
+  section:not([hidden]) + footer p { display:none }
+  footer { border-top:1px solid rgb(var(--darkSlate-600)); padding-top:18px }
+  footer p { font-size:15px; margin:0 0 8px }
+  small a { white-space:nowrap; margin-left:5px }
+  [role=alert]:not(:empty) { color:#ffb5ab; margin-bottom:14px }
+  :focus-visible { outline:2px solid rgb(var(--primary-50)); outline-offset:3px }
+  [tabindex="-1"]:focus { outline:none }
+  @media(max-height:850px) {
+    main { padding-block:20px; gap:22px }
+    #answers label { min-height:42px; padding-block:8px }
+  }
+  @media(max-width:620px) {
+    main { padding:18px }
+    .grid { grid-template-columns:1fr; gap:8px }
+    .return-select,.support a { width:100% }
+  }
+</style>

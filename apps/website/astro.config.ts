@@ -16,6 +16,8 @@ import {
 } from "./src/lib/i18n/constants"
 
 const excludedPages = [
+  "uninstall",
+  "uninstall/",
   "user-account-confirmed/",
   "user-deletion-confirmed/",
   "newsletter/confirm/"

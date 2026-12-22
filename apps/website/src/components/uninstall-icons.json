@@ -1,0 +1,14 @@
+{
+  "reinstall": "M3 11a9 9 0 1 1 2 7M3 4v7h7",
+  "switched": "M3 7h17l-4-4m5 14H4l4 4",
+  "login": "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2",
+  "launch": "M7 4v16l13-8Z",
+  "performance": "M4 19a10 10 0 1 1 16 0H4Zm8-5 5-6",
+  "crash": "M12 3 2 21h20L12 3Zm0 6v5m0 3v.1",
+  "mods": "M3 7l9-5 9 5v10l-9 5-9-5Zm0 0 9 5 9-5m-9 5v10",
+  "feature": "M4 12h16M12 4v16",
+  "usability": "M4 4h16v16H4zM4 9h16M10 9v11",
+  "ads": "M3 4h18v14H3zM8 21h8M3 9h18",
+  "stopped_playing": "M7 5h3v14H7zM14 5h3v14h-3z",
+  "other": "M3 4h18v13H9l-6 4V4Zm5 7h.1m3.9 0h.1m3.9 0h.1"
+}

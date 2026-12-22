@@ -6,7 +6,7 @@ import { theme } from "@gd/config/unocss.theme"
 export default defineConfig({
   content: {
     // Scan Solid islands directly so client-only classes reach the production CSS.
-    filesystem: ["src/components/**/*.tsx"],
+    filesystem: ["src/components/**/*.tsx", "../../packages/ui/src/Select/index.tsx"],
     pipeline: {
       include: [
         /apps\/website\/.*\.(astro|ts|tsx|html|js|jsx)$/,
