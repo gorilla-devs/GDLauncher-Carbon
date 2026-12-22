@@ -97,7 +97,8 @@ describe("createAdViewController", () => {
   it("follows the window's right edge", () => {
     const { calls, c } = setup()
     c.setContentSize({ width: 1300, height: 950 })
-    expect((last(calls, "bounds") as Rect).x).toBe(860)
+    expect(last(calls, "bounds")).toMatchObject({ x: 860, height: 890 })
+    expect(count(calls, "load")).toBe(1)
   })
 
   it("reloads the page only when slot sizes change", () => {

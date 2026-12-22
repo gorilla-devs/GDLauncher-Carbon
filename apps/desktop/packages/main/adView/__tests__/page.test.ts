@@ -51,6 +51,43 @@ describe("ad page", () => {
     expect([b.width, b.height]).toEqual(["440px", "730px"])
   })
 
+  it.each([FULL, "w=440&h=730&banner=0&hideText=1"])(
+    "expands only the eligible ad and restores the same siblings for %s",
+    (query) => {
+      const { doc, push, calls } = load(query)
+      const col = doc.getElementById("col")!
+      const original = [...col.children]
+      const ad = col.querySelector("owadview[adstyle]")!
+      const main = ad.parentElement!
+      for (let cycle = 0; cycle < 2; cycle++) {
+        for (let i = 0; i < 2; i++) {
+          ad.dispatchEvent(new Event("high-impact-ad-loaded"))
+          expect([...col.children]).toEqual([main])
+          expect([main.style.width, main.style.height]).toEqual([
+            "100%",
+            "100%"
+          ])
+        }
+        push({ whyAds: "Why ads?", removeAds: "Remove ads" })
+        for (let i = 0; i < 2; i++) {
+          ad.dispatchEvent(new Event("high-impact-ad-removed"))
+          expect([...col.children]).toEqual(original)
+          expect([main.style.width, main.style.height]).toEqual([
+            "440px",
+            "730px"
+          ])
+          expect(col.querySelector("owadview[adstyle]")).toBe(ad)
+        }
+      }
+      if (query === FULL) {
+        const remove = doc.getElementById("remove-ads")!
+        expect(remove.textContent).toBe("Remove ads")
+        remove.click()
+        expect(calls.remove).toBe(1)
+      }
+    }
+  )
+
   it("placeholder mode draws boxes, never ads", () => {
     const { doc } = load(FULL + "&placeholder=1")
     expect(doc.querySelectorAll("owadview").length).toBe(0)
@@ -110,4 +147,20 @@ describe("ad page", () => {
     expect(ads[0].getAttribute("cid")).toBe("gdlauncher_rectangle_160_600")
     expect(ads[0].hasAttribute("adstyle")).toBe(false)
   })
+})
+
+it("toggles only the standard banner and keeps the original ad and links", () => {
+  const { doc, push } = load("w=400&h=600&bw=400&bh=60&banner=0&hideText=0")
+  const col = doc.getElementById("col")!
+  const main = col.querySelector("owadview")!
+  const links = doc.getElementById("links")
+  for (const standardBanner of [true, true, false, true, false]) {
+    push({ whyAds: "Why?", removeAds: null, standardBanner })
+    const ads = col.querySelectorAll("owadview")
+    expect(ads.length).toBe(standardBanner ? 2 : 1)
+    if (standardBanner)
+      expect(ads[0].getAttribute("cid")).toBe("gdlauncher_horizontal_400_60")
+    expect(ads[ads.length - 1]).toBe(main)
+    expect(col.lastElementChild).toBe(links)
+  }
 })

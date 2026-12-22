@@ -871,11 +871,6 @@ function spawnWindow(): BrowserWindow {
       win?.setSize(targetWidth, targetHeight)
     }
 
-    win?.webContents?.send("adSizeChanged", {
-      adSize,
-      bannerAdSize,
-      hideAdText
-    })
     adView?.updateLayout({ adSize, bannerAdSize, hideAdText })
   }
 
@@ -1184,6 +1179,7 @@ ipcMain.handle("recoverInterruptedDbRestore", async () =>
 )
 
 ipcMain.handle("getAdSize", async () => {
+  if (adView) return adView.getLayout()
   const currentDisplay = screen.getDisplayMatching(win?.getBounds()!)
   const { adSize, bannerAdSize, hideAdText } = getAdSize(currentDisplay)
   return { adSize, bannerAdSize, hideAdText }
@@ -1569,11 +1565,6 @@ app.whenReady().then(async () => {
       if (changedMetrics.includes("workArea")) {
         win?.setMinimumSize(minWidth, minHeight)
         win?.setSize(minWidth, minHeight)
-        win?.webContents.send("adSizeChanged", {
-          adSize,
-          bannerAdSize,
-          hideAdText
-        })
         adView?.updateLayout({ adSize, bannerAdSize, hideAdText })
       }
     }

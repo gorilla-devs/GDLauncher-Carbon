@@ -11,6 +11,14 @@
         overflow: hidden;
         font-family: system-ui, sans-serif;
       }
+      html,
+      body,
+      #col {
+        height: 100%;
+      }
+      #col > div {
+        flex: none;
+      }
       #col {
         display: flex;
         flex-direction: column;
@@ -75,21 +83,21 @@
             box.style.font = "12px system-ui, sans-serif"
             box.style.color = "#ddd"
             box.textContent = "AD"
-            col.appendChild(box)
-            return
+            return box
           }
           const ad = document.createElement("owadview")
           ad.setAttribute("cid", cid)
           if (adstyle) ad.setAttribute("adstyle", adstyle)
           box.appendChild(ad)
-          col.appendChild(box)
+          return box
         }
 
-        if (q.get("banner") === "1") {
-          slot(bw, bh, "gdlauncher_horizontal_400_60")
-        }
+        let banner =
+          q.get("banner") === "1"
+            ? slot(bw, bh, "gdlauncher_horizontal_400_60")
+            : null
         const highImpact = w === 440
-        slot(
+        const main = slot(
           w,
           h,
           `gdlauncher_rectangle_${w}_${h}${highImpact ? "_high_impact" : ""}`,
@@ -105,11 +113,12 @@
           return b
         }
 
+        let links = null
         let why = null
         let remove = null
         let dot = null
         if (q.get("hideText") !== "1") {
-          const links = document.createElement("div")
+          links = document.createElement("div")
           links.id = "links"
           why = button("why", "Why are ads needed?", () => api.openWhyAds())
           dot = document.createElement("span")
@@ -118,11 +127,40 @@
           remove = button("remove-ads", "", () => api.openRemoveAds())
           remove.hidden = true
           links.append(why, dot, remove)
-          col.appendChild(links)
         }
+
+        // Register before connecting the eligible ad. Keep it mounted while
+        // removing its siblings so expansion never restarts the creative.
+        if (highImpact && !placeholder) {
+          const ad = main.querySelector("owadview")
+          ad.addEventListener("high-impact-ad-loaded", () => {
+            banner?.remove()
+            links?.remove()
+            main.style.width = "100%"
+            main.style.height = "100%"
+          })
+          ad.addEventListener("high-impact-ad-removed", () => {
+            main.style.width = `${w}px`
+            main.style.height = `${h}px`
+            if (banner && !banner.parentNode) col.prepend(banner)
+            if (links && !links.parentNode) col.append(links)
+          })
+        }
+        if (banner) col.append(banner)
+        if (links) col.append(links)
+        col.insertBefore(main, links)
 
         if (api) {
           api.onState((s) => {
+            if (w === 400 && bw && bh) {
+              if (s.standardBanner && !banner) {
+                banner = slot(bw, bh, "gdlauncher_horizontal_400_60")
+                col.prepend(banner)
+              } else if (!s.standardBanner && banner) {
+                banner.remove()
+                banner = null
+              }
+            }
             if (!why) return
             why.textContent = s.whyAds
             if (s.removeAds) {

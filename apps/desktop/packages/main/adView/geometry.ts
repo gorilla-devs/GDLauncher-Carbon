@@ -41,6 +41,21 @@ export function adColumnTop(
   return layout.adSize.besideNavbar ? 0 : navTop
 }
 
+export function fitStandardBanner(
+  layout: AdLayout,
+  contentHeight: number
+): AdLayout {
+  const { adSize, bannerAdSize, hideAdText } = layout
+  if (adSize.width !== 400 || !bannerAdSize?.height) return layout
+
+  const link = hideAdText ? 0 : SLOT_GAP + LINK_BLOCK
+  const required =
+    NAVBAR_HEIGHT + bannerAdSize.height + SLOT_GAP + adSize.height + link
+  const shouldShow = adSize.shouldShow && contentHeight >= required
+  if (bannerAdSize.shouldShow === shouldShow) return layout
+  return { ...layout, bannerAdSize: { ...bannerAdSize, shouldShow } }
+}
+
 export function computeAdStackBounds(
   content: Size,
   layout: AdLayout,
@@ -51,10 +66,12 @@ export function computeAdStackBounds(
 
   const banner = bannerAdSize?.shouldShow ? bannerAdSize.height + SLOT_GAP : 0
   const link = hideAdText ? 0 : SLOT_GAP + LINK_BLOCK
-  const height = Math.min(
-    banner + adSize.height + link,
-    Math.max(0, content.height - top)
-  )
+  // The eligible slot can take over the whole view without reloading the ad.
+  const available = Math.max(0, content.height - top)
+  const height =
+    adSize.width === 440
+      ? available
+      : Math.min(banner + adSize.height + link, available)
 
   return {
     x: content.width - adSize.width,

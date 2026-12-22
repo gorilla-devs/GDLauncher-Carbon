@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js"
+import { batch, createSignal } from "solid-js"
 import { createStore } from "solid-js/store"
 
 export interface BoundsSize {
@@ -28,58 +28,24 @@ export const [hideAdText, _setHideAdText] = createSignal(false)
 /** Whether a page laid out with the ad column (withAdsLayout) is on screen. The login page has none. */
 export const [adLayoutMounted, setAdLayoutMounted] = createSignal(false)
 
+function applyLayout(bounds: Awaited<ReturnType<typeof window.getAdSize>>) {
+  batch(() => {
+    _setAdSize(bounds.adSize)
+    _setBannerAdSize(
+      bounds.bannerAdSize ?? { width: 0, height: 0, shouldShow: false }
+    )
+    _setHideAdText(!!bounds.hideAdText)
+  })
+}
+
 const init = async () => {
+  let updated = false
+  window.adSizeChanged((_, bounds) => {
+    updated = true
+    applyLayout(bounds)
+  })
   const bounds = await window.getAdSize()
-  _setAdSize(bounds.adSize)
-
-  if (bounds.bannerAdSize) {
-    _setBannerAdSize(bounds.bannerAdSize)
-  }
-
-  if (bounds.hideAdText !== undefined) {
-    _setHideAdText(bounds.hideAdText)
-  }
-
-  window.adSizeChanged(
-    (
-      _,
-      newBounds: {
-        adSize: Omit<BoundsSize, "shouldShow">
-        bannerAdSize?: Omit<BoundsSize, "shouldShow">
-        hideAdText?: boolean
-      }
-    ) => {
-      _setAdSize({
-        ...newBounds.adSize,
-        shouldShow: false
-      })
-
-      setTimeout(() => {
-        _setAdSize({
-          ...newBounds.adSize,
-          shouldShow: true
-        })
-      }, 100)
-
-      if (newBounds.bannerAdSize) {
-        _setBannerAdSize({
-          ...newBounds.bannerAdSize,
-          shouldShow: false
-        })
-
-        setTimeout(() => {
-          _setBannerAdSize({
-            ...newBounds.bannerAdSize,
-            shouldShow: true
-          })
-        }, 100)
-      }
-
-      if (newBounds.hideAdText !== undefined) {
-        _setHideAdText(newBounds.hideAdText)
-      }
-    }
-  )
+  if (!updated) applyLayout(bounds)
 }
 
 init()

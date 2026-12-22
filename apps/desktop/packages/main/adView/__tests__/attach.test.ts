@@ -328,3 +328,60 @@ describe("attachAdView", () => {
     )
   })
 })
+
+it("fits the standard banner on resize without reloading the main ad", () => {
+  vi.useFakeTimers()
+  try {
+    const win = fakeWindow()
+    const resize = (height: number) => {
+      win.getContentBounds = () => ({ width: 1300, height })
+      win.emit("resize")
+    }
+    const handle = attachAdView(
+      win,
+      {
+        adSize: { width: 400, height: 600, shouldShow: true },
+        bannerAdSize: { width: 400, height: 60, shouldShow: false }
+      },
+      { ipc: fakeIpc() }
+    )
+    const view = views[0]
+    expect(handle.getLayout().bannerAdSize?.shouldShow).toBe(true)
+    resize(769)
+    expect(handle.getLayout().bannerAdSize?.shouldShow).toBe(false)
+    expect(view.webContents.send).toHaveBeenLastCalledWith(
+      AD_VIEW.state,
+      expect.objectContaining({ standardBanner: false })
+    )
+    resize(770)
+    resize(769)
+    vi.runAllTimers()
+    expect(win.webContents.send).toHaveBeenCalledTimes(1)
+    resize(770)
+    vi.runAllTimers()
+    expect(view.setBounds).toHaveBeenLastCalledWith({
+      x: 900,
+      y: 60,
+      width: 400,
+      height: 710
+    })
+    expect(view.webContents.send).toHaveBeenLastCalledWith(
+      AD_VIEW.state,
+      expect.objectContaining({ standardBanner: true })
+    )
+    expect(win.webContents.send).toHaveBeenLastCalledWith(
+      "adSizeChanged",
+      handle.getLayout()
+    )
+    resize(810)
+    expect(win.webContents.send).toHaveBeenCalledTimes(2)
+    expect(view.webContents.loadFile).toHaveBeenCalledTimes(1)
+    resize(769)
+    resize(770)
+    win.emit("closed")
+    vi.runAllTimers()
+    expect(win.webContents.send).toHaveBeenCalledTimes(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})

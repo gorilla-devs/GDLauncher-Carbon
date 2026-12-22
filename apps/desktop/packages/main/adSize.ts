@@ -132,8 +132,8 @@ export default function getAdSize(display?: Display) {
         besideNavbar: false
       },
       bannerAdSize: {
-        width: 0,
-        height: 0,
+        ...AD_SIZES.BANNER,
+        // The ad view enables this only when the entire stack fits.
         shouldShow: false
       },
       hideAdText: false

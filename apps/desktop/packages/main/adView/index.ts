@@ -12,9 +12,10 @@ import {
   type AdViewPort,
   type SuppressReason
 } from "./controller"
-import type { AdLayout } from "./geometry"
+import { fitStandardBanner, type AdLayout } from "./geometry"
 
 export interface AdViewHandle {
+  getLayout(): AdLayout
   updateLayout(l: AdLayout): void
   setSuppressed(r: SuppressReason, on: boolean): void
 }
@@ -73,6 +74,7 @@ export function attachAdView(
     }
   }
 
+  layout = fitStandardBanner(layout, win.getContentBounds().height)
   const controller = createAdViewController(port, {
     layout,
     contentSize: win.getContentBounds()
@@ -113,7 +115,30 @@ export function attachAdView(
       if (isMainFrame !== false) controller.setRoute(url)
     }
   )
-  const onResize = () => controller.setContentSize(win.getContentBounds())
+  let bannerTimer: ReturnType<typeof setTimeout> | undefined
+  const publishLayout = (next: AdLayout) => {
+    layout = next
+    controller.setLayout(layout)
+    win.webContents.send("adSizeChanged", layout)
+  }
+  const updateLayout = (next: AdLayout) => {
+    clearTimeout(bannerTimer)
+    publishLayout(fitStandardBanner(next, win.getContentBounds().height))
+  }
+  const onResize = () => {
+    const content = win.getContentBounds()
+    controller.setContentSize(content)
+    clearTimeout(bannerTimer)
+    const next = fitStandardBanner(layout, content.height)
+    if (next === layout) return
+    // Remove immediately to avoid clipping. Only request a new banner once
+    // the user has stopped dragging across the threshold.
+    if (next.bannerAdSize?.shouldShow) {
+      bannerTimer = setTimeout(() => publishLayout(next), 150)
+    } else {
+      publishLayout(next)
+    }
+  }
   win.on("resize", onResize)
 
   const subs: [string, (...a: any[]) => void][] = [
@@ -167,6 +192,7 @@ export function attachAdView(
 
   win.on("closed", () => {
     closed = true
+    clearTimeout(bannerTimer)
     for (const [ch, fn] of subs) ipc.removeListener(ch, fn)
     win.removeListener("resize", onResize)
     try {
@@ -178,7 +204,8 @@ export function attachAdView(
   })
 
   return {
-    updateLayout: (l) => controller.setLayout(l),
+    getLayout: () => layout,
+    updateLayout,
     setSuppressed: (r, on) => controller.setSuppressed(r, on)
   }
 }

@@ -38,7 +38,7 @@ describe("computeAdStackBounds", () => {
       x: 1160,
       y: 60,
       width: 440,
-      height: STACK
+      height: 926
     })
   })
   it("leaves out the banner and link when they are hidden", () => {
@@ -122,8 +122,9 @@ describe("every nav style at every ad tier", () => {
             x: win.width - ad,
             y: NAVBAR_HEIGHT,
             width: ad,
-            height: stack
+            height: ad === 440 ? win.height - NAVBAR_HEIGHT : stack
           })
+          expect(b!.height, where).toBeGreaterThanOrEqual(stack)
           expect(b!.y + b!.height, where).toBeLessThanOrEqual(win.height)
           // the column's first placeholder starts where the view does
           expect(navHeight(nav) + adColumnSpacer(nav), where).toBe(b!.y)

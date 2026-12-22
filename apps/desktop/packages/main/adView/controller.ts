@@ -13,6 +13,7 @@ import {
 export interface AdPageState {
   whyAds: string
   removeAds: string | null
+  standardBanner?: boolean
 }
 // "shell" is internal: the main window page is not showing the ad layout yet.
 export type SuppressReason = "fatal" | "adFree" | "shell"
@@ -36,7 +37,8 @@ export interface AdViewController {
 }
 
 function layoutQuery(l: AdLayout): Record<string, string> {
-  const banner = l.bannerAdSize?.shouldShow === true
+  // Standard banners toggle in place so the main creative never reloads.
+  const banner = l.adSize.width !== 400 && l.bannerAdSize?.shouldShow === true
   return {
     w: String(l.adSize.width),
     h: String(l.adSize.height),
@@ -72,6 +74,11 @@ export function createAdViewController(
   const suppressed = new Set<SuppressReason>(["shell"])
   let state: AdPageState = { whyAds: "Why are ads needed?", removeAds: null }
 
+  const pageState = (): AdPageState =>
+    layout.adSize.width === 400
+      ? { ...state, standardBanner: !!layout.bannerAdSize?.shouldShow }
+      : state
+
   let lastQuery = layoutQuery(layout)
   let lastBounds: Rect | null = null
   let lastVisible = false
@@ -101,11 +108,17 @@ export function createAdViewController(
 
   return {
     setLayout(l) {
+      const previousBanner = layout.bannerAdSize?.shouldShow
       layout = l
       const q = layoutQuery(l)
       if (!sameQuery(q, lastQuery)) {
         lastQuery = q
         port.load(q)
+      } else if (
+        l.adSize.width === 400 &&
+        previousBanner !== l.bannerAdSize?.shouldShow
+      ) {
+        port.sendState(pageState())
       }
       sync()
     },
@@ -124,14 +137,14 @@ export function createAdViewController(
     },
     setLabels(whyAds) {
       state = { ...state, whyAds }
-      port.sendState(state)
+      port.sendState(pageState())
     },
     setRemoveAds(label) {
       state = { ...state, removeAds: label }
-      port.sendState(state)
+      port.sendState(pageState())
     },
     onPageReady() {
-      port.sendState(state)
+      port.sendState(pageState())
     }
   }
 }
