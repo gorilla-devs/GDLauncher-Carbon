@@ -3,6 +3,7 @@
   "_trn_survey_thanks": "ご意見ありがとうございます！",
   "_trn_survey_send": "送信する",
   "_trn_survey_browser": "ブラウザで開く",
+  "_trn_survey_changed": "アンケートが変更されました。送信前に回答を確認してください。",
   "_trn_survey_closed": "アンケートは終了または変更されました。",
   "_trn_survey_failed": "エラーが発生しました。もう一度お試しください。",
   "_trn_take_survey": "アンケートに回答",

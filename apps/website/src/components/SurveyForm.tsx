@@ -17,6 +17,7 @@ import icons from "./uninstall-icons.json"
 
 import {
   activeQuestions,
+  compatibleAnswers,
   type Question,
   type Answers,
   type Revision,
@@ -127,30 +128,7 @@ export default function SurveyForm(props: {
       setRevision(data)
       progress.hidden = !twoSteps
       if (previous) {
-        const kept: Answers = {}
-        for (const q of data.definition.questions) {
-          const old = previous.definition.questions.find(
-            (item) => item.key === q.key
-          )
-          if (
-            !old ||
-            old.kind !== q.kind ||
-            (q.when && kept[q.when.key] !== q.when.value)
-          )
-            continue
-          const value = answers()[q.key]
-          const valid = (v: string) => q.options.some((o) => o.value === v)
-          if (Array.isArray(value)) {
-            const remaining = value.filter(valid)
-            if (remaining.length) kept[q.key] = remaining
-          } else if (
-            typeof value === "string" &&
-            (q.kind === "text"
-              ? Array.from(value).length <= (q.limit ?? 500)
-              : valid(value))
-          )
-            kept[q.key] = value
-        }
+        const kept = compatibleAnswers(previous, data, answers())
         setAnswers(kept)
         go(twoSteps && kept.reason ? 2 : 1)
         setError(
@@ -339,6 +317,20 @@ export default function SurveyForm(props: {
                                         </label>
                                       )}
                                     </For>
+                                    <Show
+                                      when={
+                                        q.kind === "single" &&
+                                        !q.required &&
+                                        value()
+                                      }
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => change(q, "")}
+                                      >
+                                        Clear answer
+                                      </button>
+                                    </Show>
                                   </div>
                                 </>
                               }

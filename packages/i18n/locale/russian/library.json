@@ -3,6 +3,7 @@
   "_trn_survey_thanks": "Спасибо за отзыв!",
   "_trn_survey_send": "Отправить отзыв",
   "_trn_survey_browser": "Открыть в браузере",
+  "_trn_survey_changed": "Опрос изменился. Проверьте ответы перед отправкой.",
   "_trn_survey_closed": "Опрос завершён или изменён.",
   "_trn_survey_failed": "Произошла ошибка. Повторите попытку.",
   "_trn_take_survey": "Пройти опрос",

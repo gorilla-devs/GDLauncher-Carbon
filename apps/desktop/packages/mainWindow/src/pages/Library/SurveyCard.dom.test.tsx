@@ -16,6 +16,8 @@ vi.mock("@/utils/rspcClient", () => ({
 vi.mock("./useSurveyInvitation", () => ({
   useSurveyInvitation: () => ({
     invitation: () => ({ survey: "library", title: "Library feedback" }),
+    attach: vi.fn(),
+    interacted: vi.fn(),
     dismiss
   })
 }))
@@ -115,4 +117,52 @@ it("uses the themed text field and submits the typed answer", async () => {
     "account.submitSurvey",
     { survey: "library", version: 2, answers: { area: "Scheduled backups" } }
   ])
+})
+
+async function openAnsweredSurvey() {
+  const view = mount()
+  view.button("library:_trn_take_survey").click()
+  await vi.waitFor(() => expect(view.button("Backups")).toBeTruthy())
+  view.button("Backups").click()
+  client.mutation.mockResolvedValueOnce(409)
+  return view
+}
+
+it("keeps compatible answers after a conflict and requires another explicit send", async () => {
+  const { host, button } = await openAnsweredSurvey()
+  const updated = JSON.parse(await client.query.mock.results[0].value)
+  updated.version = 3
+  updated.definition.questions[0].label = "Updated question"
+  client.query.mockResolvedValueOnce(JSON.stringify(updated))
+  button("library:_trn_survey_send").click()
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain("library:_trn_survey_changed")
+  )
+  expect(host.textContent).toContain("Updated question")
+  expect(button("Backups").getAttribute("aria-pressed")).toBe("true")
+  expect(client.mutation).toHaveBeenCalledOnce()
+  button("library:_trn_survey_send").click()
+  expect(client.mutation).toHaveBeenLastCalledWith([
+    "account.submitSurvey",
+    { survey: "library", version: 3, answers: { area: "backups" } }
+  ])
+})
+
+it("blocks stale submissions while retrying a failed refresh and after closure", async () => {
+  const { host, button } = await openAnsweredSurvey()
+  client.query
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce(null)
+  button("library:_trn_survey_send").click()
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain("library:_trn_survey_failed")
+  )
+  expect(button("library:_trn_survey_send").disabled).toBe(true)
+  button("general:_trn_retry").click()
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain("library:_trn_survey_closed")
+  )
+  expect(button("library:_trn_survey_send").disabled).toBe(true)
+  expect(button("general:_trn_retry")).toBeUndefined()
+  expect(client.mutation).toHaveBeenCalledOnce()
 })

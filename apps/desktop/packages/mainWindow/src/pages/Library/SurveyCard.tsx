@@ -13,13 +13,14 @@ import { rspc } from "@/utils/rspcClient"
 import { useSurveyInvitation } from "./useSurveyInvitation"
 import {
   activeQuestions,
+  compatibleAnswers,
   presentation,
   type Revision,
   type Answers
 } from "@gd/core_module/survey"
 
 export default function SurveyCard() {
-  const { invitation, dismiss } = useSurveyInvitation()
+  const { invitation, dismiss, attach, interacted } = useSurveyInvitation()
   return (
     <Show keyed when={invitation()}>
       {(invite) => (
@@ -27,6 +28,8 @@ export default function SurveyCard() {
           survey={invite.survey}
           title={invite.title}
           dismiss={dismiss}
+          attach={attach}
+          interacted={interacted}
         />
       )}
     </Show>
@@ -34,6 +37,8 @@ export default function SurveyCard() {
 }
 
 function Invitation(props: {
+  attach: (element: HTMLElement) => void
+  interacted: () => void
   survey: string
   title: string
   dismiss: () => void
@@ -42,6 +47,8 @@ function Invitation(props: {
   const [revision, setRevision] = createSignal<Revision>()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal("")
+  const [closed, setClosed] = createSignal(false)
+  const [refreshNeeded, setRefreshNeeded] = createSignal(false)
   const [sent, setSent] = createSignal(false)
   const [answers, setAnswers] = createSignal<Answers>({})
   const fields = createMemo(() =>
@@ -54,18 +61,33 @@ function Invitation(props: {
     disposed = true
   })
 
+  async function load() {
+    const previous = revision()
+    const raw = await client.query(["account.surveyDefinition", props.survey])
+    if (disposed) return
+    if (!raw) {
+      setClosed(true)
+      setError(i18n.t("library:_trn_survey_closed"))
+      return
+    }
+    const data: Revision = JSON.parse(raw)
+    if (data.survey !== props.survey || !data.definition.questions.length)
+      throw Error()
+    if (previous) {
+      setAnswers(compatibleAnswers(previous, data, answers()))
+      setError(i18n.t("library:_trn_survey_changed"))
+    }
+    setRevision(data)
+    setRefreshNeeded(false)
+  }
+
   async function open() {
-    if (busy()) return
+    if (busy() || closed()) return
+    props.interacted()
     setBusy(true)
     setError("")
     try {
-      const raw = await client.query(["account.surveyDefinition", props.survey])
-      if (disposed) return
-      if (!raw) return setError(i18n.t("library:_trn_survey_closed"))
-      const data: Revision = JSON.parse(raw)
-      if (data.survey !== props.survey || !data.definition.questions.length)
-        throw Error()
-      setRevision(data)
+      await load()
     } catch {
       setError(i18n.t("library:_trn_survey_failed"))
     } finally {
@@ -85,7 +107,7 @@ function Invitation(props: {
     setError("")
   }
   async function send() {
-    if (busy() || !revision() || sent()) return
+    if (busy() || !revision() || sent() || closed() || refreshNeeded()) return
     setBusy(true)
     setError("")
     try {
@@ -98,14 +120,10 @@ function Invitation(props: {
         }
       ])
       if (status === 204) setSent(true)
-      else
-        setError(
-          i18n.t(
-            status === 409
-              ? "library:_trn_survey_closed"
-              : "library:_trn_survey_failed"
-          )
-        )
+      else if (status === 409) {
+        setRefreshNeeded(true)
+        await load()
+      } else setError(i18n.t("library:_trn_survey_failed"))
     } catch {
       setError(i18n.t("library:_trn_survey_failed"))
     } finally {
@@ -129,15 +147,19 @@ function Invitation(props: {
       </div>
       <div class="min-w-0 flex-1">
         <div class="break-words font-bold">
-          {sent() ? i18n.t("library:_trn_survey_thanks") : props.title}
+          {sent()
+            ? i18n.t("library:_trn_survey_thanks")
+            : (revision()?.definition.title ?? props.title)}
         </div>
         <div class="text-lightSlate-400 mt-1 text-sm">
           {i18n.t("library:_trn_survey_anonymous")}
         </div>
       </div>
-      <Show when={!revision()}>
+      <Show when={!closed() && (!revision() || refreshNeeded())}>
         <Button type="primary" disabled={busy()} onClick={open}>
-          {i18n.t("library:_trn_take_survey")}
+          {i18n.t(
+            refreshNeeded() ? "general:_trn_retry" : "library:_trn_take_survey"
+          )}
         </Button>
       </Show>
       <Show when={layout() === "browser"}>
@@ -162,7 +184,10 @@ function Invitation(props: {
       <Button
         type="primary"
         disabled={
-          busy() || fields().some((q) => q.required && !answers()[q.key])
+          busy() ||
+          closed() ||
+          refreshNeeded() ||
+          fields().some((q) => q.required && !answers()[q.key])
         }
         onClick={send}
       >
@@ -187,7 +212,8 @@ function Invitation(props: {
                   <TextArea
                     aria-label={q.label}
                     class="min-h-24 resize-y font-sans"
-                    disabled={busy()}
+                    disabled={busy() || closed() || refreshNeeded()}
+                    value={String(answers()[q.key] ?? "")}
                     maxLength={q.limit ?? 500}
                     onInput={(e) => change(q.key, e.currentTarget.value)}
                   />
@@ -207,7 +233,7 @@ function Invitation(props: {
                         <button
                           type="button"
                           aria-pressed={selected()}
-                          disabled={busy()}
+                          disabled={busy() || closed() || refreshNeeded()}
                           class="cursor-pointer break-words rounded-md border border-solid px-3 py-2 text-left text-sm text-lightSlate-50"
                           classList={{
                             "bg-primary-600 border-primary-400": selected(),
@@ -246,6 +272,7 @@ function Invitation(props: {
       when={layout() === "dialog"}
       fallback={
         <section
+          ref={props.attach}
           class="bg-darkSlate-700 border-darkSlate-600 mb-4 flex flex-col gap-4 rounded-xl border border-solid p-4"
           onMouseDown={(e) => e.stopPropagation()}
         >

@@ -18,7 +18,19 @@ const utcDay = () => new Date().toISOString().slice(0, 10)
 export function useSurveyInvitation() {
   const [invitation, setInvitation] =
     createSignal<Pick<SurveyInvitation, "survey" | "title" | "ends_on">>()
-  const state = { invitation, dismiss: () => setInvitation(undefined) }
+  let card: HTMLElement | undefined
+  let acknowledge: (() => void) | undefined
+  const state = {
+    invitation,
+    attach: (element: HTMLElement) => {
+      card = element
+    },
+    interacted: () => acknowledge?.(),
+    dismiss: () => {
+      acknowledge?.()
+      setInvitation(undefined)
+    }
+  }
   if (__SHOWCASE_MODE__) return state
   const store = useGlobalStore()
   const modals = useModal()
@@ -42,6 +54,15 @@ export function useSurveyInvitation() {
     const id = account()
     if (!id) return
     let disposed = false
+    let visibilityTimer: ReturnType<typeof setInterval> | undefined
+    function stopWatching() {
+      clearInterval(visibilityTimer)
+      acknowledge = undefined
+    }
+    function clear() {
+      stopWatching()
+      setInvitation(undefined)
+    }
 
     const ready = () =>
       !disposed &&
@@ -51,7 +72,7 @@ export function useSurveyInvitation() {
 
     async function check() {
       const current = untrack(invitation)
-      if (current?.ends_on && current.ends_on < utcDay()) state.dismiss()
+      if (current?.ends_on && current.ends_on < utcDay()) clear()
       else if (current) return
       if (!id || !ready() || (nextCheck.get(id) ?? 0) > Date.now()) return
       // An abandoned server reservation expires after two minutes.
@@ -73,27 +94,41 @@ export function useSurveyInvitation() {
           title: invite.title,
           ends_on: invite.ends_on
         })
-        // Acknowledge only after the Library has painted the invitation.
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-        )
-        if (!ready()) {
-          state.dismiss()
-          return
-        }
-        nextCheck.set(id, tomorrow)
-        for (let attempt = 0; attempt < 3 && !disposed; attempt++) {
-          try {
-            await client.mutation([
-              "account.confirmSurveyInvitation",
-              invite.reservation
-            ])
-            return
-          } catch {
-            if (attempt < 2)
-              await new Promise((resolve) => setTimeout(resolve, 2000))
+        // A focused Library can still be scrolled past the invitation.
+        // Hit testing also accounts for clipping and overlays. Stop polling
+        // once the card is visible or the user explicitly acts on it.
+        const confirm = async () => {
+          stopWatching()
+          nextCheck.set(id, tomorrow)
+          for (let attempt = 0; attempt < 3 && !disposed; attempt++) {
+            try {
+              await client.mutation([
+                "account.confirmSurveyInvitation",
+                invite.reservation
+              ])
+              return
+            } catch {
+              if (attempt < 2)
+                await new Promise((resolve) => setTimeout(resolve, 2000))
+            }
           }
         }
+        acknowledge = () => void confirm()
+        const checkVisibility = () => {
+          if (!ready() || !card?.isConnected || !acknowledge) return
+          if (invite.ends_on && invite.ends_on < utcDay()) return clear()
+          const { left, top, width, height } = card.getBoundingClientRect()
+          if (
+            width &&
+            height &&
+            card.contains(
+              document.elementFromPoint(left + width / 2, top + height / 2)
+            )
+          )
+            acknowledge()
+        }
+        visibilityTimer = setInterval(checkVisibility, 500)
+        requestAnimationFrame(() => requestAnimationFrame(checkVisibility))
       } catch {
         // Survey delivery is optional, including on older servers.
       }
@@ -105,7 +140,7 @@ export function useSurveyInvitation() {
       disposed = true
       clearTimeout(initial)
       clearInterval(interval)
-      state.dismiss()
+      clear()
     })
   })
   return state

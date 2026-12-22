@@ -1713,6 +1713,7 @@ export type JavaKeys =
 export type LibraryKeys =
   | "_trn_survey_anonymous"
   | "_trn_survey_browser"
+  | "_trn_survey_changed"
   | "_trn_survey_closed"
   | "_trn_survey_failed"
   | "_trn_survey_send"

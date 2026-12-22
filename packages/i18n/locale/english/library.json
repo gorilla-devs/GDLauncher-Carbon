@@ -3,6 +3,7 @@
   "_trn_survey_thanks": "Thanks for your feedback!",
   "_trn_survey_send": "Send feedback",
   "_trn_survey_browser": "Open in browser",
+  "_trn_survey_changed": "This survey changed. Please review your answers before sending.",
   "_trn_survey_closed": "This survey has closed or changed.",
   "_trn_survey_failed": "Something went wrong. Please try again.",
   "_trn_take_survey": "Take survey",

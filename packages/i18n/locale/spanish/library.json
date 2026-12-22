@@ -3,6 +3,7 @@
   "_trn_survey_thanks": "¡Gracias por tu opinión!",
   "_trn_survey_send": "Enviar opinión",
   "_trn_survey_browser": "Abrir en el navegador",
+  "_trn_survey_changed": "La encuesta ha cambiado. Revisa tus respuestas antes de enviarlas.",
   "_trn_survey_closed": "La encuesta ha terminado o ha cambiado.",
   "_trn_survey_failed": "Se ha producido un error. Vuelve a intentarlo.",
   "_trn_take_survey": "Responder encuesta",

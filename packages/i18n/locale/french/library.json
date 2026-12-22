@@ -3,6 +3,7 @@
   "_trn_survey_thanks": "Merci pour votre avis !",
   "_trn_survey_send": "Envoyer",
   "_trn_survey_browser": "Ouvrir dans le navigateur",
+  "_trn_survey_changed": "Le sondage a changé. Vérifiez vos réponses avant de les envoyer.",
   "_trn_survey_closed": "Ce sondage est terminé ou a changé.",
   "_trn_survey_failed": "Une erreur est survenue. Veuillez réessayer.",
   "_trn_take_survey": "Répondre au sondage",

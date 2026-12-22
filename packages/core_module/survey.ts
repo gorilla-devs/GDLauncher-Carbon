@@ -44,3 +44,34 @@ export function presentation(questions: Question[]) {
     ? "inline"
     : "dialog"
 }
+
+// Process questions in definition order so a removed answer also drops its dependents.
+export function compatibleAnswers(
+  previous: Revision,
+  data: Revision,
+  answers: Answers
+): Answers {
+  const kept: Answers = {}
+  for (const q of data.definition.questions) {
+    const old = previous.definition.questions.find((item) => item.key === q.key)
+    if (
+      !old ||
+      old.kind !== q.kind ||
+      (q.when && kept[q.when.key] !== q.when.value)
+    )
+      continue
+    const value = answers[q.key]
+    const valid = (v: string) => q.options.some((o) => o.value === v)
+    if (Array.isArray(value)) {
+      const remaining = value.filter(valid)
+      if (remaining.length) kept[q.key] = remaining
+    } else if (
+      typeof value === "string" &&
+      (q.kind === "text"
+        ? Array.from(value).length <= (q.limit ?? 500)
+        : valid(value))
+    )
+      kept[q.key] = value
+  }
+  return kept
+}

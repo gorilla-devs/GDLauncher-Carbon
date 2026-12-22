@@ -32,17 +32,31 @@ vi.mock("@/managers/ModalsManager", () => ({
 }))
 
 let state: ReturnType<typeof useSurveyInvitation>
+let visible = true
 function mount() {
+  visible = true
+  const card = {
+    isConnected: true,
+    contains: (element: unknown): boolean => element === card,
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: visible ? 40 : -150,
+      width: 200,
+      height: 80
+    })
+  }
   vi.useFakeTimers()
   vi.stubGlobal("__SHOWCASE_MODE__", false)
   vi.stubGlobal("requestAnimationFrame", (cb: () => void) => cb())
   vi.stubGlobal("document", {
     hasFocus: () => true,
+    elementFromPoint: (_x: number, y: number) => (y >= 0 ? card : null),
     visibilityState: "visible"
   })
   vi.stubGlobal("window", { openExternalLink: vi.fn() })
   return createRoot((dispose) => {
     state = useSurveyInvitation()
+    state.attach(card as unknown as HTMLElement)
     return dispose
   })
 }
@@ -165,4 +179,45 @@ it("retries after an unseen reservation expires", async () => {
     "fresh"
   ])
   dispose()
+})
+
+it("waits for the card to scroll into view and the modal to close", async () => {
+  account.microsoftOid = "scrolled"
+  mutation.mockResolvedValue({
+    survey: "library",
+    reservation: "receipt",
+    title: "Feedback"
+  })
+  const dispose = mount()
+  visible = false
+  await vi.advanceTimersByTimeAsync(15000)
+  expect(mutation).toHaveBeenCalledOnce()
+  modal.mockReturnValue(true)
+  visible = true
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(mutation).toHaveBeenCalledOnce()
+  modal.mockReturnValue(false)
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(mutation).toHaveBeenCalledTimes(2)
+  expect(mutation).toHaveBeenLastCalledWith([
+    "account.confirmSurveyInvitation",
+    "receipt"
+  ])
+  dispose()
+})
+
+it("leaves an offscreen invitation unconfirmed on navigation", async () => {
+  account.microsoftOid = "offscreen"
+  mutation.mockResolvedValue({
+    survey: "library",
+    reservation: "receipt",
+    title: "Feedback"
+  })
+  const dispose = mount()
+  visible = false
+  await vi.advanceTimersByTimeAsync(11000)
+  dispose()
+  visible = true
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(mutation).toHaveBeenCalledOnce()
 })
