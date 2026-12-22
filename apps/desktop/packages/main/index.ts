@@ -121,6 +121,11 @@ import {
 import * as Sentry from "@sentry/electron/main"
 import "./preloadListeners"
 import getAdSize from "./adSize"
+import {
+  isAdPrivacySettingsAvailable,
+  openAdPrivacySettings,
+  shouldShowAdPrivacyNotice
+} from "./adPrivacy"
 import { devToolsEnabled } from "./devTools"
 import { attachAdView, type AdViewHandle } from "./adView"
 import handleUncaughtException from "./handleUncaughtException"
@@ -1220,21 +1225,9 @@ ipcMain.handle("openFolder", async (_, path) => {
   shell.showItemInFolder(path)
 })
 
-ipcMain.handle("openCMPWindow", async () => {
-  if (app.overwolf?.openCMPWindow) {
-    app.overwolf.openCMPWindow()
-    return true
-  }
-  return false
-})
-
-ipcMain.handle("isCMPWindowAvailable", async () => {
-  // Availability means "can the CMP window open at all" (i.e. an ow-electron
-  // build with the overwolf API injected). Deliberately NOT `isCMPRequired()`:
-  // that is country-dependent, and users outside CMP-required regions must
-  // still be able to manage their consent.
-  return !!app.overwolf?.openCMPWindow
-})
+ipcMain.handle("shouldShowAdPrivacyNotice", shouldShowAdPrivacyNotice)
+ipcMain.handle("openAdPrivacySettings", openAdPrivacySettings)
+ipcMain.handle("isAdPrivacySettingsAvailable", isAdPrivacySettingsAvailable)
 
 ipcMain.handle("closeWindow", async () => lifecycle.confirmQuit())
 // Asked before a restart or an update install, which stop the same things a

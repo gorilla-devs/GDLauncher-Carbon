@@ -20,27 +20,55 @@ interface TermsStepProps {
 
 export function TermsStep(props: TermsStepProps) {
   const modalsContext = useModal()
-  const [cmpAvailable] = createResource(() => window.isCMPWindowAvailable())
+  const [showNotice] = createResource(() => window.shouldShowAdPrivacyNotice())
 
   return (
     <div class="flex w-full flex-1 flex-col items-center justify-center gap-8 p-6 text-center">
       {/* Content */}
-      <div class="flex flex-col items-center justify-between gap-6 h-full">
+      <div class="flex h-full w-full flex-col items-center justify-between gap-6">
+        <Show when={showNotice() === false}>
+          <div class="flex max-w-sm flex-col items-center gap-2">
+            <div
+              aria-hidden="true"
+              class="i-hugeicons:shield-user text-primary-400 mb-2 h-10 w-10"
+            />
+            <h2 class="text-lightSlate-50 m-0 text-xl font-semibold">
+              <Trans
+                key={
+                  props.step.variant === "forced"
+                    ? "auth:_trn_login.updated_terms_title"
+                    : "auth:_trn_login.terms_title"
+                }
+              />
+            </h2>
+            <p class="text-lightSlate-400 m-0 text-base leading-relaxed">
+              <Trans
+                key={
+                  props.step.variant === "forced"
+                    ? "auth:_trn_login.updated_terms_subtitle"
+                    : "auth:_trn_login.terms_subtitle"
+                }
+              />
+            </p>
+          </div>
+        </Show>
+
         {/* Overwolf CMP Notice */}
-        <div class="bg-darkSlate-700/20 border-darkSlate-600/50 max-w-md rounded-lg border px-6 py-4 text-left overflow-y-auto h-[60%] min-h-[150px] flex-shrink">
-          <p class="text-lightSlate-400 m-0 mb-3 text-sm leading-relaxed">
-            <Trans key="auth:_trn_login.cmp_notice_paragraph1" />
-          </p>
-          <Show when={cmpAvailable()}>
+        <Show when={showNotice()}>
+          <div class="bg-darkSlate-700/20 border-darkSlate-600/50 max-w-md rounded-lg border px-6 py-4 text-left overflow-y-auto h-[60%] min-h-[150px] flex-shrink">
+            <p class="text-lightSlate-400 m-0 mb-3 text-sm leading-relaxed">
+              <Trans key="auth:_trn_login.cmp_notice_paragraph1" />
+            </p>
+
             <p class="text-lightSlate-400 m-0 mb-3 text-sm leading-relaxed">
               <Trans key="auth:_trn_login.cmp_instructions" />
             </p>
-          </Show>
-          <p class="text-lightSlate-500 m-0 text-xs leading-relaxed">
-            <Trans key="auth:_trn_login.purposes_we_use" />{" "}
-            <Trans key="auth:_trn_login.we_value_privacy_text5" />
-          </p>
-        </div>
+
+            <p class="text-lightSlate-500 m-0 text-xs leading-relaxed">
+              <Trans key="auth:_trn_login.we_value_privacy_text5" />
+            </p>
+          </div>
+        </Show>
 
         {/* Acceptance Block */}
         <div class="bg-darkSlate-700/30 border-primary-500/50 flex w-full max-w-md flex-col items-center gap-4 rounded-lg border p-6">
@@ -84,13 +112,13 @@ export function TermsStep(props: TermsStepProps) {
               <Trans key="auth:_trn_login.privacy_link_label" />
             </button>
 
-            <Show when={cmpAvailable()}>
+            <Show when={showNotice()}>
               <span class="text-darkSlate-500">•</span>
 
               <button
                 class="text-primary-400 hover:text-primary-300 flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
                 onClick={() => {
-                  window?.openCMPWindow()
+                  window.openAdPrivacySettings()
                 }}
               >
                 <div class="i-hugeicons:settings-02 h-4 w-4 shrink-0" />

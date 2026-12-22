@@ -10,7 +10,9 @@ import { useModal } from "@/managers/ModalsManager"
 
 const Privacy = () => {
   const modalsContext = useModal()
-  const [cmpAvailable] = createResource(() => window.isCMPWindowAvailable())
+  const [cmpAvailable] = createResource(() =>
+    window.isAdPrivacySettingsAvailable()
+  )
 
   return (
     <>

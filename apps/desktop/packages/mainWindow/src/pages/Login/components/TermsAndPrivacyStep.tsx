@@ -20,7 +20,7 @@ interface TermsAndPrivacyStepProps {
 
 export function TermsAndPrivacyStep(props: TermsAndPrivacyStepProps) {
   const modalsContext = useModal()
-  const [cmpAvailable] = createResource(() => window.isCMPWindowAvailable())
+  const [showNotice] = createResource(() => window.shouldShowAdPrivacyNotice())
   const [termsAccepted, setTermsAccepted] = createSignal(
     props.initialAccepted ?? false
   )
@@ -56,20 +56,21 @@ export function TermsAndPrivacyStep(props: TermsAndPrivacyStepProps) {
       </div>
 
       {/* Overwolf CMP Notice */}
-      <div class="bg-darkSlate-700/20 border-darkSlate-600/50 max-w-md rounded-lg border px-6 py-4 text-left overflow-y-auto max-h-[400px] flex-shrink">
-        <p class="text-lightSlate-400 m-0 mb-3 text-sm leading-relaxed">
-          <Trans key="auth:_trn_login.cmp_notice_paragraph1" />
-        </p>
-        <Show when={cmpAvailable()}>
+      <Show when={showNotice()}>
+        <div class="bg-darkSlate-700/20 border-darkSlate-600/50 max-w-md rounded-lg border px-6 py-4 text-left overflow-y-auto max-h-[400px] flex-shrink">
+          <p class="text-lightSlate-400 m-0 mb-3 text-sm leading-relaxed">
+            <Trans key="auth:_trn_login.cmp_notice_paragraph1" />
+          </p>
+
           <p class="text-lightSlate-400 m-0 mb-3 text-sm leading-relaxed">
             <Trans key="auth:_trn_login.cmp_instructions" />
           </p>
-        </Show>
-        <p class="text-lightSlate-500 m-0 text-xs leading-relaxed">
-          <Trans key="auth:_trn_login.purposes_we_use" />{" "}
-          <Trans key="auth:_trn_login.we_value_privacy_text5" />
-        </p>
-      </div>
+
+          <p class="text-lightSlate-500 m-0 text-xs leading-relaxed">
+            <Trans key="auth:_trn_login.we_value_privacy_text5" />
+          </p>
+        </div>
+      </Show>
 
       {/* Acceptance Block */}
       <div class="bg-darkSlate-700/30 border-primary-500/50 flex w-full max-w-md flex-col items-center gap-4 rounded-lg border p-6">
@@ -110,13 +111,13 @@ export function TermsAndPrivacyStep(props: TermsAndPrivacyStepProps) {
             <Trans key="auth:_trn_login.privacy_link_label" />
           </button>
 
-          <Show when={cmpAvailable()}>
+          <Show when={showNotice()}>
             <span class="text-darkSlate-500">•</span>
 
             <button
               class="text-primary-400 hover:text-primary-300 flex items-center gap-1.5 whitespace-nowrap font-medium transition-colors"
               onClick={() => {
-                window?.openCMPWindow()
+                window.openAdPrivacySettings()
               }}
             >
               <div class="i-hugeicons:settings-02 h-4 w-4 shrink-0" />

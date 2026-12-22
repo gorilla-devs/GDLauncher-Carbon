@@ -57,8 +57,9 @@ declare global {
     openExternalLink: (link: string) => void
     openFolder: (path: string) => void
     copyToClipboard: (text: string) => void
-    openCMPWindow: () => Promise<boolean>
-    isCMPWindowAvailable: () => Promise<boolean>
+    openAdPrivacySettings: () => Promise<boolean>
+    shouldShowAdPrivacyNotice: () => Promise<boolean>
+    isAdPrivacySettingsAvailable: () => Promise<boolean>
     getCoreModule: () => Promise<
       | {
           type: "success"

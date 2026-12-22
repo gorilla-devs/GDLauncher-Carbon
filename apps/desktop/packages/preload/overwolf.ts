@@ -1,9 +1,13 @@
 import { contextBridge, ipcRenderer } from "electron"
 
-contextBridge.exposeInMainWorld("openCMPWindow", () => {
-  return ipcRenderer.invoke("openCMPWindow")
+contextBridge.exposeInMainWorld("openAdPrivacySettings", () => {
+  return ipcRenderer.invoke("openAdPrivacySettings")
 })
 
-contextBridge.exposeInMainWorld("isCMPWindowAvailable", () => {
-  return ipcRenderer.invoke("isCMPWindowAvailable")
+contextBridge.exposeInMainWorld("isAdPrivacySettingsAvailable", () => {
+  return ipcRenderer.invoke("isAdPrivacySettingsAvailable")
+})
+
+contextBridge.exposeInMainWorld("shouldShowAdPrivacyNotice", () => {
+  return ipcRenderer.invoke("shouldShowAdPrivacyNotice")
 })
