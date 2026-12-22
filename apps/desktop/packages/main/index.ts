@@ -121,6 +121,7 @@ import {
 import * as Sentry from "@sentry/electron/main"
 import "./preloadListeners"
 import getAdSize from "./adSize"
+import { devToolsEnabled } from "./devTools"
 import { attachAdView, type AdViewHandle } from "./adView"
 import handleUncaughtException from "./handleUncaughtException"
 import initAutoUpdater from "./autoUpdater"
@@ -776,6 +777,7 @@ function spawnWindow(): BrowserWindow {
     show: true,
     autoHideMenuBar: true,
     webPreferences: {
+      devTools: devToolsEnabled,
       preload: join(__dirname, "../preload/index.cjs"),
       nodeIntegration: false,
       contextIsolation: true,
@@ -1020,7 +1022,7 @@ function spawnWindow(): BrowserWindow {
       requestThemeReset()
       return
     }
-    if (input.alt && input.shift && input.code === "KeyI") {
+    if (devToolsEnabled && input.alt && input.shift && input.code === "KeyI") {
       event.preventDefault()
       win?.webContents.toggleDevTools()
     }
@@ -1030,7 +1032,7 @@ function spawnWindow(): BrowserWindow {
     isSpawningWindow = false
     console.log("Window is ready to show")
 
-    if (import.meta.env.DEV && !__SHOWCASE_MODE__) {
+    if (devToolsEnabled && !__SHOWCASE_MODE__) {
       // Detached: the ad view sits above the page and would cover docked tools.
       win?.webContents.openDevTools({ mode: "detach" })
     }

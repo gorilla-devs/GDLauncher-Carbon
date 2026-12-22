@@ -5,6 +5,7 @@ import { app, ipcMain, shell, WebContentsView } from "electron"
 import type { BrowserWindow, IpcMainEvent } from "electron"
 import { join } from "path"
 import { AD_VIEW } from "./channels"
+import { devToolsEnabled } from "../devTools"
 import {
   createAdViewController,
   type AdPageState,
@@ -33,6 +34,7 @@ export function attachAdView(
 
   const view = new WebContentsView({
     webPreferences: {
+      devTools: devToolsEnabled,
       preload: join(__dirname, "../preload/adview.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
