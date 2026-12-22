@@ -51,6 +51,18 @@ const General = () => {
       toast.error(t("settings:_trn_restart_failed"))
     }
   )
+  const launchActions: Record<FELauncherActionOnGameLaunch, () => string> = {
+    none: () => t("settings:_trn_launcher_action_on_game_launch_none"),
+    moveToSecondMonitor: () =>
+      t("settings:_trn_launcher_action_on_game_launch_second_monitor"),
+    minimizeWindow: () =>
+      t("settings:_trn_launcher_action_on_game_launch_minimize_window"),
+    closeWindow: () =>
+      t("settings:_trn_launcher_action_on_game_launch_close_window"),
+    hideWindow: () =>
+      t("settings:_trn_launcher_action_on_game_launch_hide_window"),
+    quitApp: () => t("settings:_trn_launcher_action_on_game_launch_quit_app")
+  }
 
   const [settings, setSettings] = createStore<FESettings>(
     // @ts-ignore
@@ -362,65 +374,23 @@ const General = () => {
                   }
                 })
               }}
-              options={[
-                "none",
-                "minimizeWindow",
-                "closeWindow",
-                "hideWindow",
-                "quitApp"
-              ]}
+              options={Object.keys(launchActions)}
               itemComponent={(props) => (
                 <SelectItem item={props.item}>
                   <span
                     data-testid="settings-launch-action-option"
                     data-action={props.item.rawValue}
                   >
-                    {props.item.rawValue === "none" &&
-                      t("settings:_trn_launcher_action_on_game_launch_none")}
-                    {props.item.rawValue === "minimizeWindow" &&
-                      t(
-                        "settings:_trn_launcher_action_on_game_launch_minimize_window"
-                      )}
-                    {props.item.rawValue === "closeWindow" &&
-                      t(
-                        "settings:_trn_launcher_action_on_game_launch_close_window"
-                      )}
-                    {props.item.rawValue === "hideWindow" &&
-                      t(
-                        "settings:_trn_launcher_action_on_game_launch_hide_window"
-                      )}
-                    {props.item.rawValue === "quitApp" &&
-                      t(
-                        "settings:_trn_launcher_action_on_game_launch_quit_app"
-                      )}
+                    {launchActions[
+                      props.item.rawValue as FELauncherActionOnGameLaunch
+                    ]()}
                   </span>
                 </SelectItem>
               )}
             >
               <SelectTrigger data-testid="settings-launch-action-select">
-                <SelectValue<string>>
-                  {(state) => {
-                    const val = state.selectedOption()
-                    return val === "none"
-                      ? t("settings:_trn_launcher_action_on_game_launch_none")
-                      : val === "minimizeWindow"
-                        ? t(
-                            "settings:_trn_launcher_action_on_game_launch_minimize_window"
-                          )
-                        : val === "closeWindow"
-                          ? t(
-                              "settings:_trn_launcher_action_on_game_launch_close_window"
-                            )
-                          : val === "hideWindow"
-                            ? t(
-                                "settings:_trn_launcher_action_on_game_launch_hide_window"
-                              )
-                            : val === "quitApp"
-                              ? t(
-                                  "settings:_trn_launcher_action_on_game_launch_quit_app"
-                                )
-                              : ""
-                  }}
+                <SelectValue<FELauncherActionOnGameLaunch>>
+                  {(state) => launchActions[state.selectedOption()]?.()}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent />

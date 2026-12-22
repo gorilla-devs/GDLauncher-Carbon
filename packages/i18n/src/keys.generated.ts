@@ -2181,6 +2181,7 @@ export type SettingsKeys =
   | "_trn_launcher_action_on_game_launch_hide_window"
   | "_trn_launcher_action_on_game_launch_quit_app"
   | "_trn_launcher_action_on_game_launch_minimize_window"
+  | "_trn_launcher_action_on_game_launch_second_monitor"
   | "_trn_launcher_action_on_game_launch_none"
   | "_trn_show_window_close_warning_title"
   | "_trn_show_window_close_warning_text"

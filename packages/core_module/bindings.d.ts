@@ -869,7 +869,7 @@ skipAccountCheck?: boolean;
  */
 skipJavaCheck?: boolean }
 
-export type FELauncherActionOnGameLaunch = "quitApp" | "closeWindow" | "minimizeWindow" | "hideWindow" | "none"
+export type FELauncherActionOnGameLaunch = "quitApp" | "closeWindow" | "minimizeWindow" | "hideWindow" | "moveToSecondMonitor" | "none"
 
 /**
  * Pixels as a number, a percentage as `"<n>%"`.

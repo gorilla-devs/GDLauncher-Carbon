@@ -212,6 +212,7 @@ class FakeWindow {
  *  warning is enabled. */
 function windows(
   options: {
+    moveToSecondMonitor?: (window: FakeWindow) => () => void
     app?: boolean
     deferClosed?: boolean
     warning?: boolean
@@ -228,6 +229,7 @@ function windows(
   )
   const lifecycle = new LauncherLifecycle<FakeWindow>({
     current: () => current,
+    moveToSecondMonitor: options.moveToSecondMonitor,
     clear: (w) => {
       if (current === w) current = null
     },
@@ -277,6 +279,37 @@ function windows(
   }
 }
 describe("window and keyed game ownership", () => {
+  it("moves once and restores only when the last launched game exits", () => {
+    const events: string[] = []
+    const value = windows({
+      moveToSecondMonitor: () => {
+        events.push("move")
+        return () => events.push("restore")
+      }
+    })
+    value.make()
+    value.lifecycle.event("GAME_LAUNCHED|1|7|moveToSecondMonitor")
+    value.lifecycle.event("GAME_LAUNCHED|2|8|moveToSecondMonitor")
+    value.lifecycle.event("GAME_CLOSED|1|7|moveToSecondMonitor")
+    expect(events).toEqual(["move"])
+    value.lifecycle.event("GAME_CLOSED|2|8|moveToSecondMonitor")
+    value.lifecycle.event("GAME_CLOSED|2|8|moveToSecondMonitor")
+    expect(events).toEqual(["move", "restore"])
+  })
+
+  it("restores a moved window when its core stops unexpectedly", () => {
+    let restored = false
+    const value = windows({
+      moveToSecondMonitor: () => () => {
+        restored = true
+      }
+    })
+    value.make()
+    value.lifecycle.event("GAME_LAUNCHED|1|7|moveToSecondMonitor")
+    value.lifecycle.endCore()
+    expect(restored).toBe(true)
+  })
+
   it("launch-close bypasses only its warning and remains alive until matching owned exit", () => {
     const value = windows(),
       w = value.make()

@@ -121,6 +121,7 @@ import {
 import * as Sentry from "@sentry/electron/main"
 import "./preloadListeners"
 import getAdSize from "./adSize"
+import { moveToSecondMonitor } from "./secondMonitor"
 import {
   isAdPrivacySettingsAvailable,
   openAdPrivacySettings,
@@ -190,6 +191,7 @@ const getWin = () => {
 }
 
 const lifecycle = new LauncherLifecycle<BrowserWindow>({
+  moveToSecondMonitor,
   current: () => win,
   clear: (window) => {
     if (win === window) win = null

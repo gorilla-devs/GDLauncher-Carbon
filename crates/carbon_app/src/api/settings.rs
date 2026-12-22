@@ -688,6 +688,7 @@ pub enum FELauncherActionOnGameLaunch {
     CloseWindow,
     MinimizeWindow,
     HideWindow,
+    MoveToSecondMonitor,
     None,
 }
 
@@ -698,6 +699,7 @@ impl From<FELauncherActionOnGameLaunch> for String {
             FELauncherActionOnGameLaunch::CloseWindow => "closeWindow",
             FELauncherActionOnGameLaunch::MinimizeWindow => "minimizeWindow",
             FELauncherActionOnGameLaunch::HideWindow => "hideWindow",
+            FELauncherActionOnGameLaunch::MoveToSecondMonitor => "moveToSecondMonitor",
             FELauncherActionOnGameLaunch::None => "none",
         }
         .to_string()
@@ -713,6 +715,7 @@ impl TryFrom<String> for FELauncherActionOnGameLaunch {
             "closeWindow" => Ok(Self::CloseWindow),
             "minimizeWindow" => Ok(Self::MinimizeWindow),
             "hideWindow" => Ok(Self::HideWindow),
+            "moveToSecondMonitor" => Ok(Self::MoveToSecondMonitor),
             "none" => Ok(Self::None),
             _ => Err(anyhow::anyhow!("Invalid action on game launch")),
         }

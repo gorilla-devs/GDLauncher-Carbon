@@ -12,6 +12,7 @@ type Action =
   | "closeWindow"
   | "hideWindow"
   | "minimizeWindow"
+  | "moveToSecondMonitor"
   | "none"
   | "quitApp"
 interface GameSession<W> {
@@ -31,6 +32,7 @@ export interface CloseReasons extends ShutdownStops {
 }
 /** Snapshots never apply launch actions, so adopted games keep theirs. */
 export class LauncherLifecycle<W extends LauncherWindow> {
+  private restoreMonitor?: () => void
   private revision = -1
   private stopsRevision = -1
   private stopped: ShutdownStops = { servers: false, installs: false }
@@ -51,12 +53,14 @@ export class LauncherLifecycle<W extends LauncherWindow> {
   constructor(
     private readonly io: {
       current(): W | null
+      moveToSecondMonitor?(window: W): (() => void) | undefined
       clear(window: W): void
       create(): unknown
       quit(): void
     }
   ) {}
   beginCore(session = "") {
+    this.restoreMonitor = undefined
     this.coreSession = session
     this.coreEnded = false
     this.revision = -1
@@ -89,6 +93,8 @@ export class LauncherLifecycle<W extends LauncherWindow> {
       current.show()
       current.focus()
     }
+    if (!leaving && !this.quitting && !this.quitPending) this.restoreMonitor?.()
+    this.restoreMonitor = undefined
     this.coreEnded = true
     this.revision = -1
     this.running.clear()
@@ -147,6 +153,7 @@ export class LauncherLifecycle<W extends LauncherWindow> {
         "closeWindow",
         "hideWindow",
         "minimizeWindow",
+        "moveToSecondMonitor",
         "none",
         "quitApp"
       ].includes(action)
@@ -163,7 +170,9 @@ export class LauncherLifecycle<W extends LauncherWindow> {
         return
       }
       if (!window || window.isDestroyed()) return
-      if (action === "closeWindow") {
+      if (action === "moveToSecondMonitor" && this.sessions.size === 1) {
+        this.restoreMonitor = this.io.moveToSecondMonitor?.(window)
+      } else if (action === "closeWindow") {
         this.closeIntent = window
         owned.closeState = "pending"
         this.closeEvent = null
@@ -187,6 +196,11 @@ export class LauncherLifecycle<W extends LauncherWindow> {
       // Closure and exit can arrive in either order: wait for the close to settle.
       if (session.closeState === "pending") return
       this.sessions.delete(key)
+      if (!this.sessions.size && this.restoreMonitor) {
+        const restore = this.restoreMonitor
+        this.restoreMonitor = undefined
+        if (!this.quitting && !this.quitPending) restore()
+      }
       // During a quit a game's exit does not bring the window back.
       if (this.quitting || this.quitPending) return
       if (session.action === "closeWindow") {
